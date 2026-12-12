@@ -1,0 +1,29 @@
+[package]
+name = "sorane-markup"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Rust Markdown rendering with YAML and TOML metadata and Sorane extensions"
+homepage = "https://sorane.dev"
+repository = "https://github.com/sorane-dev/sites"
+readme = "README.md"
+keywords = ["markdown", "yaml", "toml", "mathml", "ruby"]
+categories = ["parser-implementations", "text-processing", "wasm"]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+wasm = ["dep:wasm-bindgen"]
+
+[dependencies]
+math-core = "0.9.1"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+regex = "1.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.128", optional = true }

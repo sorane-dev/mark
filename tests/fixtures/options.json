@@ -1,0 +1,14 @@
+{
+  "glossary": {
+    "desk": {
+      "title": "案内係",
+      "href": "help.html#desk",
+      "description": "利用者を案内します。"
+    },
+    "reservation": {
+      "title": "仮予約",
+      "href": "terms.html#reservation",
+      "description": "手続が完了する前の予約です。"
+    }
+  }
+}

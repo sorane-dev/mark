@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::{ops::Range, sync::LazyLock};
+
+use pulldown_cmark::{CowStr, Event};
+use regex::Regex;
+
+const DELIMITERS: [char; 10] = ['{', '}', '《', '》', '=', '+', '^', '~', '[', ']'];
+
+pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
+
+static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
+        r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
+        r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
+        r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
+        r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
+    )).expect("fixed inline syntax")
+});
+
+pub(crate) struct TextRun {
+    text: String,
+    literal: Vec<usize>,
+    offsets: Vec<(usize, usize)>,
+}
+
+impl TextRun {
+    pub(crate) fn read(events: &[SpannedEvent<'_>], source: &str) -> (Self, usize) {
+        let mut run = Self {
+            text: String::new(),
+            literal: Vec::new(),
+            offsets: Vec::new(),
+        };
+        let mut consumed = 0;
+        for (event, range) in events {
+            let Event::Text(text) = event else { break };
+            if text.starts_with(DELIMITERS) {
+                let preceding = source.as_bytes()[..range.start]
+                    .iter()
+                    .rev()
+                    .take_while(|&&c| c == b'\\')
+                    .count();
+                let raw = &source[range.clone()];
+                if preceding % 2 == 1 || (raw.starts_with('&') && raw != text.as_ref()) {
+                    run.literal.push(run.text.len());
+                }
+            }
+            run.offsets.push((run.text.len(), range.start));
+            run.text.push_str(text);
+            consumed += 1;
+        }
+        (run, consumed)
+    }
+
+    pub(crate) fn spans(&self) -> impl Iterator<Item = Span<'_>> {
+        let text = self.text.as_str();
+        let mut cursor = 0;
+        let mut matches = EXTENSIONS.captures_iter(text);
+        let mut pending = None;
+        std::iter::from_fn(move || {
+            if let Some(span) = pending.take() {
+                return Some(span);
+            }
+            for captures in matches.by_ref() {
+                let whole = captures.get(0).expect("whole match");
+                let get = |name| captures.name(name).map(|capture| capture.as_str());
+                let span = if let Some(term) = get("term") {
+                    let part = self
+                        .offsets
+                        .partition_point(|&(start, _)| start <= whole.start());
+                    let (start, source_start) = self.offsets[part - 1];
+                    Span::Term(term, source_start + whole.start() - start)
+                } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
+                    Span::Ruby(base, reading)
+                } else if let Some(reading) = get("reading") {
+                    let base = get("explicit").or_else(|| get("han")).expect("ruby base");
+                    Span::Ruby(base, reading)
+                } else if let Some(value) = get("mark") {
+                    Span::Styled("mark", value)
+                } else if let Some(value) = get("underline") {
+                    Span::Styled("u", value)
+                } else if let Some(value) = get("sup") {
+                    Span::Styled("sup", value)
+                } else {
+                    Span::Styled("sub", get("sub").expect("subscript"))
+                };
+                let contains_literal_delimiter = self
+                    .literal
+                    .iter()
+                    .skip(self.literal.partition_point(|&p| p < whole.start()))
+                    .take_while(|&&p| p < whole.end())
+                    .next()
+                    .is_some();
+                let touches_tilde = matches!(span, Span::Styled("sub", _))
+                    && (text[..whole.start()].ends_with('~')
+                        || text[whole.end()..].starts_with('~'));
+                if contains_literal_delimiter || touches_tilde {
+                    continue;
+                }
+                let before = &text[cursor..whole.start()];
+                cursor = whole.end();
+                return if before.is_empty() {
+                    Some(span)
+                } else {
+                    pending = Some(span);
+                    Some(Span::Text(before))
+                };
+            }
+            let rest = &text[cursor..];
+            cursor = text.len();
+            (!rest.is_empty()).then_some(Span::Text(rest))
+        })
+    }
+}
+
+pub(crate) enum Span<'a> {
+    Text(&'a str),
+    Ruby(&'a str, &'a str),
+    Term(&'a str, usize),
+    Styled(&'static str, &'a str),
+}
+
+impl<'a> Span<'a> {
+    pub(crate) fn text(&self) -> &'a str {
+        match *self {
+            Self::Text(text)
+            | Self::Term(text, _)
+            | Self::Ruby(text, _)
+            | Self::Styled(_, text) => text,
+        }
+    }
+
+    pub(crate) fn event(self) -> Event<'static> {
+        match self {
+            Self::Text(text) | Self::Term(text, _) => Event::Text(text.to_owned().into()),
+            Self::Ruby(base, reading) => html(format!(
+                "<ruby>{}<rt>{}</rt></ruby>",
+                escape(base),
+                escape(reading)
+            )),
+            Self::Styled(tag, text) => html(format!("<{tag}>{}</{tag}>", escape(text))),
+        }
+    }
+}
+
+pub(crate) fn html(value: String) -> Event<'static> {
+    Event::InlineHtml(value.into())
+}
+
+pub(crate) fn escape(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '"' => output.push_str("&quot;"),
+            '\0' => output.push('\u{fffd}'),
+            _ => output.push(ch),
+        }
+    }
+    output
+}
+
+pub(crate) fn safe_url(url: &str, image: bool) -> bool {
+    if url.chars().any(|ch| ch.is_ascii_control() || ch == '\\') {
+        return false;
+    }
+    let first_component = url.trim().split(['/', '?', '#']).next().unwrap_or_default();
+    match first_component.split_once(':') {
+        None => true,
+        Some((scheme, _)) => {
+            scheme.eq_ignore_ascii_case("https")
+                || scheme.eq_ignore_ascii_case("http")
+                || (!image
+                    && (scheme.eq_ignore_ascii_case("mailto")
+                        || scheme.eq_ignore_ascii_case("tel")))
+        }
+    }
+}
+
+pub(crate) fn web_url(url: CowStr<'_>) -> CowStr<'_> {
+    let path_end = url.find(['?', '#']).unwrap_or(url.len());
+    let (path, suffix) = url.split_at(path_end);
+    if path.contains(':') || path.starts_with("//") || path.len() <= 3 {
+        return url;
+    }
+    let Some(extension) = path.get(path.len() - 3..) else {
+        return url;
+    };
+    if extension.eq_ignore_ascii_case(".md") {
+        format!("{}.html{suffix}", &path[..path.len() - 3]).into()
+    } else {
+        url
+    }
+}

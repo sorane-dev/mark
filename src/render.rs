@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
+
+use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
+use regex::Regex;
+
+use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
+use crate::{Diagnostic, DiagnosticKind, Document, Fence, Heading, Metadata, RenderOptions};
+
+use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+
+// Only generated table cells can match this pattern because source HTML is escaped.
+// The align attribute works under the Sites CSP, which disallows inline CSS.
+static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<(th|td) style="text-align: (left|center|right)">"#)
+        .expect("fixed table attribute")
+});
+
+pub(crate) fn document(
+    source: &str,
+    body_offset: usize,
+    metadata: Option<Metadata>,
+    options: &RenderOptions,
+) -> Document {
+    let source = &source[body_offset..];
+    let syntax = Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_HEADING_ATTRIBUTES
+        | Options::ENABLE_MATH;
+    let events: Vec<_> = Parser::new_ext(source, syntax).into_offset_iter().collect();
+    let mut renderer = Renderer {
+        source,
+        body_offset,
+        options,
+        output: Vec::new(),
+        document: Document {
+            html: String::new(),
+            metadata,
+            headings: Vec::new(),
+            fences: Vec::new(),
+            diagnostics: Vec::new(),
+        },
+        anchors: Anchors::new(&events),
+        math: None,
+        notes: Footnotes::new(&events),
+        links: Vec::new(),
+        images: Vec::new(),
+        quotes: Vec::new(),
+    };
+    renderer.emit(&events);
+    renderer.notes.link_back(&mut renderer.output);
+    push_html(&mut renderer.document.html, renderer.output.into_iter());
+    if let std::borrow::Cow::Owned(html) =
+        TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
+    {
+        renderer.document.html = html;
+    }
+    renderer.document
+}
+
+struct Renderer<'a> {
+    source: &'a str,
+    body_offset: usize,
+    options: &'a RenderOptions,
+    output: Vec<Event<'a>>,
+    document: Document,
+    anchors: Anchors,
+    math: Option<LatexToMathML>,
+    notes: Footnotes,
+    links: Vec<bool>,
+    images: Vec<bool>,
+    quotes: Vec<&'static str>,
+}
+
+impl<'a> Renderer<'a> {
+    fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
+        while let Some(((event, range), tail)) = events.split_first() {
+            let current = events;
+            events = tail;
+            let raw = &self.source[range.clone()];
+            let output = match event {
+                Event::Text(_) if self.images.is_empty() => {
+                    let (run, count) = TextRun::read(current, self.source);
+                    for span in run.spans() {
+                        let event = match span {
+                            Span::Term(raw, offset) if self.links.is_empty() => {
+                                match Term::read(raw, self.options) {
+                                    Some(term) => self.term(term, offset),
+                                    None => span.event(),
+                                }
+                            }
+                            _ => span.event(),
+                        };
+                        self.output.push(event);
+                    }
+                    events = &tail[count - 1..];
+                    continue;
+                }
+                Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
+                Event::Start(Tag::Heading { level, id, .. }) => {
+                    let text = heading_text(tail, self.source, self.options);
+                    let id = self.anchors.next(id.as_deref(), &text);
+                    self.document.headings.push(Heading {
+                        level: *level as u8,
+                        id: id.clone(),
+                        text,
+                    });
+                    Event::Start(Tag::Heading {
+                        level: *level,
+                        id: Some(id.into()),
+                        classes: Vec::new(),
+                        attrs: Vec::new(),
+                    })
+                }
+                Event::Start(Tag::BlockQuote(_)) => {
+                    let first_line = raw.lines().next().unwrap_or_default();
+                    let definitions = self
+                        .document
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.values.get("x-ibis-blocks"));
+                    let Some(alert) = Callout::parse(first_line, definitions) else {
+                        self.quotes.push("");
+                        self.output.push(event.clone());
+                        continue;
+                    };
+                    let Some((skip, paragraph)) =
+                        callout_title(tail, range.start + first_line.len())
+                    else {
+                        self.quotes.push("");
+                        self.output.push(event.clone());
+                        continue;
+                    };
+                    let (open, close) = alert.html();
+                    self.quotes.push(close);
+                    self.output.push(html(open));
+                    if paragraph {
+                        self.output.push(Event::Start(Tag::Paragraph));
+                    }
+                    events = &tail[skip..];
+                    continue;
+                }
+                Event::End(TagEnd::BlockQuote(_)) => {
+                    match self.quotes.pop().expect("balanced quotes") {
+                        "" => event.clone(),
+                        close => html(close.to_owned()),
+                    }
+                }
+                Event::Start(Tag::CodeBlock(kind)) => {
+                    let end = tail
+                        .iter()
+                        .position(|(event, _)| *event == Event::End(TagEnd::CodeBlock))
+                        .expect("balanced fence");
+                    if let CodeBlockKind::Fenced(info) = kind {
+                        let content: String = tail[..end]
+                            .iter()
+                            .filter_map(|(event, _)| match event {
+                                Event::Text(text) => Some(text.as_ref()),
+                                _ => None,
+                            })
+                            .collect();
+                        let language = info.split_whitespace().next().unwrap_or_default();
+                        if matches!(language, "math" | "latex" | "tex") {
+                            let rendered = self.math(&content, MathDisplay::Block, range.start);
+                            self.output.push(html(format!("{rendered}\n")));
+                        } else {
+                            self.output.push(event.clone());
+                            self.output
+                                .extend(tail[..=end].iter().map(|(event, _)| event.clone()));
+                        }
+                        self.document.fences.push(Fence {
+                            language: language.to_owned(),
+                            info: info.to_string(),
+                            source: content,
+                        });
+                    } else {
+                        self.output.push(event.clone());
+                        self.output
+                            .extend(tail[..=end].iter().map(|(event, _)| event.clone()));
+                    }
+                    events = &tail[end + 1..];
+                    continue;
+                }
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                }) => {
+                    let safe = safe_url(dest_url, false);
+                    self.links.push(safe);
+                    if safe {
+                        Event::Start(Tag::Link {
+                            link_type: *link_type,
+                            dest_url: web_url(dest_url.clone()),
+                            title: title.clone(),
+                            id: id.clone(),
+                        })
+                    } else {
+                        self.diagnostic(DiagnosticKind::UnsafeUrl, range.start);
+                        html("<span>".into())
+                    }
+                }
+                Event::End(TagEnd::Link) if !self.links.pop().expect("balanced links") => {
+                    html("</span>".into())
+                }
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    let safe = safe_url(dest_url, true);
+                    self.images.push(safe);
+                    if safe {
+                        event.clone()
+                    } else {
+                        self.diagnostic(DiagnosticKind::UnsafeUrl, range.start);
+                        html("<span>".into())
+                    }
+                }
+                Event::End(TagEnd::Image) if !self.images.pop().expect("balanced images") => {
+                    html("</span>".into())
+                }
+                Event::Start(Tag::Strikethrough) if !raw.starts_with("~~") => html("<sub>".into()),
+                Event::End(TagEnd::Strikethrough) if !raw.starts_with("~~") => {
+                    html("</sub>".into())
+                }
+                Event::InlineMath(math) if self.images.is_empty() => {
+                    html(self.math(math, MathDisplay::Inline, range.start))
+                }
+                Event::DisplayMath(math) if self.images.is_empty() => {
+                    html(self.math(math, MathDisplay::Block, range.start))
+                }
+                Event::FootnoteReference(label) if self.images.is_empty() => {
+                    self.notes.reference(label)
+                }
+                Event::Start(Tag::FootnoteDefinition(label)) => {
+                    let (event, duplicate) = self.notes.start_definition(label);
+                    if duplicate {
+                        self.diagnostic(DiagnosticKind::DuplicateFootnote, range.start);
+                    }
+                    event
+                }
+                Event::End(TagEnd::FootnoteDefinition) => {
+                    self.notes.end_definition(self.output.len())
+                }
+                _ => event.clone(),
+            };
+            self.output.push(output);
+        }
+    }
+
+    fn math(&mut self, source: &str, display: MathDisplay, offset: usize) -> String {
+        let converter = self.math.get_or_insert_with(|| {
+            LatexToMathML::new(MathCoreConfig::default(), Vec::new())
+                .expect("default math configuration")
+        });
+        match converter.convert_with_local_state(source.trim(), display) {
+            Ok(converted) => converted.mathml,
+            Err(_) => {
+                self.diagnostic(DiagnosticKind::InvalidMath, offset);
+                let delimiter = if display == MathDisplay::Inline {
+                    "$"
+                } else {
+                    "$$"
+                };
+                format!(
+                    "<code class=\"math-source\">{delimiter}{}{delimiter}</code>",
+                    escape(source.trim())
+                )
+            }
+        }
+    }
+
+    fn term(&mut self, term: Term<'_>, offset: usize) -> Event<'static> {
+        let label = escape(term.label);
+        let term_id = escape(term.id);
+        match term.entry {
+            Some(entry) if safe_url(&entry.href, false) => html(format!(
+                "<a class=\"glossary-term-link\" data-sorane-term=\"{term_id}\" href=\"{}\" title=\"{}\">{label}</a>",
+                escape(&entry.href),
+                escape(entry.description.as_deref().unwrap_or(&entry.title)),
+            )),
+            entry => {
+                self.diagnostic(
+                    if entry.is_some() {
+                        DiagnosticKind::UnsafeUrl
+                    } else {
+                        DiagnosticKind::UnknownTerm
+                    },
+                    offset,
+                );
+                html(format!(
+                    "<span class=\"glossary-term-unresolved\" data-sorane-term=\"{term_id}\">{label}</span>"
+                ))
+            }
+        }
+    }
+
+    fn diagnostic(&mut self, kind: DiagnosticKind, offset: usize) {
+        self.document.diagnostics.push(Diagnostic {
+            kind,
+            offset: offset + self.body_offset,
+        });
+    }
+}
+
+struct Term<'a> {
+    id: &'a str,
+    label: &'a str,
+    entry: Option<&'a crate::GlossaryTerm>,
+}
+
+impl<'a> Term<'a> {
+    fn read(raw: &'a str, options: &'a RenderOptions) -> Option<Self> {
+        let term = raw.strip_prefix("[[term:")?.strip_suffix("]]")?;
+        let (id, label) = term
+            .split_once('|')
+            .map_or((term, None), |(id, label)| (id, Some(label)));
+        let id = id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        let entry = options.glossary.get(id);
+        let label = label
+            .filter(|label| !label.is_empty())
+            .or(entry.map(|entry| entry.title.as_str()))
+            .unwrap_or(id);
+        Some(Self { id, label, entry })
+    }
+}
+
+fn heading_text(mut events: &[SpannedEvent<'_>], source: &str, options: &RenderOptions) -> String {
+    let mut text = String::new();
+    while let Some(((event, _), tail)) = events.split_first() {
+        match event {
+            Event::End(TagEnd::Heading(_)) => break,
+            Event::Text(_) => {
+                let (run, count) = TextRun::read(events, source);
+                for span in run.spans() {
+                    let label = match span {
+                        Span::Term(raw, _) => {
+                            Term::read(raw, options).map_or(raw, |term| term.label)
+                        }
+                        _ => span.text(),
+                    };
+                    text.push_str(label);
+                }
+                events = &events[count..];
+                continue;
+            }
+            Event::Code(code) | Event::InlineMath(code) | Event::DisplayMath(code) => {
+                text.push_str(code)
+            }
+            Event::SoftBreak | Event::HardBreak => text.push(' '),
+            _ => {}
+        }
+        events = tail;
+    }
+    text.trim().to_owned()
+}
+
+struct Anchors {
+    used: HashSet<String>,
+    explicit: HashSet<String>,
+    suffix: HashMap<String, usize>,
+}
+
+impl Anchors {
+    fn new(events: &[SpannedEvent<'_>]) -> Self {
+        let explicit = events
+            .iter()
+            .filter_map(|(event, _)| match event {
+                Event::Start(Tag::Heading { id: Some(id), .. }) if valid_id(id) => {
+                    Some(id.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            used: HashSet::new(),
+            explicit,
+            suffix: HashMap::new(),
+        }
+    }
+
+    fn next(&mut self, id: Option<&str>, text: &str) -> String {
+        if let Some(id) = id.filter(|id| valid_id(id))
+            && self.used.insert(id.to_owned())
+        {
+            return id.to_owned();
+        }
+        let base = id
+            .filter(|id| valid_id(id))
+            .map_or_else(|| slug(text), str::to_owned);
+        if !self.explicit.contains(&base) && self.used.insert(base.clone()) {
+            return base;
+        }
+        let count = self.suffix.entry(base.clone()).or_insert(1);
+        loop {
+            *count += 1;
+            let candidate = format!("{base}-{count}");
+            if !self.explicit.contains(&candidate) && self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !(id.is_empty() || id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX))
+        && id
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
+}
+
+fn slug(text: &str) -> String {
+    let mut slug = String::new();
+    for ch in text.chars().flat_map(char::to_lowercase) {
+        if ch == '-' || ch.is_whitespace() {
+            if !slug.is_empty() && !slug.ends_with('-') {
+                slug.push('-');
+            }
+        } else if matches!(ch, 'a'..='z' | '0'..='9' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}')
+        {
+            slug.push(ch);
+        }
+    }
+    if slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        slug.push_str("section");
+    }
+    if slug.starts_with(NOTE_PREFIX) || slug.starts_with(REFERENCE_PREFIX) {
+        slug.insert_str(0, "section-");
+    }
+    slug
+}
+
+struct Callout<'a> {
+    kind: String,
+    tone: &'static str,
+    title: &'a str,
+    fold: Option<bool>,
+}
+
+impl<'a> Callout<'a> {
+    fn parse(line: &'a str, definitions: Option<&'a serde_json::Value>) -> Option<Self> {
+        let data = line
+            .trim_start()
+            .strip_prefix('>')?
+            .trim_start()
+            .strip_prefix("[!")?;
+        let (kind, rest) = data.split_once(']')?;
+        if !kind.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            || !kind
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+        {
+            return None;
+        }
+        let (fold, rest) = if let Some(title) = rest.strip_prefix('+') {
+            (Some(true), title)
+        } else if let Some(title) = rest.strip_prefix('-') {
+            (Some(false), title)
+        } else {
+            (None, rest)
+        };
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let kind_lower = kind.to_ascii_lowercase();
+        let rule = definitions.and_then(|rules| rules.get(&kind_lower));
+        let tone_override = rule
+            .and_then(|rule| rule.get("tone"))
+            .and_then(serde_json::Value::as_str);
+        let tone = match tone_override
+            .unwrap_or(&kind_lower)
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "tip" | "hint" => "tip",
+            "important" => "important",
+            "warning" | "attention" => "warning",
+            "caution" => "caution",
+            _ => "note",
+        };
+        let title = if rest.trim().is_empty() {
+            rule.and_then(|rule| rule.get("title"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(kind)
+        } else {
+            rest.trim()
+        };
+        Some(Self {
+            kind: kind_lower,
+            tone,
+            title,
+            fold,
+        })
+    }
+
+    fn html(&self) -> (String, &'static str) {
+        let attrs = format!(
+            "class=\"callout callout-{}\" data-callout=\"{}\"",
+            self.tone, self.kind
+        );
+        let title = escape(self.title);
+        if let Some(open) = self.fold {
+            let open = if open { " open" } else { "" };
+            (
+                format!("<details {attrs}{open}>\n<summary>{title}</summary>\n"),
+                "</details>\n",
+            )
+        } else {
+            (
+                format!("<aside {attrs}>\n<p class=\"callout-title\">{title}</p>\n"),
+                "</aside>\n",
+            )
+        }
+    }
+}
+
+fn callout_title(events: &[SpannedEvent<'_>], line_end: usize) -> Option<(usize, bool)> {
+    let (Event::Start(Tag::Paragraph), paragraph) = events.first()? else {
+        return None;
+    };
+    if paragraph.start >= line_end {
+        return None;
+    }
+    for (index, (event, span)) in events.iter().enumerate().skip(1) {
+        match event {
+            Event::SoftBreak | Event::HardBreak if span.start <= line_end => {
+                return Some((index + 1, true));
+            }
+            Event::End(TagEnd::Paragraph) if span.end <= line_end + 2 => {
+                return Some((index + 1, false));
+            }
+            _ if span.end > line_end => return None,
+            _ => {}
+        }
+    }
+    None
+}

@@ -1,0 +1,85 @@
+# Example number, expected FNV-1a output fingerprint (or metadata error), and rationale.
+20	40985bf0c65e7ca6	URL outside Sorane safe link policy
+21	3c17955b26e7ecb7	source HTML is shown as literal text
+31	feffe3d10eaea192	source HTML is shown as literal text
+96	yaml-error	a delimited opening block is metadata
+98	cbf29ce484222325	a delimited opening block is metadata
+148	d8dd9a1fda57a0df	source HTML is shown as literal text
+149	c463f589ec9686ec	source HTML is shown as literal text
+150	e32cd12296cbeb52	source HTML is shown as literal text
+151	b730aaf275dbe968	source HTML is shown as literal text
+152	a682f9d44377ef9e	source HTML is shown as literal text
+153	88617c9133cb995a	source HTML is shown as literal text
+154	24baa1a1ffb152c5	source HTML is shown as literal text
+155	1bf05c1813b63564	source HTML is shown as literal text
+156	067be8447a7296ec	source HTML is shown as literal text
+157	299fe9d648559367	source HTML is shown as literal text
+158	164550fd133fb85f	source HTML is shown as literal text
+159	c5cf5e5828c5ec3a	source HTML is shown as literal text
+160	4239f4c00f706dec	source HTML is shown as literal text
+161	981ff26299703ece	source HTML is shown as literal text
+162	94451aa163ab13d3	source HTML is shown as literal text
+163	6dce834eb20a8483	source HTML is shown as literal text
+164	4f7c79e94f206464	source HTML is shown as literal text
+165	20d1b2eb3641aa4c	source HTML is shown as literal text
+166	da06153a3eb3e63e	source HTML is shown as literal text
+167	2c54fce722ca8c34	source HTML is shown as literal text
+168	cc3f60c1c8439130	source HTML is shown as literal text
+169	c92349798af5ed23	source HTML is shown as literal text
+170	961e384ad95c37e2	source HTML is shown as literal text
+171	9b2dcc849d2ed6cf	source HTML is shown as literal text
+172	aa2091136b9a65e3	source HTML is shown as literal text
+173	65db847aec600ff3	source HTML is shown as literal text
+174	cb7e8db58e93d5b8	source HTML is shown as literal text
+175	35a82d61442987dc	source HTML is shown as literal text
+176	06fd84eba9096f35	source HTML is shown as literal text
+177	01a17560f8220077	source HTML is shown as literal text
+178	bab349fc2d2839d4	source HTML is shown as literal text
+179	e2639423bf7f3020	source HTML is shown as literal text
+180	dbfd16116ddeceb3	source HTML is shown as literal text
+181	a7b5af50d350eb32	source HTML is shown as literal text
+182	7338720b684bc39f	source HTML is shown as literal text
+183	d292088e5a900cc3	source HTML is shown as literal text
+184	2c27a6838bbb596f	source HTML is shown as literal text
+185	694c1503e996b676	source HTML is shown as literal text
+186	6c5250c162e130fd	source HTML is shown as literal text
+187	e8dfab4ce7bb1de2	source HTML is shown as literal text
+188	a85ca0aaec5e25e9	source HTML is shown as literal text
+189	6b786593f20b446b	source HTML is shown as literal text
+190	7eeb7673ba4a5ec1	source HTML is shown as literal text
+191	f4c9a9a031be04cb	source HTML is shown as literal text
+201	97d1400c5c8fca57	source HTML is shown as literal text
+202	c7db5fe6d9ded355	URL outside Sorane safe link policy
+308	3c43cb7ed79cea47	source HTML is shown as literal text
+309	b4ec20e23b8178c6	source HTML is shown as literal text
+344	c284139d0c5fac3a	source HTML is shown as literal text
+475	643b52ed9e87e669	source HTML is shown as literal text
+476	031119d2df0a1f12	source HTML is shown as literal text
+477	17c35bdd2a88787a	source HTML is shown as literal text
+484	bce7f259c9c7c326	Sorane rewrites local Markdown links to HTML
+491	78f851e37aaed56f	source HTML is shown as literal text
+494	b8e52a75e0dd3532	source HTML is shown as literal text
+500	6cc101798c8844cb	URL outside Sorane safe link policy
+502	6cc101798c8844cb	URL outside Sorane safe link policy
+524	b8ea1983d04983fc	source HTML is shown as literal text
+536	7b2991dc22bbc13d	source HTML is shown as literal text
+596	589c49c92dbcf854	URL outside Sorane safe link policy
+598	6ef1cba9bbae7f0f	URL outside Sorane safe link policy
+599	e31c27dc18712ec5	URL outside Sorane safe link policy
+601	b5fb8c679f17466f	URL outside Sorane safe link policy
+603	2a1adbd0b8d9e02d	URL outside Sorane safe link policy
+613	ac5cf1f91aaa4b6f	source HTML is shown as literal text
+614	220ec90f794efd61	source HTML is shown as literal text
+615	5c83932cb23337ab	source HTML is shown as literal text
+616	43bc2b089d0c31c2	source HTML is shown as literal text
+617	fd3c02a80a09d3be	source HTML is shown as literal text
+623	8d367fb197bfc5f1	source HTML is shown as literal text
+625	6264113e51876044	source HTML is shown as literal text
+626	487b1cb0c3a399de	source HTML is shown as literal text
+627	674d1729a799c9bc	source HTML is shown as literal text
+628	dbf4374c0aac1a29	source HTML is shown as literal text
+629	e9ec0e63dd2082ff	source HTML is shown as literal text
+630	20394ce3c67f4a7b	source HTML is shown as literal text
+631	807f2bca54b8288c	source HTML is shown as literal text
+642	69ca29c3d365a727	source HTML is shown as literal text
+643	058cdd46fcd1c279	source HTML is shown as literal text

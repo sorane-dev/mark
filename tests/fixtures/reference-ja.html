@@ -1,0 +1,152 @@
+<h1 id="公共施設の利用案内">公共施設の利用案内</h1>
+<p>このページは施設の予約から利用日までを説明します。初めて予約するときは、
+<a href="policy.html#scope" title="利用条件の詳細">利用条件</a>と注記<sup class="footnote-reference"><a href="#sorane-fn-1" id="sorane-fnref-1-1" role="doc-noteref">1</a></sup>を先に確認してください。窓口に来る前に
+<a class="glossary-term-link" data-sorane-term="reservation" href="terms.html#reservation" title="手続が完了する前の予約です。">仮予約の扱い</a>を確かめておくと受付がスムーズです。</p>
+<h2 id="start">はじめに</h2>
+<p><ruby>利用申請<rt>りようしんせい</rt></ruby>には、<ruby>申請者氏名<rt>しんせいしゃしめい</rt></ruby>が必要です。
+<ruby>𠮷󠄀野<rt>よしの</rt></ruby>のように異体字を含む場合は、申請書の表記をそのまま使います。
+入力制限で指定できないときは問い合わせ先に申し出てください。</p>
+<aside class="callout callout-note" data-callout="note">
+<p class="callout-title">受付から回答まで</p>
+<p>仮予約は窓口で受付番号を発行した時点から始まります。</p>
+<ol>
+<li>書類を受け取ります。</li>
+<li>施設の条件を照合します。</li>
+<li>日時を連絡します。</li>
+</ol>
+<aside class="callout callout-tip" data-callout="tip">
+<p class="callout-title">変更があるとき</p>
+<p>受付番号を伝えると同じ申請を確認できます。</p>
+</aside>
+</aside>
+<h2 id="申請前に用意するもの">申請前に用意するもの</h2>
+<ul>
+<li><input disabled="" type="checkbox" checked=""/>
+利用日を確認する
+<ul>
+<li><input disabled="" type="checkbox"/>
+第二候補まで選ぶ</li>
+<li><input disabled="" type="checkbox" checked=""/>
+希望する部屋を選ぶ</li>
+</ul>
+</li>
+<li><input disabled="" type="checkbox"/>
+書類をまとめる
+<ul>
+<li>申請者を確認する書類</li>
+<li>必要な備品の一覧</li>
+</ul>
+</li>
+<li>問い合わせ先を保存する</li>
+</ul>
+<table><thead><tr><th align="left">区分</th><th align="center">必要なもの</th><th align="right">目安（部）</th></tr></thead><tbody>
+<tr><td align="left">一般利用</td><td align="center"><ruby>申請書<rt>しんせいしょ</rt></ruby></td><td align="right">1</td></tr>
+<tr><td align="left">複数日にわたる利用</td><td align="center">日程表</td><td align="right">2</td></tr>
+<tr><td align="left">区分外</td><td align="center"><a href="contacts.html#information" title="総合案内">事前相談</a></td><td align="right">1</td></tr>
+<tr><td align="left">後日提出</td><td align="center"><strong>備品一覧</strong></td><td align="right">1</td></tr>
+</tbody></table>
+<aside class="callout callout-important" data-callout="must">
+<p class="callout-title">手続に必要</p>
+<p>書類の控えは利用が終わるまで保管してください。</p>
+<p>次の条件もあわせて確認してください。</p>
+<ul>
+<li>指定された提出先を使う。</li>
+<li>施設ごとの利用可能時間を調べる。</li>
+</ul>
+</aside>
+<h2 id="desk">受付</h2>
+<p>受付窓口の地図を掲載します。画像が表示されない場合は、代替テキストで場所を確認できます。</p>
+<p><img src="images/map.png" alt="正面入口から左側に受付があります" title="施設入口の地図" /></p>
+<p>申請条件の変更は <a href="#start">このページの初め</a> と <a href="forms/schedule.html?print=1#table">日程表</a> を参照してください。
+外部サイトには<a href="https://example.org/forms/help.md">外部の文書</a>を案内として掲載します。</p>
+<h3 id="受付番号">受付番号</h3>
+<p>受領証に書かれた <mark>受付番号</mark> を問い合わせ時に伝えてください。
+<u>連絡先</u> は最新のものを使用します。<del>来場のみで受付</del> の案内は改訂済みです。</p>
+<p>記録上の H<sub>2</sub>O は備品分類の例、<math><msup><mi>t</mi><mn>2</mn></msup></math> と x<sup>2</sup> は数式と上付きの表示例です。
+<code>{漢字|かな}</code> と <code>[[term:reservation]]</code> は記法を説明するための文字列として残します。</p>
+<details class="callout callout-tip" data-callout="tip" open>
+<summary>受付番号がわからない</summary>
+<p>申請者の氏名と利用希望日を伝えてください。</p>
+</details>
+<h2 id="審査">審査</h2>
+<p>担当者は利用条件を照合します。要求書類が揃った場合には、希望日と同日の空き時間を確認します。
+追加の書類が必要なときは、提出先と期限を通知します。</p>
+<h3 id="審査の流れ">審査の流れ</h3>
+<pre><code class="language-mermaid">flowchart LR
+  A[申請の受付] --&gt; B{書類確認}
+  B --&gt;|書類が揃う| C[結果通知]
+  B --&gt;|不足がある| D[追加提出の案内]
+</code></pre>
+<p>次は同じ流れを BPMN の入力で保持した例です。</p>
+<pre><code class="language-bpmn-yaml">process: { id: application, name: 施設利用 }
+nodes:
+  - { id: submitted, type: startEvent, name: 受付 }
+  - { id: review, type: userTask, name: 書類確認 }
+  - { id: notified, type: endEvent, name: 結果通知 }
+flows:
+  - { from: submitted, to: review }
+  - { from: review, to: notified }
+</code></pre>
+<h3 id="受付時間の画面見本">受付時間の画面見本</h3>
+<pre><code class="language-browser">&lt;main&gt;
+  &lt;h2&gt;施設利用の予約&lt;/h2&gt;
+  &lt;button disabled&gt;送信&lt;/button&gt;
+&lt;/main&gt;
+</code></pre>
+<details class="callout callout-warning" data-callout="attention">
+<summary>審査日数が延びる場合</summary>
+<p>施設点検や年末年始には通常日数で審査できないことがあります。</p>
+<p><a href="#contact">問い合わせ先</a> に連絡してください。</p>
+</details>
+<h2 id="料金">料金</h2>
+<p>利用時間を <math><mi>t</mi></math>、単位時間あたりの料金を <math><mi>p</mi></math> とすると、基本料金は <math><mi>p</mi><mspace width="0.16666667em"/><mi>t</mi></math> です。
+使用人数が上限に達しそうな場合は、部屋の変更を検討します。</p>
+<p><math display="block"><mi>C</mi><mo>=</mo><mi>p</mi><mspace width="0.16666667em"/><mi>t</mi><mo>+</mo><mfrac><mi>m</mi><mn>2</mn></mfrac></math></p>
+<math display="block"><mrow><mo>(</mo><mtable displaystyle="false" scriptlevel="0"><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable><mo>)</mo></mrow></math>
+<p>表にした見積もり例は次のとおりです。</p>
+<table><thead><tr><th>項目</th><th>種別</th><th align="right">単位</th></tr></thead><tbody>
+<tr><td>基本料金</td><td>時間</td><td align="right">2</td></tr>
+<tr><td>備品</td><td>台数</td><td align="right">1</td></tr>
+<tr><td>使用後確認</td><td>回数</td><td align="right">1</td></tr>
+</tbody></table>
+<h2 id="利用日">利用日</h2>
+<p>持参書類と利用時間は受領証で確認します。利用後は備品を所定の場所に戻してください。
+見失いやすい小物は施設スタッフと一緒に確認すると記録が残ります。</p>
+<ol>
+<li>窓口に受領証を示す。</li>
+<li>部屋と備品を確認する。</li>
+<li>利用時間が終了したことを報告する。</li>
+</ol>
+<h3 id="延長">延長</h3>
+<p>延長が必要な場合は利用終了時刻の前に受付へ申し出てください。
+翌日に使用する団体がある場合は、利用の延長ができないことがあります。</p>
+<h2 id="設定例を引き継ぐ">設定例を引き継ぐ</h2>
+<pre><code class="language-yaml">title: 施設の利用案内
+language: ja
+contact: 案内係
+</code></pre>
+<pre><code class="language-toml">title = "施設の利用案内"
+[contact]
+section = "案内係"
+</code></pre>
+<p>問い合わせの例文は <code>&lt;script&gt;</code> のような文字列をそのまま入力できます。
+フォームに表示するサンプルを下記に示します。</p>
+&lt;section class="sample"&gt;この行は HTML の原文として示します。&lt;/section&gt;
+<h2 id="contact">問い合わせ先</h2>
+<p>窓口の場所は <a href="#desk">受付</a> を参照してください。受付時間の変更は<a href="contacts.html#information" title="総合案内">総合案内</a>に掲載します。
+同じ注記<sup class="footnote-reference"><a href="#sorane-fn-1" id="sorane-fnref-1-2" role="doc-noteref">1</a></sup>は、ページ中の複数の場所から参照できます。</p>
+<aside class="callout callout-caution" data-callout="caution">
+<p class="callout-title">個人情報の扱い</p>
+<p>問い合わせには予約の番号のみを記載します。申請者の個人番号は送信しないでください。</p>
+</aside>
+<div class="footnote-definition" id="sorane-fn-1" role="doc-footnote"><sup class="footnote-definition-label">1</sup>
+<p>この利用案内は一般の貸出施設に適用します。</p>
+<p>屋外施設や学校等は別の案内を確認してください。</p>
+<ul>
+<li>会議室の予約にはこの案内を利用できます。</li>
+<li>運動施設の予約は施設別ページを参照してください。</li>
+</ul>
+<a class="footnote-backref" href="#sorane-fnref-1-1" aria-label="Back to reference 1.1">↩</a> <a class="footnote-backref" href="#sorane-fnref-1-2" aria-label="Back to reference 1.2">↩</a></div>
+<h2 id="おわりに">おわりに</h2>
+<p>受付番号を保管し、変更があるときは利用日の前に連絡してください。
+この文章で利用案内の全項目を確認できました。</p>
