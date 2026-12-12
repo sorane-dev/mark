@@ -143,3 +143,26 @@ fn resolves_forward_references_and_leaves_literal_code_alone() {
         assert!(doc.html.contains(expected), "{expected}: {}", doc.html);
     }
 }
+
+#[test]
+fn renders_bibliography_from_word_sources_with_page_ranges() {
+    let source = concat!(
+        "```word-bibliography\n",
+        "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\">",
+        "<b:Source><b:Tag>Tanaka</b:Tag><b:Title>調査 &amp; 方法</b:Title><b:Year>2025</b:Year></b:Source></b:Sources>\n",
+        "```\n\n引用 {{cite:Tanaka:1041#12–15}}。\n\n::: bibliography 1041\n"
+    );
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(
+        doc.html
+            .contains("href=\"#sorane-bib-Tanaka\">1, p. 12–15</a>"),
+        "{}",
+        doc.html
+    );
+    assert!(
+        doc.html
+            .contains("id=\"sorane-bib-Tanaka\">調査 &amp; 方法. 2025</li>")
+    );
+    assert_eq!(doc.fences[0].language, "word-bibliography");
+    assert!(!doc.html.contains("language-word-bibliography"));
+}

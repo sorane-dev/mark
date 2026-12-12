@@ -57,9 +57,13 @@ pub(crate) fn document(
         links: Vec::new(),
         images: Vec::new(),
         quotes: Vec::new(),
+        bibliography: None,
     };
     renderer.emit(&events);
     crate::references::resolve(&mut renderer.output, &renderer.document.headings);
+    if let Some(entries) = renderer.bibliography {
+        crate::bibliography::resolve(&mut renderer.output, &entries);
+    }
     renderer.notes.link_back(&mut renderer.output);
     push_html(&mut renderer.document.html, renderer.output.into_iter());
     if let std::borrow::Cow::Owned(html) =
@@ -96,6 +100,7 @@ struct Renderer<'a> {
     links: Vec<bool>,
     images: Vec<bool>,
     quotes: Vec<&'static str>,
+    bibliography: Option<Vec<(String, String)>>,
 }
 
 impl<'a> Renderer<'a> {
@@ -200,7 +205,13 @@ impl<'a> Renderer<'a> {
                             .collect();
                         let mut words = info.split_whitespace();
                         let language = words.next().unwrap_or_default();
-                        if matches!(language, "math" | "latex" | "tex") {
+                        if language == "word-bibliography"
+                            && range.start == 0
+                            && let Some(entries) = crate::bibliography::read(&content)
+                        {
+                            self.bibliography = Some(entries);
+                            rendered = Some(String::new());
+                        } else if matches!(language, "math" | "latex" | "tex") {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
                         } else if words.next() == Some("preview")

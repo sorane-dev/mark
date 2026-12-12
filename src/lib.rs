@@ -7,6 +7,7 @@
 //! crate README for the syntax and output contract.
 
 mod ascii;
+mod bibliography;
 mod bpmn;
 mod browser;
 mod chart;

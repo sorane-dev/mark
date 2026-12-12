@@ -89,6 +89,11 @@ fields. CSV and TSV count each header and data cell toward that limit.
   IDs. The heading inventory is in document order.
 - A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
   linked to those heading IDs, including headings following the marker.
+- A leading `word-bibliography` fence can supply Word bibliography XML
+  as document metadata. Citations such as `{{cite:Tanaka:1041#12–15}}`
+  link to numbered entries in `::: bibliography` or `::: bibliography 1041`.
+  Without a marker, the list follows the document when a citation resolves.
+  Numbers follow source order, and locale suffixes use the same numeric style.
 - Ruby using `{漢字|かんじ}`, `漢字《かんじ》`, or `｜親文字《よみ》`. Escape a pipe as
   `\|` inside a pipe table. `==highlight==`, `++underline++`, `^superscript^`, and
   `~subscript~` are also supported.
