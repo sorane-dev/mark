@@ -6,6 +6,7 @@
 //! not read files, fetch resources, or execute code in fenced blocks. See the
 //! crate README for the syntax and output contract.
 
+mod ascii;
 mod bpmn;
 mod browser;
 mod chart;

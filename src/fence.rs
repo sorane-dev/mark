@@ -7,7 +7,7 @@ use charts_rs::{DiagramLanguage, DiagramRenderOptions};
 use regex::Regex;
 
 use crate::inline::{escape, safe_url};
-use crate::{PreviewFormat, bpmn, browser, chart, map, preview, spec, structurizr};
+use crate::{PreviewFormat, ascii, bpmn, browser, chart, map, preview, spec, structurizr};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_LINES: usize = 800;
@@ -99,6 +99,10 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
             source,
             attribute(attrs, "table").as_deref().unwrap_or_default(),
         )
+    } else if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
+        && let Some(result) = ascii::packet(source)
+    {
+        result.and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
     } else if let Some(diagram) = diagram {
         let mut options = DiagramRenderOptions::default();
         options.allow_links = false;

@@ -183,6 +183,13 @@ scripts/test-markup-corpora.sh
 cargo package --locked --manifest-path rust/Cargo.toml -p sorane-markup --all-features
 ```
 
+The ASCII compatibility fixtures are shared inputs for both products. Set
+`SORANE_DOCS_BIN` and `SORANE_MARKUP_BIN`, then run
+`scripts/test-markup-docs-comparison.sh OUTPUT_DIRECTORY` to generate Docs PNG
+and Sites HTML for visual comparison. The output is local and the two renderers'
+versions should be recorded with the comparison. The Rust tests check packet
+field widths, labels, source retention and malformed packet diagnostics.
+
 The corpus runners download pinned upstream inputs and check their SHA-256.
 The authored Rust tests run offline once their dependencies have been fetched.
 
