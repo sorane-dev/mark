@@ -6,16 +6,23 @@
 //! not read files, fetch resources, or execute code in fenced blocks. See the
 //! crate README for the syntax and output contract.
 
+mod bpmn;
+mod browser;
+mod chart;
+mod fence;
 mod inline;
 mod metadata;
 mod notes;
 mod preview;
 mod render;
+mod spec;
+mod structurizr;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use fence::{FenceError, render_fence};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 
@@ -76,6 +83,7 @@ pub struct Diagnostic {
 #[non_exhaustive]
 pub enum DiagnosticKind {
     DuplicateFootnote,
+    InvalidFence,
     InvalidMath,
     InvalidStructuredPreview,
     UnsafeUrl,
@@ -93,7 +101,7 @@ pub fn render(source: &str, options: &RenderOptions) -> Result<Document, Metadat
 mod wasm {
     use wasm_bindgen::prelude::*;
 
-    use crate::{PreviewFormat, RenderOptions, preview, render};
+    use crate::{PreviewFormat, RenderOptions, preview, render, render_fence};
 
     /// Render to the same JSON representation as `sorane-render --json`.
     #[wasm_bindgen]
@@ -116,5 +124,13 @@ mod wasm {
             .ok_or_else(|| JsError::new(&format!("unknown format {format}")))?;
         let preview = preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
         serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Render a single fence as HTML, or return no result for an unknown language.
+    #[wasm_bindgen]
+    pub fn fence_html(source: &str, info: &str) -> Result<Option<String>, JsError> {
+        render_fence(source, info)
+            .transpose()
+            .map_err(|error| JsError::new(&error.to_string()))
     }
 }

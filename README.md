@@ -99,9 +99,64 @@ fields. CSV and TSV count each header and data cell toward that limit.
 - Relative `.md` links become `.html`. Raw HTML is shown as text and unsafe URL
   schemes are stripped while keeping the label. Markdown processing does not
   read files or make network requests.
-- Diagram and UI mockup fences are retained as code and exposed in the fence
-  inventory. Hosts can supply their own renderers. This release covers the
-  extensions listed above, with an independent browser-oriented output model.
+- Recognized diagram and specification fences render using the Rust engines
+  below. The document still contains their original source in its fence inventory.
+
+## Diagrams and specification fences
+
+Put a diagram or specification directly inside a Markdown code fence.
+`alt="..."` sets the accessible name of a rendered image.
+
+````markdown
+```mermaid alt="申請から受付までの流れ"
+flowchart LR
+  A["申請"] --> B["受付"]
+```
+
+```plantuml alt="受付のやりとり"
+@startuml
+actor Applicant
+participant "窓口" as Desk
+Applicant -> Desk: 申請
+Desk --> Applicant: 受付番号
+@enduml
+```
+````
+
+| Fences | Output |
+| --- | --- |
+| `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
+| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut and radar. A CSV chart uses column bars. |
+| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
+| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. |
+| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
+
+Diagram fences are self-contained. Invalid input falls back to code and emits
+an `invalid_fence` diagnostic. The supported diagram syntax does not cover
+every Mermaid or PlantUML construct. PlantUML preprocessor directives and
+external `src=` inputs are rejected. The browser mockup is a static raster
+preview. Font availability can affect glyphs and line breaks.
+
+The Rust `render_fence(source, info)` API and Wasm `fence_html(source, info)`
+export take the same fence contents and info string. `sorane-render --fences-json`
+accepts an array of `{ "source": "...", "info": "..." }` objects and returns, in
+order, an `html` result, an `error`, or null fields for an unknown fence.
+
+To use the Rust fences in the Sites static build, install `sorane-render` from
+this crate or set `SORANE_MARKUP_BIN` to the built binary. In `sorane.yaml`:
+
+```yaml
+build:
+  diagrams:
+    enabled: true
+    native: true
+```
+
+`mermaid.mode: off` still disables Mermaid. With native fences enabled, diagrams
+are embedded as images during the build and pages need no diagram script.
 
 ## Regression tests
 
@@ -117,8 +172,8 @@ the crate's narrower metadata rules.
 CI compares native and Node Wasm JSON, including structured previews, metadata
 errors, and JSON options errors. It checks the actual Sites YAML configuration
 against the TypeScript reader, then renders the Japanese reference and structured
-previews with Wasm in Chromium and checks the DOM under a strict CSP. It also
-checks the crate archive.
+previews and a mixed diagram document with Wasm in Chromium under a strict CSP.
+It also exercises native fences in the Sites build and checks the crate archive.
 
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml --all-features
@@ -134,3 +189,8 @@ The authored Rust tests run offline once their dependencies have been fetched.
 
 Licensed under either the [MIT license](LICENSE-MIT) or the [Apache License,
 Version 2.0](LICENSE-APACHE), at your option.
+
+The diagram dependencies have their own licenses and asset notices, including
+[Oxmaid](https://github.com/oxmark/oxmaid), [PUML](https://github.com/alliecatowo/puml),
+[charts-rs](https://github.com/vicanso/charts-rs), and the bundled fonts in
+[turbo-dom-layout](https://github.com/miaskiewicz/turbo-dom/tree/main/crates/turbo-dom-layout/assets/fonts).

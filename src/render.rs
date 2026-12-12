@@ -12,7 +12,7 @@ use regex::Regex;
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::{
     Diagnostic, DiagnosticKind, Document, Fence, Heading, Metadata, PreviewFormat, RenderOptions,
-    preview,
+    preview, render_fence,
 };
 
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
@@ -185,6 +185,13 @@ impl<'a> Renderer<'a> {
                                     DiagnosticKind::InvalidStructuredPreview,
                                     range.start,
                                 ),
+                            }
+                        } else if let Some(result) = render_fence(&content, info) {
+                            match result {
+                                Ok(markup) => rendered = Some(markup),
+                                Err(_) => {
+                                    self.diagnostic(DiagnosticKind::InvalidFence, range.start)
+                                }
                             }
                         }
                         self.document.fences.push(Fence {

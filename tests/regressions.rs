@@ -89,8 +89,8 @@ cases! {
         &["<msup>", "<msqrt>", "<mfrac>"], &["language-math", "language-latex", "language-tex"];
     invalid_formula_keeps_source: "Bad $\\unknownCommand{x}$ and valid $x^2$." =>
         &["class=\"math-source\"", "\\unknownCommand{x}", "<msup>"], &[];
-    unknown_fences_remain_inert: "```browser html\n<h1>見本</h1>\n```\n\n```bpmn-yaml\nprocess: demo\n```\n" =>
-        &["language-browser", "&lt;h1&gt;見本&lt;/h1&gt;", "language-bpmn-yaml", "process: demo"], &["<h1>見本"];
+    unknown_and_invalid_fences_remain_inert: "```unknown-diagram\n<h1>見本</h1>\n```\n\n```bpmn-yaml\nprocess: demo\n```\n" =>
+        &["language-unknown-diagram", "&lt;h1&gt;見本&lt;/h1&gt;", "language-bpmn-yaml", "process: demo"], &["<h1>見本"];
     raw_html_block_and_inline_are_escaped: "<div><script>hello()</script></div>\n\nA <img src=x onerror=alert(1)> B" =>
         &["&lt;script&gt;", "&lt;img"], &["<script>", "<img "];
     unsafe_link_and_image_keep_labels: "[入口](javascript:alert(1)) ![表示](data:text/html,x) [宛先](mailto:desk@example.org)" =>
@@ -215,7 +215,7 @@ fn source_offsets_include_bom_crlf_and_metadata() {
 }
 
 #[test]
-fn known_and_unknown_fences_expose_code_without_executing_it() {
+fn diagram_and_code_fences_retain_source() {
     let source = "```mermaid alt=\"受付\"\nflowchart LR\n  A --> B\n```\n\n~~~yaml\ntitle: '{紙|かみ}'\n~~~\n\n```toml\ntitle = '資料'\n```\n\n    {紙|かみ}\n";
     let document = docs(source);
     assert_eq!(document.fences.len(), 3);

@@ -72,27 +72,11 @@
 <p>担当者は利用条件を照合します。要求書類が揃った場合には、希望日と同日の空き時間を確認します。
 追加の書類が必要なときは、提出先と期限を通知します。</p>
 <h3 id="審査の流れ">審査の流れ</h3>
-<pre><code class="language-mermaid">flowchart LR
-  A[申請の受付] --&gt; B{書類確認}
-  B --&gt;|書類が揃う| C[結果通知]
-  B --&gt;|不足がある| D[追加提出の案内]
-</code></pre>
+<figure class="diagram diagram--mermaid"><img src="data:image/svg+xml;base64,DIAGRAM" alt="申請から審査を経て結果を通知する流れ" decoding="async"></figure>
 <p>次は同じ流れを BPMN の入力で保持した例です。</p>
-<pre><code class="language-bpmn-yaml">process: { id: application, name: 施設利用 }
-nodes:
-  - { id: submitted, type: startEvent, name: 受付 }
-  - { id: review, type: userTask, name: 書類確認 }
-  - { id: notified, type: endEvent, name: 結果通知 }
-flows:
-  - { from: submitted, to: review }
-  - { from: review, to: notified }
-</code></pre>
+<figure class="diagram diagram--bpmn-yaml"><img src="data:image/svg+xml;base64,DIAGRAM" alt="bpmn-yaml diagram" decoding="async"></figure>
 <h3 id="受付時間の画面見本">受付時間の画面見本</h3>
-<pre><code class="language-browser">&lt;main&gt;
-  &lt;h2&gt;施設利用の予約&lt;/h2&gt;
-  &lt;button disabled&gt;送信&lt;/button&gt;
-&lt;/main&gt;
-</code></pre>
+<figure class="diagram diagram--browser"><img src="data:image/png;base64,DIAGRAM" alt="browser diagram" decoding="async"></figure>
 <details class="callout callout-warning" data-callout="attention">
 <summary>審査日数が延びる場合</summary>
 <p>施設点検や年末年始には通常日数で審査できないことがあります。</p>

@@ -24,7 +24,10 @@ fn render_fixture(source: &str) -> Document {
 #[test]
 fn japanese_reference_document_has_stable_full_html_and_outline() {
     let document = render_fixture(REFERENCE);
-    assert_eq!(document.html, include_str!("fixtures/reference-ja.html"));
+    let image =
+        regex::Regex::new(r#"data:(image/(?:svg\+xml|png));base64,[A-Za-z0-9+/=]+"#).unwrap();
+    let normalized = image.replace_all(&document.html, "data:$1;base64,DIAGRAM");
+    assert_eq!(normalized, include_str!("fixtures/reference-ja.html"));
     assert_eq!(
         document
             .headings
