@@ -5,60 +5,10 @@ use std::borrow::Cow;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::fence::attribute;
-use crate::inline::escape;
+use crate::fence::{attribute, catalog_title, table};
 use crate::metadata::parse_yaml;
 
 type Rendered = Result<String, String>;
-
-pub(crate) fn dbml_table(source: &str, selected: &str) -> Rendered {
-    let schema = dbml_rs::parse_dbml_unchecked(source).map_err(|error| error.to_string())?;
-    let table = schema
-        .tables()
-        .into_iter()
-        .find(|table| {
-            let name = &table.ident.name.to_string;
-            let full = table
-                .ident
-                .schema
-                .as_ref()
-                .map(|schema| format!("{}.{}", schema.to_string, name));
-            selected == name || full.as_deref() == Some(selected)
-        })
-        .ok_or_else(|| format!("DBML table {selected} was not found"))?;
-    let rows = table.cols.iter().map(|column| {
-        let settings = column
-            .settings
-            .as_ref()
-            .map(|settings| {
-                source
-                    .get(settings.span_range.start..settings.span_range.end)
-                    .unwrap_or_default()
-                    .to_owned()
-            })
-            .unwrap_or_default();
-        vec![
-            column.name.to_string.clone(),
-            column.r#type.raw.clone(),
-            settings,
-        ]
-    });
-    Ok(self::table(selected, &["Column", "Type", "Settings"], rows))
-}
-
-pub(crate) fn supports(language: &str) -> bool {
-    catalog_title(language).is_some()
-        || matches!(
-            language,
-            "openapi"
-                | "json-schema"
-                | "gherkin"
-                | "decision-table"
-                | "dmn"
-                | "traceability"
-                | "sql-ddl"
-        )
-}
 
 pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     match language {
@@ -76,7 +26,7 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     }
 }
 
-pub(crate) fn value(source: &str) -> Result<Value, String> {
+fn value(source: &str) -> Result<Value, String> {
     if source.trim_start().starts_with('{') {
         serde_json::from_str(source).map_err(|error| error.to_string())
     } else {
@@ -106,30 +56,6 @@ fn entries(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
-}
-
-pub(crate) fn table(
-    caption: &str,
-    headers: &[&str],
-    rows: impl IntoIterator<Item = Vec<String>>,
-) -> String {
-    let mut out = format!(
-        "<table class=\"sorane-spec\"><caption>{}</caption><thead><tr>",
-        escape(caption)
-    );
-    for header in headers {
-        out.push_str(&format!("<th scope=\"col\">{}</th>", escape(header)));
-    }
-    out.push_str("</tr></thead><tbody>\n");
-    for row in rows {
-        out.push_str("<tr>");
-        for cell in row {
-            out.push_str(&format!("<td>{}</td>", escape(&cell)));
-        }
-        out.push_str("</tr>\n");
-    }
-    out.push_str("</tbody></table>\n");
-    out
 }
 
 fn openapi(source: &str, selected: Option<&str>) -> Rendered {
@@ -661,33 +587,6 @@ fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     } else {
         Ok(output)
     }
-}
-
-fn catalog_title(language: &str) -> Option<&'static str> {
-    Some(match language {
-        "ui-spec" | "screen-spec" => "Screen specification",
-        "rev-history" | "revision-history" => "Revision history",
-        "raci" => "Responsibility matrix",
-        "slo" | "sla" => "Service objectives",
-        "stride" | "threat-model" => "Threat model",
-        "adr" => "Architecture decision",
-        "roadmap" | "gantt" => "Roadmap",
-        "incident" | "postmortem" => "Incident report",
-        "api" | "http" => "API specification",
-        "arch" => "Architecture",
-        "state-table" => "State transitions",
-        "asyncapi" => "AsyncAPI",
-        "test-vectors" => "Test vectors",
-        "finding" | "vuln" => "Finding",
-        "fw-rule" | "network-matrix" => "Network requirements",
-        "iam-matrix" => "Access requirements",
-        "terms" | "glossary" => "Terms",
-        "references" | "normative-refs" => "References",
-        "itu-header" => "ITU document information",
-        "iana" => "IANA considerations",
-        "conformance" | "ics" | "pics" => "Conformance",
-        _ => return None,
-    })
 }
 
 fn catalog(source: &str, caption: &str) -> Rendered {

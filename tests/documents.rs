@@ -7,7 +7,9 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sorane_markup::{DiagnosticKind, Document, RenderOptions, render};
+#[cfg(feature = "diagrams")]
+use sorane_markup::DiagnosticKind;
+use sorane_markup::{Document, RenderOptions, render};
 
 const REFERENCE: &str = include_str!("fixtures/reference-ja.md");
 const PORTABLE: &str = include_str!("fixtures/portable.toml.md");
@@ -21,6 +23,7 @@ fn render_fixture(source: &str) -> Document {
     .unwrap()
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn japanese_reference_document_has_stable_full_html_and_outline() {
     let document = render_fixture(REFERENCE);

@@ -3,11 +3,15 @@
 use std::{error::Error, fmt, sync::LazyLock};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use charts_rs::{DiagramLanguage, DiagramRenderOptions};
 use regex::Regex;
 
 use crate::inline::{escape, safe_url};
-use crate::{PreviewFormat, ascii, bpmn, chart, map, preview, spec, structurizr};
+use crate::{PreviewFormat, preview};
+
+#[cfg(feature = "diagrams")]
+mod diagrams;
+#[cfg(feature = "plantuml")]
+mod plantuml;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_LINES: usize = 800;
@@ -41,145 +45,200 @@ impl fmt::Display for FenceError {
 
 impl Error for FenceError {}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FenceModule {
+    Diagrams,
+    Maps,
+    Plantuml,
+    Specifications,
+    BrowserMockups,
+}
+
+impl FenceModule {
+    pub(crate) fn for_language(language: &str) -> Option<Self> {
+        Some(match language {
+            "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
+            | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
+            | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree" => Self::Diagrams,
+            "plantuml" | "puml" => Self::Plantuml,
+            "geojson" | "topojson" => Self::Maps,
+            "browser" | "window" => Self::BrowserMockups,
+            "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
+            | "sql-ddl" => Self::Specifications,
+            _ if catalog_title(language).is_some() => Self::Specifications,
+            _ => return None,
+        })
+    }
+
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Diagrams => "diagrams",
+            Self::Maps => "maps",
+            Self::Plantuml => "plantuml",
+            Self::Specifications => "specifications",
+            Self::BrowserMockups => "browser-mockups",
+        }
+    }
+
+    #[cfg(not(all(
+        feature = "diagrams",
+        feature = "maps",
+        feature = "plantuml",
+        feature = "specifications",
+        feature = "browser-mockups"
+    )))]
+    fn unavailable(self) -> String {
+        match self {
+            Self::BrowserMockups => "browser previews require the browser-mockups feature",
+            Self::Diagrams => "diagram previews require the diagrams feature",
+            Self::Maps => "map previews require the maps feature",
+            Self::Plantuml => "PlantUML previews require the plantuml feature",
+            Self::Specifications => "specification previews require the specifications feature",
+        }
+        .into()
+    }
+}
+
 /// Render a recognized diagram or specification fence as a safe HTML fragment.
 /// Returns `None` for a language without a renderer.
 pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
-    let info = info.trim();
-    let language = info.split_whitespace().next()?;
-    let attrs = info[language.len()..].trim();
+    let (language, attrs) = fence_info(info)?;
+    if let Some(module) = FenceModule::for_language(language) {
+        return Some(render_module(module, source, language, attrs));
+    }
     let data_format = PreviewFormat::from_name(language).filter(|format| {
         attrs == "preview" || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
     });
-    let diagram = diagram_language(language);
-    let is_image = diagram.is_some()
-        || matches!(
+    if data_format.is_none()
+        && !matches!(
             language,
-            "mermaid"
-                | "plantuml"
-                | "puml"
-                | "chart"
-                | "qr"
-                | "qrcode"
-                | "svg"
-                | "bpmn"
-                | "bpmn-yaml"
-                | "browser"
-                | "window"
-                | "structurizr"
-                | "protobuf"
-                | "proto"
-                | "graphql"
-                | "geojson"
-                | "topojson"
-        );
-    if !is_image
-        && data_format.is_none()
-        && !spec::supports(language)
-        && !matches!(language, "link" | "url" | "word-bibliography")
+            "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg"
+        )
     {
         return None;
     }
-    let error = |message: String| FenceError {
-        language: language.into(),
-        message,
-    };
-    let map = matches!(language, "geojson" | "topojson");
-    let rendered = if map && source.len() > 2 * 1024 * 1024 {
+    Some(render_checked(source, language, attrs, false, || {
+        render_core(source, language, attrs, data_format)
+    }))
+}
+
+#[cfg(all(feature = "wasm-fences", not(feature = "wasm"), target_arch = "wasm32"))]
+pub(crate) fn render_module_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
+    let (language, attrs) = fence_info(info)?;
+    let module = FenceModule::for_language(language)?;
+    Some(render_module(module, source, language, attrs))
+}
+
+fn fence_info(info: &str) -> Option<(&str, &str)> {
+    let info = info.trim();
+    let language = info.split_whitespace().next()?;
+    Some((language, info[language.len()..].trim()))
+}
+
+fn render_module(
+    module: FenceModule,
+    source: &str,
+    language: &str,
+    attrs: &str,
+) -> Result<String, FenceError> {
+    render_checked(
+        source,
+        language,
+        attrs,
+        module == FenceModule::Maps,
+        || match module {
+            #[cfg(feature = "diagrams")]
+            FenceModule::Diagrams => diagrams::render(source, language, attrs),
+            #[cfg(feature = "plantuml")]
+            FenceModule::Plantuml => plantuml::render(source, language, attrs),
+            #[cfg(feature = "maps")]
+            FenceModule::Maps => crate::map::render(
+                source,
+                language == "topojson",
+                attribute(attrs, "labels").as_deref() != Some("false"),
+                attribute(attrs, "legend").as_deref() == Some("true"),
+            )
+            .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg))),
+            #[cfg(feature = "browser-mockups")]
+            FenceModule::BrowserMockups => crate::browser::render(source, attrs)
+                .and_then(|image| render_image(source, language, attrs, image)),
+            #[cfg(feature = "specifications")]
+            FenceModule::Specifications => crate::spec::render(language, source, attrs),
+            #[cfg(not(all(
+                feature = "diagrams",
+                feature = "maps",
+                feature = "plantuml",
+                feature = "specifications",
+                feature = "browser-mockups"
+            )))]
+            module => Err(module.unavailable()),
+        },
+    )
+}
+
+fn render_checked(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    map: bool,
+    render: impl FnOnce() -> Result<String, String>,
+) -> Result<String, FenceError> {
+    validate_input(source, attrs, map)
+        .and_then(|()| render())
+        .and_then(|html| {
+            if html.len() <= 2 * MAX_IMAGE_BYTES {
+                Ok(html)
+            } else {
+                Err("fence output exceeds 2 MiB".into())
+            }
+        })
+        .map_err(|message| FenceError {
+            language: language.into(),
+            message,
+        })
+}
+
+fn validate_input(source: &str, attrs: &str, map: bool) -> Result<(), String> {
+    if map && source.len() > 2 * 1024 * 1024 {
         Err("map source exceeds 2 MiB".into())
     } else if !map && (source.len() > MAX_SOURCE_BYTES || source.lines().count() > MAX_SOURCE_LINES)
     {
         Err("source exceeds 64 KiB or 800 lines".into())
     } else if attribute(attrs, "src").is_some() {
         Err("put the source in the fence body".into())
-    } else if let Some(format) = data_format {
-        preview(source, format)
-            .map(|preview| preview.html)
-            .map_err(|error| error.to_string())
-    } else if language == "dbml" && attribute(attrs, "table").is_some() {
-        spec::dbml_table(
-            source,
-            attribute(attrs, "table").as_deref().unwrap_or_default(),
-        )
-    } else if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
-        && let Some(result) = ascii::packet(source)
-    {
-        result.and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
-    } else if let Some(diagram) = diagram {
-        let mut options = DiagramRenderOptions::default();
-        options.allow_links = false;
-        charts_rs::render_diagram(diagram, source, &options)
-            .map_err(|error| error.to_string())
-            .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
-    } else if language == "word-bibliography" {
-        crate::bibliography::read(source)
-            .map(|entries| crate::bibliography::list_html(&entries))
-            .ok_or_else(|| "invalid Word bibliography".into())
-    } else if spec::supports(language) {
-        spec::render(language, source, attrs)
-    } else if matches!(language, "link" | "url") {
-        render_link(source, attrs)
-    } else if matches!(language, "browser" | "window") {
-        #[cfg(feature = "browser-mockups")]
-        {
-            crate::browser::render(source, attrs)
-                .and_then(|image| render_image(source, language, attrs, image))
-        }
-        #[cfg(not(feature = "browser-mockups"))]
-        {
-            Err("browser previews require the browser-mockups feature".into())
-        }
     } else {
-        let svg = match language {
-            "mermaid" => oxmaid::render(source).map_err(|error| error.to_string()),
-            "plantuml" | "puml" => plantuml(source),
-            "chart" => chart::render(source),
-            "geojson" | "topojson" => map::render(
-                source,
-                language == "topojson",
-                attribute(attrs, "labels").as_deref() != Some("false"),
-                attribute(attrs, "legend").as_deref() == Some("true"),
-            ),
-            "bpmn" => bpmn::xml(source),
-            "bpmn-yaml" => bpmn::yaml(source),
-            "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),
-            "protobuf" | "proto" => source_diagram(source, charts_rs::SourceFormat::Protobuf),
-            "graphql" => source_diagram(source, charts_rs::SourceFormat::GraphqlSdl),
-            "qr" | "qrcode" => qr(source),
-            "svg" => Ok(source.to_owned()),
-            _ => unreachable!("unsupported fence"),
-        };
-        svg.and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
-    };
-    Some(
-        rendered
-            .and_then(|html| {
-                if html.len() <= 2 * MAX_IMAGE_BYTES {
-                    Ok(html)
-                } else {
-                    Err("fence output exceeds 2 MiB".into())
-                }
-            })
-            .map_err(error),
-    )
+        Ok(())
+    }
 }
 
-fn diagram_language(language: &str) -> Option<DiagramLanguage> {
-    Some(match language {
-        "dbml" => DiagramLanguage::Dbml,
-        "dot" | "graphviz" => DiagramLanguage::Dot,
-        "d2" => DiagramLanguage::D2,
-        "wavedrom" => DiagramLanguage::WaveDrom,
-        "c4" => DiagramLanguage::C4,
-        "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree" => {
-            DiagramLanguage::Svgbob
+fn render_core(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    format: Option<PreviewFormat>,
+) -> Result<String, String> {
+    if let Some(format) = format {
+        return preview(source, format)
+            .map(|preview| preview.html)
+            .map_err(|error| error.to_string());
+    }
+    match language {
+        "word-bibliography" => crate::bibliography::read(source)
+            .map(|entries| crate::bibliography::list_html(&entries))
+            .ok_or_else(|| "invalid Word bibliography".into()),
+        "link" | "url" => render_link(source, attrs),
+        "qr" | "qrcode" => {
+            qr(source).and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
         }
-        _ => return None,
-    })
-}
-
-fn source_diagram(source: &str, format: charts_rs::SourceFormat) -> Result<String, String> {
-    let diagram = charts_rs::convert_source(format, source).map_err(|error| error.to_string())?;
-    oxmaid::render(&diagram.source).map_err(|error| error.to_string())
+        "svg" => render_image(
+            source,
+            language,
+            attrs,
+            DiagramImage::Svg(source.to_owned()),
+        ),
+        _ => unreachable!("unknown core fence"),
+    }
 }
 
 fn render_image(
@@ -245,16 +304,6 @@ fn render_image(
     ))
 }
 
-fn plantuml(source: &str) -> Result<String, String> {
-    if source
-        .lines()
-        .any(|line| line.trim_start().starts_with('!'))
-    {
-        return Err("PlantUML preprocessor directives are disabled in Markdown fences".into());
-    }
-    puml::render_source_to_svg(source).map_err(|error| error.message)
-}
-
 fn qr(source: &str) -> Result<String, String> {
     let data = source.trim();
     if data.is_empty() {
@@ -293,4 +342,56 @@ pub(crate) fn attribute(attrs: &str, name: &str) -> Option<String> {
             .or_else(|| fields.get(4))?;
         Some(value.as_str().replace("\\\"", "\"").replace("\\'", "'"))
     })
+}
+
+pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
+    Some(match language {
+        "ui-spec" | "screen-spec" => "Screen specification",
+        "rev-history" | "revision-history" => "Revision history",
+        "raci" => "Responsibility matrix",
+        "slo" | "sla" => "Service objectives",
+        "stride" | "threat-model" => "Threat model",
+        "adr" => "Architecture decision",
+        "roadmap" | "gantt" => "Roadmap",
+        "incident" | "postmortem" => "Incident report",
+        "api" | "http" => "API specification",
+        "arch" => "Architecture",
+        "state-table" => "State transitions",
+        "asyncapi" => "AsyncAPI",
+        "test-vectors" => "Test vectors",
+        "finding" | "vuln" => "Finding",
+        "fw-rule" | "network-matrix" => "Network requirements",
+        "iam-matrix" => "Access requirements",
+        "terms" | "glossary" => "Terms",
+        "references" | "normative-refs" => "References",
+        "itu-header" => "ITU document information",
+        "iana" => "IANA considerations",
+        "conformance" | "ics" | "pics" => "Conformance",
+        _ => return None,
+    })
+}
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+pub(crate) fn table(
+    caption: &str,
+    headers: &[&str],
+    rows: impl IntoIterator<Item = Vec<String>>,
+) -> String {
+    let mut out = format!(
+        "<table class=\"sorane-spec\"><caption>{}</caption><thead><tr>",
+        escape(caption)
+    );
+    for header in headers {
+        out.push_str(&format!("<th scope=\"col\">{}</th>", escape(header)));
+    }
+    out.push_str("</tr></thead><tbody>\n");
+    for row in rows {
+        out.push_str("<tr>");
+        for cell in row {
+            out.push_str(&format!("<td>{}</td>", escape(&cell)));
+        }
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</tbody></table>\n");
+    out
 }

@@ -6,21 +6,27 @@
 //! not read files, fetch resources, or execute code in fenced blocks. See the
 //! crate README for the syntax and output contract.
 
+#[cfg(feature = "diagrams")]
 mod ascii;
 mod bibliography;
+#[cfg(feature = "diagrams")]
 mod bpmn;
 #[cfg(feature = "browser-mockups")]
 mod browser;
+#[cfg(feature = "diagrams")]
 mod chart;
 mod fence;
 mod inline;
+#[cfg(feature = "maps")]
 mod map;
 mod metadata;
 mod notes;
 mod preview;
 mod references;
 mod render;
+#[cfg(feature = "specifications")]
 mod spec;
+#[cfg(feature = "diagrams")]
 mod structurizr;
 
 use std::collections::BTreeMap;
@@ -99,36 +105,110 @@ pub enum DiagnosticKind {
 /// math and unresolved glossary links fall back to readable text in the HTML.
 pub fn render(source: &str, options: &RenderOptions) -> Result<Document, MetadataError> {
     let (metadata, body_offset) = metadata::front_matter(source)?;
-    Ok(render::document(source, body_offset, metadata, options))
+    Ok(render::document(
+        source,
+        body_offset,
+        metadata,
+        options,
+        &mut |_, source, info| render_fence(source, info),
+    ))
 }
 
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+#[cfg(all(feature = "wasm-fences", target_arch = "wasm32"))]
 mod wasm {
     use wasm_bindgen::prelude::*;
 
-    use crate::{PreviewFormat, RenderOptions, preview, render, render_fence};
+    #[cfg(not(feature = "wasm"))]
+    use crate::fence::render_module_fence as render_fence;
+    #[cfg(feature = "wasm")]
+    use crate::render_fence;
 
-    /// Render to the same JSON representation as `sorane-render --json`.
-    #[wasm_bindgen]
-    pub fn render_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
-        let options = match options_json {
-            Some(json) => {
-                serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+    #[cfg(feature = "wasm")]
+    mod document {
+        use std::collections::HashMap;
+
+        use super::render_fence;
+        use crate::fence::FenceModule;
+        use crate::{FenceError, PreviewFormat, RenderOptions, metadata, preview, render};
+        use wasm_bindgen::prelude::*;
+
+        fn options(options_json: Option<String>) -> Result<RenderOptions, JsError> {
+            match options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
+                }
+                None => Ok(RenderOptions::default()),
             }
-            None => RenderOptions::default(),
-        };
-        let document =
-            render(source, &options).map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
-    }
+        }
 
-    /// Render structured data to the same JSON as `sorane-render --format FORMAT --json`.
-    #[wasm_bindgen]
-    pub fn preview_json(source: &str, format: &str) -> Result<String, JsError> {
-        let format = PreviewFormat::from_name(format)
-            .ok_or_else(|| JsError::new(&format!("unknown format {format}")))?;
-        let preview = preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
+        /// Render to the same JSON representation as `sorane-render --json`.
+        #[wasm_bindgen]
+        pub fn render_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
+            let document = render(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Collect external renderer requests with their UTF-8 source offsets.
+        #[wasm_bindgen]
+        pub fn fence_requests_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            options(options_json)?;
+            let (_, body_offset) =
+                metadata::front_matter(source).map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&crate::render::fence_requests(source, body_offset))
+                .map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Render a document with HTML produced by trusted, matching fence modules.
+        #[wasm_bindgen]
+        pub fn render_with_fences_json(
+            source: &str,
+            results_json: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let options = options(options_json)?;
+            let (metadata, body_offset) =
+                metadata::front_matter(source).map_err(|error| JsError::new(&error.to_string()))?;
+            let mut results: HashMap<usize, Option<String>> = serde_json::from_str(results_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let document = crate::render::document(
+                source,
+                body_offset,
+                metadata,
+                &options,
+                &mut |offset, source, info| {
+                    let language = info.split_whitespace().next().unwrap_or_default();
+                    if FenceModule::for_language(language).is_some() {
+                        return Some(results.remove(&offset).flatten().ok_or_else(|| FenceError {
+                            language: language.into(),
+                            message: "fence module did not render the source".into(),
+                        }));
+                    }
+                    render_fence(source, info)
+                },
+            );
+            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Identify the lazy-loaded module for a fence, if any.
+        #[wasm_bindgen]
+        pub fn fence_module(info: &str) -> Option<String> {
+            let module = FenceModule::for_language(info.split_whitespace().next()?)?;
+            Some(module.name().to_owned())
+        }
+
+        /// Render structured data to the same JSON as `sorane-render --format FORMAT --json`.
+        #[wasm_bindgen]
+        pub fn preview_json(source: &str, format: &str) -> Result<String, JsError> {
+            let format = PreviewFormat::from_name(format)
+                .ok_or_else(|| JsError::new(&format!("unknown format {format}")))?;
+            let preview =
+                preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
+        }
     }
 
     /// Render a single fence as HTML, or return no result for an unknown language.

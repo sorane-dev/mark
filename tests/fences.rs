@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(any(feature = "standard-fences", feature = "maps"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
 
+#[cfg(feature = "standard-fences")]
 const FIXTURE: &str = include_str!("fixtures/native-fences.md");
 
+#[cfg(any(feature = "standard-fences", feature = "maps"))]
 fn svg(html: &str) -> String {
     let data = html.split_once("data:image/svg+xml;base64,").unwrap().1;
     let encoded = data.split_once('"').unwrap().0;
     String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap()
 }
 
+#[cfg(feature = "standard-fences")]
 #[test]
 fn native_fences_render_a_mixed_japanese_document_with_sources_retained() {
     let doc = render(FIXTURE, &RenderOptions::default()).unwrap();
@@ -122,9 +126,12 @@ fn unsupported_and_invalid_fences_keep_their_source() {
 
 #[test]
 fn alt_text_and_generated_links_are_escaped() {
-    let html = render_fence("flowchart LR\nA --> B", r#"mermaid alt='A "< B' "#)
-        .unwrap()
-        .unwrap();
+    let html = render_fence(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#,
+        r#"svg alt='A "< B' "#,
+    )
+    .unwrap()
+    .unwrap();
     assert!(html.contains("alt=\"A &quot;&lt; B\""));
     let html = render_fence("https://example.org/?a=1&b=2", r#"link title='<A>'"#)
         .unwrap()
@@ -135,6 +142,7 @@ fn alt_text_and_generated_links_are_escaped() {
     );
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn dbml_table_selection_displays_selected_schema_and_reports_missing_table() {
     let source = "Table public.applicants {\n  id bigint [pk]\n}\nTable public.submissions {\n  id bigint [pk]\n  applicant_id bigint [not null, ref: > public.applicants.id]\n}\n";
@@ -148,6 +156,7 @@ fn dbml_table_selection_displays_selected_schema_and_reports_missing_table() {
     assert!(render_fence(source, "dbml table=missing").unwrap().is_err());
 }
 
+#[cfg(feature = "maps")]
 #[test]
 fn geojson_and_topojson_render_geometries_and_reject_invalid_data() {
     let geo = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"避難所 <東>"},"geometry":{"type":"Point","coordinates":[139.7,35.6]}},{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[139,35],[140,35],[140,36],[139,35]],[[139.2,35.1],[139.3,35.1],[139.3,35.2],[139.2,35.1]]]}}]}"#;
@@ -175,6 +184,7 @@ fn geojson_and_topojson_render_geometries_and_reject_invalid_data() {
     );
 }
 
+#[cfg(feature = "maps")]
 #[test]
 fn maps_fit_antimeridian_and_reject_disconnected_topology_arcs() {
     let data = r#"{"type":"LineString","coordinates":[[179,0],[-179,0]]}"#;
@@ -185,6 +195,7 @@ fn maps_fit_antimeridian_and_reject_disconnected_topology_arcs() {
     assert!(error.message.contains("do not connect"));
 }
 
+#[cfg(feature = "maps")]
 #[test]
 fn geographic_fences_accept_inputs_larger_than_regular_code_fences() {
     let mut data = String::from(r#"{"type":"MultiPoint","coordinates":["#);
@@ -199,6 +210,7 @@ fn geographic_fences_accept_inputs_larger_than_regular_code_fences() {
     assert!(render_fence(&data, "geojson").unwrap().is_ok());
 }
 
+#[cfg(feature = "maps")]
 #[test]
 fn static_map_paints_context_first_and_renders_readable_labels_attribution_and_legend() {
     let document = render(
@@ -252,4 +264,31 @@ fn static_map_paints_context_first_and_renders_readable_labels_attribution_and_l
     assert!(!plain.contains("class=\"map-labels\""));
     assert!(!plain.contains("class=\"map-legend\""));
     assert!(plain.contains("<title>東避難所</title>"));
+}
+
+#[cfg(not(any(
+    feature = "diagrams",
+    feature = "maps",
+    feature = "plantuml",
+    feature = "specifications",
+    feature = "browser-mockups"
+)))]
+#[test]
+fn core_fences_render_with_renderer_modules_disabled() {
+    let source = concat!(
+        "```mermaid\nflowchart LR\nA --> B\n```\n",
+        "```qr\nhttps://example.org\n```\n",
+    );
+    let document = render(source, &RenderOptions::default()).unwrap();
+    assert_eq!(document.diagnostics.len(), 1);
+    assert_eq!(document.diagnostics[0].offset, 0);
+    assert!(document.html.contains("language-mermaid"));
+    assert!(document.html.contains("diagram--qr"));
+    assert!(
+        render_fence("flowchart LR\nA --> B", "mermaid")
+            .unwrap()
+            .unwrap_err()
+            .message
+            .contains("diagrams")
+    );
 }

@@ -15,27 +15,33 @@ categories = ["parser-implementations", "text-processing", "wasm"]
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = ["browser-mockups"]
+default = ["standard-fences", "browser-mockups"]
+standard-fences = ["diagrams", "maps", "plantuml", "specifications"]
+diagrams = ["dep:charts-rs", "dep:dbml-rs", "dep:oxmaid"]
+maps = []
+plantuml = ["dep:puml"]
+specifications = ["dep:gherkin", "dep:sqlparser"]
 browser-mockups = ["dep:turbo-dom-raster"]
-wasm = ["dep:wasm-bindgen"]
+wasm = ["wasm-fences"]
+wasm-fences = ["dep:wasm-bindgen"]
 
 [dependencies]
 base64 = "0.23"
-charts-rs = { version = "2.6", default-features = false, features = ["c4", "d2", "dbml", "dot", "sources", "svgbob", "wavedrom"] }
+charts-rs = { version = "2.6", default-features = false, features = ["c4", "d2", "dbml", "dot", "sources", "svgbob", "wavedrom"], optional = true }
 csv = "1.4"
-dbml-rs = "1.0.1"
-gherkin = "0.16"
+dbml-rs = { version = "1.0.1", optional = true }
+gherkin = { version = "0.16", optional = true }
 math-core = "0.9.1"
-oxmaid = "0.4"
+oxmaid = { version = "0.4", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
-puml = { version = "0.2.6", default-features = false }
+puml = { version = "0.2.6", default-features = false, optional = true }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 regex = "1.13"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
-sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+sqlparser = { version = "0.64", default-features = false, features = ["std"], optional = true }
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 toml_parser = { version = "1.1", default-features = false }
 turbo-dom-raster = { version = "0.8.10", default-features = false, optional = true }

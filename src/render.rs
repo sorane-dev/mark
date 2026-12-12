@@ -11,8 +11,8 @@ use regex::Regex;
 
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, Heading, Metadata, PreviewFormat, RenderOptions,
-    preview, render_fence,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, PreviewFormat,
+    RenderOptions, preview,
 };
 
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
@@ -25,20 +25,27 @@ static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 const TOC_PLACEHOLDER: &str = "<!-- sorane-table-of-contents -->";
 
-pub(crate) fn document(
-    source: &str,
-    body_offset: usize,
-    metadata: Option<Metadata>,
-    options: &RenderOptions,
-) -> Document {
-    let source = &source[body_offset..];
+fn parser(source: &str) -> Parser<'_> {
     let syntax = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_HEADING_ATTRIBUTES
         | Options::ENABLE_MATH;
-    let events: Vec<_> = Parser::new_ext(source, syntax).into_offset_iter().collect();
+    Parser::new_ext(source, syntax)
+}
+
+type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
+
+pub(crate) fn document<'f>(
+    source: &str,
+    body_offset: usize,
+    metadata: Option<Metadata>,
+    options: &RenderOptions,
+    fences: &'f mut FenceRenderer<'f>,
+) -> Document {
+    let source = &source[body_offset..];
+    let events: Vec<_> = parser(source).into_offset_iter().collect();
     let mut renderer = Renderer {
         source,
         body_offset,
@@ -58,6 +65,7 @@ pub(crate) fn document(
         images: Vec::new(),
         quotes: Vec::new(),
         bibliography: None,
+        fences,
     };
     renderer.emit(&events);
     crate::references::resolve(&mut renderer.output, &renderer.document.headings);
@@ -88,7 +96,46 @@ pub(crate) fn document(
     renderer.document
 }
 
-struct Renderer<'a> {
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub(crate) struct FenceRequest {
+    offset: usize,
+    module: &'static str,
+    info: String,
+    source: String,
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceRequest> {
+    let mut events = parser(&source[body_offset..]).into_offset_iter();
+    let mut requests = Vec::new();
+    while let Some((event, range)) = events.next() {
+        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
+            continue;
+        };
+        let language = info.split_whitespace().next().unwrap_or_default();
+        let Some(module) = crate::fence::FenceModule::for_language(language) else {
+            continue;
+        };
+        let mut source = String::new();
+        for (event, _) in events.by_ref() {
+            match event {
+                Event::Text(text) => source.push_str(&text),
+                Event::End(TagEnd::CodeBlock) => break,
+                _ => {}
+            }
+        }
+        requests.push(FenceRequest {
+            offset: body_offset + range.start,
+            module: module.name(),
+            info: info.into_string(),
+            source,
+        });
+    }
+    requests
+}
+
+struct Renderer<'a, 'f> {
     source: &'a str,
     body_offset: usize,
     options: &'a RenderOptions,
@@ -101,9 +148,10 @@ struct Renderer<'a> {
     images: Vec<bool>,
     quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
+    fences: &'f mut FenceRenderer<'f>,
 }
 
-impl<'a> Renderer<'a> {
+impl<'a> Renderer<'a, '_> {
     fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
         while let Some(((event, range), tail)) = events.split_first() {
             let current = events;
@@ -226,7 +274,8 @@ impl<'a> Renderer<'a> {
                                 ),
                             }
                         } else if language != "word-bibliography"
-                            && let Some(result) = render_fence(&content, info)
+                            && let Some(result) =
+                                (self.fences)(self.body_offset + range.start, &content, info)
                         {
                             match result {
                                 Ok(markup) => rendered = Some(markup),

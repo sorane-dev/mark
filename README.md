@@ -48,6 +48,46 @@ fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
 
+## Split WebAssembly for previews
+
+With the Rust `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.128
+installed, build the loader and its modules from the soraneSites checkout:
+
+```sh
+rust/sorane-markup/wasm/build.sh dist/markup-wasm
+```
+
+Serve the output directory with its subdirectories intact and use the
+loader from an ES module. Node also supports importing the loader from the
+local filesystem.
+
+```js
+import { renderJson, fenceHtml, previewJson } from "./markup-wasm/loader.mjs";
+
+const documentJson = await renderJson(markdown, optionsJson);
+```
+
+The loader first initializes the Markdown core. Rust reads the fenced
+blocks and reports the modules they need. The loader fetches and initializes
+each required module once, even when multiple aliases use it, and passes
+the results back to Rust for normal document rendering. If a module or fence
+fails, only that fence falls back to escaped source with an `invalid_fence`
+diagnostic. `fenceHtml(source, info)` renders a standalone fence and rejects
+on error. `previewJson(source, format)` uses the core module.
+
+| Module | Renderers |
+| --- | --- |
+| `core` | Markdown, metadata, math, structured data previews, bibliography, raw SVG, QR, links |
+| `diagrams` | Mermaid, charts, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
+| `maps` | GeoJSON, TopoJSON |
+| `plantuml` | PlantUML |
+| `specifications` | OpenAPI, JSON Schema, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
+| `browser-mockups` | PNG renderings of browser and window mockups |
+
+Deploy the loader and modules from the same build. The split loader is for
+runtime previews. Sites can keep using the synchronous Rust CLI to embed
+rendered fences at build time.
+
 ## Structured data previews
 
 `preview(source, PreviewFormat)` returns an HTML table and its format.
@@ -152,11 +192,14 @@ every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
 
-The default `browser-mockups` Cargo feature enables the PNG renderer. To build
-the compact CLI, add `--no-default-features`. For compact Wasm, add
-`--no-default-features --features wasm` and run `wasm-bindgen` as usual.
-The compact build keeps the other fences available. Browser and window
-fences fall back to escaped source with an `invalid_fence` diagnostic.
+The default CLI and monolithic Wasm builds include all renderers. Use
+`--no-default-features --features standard-fences` for the compact CLI and
+`--no-default-features --features wasm,standard-fences` for compact Wasm.
+The `standard-fences` feature enables all renderer modules except
+`browser-mockups`. Use `--no-default-features` alone for a core-only native
+build, or add individual feature names from the module table. A fence whose
+renderer is unavailable falls back to escaped source with an
+`invalid_fence` diagnostic.
 For further size reduction, Binaryen's `wasm-opt -Oz --strip-debug` can
 optimize the `*_bg.wasm` file emitted by `wasm-bindgen`.
 
@@ -208,7 +251,10 @@ CI compares native and Node Wasm JSON, including structured previews, metadata
 errors, and JSON options errors. It checks the actual Sites YAML configuration
 against the TypeScript reader, then renders the Japanese reference and structured
 previews and a mixed diagram document with Wasm in Chromium under a strict CSP.
-It also exercises native fences in the Sites build and checks the crate archive.
+The split Wasm test compares document output with the native CLI and
+checks lazy loading, shared module initialization, and recovery from an
+unavailable renderer in Chromium. CI also exercises native fences in the
+Sites build and checks the crate archive.
 
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml --all-features

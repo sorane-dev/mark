@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "diagrams")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sorane_markup::{DiagnosticKind, RenderOptions, render};
 
+#[cfg(feature = "diagrams")]
 fn image(html: &str) -> String {
     let encoded = html
         .split_once("data:image/svg+xml;base64,")
@@ -14,6 +16,7 @@ fn image(html: &str) -> String {
     String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap()
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn packet_fields_keep_bit_widths_labels_and_original_source() {
     let source = include_str!("fixtures/compatibility/packet.md");
@@ -34,6 +37,7 @@ fn packet_fields_keep_bit_widths_labels_and_original_source() {
     assert!(svg.contains("width=\"360.00\""));
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn box_diagram_preserves_node_text_and_connectors() {
     let doc = render(
@@ -76,6 +80,7 @@ fn japanese_document_compatibility_preserves_structure() {
     assert!(doc.html.contains("窓口は平日に開いています"));
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn unicode_boxes_have_an_arrow_between_the_named_nodes() {
     let doc = render(
@@ -167,6 +172,7 @@ fn renders_bibliography_from_word_sources_with_page_ranges() {
     assert!(!doc.html.contains("language-word-bibliography"));
 }
 
+#[cfg(feature = "diagrams")]
 #[test]
 fn ascii_junctions_keep_connected_segments_and_arrow_directions() {
     let doc = render(
