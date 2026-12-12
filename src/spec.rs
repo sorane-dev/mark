@@ -9,6 +9,41 @@ use crate::metadata::parse_yaml;
 
 type Rendered = Result<String, String>;
 
+pub(crate) fn dbml_table(source: &str, selected: &str) -> Rendered {
+    let schema = dbml_rs::parse_dbml_unchecked(source).map_err(|error| error.to_string())?;
+    let table = schema
+        .tables()
+        .into_iter()
+        .find(|table| {
+            let name = &table.ident.name.to_string;
+            let full = table
+                .ident
+                .schema
+                .as_ref()
+                .map(|schema| format!("{}.{}", schema.to_string, name));
+            selected == name || full.as_deref() == Some(selected)
+        })
+        .ok_or_else(|| format!("DBML table {selected} was not found"))?;
+    let rows = table.cols.iter().map(|column| {
+        let settings = column
+            .settings
+            .as_ref()
+            .map(|settings| {
+                source
+                    .get(settings.span_range.start..settings.span_range.end)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .unwrap_or_default();
+        vec![
+            column.name.to_string.clone(),
+            column.r#type.raw.clone(),
+            settings,
+        ]
+    });
+    Ok(self::table(selected, &["Column", "Type", "Settings"], rows))
+}
+
 pub(crate) fn supports(language: &str) -> bool {
     catalog_title(language).is_some()
         || matches!(

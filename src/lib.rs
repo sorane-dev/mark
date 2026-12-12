@@ -11,6 +11,7 @@ mod browser;
 mod chart;
 mod fence;
 mod inline;
+mod map;
 mod metadata;
 mod notes;
 mod preview;

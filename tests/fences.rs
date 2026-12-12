@@ -99,3 +99,43 @@ fn alt_text_and_generated_links_are_escaped() {
         "<p class=\"sorane-link\"><a href=\"https://example.org/?a=1&amp;b=2\">&lt;A&gt;</a></p>\n"
     );
 }
+
+#[test]
+fn dbml_table_selection_displays_selected_schema_and_reports_missing_table() {
+    let source = "Table public.applicants {\n  id bigint [pk]\n}\nTable public.submissions {\n  id bigint [pk]\n  applicant_id bigint [not null, ref: > public.applicants.id]\n}\n";
+    let html = render_fence(source, "dbml table=public.submissions")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("<caption>public.submissions</caption>"));
+    assert!(html.contains("applicant_id"));
+    assert!(html.contains("not null"));
+    assert!(!html.contains("<caption>public.applicants</caption>"));
+    assert!(render_fence(source, "dbml table=missing").unwrap().is_err());
+}
+
+#[test]
+fn geojson_and_topojson_render_geometries_and_reject_invalid_data() {
+    let geo = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"避難所 <東>"},"geometry":{"type":"Point","coordinates":[139.7,35.6]}},{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[139,35],[140,35],[140,36],[139,35]],[[139.2,35.1],[139.3,35.1],[139.3,35.2],[139.2,35.1]]]}}]}"#;
+    let rendered = render_fence(geo, "geojson alt=地図").unwrap().unwrap();
+    let image = svg(&rendered);
+    assert!(image.contains("避難所 &lt;東&gt;"));
+    assert!(image.contains("fill-rule=\"evenodd\""));
+    assert!(rendered.contains("alt=\"地図\""));
+    let topology = r#"{"type":"Topology","transform":{"scale":[0.1,0.1],"translate":[139,35]},"arcs":[[[0,0],[10,0],[0,10],[-10,-10]]],"objects":{"area":{"type":"Polygon","arcs":[[0]],"properties":{"name":"区域"}},"reverse":{"type":"LineString","arcs":[-1]}}}"#;
+    let image = svg(&render_fence(topology, "topojson").unwrap().unwrap());
+    assert!(image.contains("区域"));
+    assert!(image.contains("<polyline"));
+    assert!(
+        render_fence(r#"{"type":"Point","coordinates":[200,0]}"#, "geojson")
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        render_fence(
+            r#"{"type":"Topology","arcs":[],"objects":{"x":{"type":"LineString","arcs":[1]}}}"#,
+            "topojson"
+        )
+        .unwrap()
+        .is_err()
+    );
+}

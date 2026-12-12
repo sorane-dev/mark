@@ -7,7 +7,7 @@ use charts_rs::{DiagramLanguage, DiagramRenderOptions};
 use regex::Regex;
 
 use crate::inline::{escape, safe_url};
-use crate::{PreviewFormat, bpmn, browser, chart, preview, spec, structurizr};
+use crate::{PreviewFormat, bpmn, browser, chart, map, preview, spec, structurizr};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_LINES: usize = 800;
@@ -68,6 +68,8 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
                 | "protobuf"
                 | "proto"
                 | "graphql"
+                | "geojson"
+                | "topojson"
         );
     if !is_image
         && data_format.is_none()
@@ -88,6 +90,11 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
         preview(source, format)
             .map(|preview| preview.html)
             .map_err(|error| error.to_string())
+    } else if language == "dbml" && attribute(attrs, "table").is_some() {
+        spec::dbml_table(
+            source,
+            attribute(attrs, "table").as_deref().unwrap_or_default(),
+        )
     } else if let Some(diagram) = diagram {
         let mut options = DiagramRenderOptions::default();
         options.allow_links = false;
@@ -106,6 +113,8 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
             "mermaid" => oxmaid::render(source).map_err(|error| error.to_string()),
             "plantuml" | "puml" => plantuml(source),
             "chart" => chart::render(source),
+            "geojson" => map::render(source, false),
+            "topojson" => map::render(source, true),
             "bpmn" => bpmn::xml(source),
             "bpmn-yaml" => bpmn::yaml(source),
             "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),

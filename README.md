@@ -128,6 +128,7 @@ Desk --> Applicant: 受付番号
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. |
 | `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut and radar. A CSV chart uses column bars. |
+| `geojson`, `topojson` | Static maps of points, lines and polygons, including polygon holes. Coordinates use longitude and latitude. The image fits the input geometry without a basemap. Feature names appear in SVG titles. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |

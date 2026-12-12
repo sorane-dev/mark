@@ -21,6 +21,7 @@ wasm = ["dep:wasm-bindgen"]
 base64 = "0.23"
 charts-rs = { version = "2.6", default-features = false, features = ["c4", "d2", "dbml", "dot", "sources", "svgbob", "wavedrom"] }
 csv = "1.4"
+dbml-rs = "1.0.1"
 gherkin = "0.16"
 math-core = "0.9.1"
 oxmaid = "0.4"
