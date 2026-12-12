@@ -1,0 +1,13 @@
+site:
+  name: 手続案内
+build:
+  blog:
+    archives: true
+    tags: false
+    featured_mode: off
+    index_archive_limit: 3
+publication:
+  declared: yes
+  pending: no
+  default_switch: ON
+  changed: 2026-12-12

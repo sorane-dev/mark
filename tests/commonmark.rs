@@ -6,6 +6,8 @@ use regex::Regex;
 use serde::Deserialize;
 use sorane_markup::{MetadataError, RenderOptions, render};
 
+mod support;
+
 static IDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(<h[1-6]) id="[^"]*">"#).unwrap());
 
 #[derive(Deserialize)]
@@ -42,15 +44,9 @@ fn exception_ids() -> BTreeMap<u32, Difference> {
         .collect()
 }
 
-// FNV-1a gives deterministic regression fingerprints without redistributing the corpus.
 fn fingerprint(output: &Result<String, MetadataError>) -> String {
     match output {
-        Ok(html) => {
-            let hash = html.bytes().fold(0xcbf29ce484222325_u64, |state, byte| {
-                (state ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            });
-            format!("{hash:016x}")
-        }
+        Ok(html) => support::fingerprint(html),
         Err(error) => format!("{}-error", error.format.to_string().to_ascii_lowercase()),
     }
 }

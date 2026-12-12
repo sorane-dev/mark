@@ -429,3 +429,75 @@ fn footnotes_only_link_back_to_rendered_references() {
     assert_eq!(html.matches("href=\"#sorane-fnref-1-1\"").count(), 1);
     assert!(!html.contains("sorane-fnref-1-2"));
 }
+
+#[test]
+fn yaml_core_scalars_match_sites_metadata() {
+    let source = include_str!("fixtures/sites-core.yaml");
+    let metadata = parse_metadata(source, MetadataFormat::Yaml).unwrap();
+    assert_eq!(
+        metadata.values["build"]["blog"],
+        json!({
+            "archives": true, "tags": false, "featured_mode": "off", "index_archive_limit": 3
+        })
+    );
+    assert_eq!(
+        metadata.values["publication"],
+        json!({
+            "declared": "yes", "pending": "no", "default_switch": "ON", "changed": "2026-12-12"
+        })
+    );
+    let document = docs(&format!("---\n{source}---\n## 本文\n"));
+    assert_eq!(document.metadata.unwrap(), metadata);
+    assert!(document.html.contains("<h2 id=\"本文\">本文</h2>"));
+}
+
+#[test]
+fn invalid_indentation_is_rejected_before_rendering_body() {
+    for yaml in [
+        "flow: [a,\nb, c]\n",
+        "value: 'first\n  second\nthird'\n",
+        "note: 'first\n\tsecond'\n",
+    ] {
+        assert!(
+            parse_metadata(yaml, MetadataFormat::Yaml).is_err(),
+            "accepted {yaml:?}"
+        );
+        assert!(
+            render(
+                &format!("---\n{yaml}---\n## Body"),
+                &RenderOptions::default()
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn toml_delimiter_inside_multiline_values_is_literal() {
+    let source = include_str!("fixtures/toml-multiline.md");
+    let basic = "最初の行\n+++\n引用符 \"\"\" と最後の行\n";
+    let literal = "原文そのまま\n+++\n末尾\n";
+    for (input, eol) in [
+        (source.to_owned(), "\n"),
+        (format!("\u{feff}{}", source.replace('\n', "\r\n")), "\r\n"),
+    ] {
+        let document = docs(&input);
+        let meta = document.metadata.unwrap();
+        assert_eq!(meta.values["basic"], basic.replace('\n', eol));
+        assert_eq!(meta.values["literal"], literal.replace('\n', eol));
+        assert_eq!(meta.values["updated"], "2026-12-12");
+        assert_eq!(document.headings[0].id, "body");
+        assert!(!document.html.contains("原文そのまま"));
+    }
+}
+
+#[test]
+fn unterminated_toml_multiline_metadata_never_becomes_body() {
+    let draft = "+++\ntitle = \"\"\"This value is unfinished\n+++\n## Article\n";
+    let error = render(draft, &RenderOptions::default()).unwrap_err();
+    assert_eq!(error.format, MetadataFormat::Toml);
+    assert_eq!(
+        error.message,
+        "expected a closing delimiter outside the multiline value"
+    );
+}

@@ -1,0 +1,6 @@
+# cmark-gfm example number, normalized output fingerprint, and reason.
+3	41978439dd0cbb45	The renderer emits an explicit empty tbody for header-only tables.
+10	68a1dadac2ff6a95	The renderer emits an explicit empty tbody for header-only tables.
+12	4f8cae2617f73fda	Source HTML inside table cells is displayed as literal text.
+17	cc09ca9ee282be85	The Sorane dialect uses single tildes for subscript.
+18	700bef22f2c8eb19	The Sorane dialect uses single tildes for subscript.

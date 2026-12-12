@@ -21,11 +21,17 @@ assert!(document.html.contains("<ruby>申請<rt>しんせい</rt></ruby>"));
 
 `parse_metadata` reads a standalone YAML or TOML mapping using the same rules as
 front matter. For a Markdown document, start with `---` for YAML or `+++` for
-TOML and close the block with the same delimiter on its own line. Malformed
-metadata in a delimited block is an error. An opening delimiter without a
-matching closing line remains part of the Markdown. UTF-8 BOM and CRLF are
-supported. YAML duplicate keys, aliases, merges, and custom tags are rejected.
-TOML dates and times become strings in the structured result.
+TOML and close the block with the same delimiter on its own line. A line within
+a TOML multiline string belongs to that value. A block with a delimiter-looking
+line inside a value requires an actual closing delimiter outside the string.
+Malformed delimited metadata is an error. An opening with no delimiter-looking
+closing line remains part of the Markdown. UTF-8 BOM and CRLF are supported.
+
+YAML uses strict indentation and YAML 1.2 Core boolean spellings. Values such
+as `off` and `yes` stay strings, as in existing Sites settings. Metadata uses a
+single mapping. YAML aliases, duplicate keys, merges, and custom tags are
+rejected. TOML dates and times become strings in the structured result, and
+non-finite floats are rejected.
 
 ## Use from the command line
 
@@ -69,19 +75,26 @@ The JSON result is the same as the native CLI output with `--json`.
 Run native library and CLI tests from the soraneSites checkout. The suite
 covers full Japanese and TOML document HTML, CLI errors, a long repeated input,
 malformed input and mixed extensions. The CommonMark runner checks all 652
-examples in the pinned 0.31.2 corpus and records policy differences in
-[`commonmark-differences.tsv`](tests/fixtures/commonmark-differences.tsv). The CI
-workflow also compares native and Wasm JSON byte for byte and checks the crate
-archive.
+examples in the pinned 0.31.2 corpus. The companion runner checks YAML Test
+Suite, toml-test 1.1, and cmark-gfm tables, strikethrough, and task lists. GFM and
+CommonMark policy differences are recorded by case and output fingerprint.
+The metadata tests compare decoded values and validate both invalid inputs and
+the crate's narrower metadata rules.
+
+CI compares native and Node Wasm JSON, including metadata and JSON-options
+errors. It checks the actual Sites YAML configuration against the TypeScript
+reader, then runs the Japanese reference with Wasm in Chromium and checks the
+resulting DOM under a strict CSP. It also checks the crate archive.
 
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml --all-features
 scripts/test-markup-commonmark.sh
+scripts/test-markup-corpora.sh
 cargo package --locked --manifest-path rust/Cargo.toml -p sorane-markup --all-features
 ```
 
-The CommonMark runner downloads the official corpus and checks its SHA-256.
-The authored tests run offline once their Rust dependencies have been fetched.
+The corpus runners download pinned upstream inputs and check their SHA-256.
+The authored Rust tests run offline once their dependencies have been fetched.
 
 ## License
 

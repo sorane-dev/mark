@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt};
 use serde::Serialize;
 use serde_json::{Number, Value};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
+use toml_parser::{Source, lexer::TokenKind};
 
 /// Metadata syntax used in a standalone input or a front matter block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -46,7 +47,8 @@ impl fmt::Display for MetadataError {
 impl Error for MetadataError {}
 
 /// Parse a standalone mapping using the same rules as Markdown front matter.
-/// YAML duplicate keys, aliases, merge keys and custom tags are rejected.
+/// YAML uses Core boolean spellings and strict indentation. Duplicate keys,
+/// aliases, merge keys and custom tags are rejected.
 /// TOML floating-point values must be finite to fit the JSON value model.
 pub fn parse_metadata(source: &str, format: MetadataFormat) -> Result<Metadata, MetadataError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
@@ -55,6 +57,8 @@ pub fn parse_metadata(source: &str, format: MetadataFormat) -> Result<Metadata, 
         MetadataFormat::Yaml if source.trim().is_empty() => BTreeMap::new(),
         MetadataFormat::Yaml => {
             let options = serde_saphyr::options! {
+                strict_booleans: true,
+                strict_indentation: true,
                 duplicate_keys: DuplicateKeyPolicy::Error,
                 merge_keys: MergeKeyPolicy::Error,
                 reject_unsupported_tags: true,
@@ -111,16 +115,45 @@ pub(crate) fn front_matter(source: &str) -> Result<(Option<Metadata>, usize), Me
         "+++" => MetadataFormat::Toml,
         _ => return Ok((None, bom)),
     };
+    let mut toml_tokens =
+        (format == MetadataFormat::Toml).then(|| Source::new(remainder).lex().peekable());
     let mut cursor = 0;
+    let mut saw_inner_delimiter = false;
     for line in remainder.split_inclusive('\n') {
         if line.trim_end_matches(['\r', '\n']) == delimiter {
-            let metadata = parse_metadata(&remainder[..cursor], format)?;
-            return Ok((
-                Some(metadata),
-                bom + opening.len() + 1 + cursor + line.len(),
-            ));
+            let inside_value = toml_tokens.as_mut().is_some_and(|tokens| {
+                // The lexer skips an entire multiline string, including any
+                // delimiter-looking lines inside it. Stop at the first real delimiter.
+                while tokens
+                    .peek()
+                    .is_some_and(|token| token.span().end() <= cursor)
+                {
+                    tokens.next();
+                }
+                tokens.peek().is_some_and(|token| {
+                    token.span().start() < cursor
+                        && matches!(
+                            token.kind(),
+                            TokenKind::MlBasicString | TokenKind::MlLiteralString
+                        )
+                })
+            });
+            if !inside_value {
+                let metadata = parse_metadata(&remainder[..cursor], format)?;
+                return Ok((
+                    Some(metadata),
+                    bom + opening.len() + 1 + cursor + line.len(),
+                ));
+            }
+            saw_inner_delimiter = true;
         }
         cursor += line.len();
+    }
+    if saw_inner_delimiter {
+        return Err(MetadataError {
+            format,
+            message: "expected a closing delimiter outside the multiline value".into(),
+        });
     }
     Ok((None, bom))
 }
