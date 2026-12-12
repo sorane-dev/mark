@@ -74,7 +74,7 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
     if !is_image
         && data_format.is_none()
         && !spec::supports(language)
-        && !matches!(language, "link" | "url")
+        && !matches!(language, "link" | "url" | "word-bibliography")
     {
         return None;
     }
@@ -109,6 +109,10 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
         charts_rs::render_diagram(diagram, source, &options)
             .map_err(|error| error.to_string())
             .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
+    } else if language == "word-bibliography" {
+        crate::bibliography::read(source)
+            .map(|entries| crate::bibliography::list_html(&entries))
+            .ok_or_else(|| "invalid Word bibliography".into())
     } else if spec::supports(language) {
         spec::render(language, source, attrs)
     } else if matches!(language, "link" | "url") {

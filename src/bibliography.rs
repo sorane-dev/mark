@@ -67,17 +67,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)])
         .enumerate()
         .map(|(idx, (id, _))| (id.as_str(), idx + 1))
         .collect();
-    let mut list = String::from("<ol class=\"bibliography\">");
-    for (id, description) in entries {
-        use std::fmt::Write;
-        write!(
-            list,
-            "<li id=\"sorane-bib-{id}\">{}</li>",
-            escape(description)
-        )
-        .unwrap();
-    }
-    list.push_str("</ol>\n");
+    let list = list_html(entries);
     let mut output = Vec::with_capacity(events.len());
     let mut iter = std::mem::take(events).into_iter().peekable();
     let mut literal = false;
@@ -141,4 +131,19 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)])
         output.push(html(list));
     }
     *events = output;
+}
+
+pub(crate) fn list_html(entries: &[(String, String)]) -> String {
+    let mut list = String::from("<ol class=\"bibliography\">");
+    for (id, description) in entries {
+        use std::fmt::Write;
+        write!(
+            list,
+            "<li id=\"sorane-bib-{id}\">{}</li>",
+            escape(description)
+        )
+        .unwrap();
+    }
+    list.push_str("</ol>\n");
+    list
 }

@@ -225,7 +225,9 @@ impl<'a> Renderer<'a> {
                                     range.start,
                                 ),
                             }
-                        } else if let Some(result) = render_fence(&content, info) {
+                        } else if language != "word-bibliography"
+                            && let Some(result) = render_fence(&content, info)
+                        {
                             match result {
                                 Ok(markup) => rendered = Some(markup),
                                 Err(_) => {
