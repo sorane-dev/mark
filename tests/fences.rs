@@ -139,3 +139,27 @@ fn geojson_and_topojson_render_geometries_and_reject_invalid_data() {
         .is_err()
     );
 }
+
+#[test]
+fn maps_fit_antimeridian_and_reject_disconnected_topology_arcs() {
+    let data = r#"{"type":"LineString","coordinates":[[179,0],[-179,0]]}"#;
+    let image = svg(&render_fence(data, "geojson").unwrap().unwrap());
+    assert!(image.contains("40.00,220.00 600.00,220.00"));
+    let invalid = r#"{"type":"Topology","arcs":[[[0,0],[1,1]],[[2,2],[3,3]]],"objects":{"line":{"type":"LineString","arcs":[0,1]}}}"#;
+    let error = render_fence(invalid, "topojson").unwrap().unwrap_err();
+    assert!(error.message.contains("do not connect"));
+}
+
+#[test]
+fn geographic_fences_accept_inputs_larger_than_regular_code_fences() {
+    let mut data = String::from(r#"{"type":"MultiPoint","coordinates":["#);
+    for index in 0..6000 {
+        if index > 0 {
+            data.push(',');
+        }
+        data.push_str("[139.12345,35.12345]");
+    }
+    data.push_str("]}");
+    assert!(data.len() > 64 * 1024);
+    assert!(render_fence(&data, "geojson").unwrap().is_ok());
+}

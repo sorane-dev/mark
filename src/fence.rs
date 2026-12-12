@@ -82,7 +82,11 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
         language: language.into(),
         message,
     };
-    let rendered = if source.len() > MAX_SOURCE_BYTES || source.lines().count() > MAX_SOURCE_LINES {
+    let map = matches!(language, "geojson" | "topojson");
+    let rendered = if map && source.len() > 2 * 1024 * 1024 {
+        Err("map source exceeds 2 MiB".into())
+    } else if !map && (source.len() > MAX_SOURCE_BYTES || source.lines().count() > MAX_SOURCE_LINES)
+    {
         Err("source exceeds 64 KiB or 800 lines".into())
     } else if attribute(attrs, "src").is_some() {
         Err("put the source in the fence body".into())

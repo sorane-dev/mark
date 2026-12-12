@@ -136,7 +136,10 @@ impl Map {
                 if index < 0 {
                     part.reverse();
                 }
-                if !points.is_empty() && !part.is_empty() {
+                if let (Some(last), Some(first)) = (points.last(), part.first()) {
+                    if last != first {
+                        return Err("topology arcs do not connect".into());
+                    }
                     part.remove(0);
                 }
                 self.count += part.len();
@@ -277,19 +280,53 @@ impl Map {
         if points.is_empty() {
             return Err("map has no geometry".into());
         }
-        let (mut minx, mut maxx, mut miny, mut maxy) = (180.0_f64, -180.0_f64, 90.0_f64, -90.0_f64);
-        for (x, y) in points {
+        // Pick the widest longitude gap as the map seam, keeping nearby
+        // features together when they straddle the antimeridian.
+        let mut longitudes: Vec<f64> = points
+            .iter()
+            .map(|point| point.0.rem_euclid(360.0))
+            .collect();
+        longitudes.sort_by(f64::total_cmp);
+        let mut seam = 0.0;
+        let mut largest_gap = -1.0;
+        for index in 0..longitudes.len() {
+            let next = if index + 1 == longitudes.len() {
+                longitudes[0] + 360.0
+            } else {
+                longitudes[index + 1]
+            };
+            let gap = next - longitudes[index];
+            if gap > largest_gap {
+                largest_gap = gap;
+                seam = next.rem_euclid(360.0);
+            }
+        }
+        let longitude = |x: f64| (x.rem_euclid(360.0) - seam).rem_euclid(360.0);
+        let mercator = |y: f64| {
+            let latitude = y.clamp(-85.051_128_78, 85.051_128_78).to_radians();
+            (std::f64::consts::FRAC_PI_4 + latitude / 2.0)
+                .tan()
+                .ln()
+                .to_degrees()
+        };
+        let (mut minx, mut maxx, mut miny, mut maxy) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &(x, y) in &points {
+            let (x, y) = (longitude(x), mercator(y));
             minx = minx.min(x);
             maxx = maxx.max(x);
             miny = miny.min(y);
             maxy = maxy.max(y);
         }
-        let cos = ((miny + maxy) / 2.0).to_radians().cos().abs().max(0.01);
-        let scale = (560.0 / ((maxx - minx) * cos).max(0.01)).min(360.0 / (maxy - miny).max(0.01));
+        let scale = (560.0 / (maxx - minx).max(0.01)).min(360.0 / (maxy - miny).max(0.01));
         let project = |(x, y): Point| {
             (
-                320.0 + (x - (minx + maxx) / 2.0) * cos * scale,
-                220.0 - (y - (miny + maxy) / 2.0) * scale,
+                320.0 + (longitude(x) - (minx + maxx) / 2.0) * scale,
+                220.0 - (mercator(y) - (miny + maxy) / 2.0) * scale,
             )
         };
         let mut svg = String::from(
