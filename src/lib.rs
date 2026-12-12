@@ -16,6 +16,7 @@ mod map;
 mod metadata;
 mod notes;
 mod preview;
+mod references;
 mod render;
 mod spec;
 mod structurizr;

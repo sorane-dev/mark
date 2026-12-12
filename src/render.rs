@@ -59,6 +59,7 @@ pub(crate) fn document(
         quotes: Vec::new(),
     };
     renderer.emit(&events);
+    crate::references::resolve(&mut renderer.output, &renderer.document.headings);
     renderer.notes.link_back(&mut renderer.output);
     push_html(&mut renderer.document.html, renderer.output.into_iter());
     if let std::borrow::Cow::Owned(html) =

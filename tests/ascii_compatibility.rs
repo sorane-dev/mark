@@ -127,3 +127,19 @@ fn table_of_contents_resolves_actual_heading_ids() {
     }
     assert_eq!(doc.headings[1].id, "review");
 }
+
+#[test]
+fn resolves_forward_references_and_leaves_literal_code_alone() {
+    let source = "図 {{ref:setup}}、表 {{ref:rows}}、{{ref:absent}}。\n\n図 {{seq:figure}}\n\n図 {{seq:figure}} {#setup align=right}\n\n表 {{seq:table}} {#rows}\n\n`{{seq:figure}}`\n\n```text\n{{ref:setup}}\n```";
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    for expected in [
+        "<a href=\"#setup\">2</a>",
+        "<a href=\"#rows\">1</a>",
+        "<p id=\"setup\" align=\"right\">図 2</p>",
+        "<code>{{seq:figure}}</code>",
+        "<span class=\"unresolved-reference\">{{ref:absent}}</span>",
+        "language-text\">{{ref:setup}}",
+    ] {
+        assert!(doc.html.contains(expected), "{expected}: {}", doc.html);
+    }
+}
