@@ -75,3 +75,55 @@ fn japanese_document_compatibility_preserves_structure() {
     assert!(doc.html.contains("<table>"));
     assert!(doc.html.contains("窓口は平日に開いています"));
 }
+
+#[test]
+fn unicode_boxes_have_an_arrow_between_the_named_nodes() {
+    let doc = render(
+        include_str!("fixtures/compatibility/unicode-boxes.md"),
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(doc.diagnostics.is_empty());
+    let svg = image(&doc.html);
+    let xml = roxmltree::Document::parse(&svg).unwrap();
+    let texts: Vec<_> = xml
+        .descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| {
+            Some((
+                node.text()?,
+                node.attribute("x")?.parse::<f64>().ok()?,
+                node.attribute("y")?.parse::<f64>().ok()?,
+            ))
+        })
+        .collect();
+    let left = texts.iter().find(|(label, _, _)| *label == "受付").unwrap();
+    let right = texts.iter().find(|(label, _, _)| *label == "審査").unwrap();
+    let arrow = xml
+        .descendants()
+        .find(|node| node.has_tag_name("polygon"))
+        .unwrap();
+    let tip = arrow
+        .attribute("points")
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let (x, y) = tip.split_once(',').unwrap();
+    let (x, y) = (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap());
+    assert!(left.1 < x && x < right.1);
+    assert_eq!(left.2, y);
+    assert_eq!(right.2, y);
+}
+
+#[test]
+fn table_of_contents_resolves_actual_heading_ids() {
+    let source = "[TOC]\n\n# 受付\n\n## 審査 {#review}\n\n## 審査\n\n## 審査\n\n::: toc\n";
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert_eq!(doc.html.matches("class=\"table-of-contents\"").count(), 2);
+    for heading in &doc.headings {
+        let link = format!("href=\"#{}\"", heading.id);
+        assert_eq!(doc.html.matches(&link).count(), 2, "{link}");
+    }
+    assert_eq!(doc.headings[1].id, "review");
+}

@@ -23,6 +23,7 @@ static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<(th|td) style="text-align: (left|center|right)">"#)
         .expect("fixed table attribute")
 });
+const TOC_PLACEHOLDER: &str = "<!-- sorane-table-of-contents -->";
 
 pub(crate) fn document(
     source: &str,
@@ -65,6 +66,20 @@ pub(crate) fn document(
     {
         renderer.document.html = html;
     }
+    if renderer.document.html.contains(TOC_PLACEHOLDER) {
+        let mut toc =
+            String::from("<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>");
+        for heading in &renderer.document.headings {
+            toc.push_str(&format!(
+                "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
+                heading.level,
+                escape(&heading.id),
+                escape(&heading.text)
+            ));
+        }
+        toc.push_str("</ul></nav>\n");
+        renderer.document.html = renderer.document.html.replace(TOC_PLACEHOLDER, &toc);
+    }
     renderer.document
 }
 
@@ -89,6 +104,18 @@ impl<'a> Renderer<'a> {
             events = tail;
             let raw = &self.source[range.clone()];
             let output = match event {
+                Event::Start(Tag::Paragraph) if matches!(raw.trim(), "[TOC]" | "::: toc") => {
+                    let Some(end) = tail
+                        .iter()
+                        .position(|(event, _)| *event == Event::End(TagEnd::Paragraph))
+                    else {
+                        self.output.push(event.clone());
+                        continue;
+                    };
+                    self.output.push(html(TOC_PLACEHOLDER.to_owned()));
+                    events = &tail[end + 1..];
+                    continue;
+                }
                 Event::Text(_) if self.images.is_empty() => {
                     let (run, count) = TextRun::read(current, self.source);
                     for span in run.spans() {

@@ -87,6 +87,8 @@ fields. CSV and TSV count each header and data cell toward that limit.
   strikethrough, and named footnotes with return links.
 - Explicit heading IDs such as `## 手続 {#apply}` and stable, unique generated
   IDs. The heading inventory is in document order.
+- A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
+  linked to those heading IDs, including headings following the marker.
 - Ruby using `{漢字|かんじ}`, `漢字《かんじ》`, or `｜親文字《よみ》`. Escape a pipe as
   `\|` inside a pipe table. `==highlight==`, `++underline++`, `^superscript^`, and
   `~subscript~` are also supported.
