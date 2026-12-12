@@ -7,7 +7,7 @@ use charts_rs::{DiagramLanguage, DiagramRenderOptions};
 use regex::Regex;
 
 use crate::inline::{escape, safe_url};
-use crate::{PreviewFormat, ascii, bpmn, browser, chart, map, preview, spec, structurizr};
+use crate::{PreviewFormat, ascii, bpmn, chart, map, preview, spec, structurizr};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_SOURCE_LINES: usize = 800;
@@ -15,6 +15,7 @@ const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 
 pub(crate) enum DiagramImage {
     Svg(String),
+    #[cfg(feature = "browser-mockups")]
     Png(Vec<u8>),
 }
 
@@ -118,15 +119,26 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
     } else if matches!(language, "link" | "url") {
         render_link(source, attrs)
     } else if matches!(language, "browser" | "window") {
-        browser::render(source, attrs)
-            .and_then(|image| render_image(source, language, attrs, image))
+        #[cfg(feature = "browser-mockups")]
+        {
+            crate::browser::render(source, attrs)
+                .and_then(|image| render_image(source, language, attrs, image))
+        }
+        #[cfg(not(feature = "browser-mockups"))]
+        {
+            Err("browser previews require the browser-mockups feature".into())
+        }
     } else {
         let svg = match language {
             "mermaid" => oxmaid::render(source).map_err(|error| error.to_string()),
             "plantuml" | "puml" => plantuml(source),
             "chart" => chart::render(source),
-            "geojson" => map::render(source, false),
-            "topojson" => map::render(source, true),
+            "geojson" | "topojson" => map::render(
+                source,
+                language == "topojson",
+                attribute(attrs, "labels").as_deref() != Some("false"),
+                attribute(attrs, "legend").as_deref() == Some("true"),
+            ),
             "bpmn" => bpmn::xml(source),
             "bpmn-yaml" => bpmn::yaml(source),
             "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),
@@ -177,6 +189,7 @@ fn render_image(
     image: DiagramImage,
 ) -> Result<String, String> {
     let (media_type, bytes) = match image {
+        #[cfg(feature = "browser-mockups")]
         DiagramImage::Png(bytes) => ("image/png", bytes),
         DiagramImage::Svg(svg) => {
             if svg.len() > MAX_IMAGE_BYTES {
@@ -219,8 +232,16 @@ fn render_image(
     let alt = escape(&alt);
     // SVG is an image document, isolated from the page (including IDs and CSS).
     let encoded = STANDARD.encode(bytes);
+    let caption = if matches!(language, "geojson" | "topojson") {
+        attribute(attrs, "attribution")
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "<figure class=\"diagram diagram--{language}\"><img src=\"data:{media_type};base64,{encoded}\" alt=\"{alt}\" decoding=\"async\"></figure>\n"
+        "<figure class=\"diagram diagram--{language}\"><img src=\"data:{media_type};base64,{encoded}\" alt=\"{alt}\" decoding=\"async\">{caption}</figure>\n"
     ))
 }
 

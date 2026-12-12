@@ -13,6 +13,8 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
+        r"|《《(?P<dots>[^《》\r\n]+)》》",
+        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|em)\}",
         r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
@@ -76,6 +78,15 @@ impl TextRun {
                 } else if let Some(reading) = get("reading") {
                     let base = get("explicit").or_else(|| get("han")).expect("ruby base");
                     Span::Ruby(base, reading)
+                } else if let Some(value) = get("dots") {
+                    Span::Japanese("sorane-emphasis", value)
+                } else if let Some(value) = get("japanese") {
+                    let class = if get("style") == Some("tcy") {
+                        "sorane-tcy"
+                    } else {
+                        "sorane-emphasis"
+                    };
+                    Span::Japanese(class, value)
                 } else if let Some(value) = get("mark") {
                     Span::Styled("mark", value)
                 } else if let Some(value) = get("underline") {
@@ -119,6 +130,7 @@ pub(crate) enum Span<'a> {
     Ruby(&'a str, &'a str),
     Term(&'a str, usize),
     Styled(&'static str, &'a str),
+    Japanese(&'static str, &'a str),
 }
 
 impl<'a> Span<'a> {
@@ -127,7 +139,8 @@ impl<'a> Span<'a> {
             Self::Text(text)
             | Self::Term(text, _)
             | Self::Ruby(text, _)
-            | Self::Styled(_, text) => text,
+            | Self::Styled(_, text)
+            | Self::Japanese(_, text) => text,
         }
     }
 
@@ -139,6 +152,9 @@ impl<'a> Span<'a> {
                 escape(base),
                 escape(reading)
             )),
+            Self::Japanese(class, text) => {
+                html(format!("<span class=\"{class}\">{}</span>", escape(text)))
+            }
             Self::Styled(tag, text) => html(format!("<{tag}>{}</{tag}>", escape(text))),
         }
     }

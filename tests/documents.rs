@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sorane_markup::{Document, RenderOptions, render};
+use sorane_markup::{DiagnosticKind, Document, RenderOptions, render};
 
 const REFERENCE: &str = include_str!("fixtures/reference-ja.md");
 const PORTABLE: &str = include_str!("fixtures/portable.toml.md");
@@ -27,7 +27,25 @@ fn japanese_reference_document_has_stable_full_html_and_outline() {
     let image =
         regex::Regex::new(r#"data:(image/(?:svg\+xml|png));base64,[A-Za-z0-9+/=]+"#).unwrap();
     let normalized = image.replace_all(&document.html, "data:$1;base64,DIAGRAM");
-    assert_eq!(normalized, include_str!("fixtures/reference-ja.html"));
+    let expected = include_str!("fixtures/reference-ja.html");
+    if cfg!(feature = "browser-mockups") {
+        assert_eq!(normalized, expected);
+        assert!(document.diagnostics.is_empty());
+    } else {
+        let mockup = expected
+            .lines()
+            .find(|line| line.starts_with("<figure class=\"diagram diagram--browser\">"))
+            .unwrap();
+        let source = concat!(
+            "<pre><code class=\"language-browser\">&lt;main&gt;\n",
+            "  &lt;h2&gt;施設利用の予約&lt;/h2&gt;\n",
+            "  &lt;button disabled&gt;送信&lt;/button&gt;\n",
+            "&lt;/main&gt;\n</code></pre>",
+        );
+        assert_eq!(normalized, expected.replace(mockup, source));
+        assert_eq!(document.diagnostics.len(), 1);
+        assert_eq!(document.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+    }
     assert_eq!(
         document
             .headings
@@ -63,7 +81,6 @@ fn japanese_reference_document_has_stable_full_html_and_outline() {
             .collect::<Vec<_>>(),
         ["mermaid", "bpmn-yaml", "browser", "math", "yaml", "toml"]
     );
-    assert!(document.diagnostics.is_empty());
     assert!(
         document
             .html

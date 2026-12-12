@@ -40,10 +40,13 @@ struct Task {
     #[serde(default)]
     name: String,
     lane: Option<String>,
+    default: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Flow {
+    id: Option<String>,
+    condition: Option<String>,
     from: String,
     to: String,
     #[serde(default)]
@@ -61,17 +64,24 @@ pub(crate) fn yaml(source: &str) -> Result<String, String> {
         quote(&workflow.process.name)
     );
     let mut ids = BTreeSet::new();
+    register_id(&mut ids, &workflow.process.id)?;
+    for lane in &workflow.lanes {
+        register_id(&mut ids, &lane.id)?;
+    }
+    let mut tasks = BTreeMap::new();
     let mut groups = workflow
         .lanes
         .iter()
         .map(|lane| (lane.id.as_str(), Vec::new()))
         .collect::<BTreeMap<_, _>>();
-    if groups.len() != workflow.lanes.len() {
-        return Err("duplicate lane ID".into());
-    }
     for task in &workflow.nodes {
-        if task.id.is_empty() || !ids.insert(&task.id) {
-            return Err(format!("duplicate or empty node ID {}", task.id));
+        register_id(&mut ids, &task.id)?;
+        tasks.insert(task.id.as_str(), task);
+        if task.default.is_some() && task.kind != "exclusiveGateway" {
+            return Err(format!(
+                "only an exclusive gateway can declare a default flow: {}",
+                task.id
+            ));
         }
         let (shape, marker) = match task.kind.as_str() {
             "startEvent" => ("circle", ""),
@@ -112,21 +122,64 @@ pub(crate) fn yaml(source: &str) -> Result<String, String> {
         }
         graph.push_str("}\n");
     }
+    let mut flow_ids = BTreeMap::new();
     for flow in &workflow.flows {
-        if !ids.contains(&flow.from) || !ids.contains(&flow.to) {
-            return Err("flow references an unknown BPMN node".into());
+        if let Some(id) = &flow.id {
+            register_id(&mut ids, id)?;
+            flow_ids.insert(id.as_str(), flow);
         }
+        let task = tasks
+            .get(flow.from.as_str())
+            .filter(|_| tasks.contains_key(flow.to.as_str()))
+            .ok_or("flow references an unknown BPMN node")?;
+        let is_default = task.default.is_some() && task.default == flow.id;
+        if flow.condition.is_some() && (task.kind != "exclusiveGateway" || is_default) {
+            return Err(format!(
+                "a condition needs a non-default flow from an exclusive gateway: {} -> {}",
+                flow.from, flow.to
+            ));
+        }
+        let label = flow_label(&flow.name, flow.condition.as_deref(), is_default);
         writeln!(
             graph,
             "{} -> {} [label={}];",
             quote(&flow.from),
             quote(&flow.to),
-            quote(&flow.name)
+            quote(&label)
         )
         .unwrap();
     }
+    for task in &workflow.nodes {
+        if let Some(id) = &task.default
+            && flow_ids
+                .get(id.as_str())
+                .is_none_or(|flow| flow.from != task.id)
+        {
+            return Err(format!("default flow {id} must leave gateway {}", task.id));
+        }
+    }
     graph.push('}');
     diagram_to_svg(DiagramLanguage::Dot, &graph).map_err(|error| error.to_string())
+}
+
+fn register_id<'a>(ids: &mut BTreeSet<&'a str>, id: &'a str) -> Result<(), String> {
+    if id.trim().is_empty() || !ids.insert(id) {
+        return Err(format!("duplicate or empty BPMN ID {id}"));
+    }
+    Ok(())
+}
+
+fn flow_label(name: &str, condition: Option<&str>, is_default: bool) -> String {
+    let qualifier = if is_default {
+        Some("default")
+    } else {
+        condition
+    };
+    match qualifier.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) if name.is_empty() => value.to_owned(),
+        Some(value) => format!("{name} ({value})"),
+        None => name.to_owned(),
+    }
 }
 
 pub(crate) fn quote(label: &str) -> String {
@@ -183,7 +236,21 @@ pub(crate) fn xml(source: &str) -> Result<String, String> {
                 .join(" ");
             writeln!(edges, "<polyline points=\"{path}\" fill=\"none\" stroke=\"#334155\" marker-end=\"url(#arrow)\"/>").unwrap();
             let (x, y) = points[points.len() / 2];
-            text(&mut edges, x, y - 6.0, label);
+            let label = if model.has_tag_name((MODEL, "sequenceFlow")) {
+                let condition = model
+                    .children()
+                    .find(|child| child.has_tag_name((MODEL, "conditionExpression")))
+                    .and_then(|child| child.text());
+                let is_default = model
+                    .attribute("sourceRef")
+                    .and_then(|id| elements.get(id))
+                    .and_then(|source| source.attribute("default"))
+                    .is_some_and(|id| model.attribute("id") == Some(id));
+                flow_label(label, condition, is_default)
+            } else {
+                label.to_owned()
+            };
+            text(&mut edges, x, y - 6.0, &label);
         } else if element.has_tag_name((DIAGRAM, "BPMNShape")) {
             let bounds = element
                 .children()

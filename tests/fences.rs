@@ -15,8 +15,8 @@ fn svg(html: &str) -> String {
 fn native_fences_render_a_mixed_japanese_document_with_sources_retained() {
     let doc = render(FIXTURE, &RenderOptions::default()).unwrap();
     assert_eq!(
-        doc.diagnostics,
-        [],
+        doc.diagnostics.len(),
+        usize::from(!cfg!(feature = "browser-mockups")),
         "{}",
         doc.html
             .lines()
@@ -40,14 +40,33 @@ fn native_fences_render_a_mixed_japanese_document_with_sources_retained() {
     assert!(!doc.html.contains("非表示の操作"));
     assert!(doc.html.contains("string (#/$defs/status)"));
     assert!(doc.html.contains("受付番号を受け取る"));
-    assert!(doc.html.contains("data:image/png;base64,iVBOR"));
+    assert_eq!(
+        doc.html.contains("data:image/png;base64,iVBOR"),
+        cfg!(feature = "browser-mockups")
+    );
+    assert!(doc.html.contains("locale"));
+    assert!(doc.html.contains("受付完了"));
+    assert_eq!(
+        doc.html
+            .matches("object (#/components/schemas/Entry)")
+            .count(),
+        2
+    );
+    assert!(doc.html.contains("https://example.invalid/api.yaml#/error"));
+    assert!(doc.html.contains("#/$defs/loop"));
+    assert!(doc.html.contains("審査の状態"));
     assert!(doc.html.contains("ix_receipt"));
     assert!(!doc.html.contains("unrelated"));
     assert!(doc.html.contains("受付番号を発行する"));
     assert!(doc.html.contains("001"));
     for fence in &doc.fences {
-        let standalone = render_fence(&fence.source, &fence.info).unwrap().unwrap();
-        assert!(doc.html.contains(&standalone));
+        let standalone = render_fence(&fence.source, &fence.info).unwrap();
+        if fence.language == "browser" && !cfg!(feature = "browser-mockups") {
+            assert!(standalone.unwrap_err().message.contains("browser-mockups"));
+            assert!(doc.html.contains("language-browser"));
+        } else {
+            assert!(doc.html.contains(&standalone.unwrap()));
+        }
     }
     let mermaid = svg(&render_fence(&doc.fences[0].source, &doc.fences[0].info)
         .unwrap()
@@ -57,6 +76,22 @@ fn native_fences_render_a_mixed_japanese_document_with_sources_retained() {
         .unwrap()
         .unwrap());
     assert!(plantuml.contains("窓口") && plantuml.contains("受付番号"));
+    let workflow = &doc.fences[3];
+    let bpmn_yaml = svg(&render_fence(&workflow.source, &workflow.info)
+        .unwrap()
+        .unwrap());
+    assert!(bpmn_yaml.contains("missing &lt; 1"));
+    assert!(bpmn_yaml.contains("取り直し (default)"));
+    assert!(bpmn_yaml.contains("窓口"));
+    let invalid = workflow
+        .source
+        .replace("default: retry", "default: missing");
+    let error = render_fence(&invalid, &workflow.info).unwrap().unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("default flow missing must leave gateway desk")
+    );
     let bpmn = svg(&render_fence(&doc.fences[4].source, &doc.fences[4].info)
         .unwrap()
         .unwrap());
@@ -162,4 +197,59 @@ fn geographic_fences_accept_inputs_larger_than_regular_code_fences() {
     data.push_str("]}");
     assert!(data.len() > 64 * 1024);
     assert!(render_fence(&data, "geojson").unwrap().is_ok());
+}
+
+#[test]
+fn static_map_paints_context_first_and_renders_readable_labels_attribution_and_legend() {
+    let document = render(
+        include_str!("fixtures/compatibility/static-map.md"),
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(document.diagnostics.is_empty());
+    assert!(document.html.contains("alt=\"避難経路\""));
+    assert!(
+        document
+            .html
+            .contains("<figcaption>模式図 &lt;調査班&gt;</figcaption>")
+    );
+    let image = svg(&document.html);
+    let xml = roxmltree::Document::parse(&image).unwrap();
+    let groups: Vec<_> = xml
+        .root_element()
+        .children()
+        .filter_map(|node| node.attribute("class"))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            "map-basemap",
+            "map-data",
+            "map-data",
+            "map-data",
+            "map-labels",
+            "map-legend"
+        ]
+    );
+    let labels: Vec<_> = xml
+        .descendants()
+        .filter(|node| {
+            node.parent().and_then(|parent| parent.attribute("class")) == Some("map-labels")
+        })
+        .filter_map(|node| node.text())
+        .collect();
+    assert_eq!(labels, ["東避難所", "避難経路", "受付地区"]);
+    let legend = xml
+        .descendants()
+        .find(|node| node.attribute("class") == Some("map-legend"))
+        .unwrap();
+    let labels: Vec<_> = legend.children().filter_map(|node| node.text()).collect();
+    assert_eq!(labels, ["Points", "Lines", "Areas", "Basemap"]);
+    let plain = render_fence(&document.fences[0].source, "geojson labels=false")
+        .unwrap()
+        .unwrap();
+    let plain = svg(&plain);
+    assert!(!plain.contains("class=\"map-labels\""));
+    assert!(!plain.contains("class=\"map-legend\""));
+    assert!(plain.contains("<title>東避難所</title>"));
 }

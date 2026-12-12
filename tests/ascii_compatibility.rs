@@ -166,3 +166,36 @@ fn renders_bibliography_from_word_sources_with_page_ranges() {
     assert_eq!(doc.fences[0].language, "word-bibliography");
     assert!(!doc.html.contains("language-word-bibliography"));
 }
+
+#[test]
+fn ascii_junctions_keep_connected_segments_and_arrow_directions() {
+    let doc = render(
+        include_str!("fixtures/compatibility/ascii-junctions.md"),
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(doc.diagnostics.is_empty());
+    let mut figures = doc.html.split_inclusive("</figure>");
+    let branch = image(figures.next().unwrap());
+    let crossing = image(figures.next().unwrap());
+
+    // The branch meets both horizontal lines at x=92.5.
+    for path in [
+        "M 92.5 34 L 137.5 34",
+        "M 70 70 L 137.5 70",
+        "M 92.5 34 L 92.5 70",
+    ] {
+        assert!(branch.contains(&format!("d=\"{path}\"")));
+    }
+    for label in ["審査", "受付", "控え"] {
+        assert!(branch.contains(label));
+    }
+    assert_eq!(branch.matches("<polygon points=\"141.5,").count(), 2);
+
+    // Both paths cross at (65.5, 70), and each arrow points out of the crossing.
+    assert!(crossing.contains("d=\"M 29.5 70 L 110.5 70\""));
+    assert!(crossing.contains("d=\"M 65.5 34 L 65.5 106\""));
+    for tip in ["65.5,26", "25.5,70", "114.5,70", "65.5,114"] {
+        assert!(crossing.contains(&format!("<polygon points=\"{tip} ")));
+    }
+}

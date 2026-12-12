@@ -97,6 +97,10 @@ fields. CSV and TSV count each header and data cell toward that limit.
 - Ruby using `{漢字|かんじ}`, `漢字《かんじ》`, or `｜親文字《よみ》`. Escape a pipe as
   `\|` inside a pipe table. `==highlight==`, `++underline++`, `^superscript^`, and
   `~subscript~` are also supported.
+- `[25]{.tcy}` combines characters in vertical text. `《《傍点》》` and
+  `[傍点]{.em}` add emphasis dots. Sites supplies CSS for the generated
+  `.sorane-tcy` and `.sorane-emphasis` spans. Standalone consumers can style
+  them with `text-combine-upright: all` and `text-emphasis: filled dot`.
 - Callouts using `> [!WARNING] Title`, including `+` and `-` for disclosure
   state. `x-ibis-blocks` in the front matter can supply a title and tone.
 - `[[term:id]]` and `[[term:id|label]]` resolve against a supplied glossary.
@@ -133,9 +137,9 @@ Desk --> Applicant: 受付番号
 | Fences | Output |
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
-| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. |
+| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. Conditions and default BPMN routes appear in edge labels. |
 | `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut and radar. A CSV chart uses column bars. |
-| `geojson`, `topojson` | Static maps of points, lines and polygons, including polygon holes. Coordinates use longitude and latitude. Web Mercator clamps latitudes to ±85.05112878°, and the largest gap between longitudes determines the map seam. The image fits the input geometry without a basemap. Feature names appear in SVG titles. Inputs are limited to 2 MiB and 20,000 coordinates. |
+| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
@@ -147,6 +151,29 @@ an `invalid_fence` diagnostic. The supported diagram syntax does not cover
 every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
+
+The default `browser-mockups` Cargo feature enables the PNG renderer. To build
+the compact CLI, add `--no-default-features`. For compact Wasm, add
+`--no-default-features --features wasm` and run `wasm-bindgen` as usual.
+The compact build keeps the other fences available. Browser and window
+fences fall back to escaped source with an `invalid_fence` diagnostic.
+For further size reduction, Binaryen's `wasm-opt -Oz --strip-debug` can
+optimize the `*_bg.wasm` file emitted by `wasm-bindgen`.
+
+For static maps, use GeoJSON or TopoJSON longitude and latitude in degrees.
+The viewport fits the supplied geometry. Web Mercator clamps latitudes to
+±85.05112878°, and the largest gap between longitudes determines the map
+seam. Include a feature with `"properties":{"role":"basemap"}` to draw
+muted background geometry from the same fence. `properties.name` or
+`properties.title` supplies labels. `labels=false` hides the visible
+labels, `legend=true` adds a geometry legend, and `attribution="…"` adds
+a caption below the image. Map sources are limited to 2 MiB and 20,000
+positions, counting both decoded and expanded TopoJSON arcs.
+
+With `operation=…`, OpenAPI shows the selected operation's parameters,
+request content and response content. OpenAPI and JSON Schema follow
+local JSON Pointer references up to 16 hops. Unresolved and external
+references remain visible as text.
 
 The Rust `render_fence(source, info)` API and Wasm `fence_html(source, info)`
 export take the same fence contents and info string. `sorane-render --fences-json`

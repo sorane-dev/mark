@@ -67,6 +67,10 @@ cases! {
         &["{漢字|かな} {文字|もじ} 漢字《》"], &["<ruby>"];
     literal_inline_code: "`{紙|かみ} [[term:a]] $x$ ==色==`" =>
         &["<code>{紙|かみ} [[term:a]] $x$ ==色==</code>"], &["<ruby>", "<math", "<mark>"];
+    japanese_typography_with_ruby_and_code: "受付《《重要》》、[25]{.tcy}日、[必須]{.em}、｜受付《うけつけ》。`[25]{.tcy}`" =>
+        &["受付<span class=\"sorane-emphasis\">重要</span>", "<span class=\"sorane-tcy\">25</span>日", "<span class=\"sorane-emphasis\">必須</span>", "<ruby>受付<rt>うけつけ</rt></ruby>", "<code>[25]{.tcy}</code>"], &[];
+    escaped_japanese_brackets_stay_plain: r"\[25]{.tcy} / &#91;24]{.tcy}" =>
+        &["[25]{.tcy}", "[24]{.tcy}"], &["sorane-tcy"];
     inline_styles_and_double_tilde: "++下線++ と ==強調== と x^2^ と H~2~O と ~~旧~~。" =>
         &["<u>下線</u>", "<mark>強調</mark>", "x<sup>2</sup>", "H<sub>2</sub>O", "<del>旧</del>"], &[];
     escaped_inline_styles_stay_plain: "\\==色== x\\^2^ H\\~2~O \\~~消さない~~" =>

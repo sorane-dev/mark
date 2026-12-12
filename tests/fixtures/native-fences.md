@@ -26,13 +26,17 @@ Applicant --> Application
 
 ```bpmn-yaml alt="受付の工程"
 process: { id: intake, name: 受付 }
+lanes:
+  - { id: office, name: 窓口 }
 nodes:
-  - { id: start, type: startEvent }
-  - { id: desk, type: userTask, name: 書類確認 }
-  - { id: finish, type: endEvent }
+  - { id: start, type: startEvent, lane: office }
+  - { id: desk, type: exclusiveGateway, name: 書類確認, lane: office, default: retry }
+  - { id: finish, type: endEvent, lane: office }
+  - { id: return, type: userTask, name: 差し戻し, lane: office }
 flows:
   - { from: start, to: desk }
-  - { from: desk, to: finish, name: 受理 }
+  - { from: desk, to: finish, name: 受理, condition: "missing < 1" }
+  - { id: retry, from: desk, to: return, name: 取り直し }
 ```
 
 ```bpmn
@@ -116,10 +120,30 @@ paths:
     post:
       operationId: submit
       summary: 受付を記録
+      parameters:
+        - {$ref: '#/components/parameters/Locale'}
+      requestBody: {$ref: '#/components/requestBodies/Intake'}
       responses:
-        '201': {description: 受付完了}
+        '201': {$ref: '#/components/responses/Receipt'}
+        '400': {$ref: 'https://example.invalid/api.yaml#/error'}
   /results:
     get: {operationId: list, summary: 非表示の操作}
+components:
+  parameters:
+    Locale: {name: locale, in: query, schema: {type: string}}
+  requestBodies:
+    Intake:
+      required: true
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Entry'}}
+  responses:
+    Receipt:
+      description: 受付完了
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Entry'}}
+  schemas:
+    Entry: {$ref: '#/components/schemas/%E7%94%B3%E8%AB%8B~1ID'}
+    '申請/ID': {type: object}
 ```
 
 ```json-schema
@@ -128,8 +152,11 @@ type: object
 required: [status]
 properties:
   status: {$ref: '#/$defs/status'}
+  cycle: {$ref: '#/$defs/loop'}
 $defs:
-  status: {type: string, enum: [accepted, rejected]}
+  status: {$ref: '#/$defs/actual'}
+  actual: {type: string, enum: [accepted, rejected], description: 審査の状態}
+  loop: {$ref: '#/$defs/loop'}
 ```
 
 ```gherkin tag=REQ_014

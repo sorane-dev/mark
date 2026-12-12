@@ -1,26 +1,55 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use serde_json::Value;
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 use crate::inline::escape;
 
 type Point = (f64, f64);
 
-enum Shape {
-    Point(Point, String),
-    Line(Vec<Point>, String),
-    Polygon(Vec<Vec<Point>>, String),
+#[derive(Clone, Copy, Default)]
+struct Feature<'a> {
+    name: &'a str,
+    background: bool,
 }
 
-struct Map {
-    shapes: Vec<Shape>,
+enum Shape<'a> {
+    Point(Point, Feature<'a>),
+    Line(Vec<Point>, Feature<'a>),
+    Polygon(Vec<Vec<Point>>, Feature<'a>),
+}
+
+impl<'a> Shape<'a> {
+    fn feature(&self) -> Feature<'a> {
+        match self {
+            Self::Point(_, feature) | Self::Line(_, feature) | Self::Polygon(_, feature) => {
+                *feature
+            }
+        }
+    }
+
+    fn kind(&self) -> usize {
+        match self {
+            Self::Point(..) => 0,
+            Self::Line(..) => 1,
+            Self::Polygon(..) => 2,
+        }
+    }
+}
+
+struct Map<'a> {
+    shapes: Vec<Shape<'a>>,
     count: usize,
     arcs: Vec<Vec<Point>>,
     transform: Option<(Point, Point)>,
 }
 
-pub(crate) fn render(source: &str, topology: bool) -> Result<String, String> {
+pub(crate) fn render(
+    source: &str,
+    topology: bool,
+    labels: bool,
+    legend: bool,
+) -> Result<String, String> {
     let root: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
     let mut map = Map {
         shapes: Vec::new(),
@@ -61,12 +90,12 @@ pub(crate) fn render(source: &str, topology: bool) -> Result<String, String> {
             .as_object()
             .ok_or("missing topology objects")?;
         for object in objects.values() {
-            map.geometry(object, "", true, 0)?;
+            map.geometry(object, Feature::default(), true, 0)?;
         }
     } else {
-        map.geometry(&root, "", false, 0)?;
+        map.geometry(&root, Feature::default(), false, 0)?;
     }
-    map.svg()
+    map.svg(labels, legend)
 }
 
 fn pair(value: &Value) -> Result<Point, String> {
@@ -85,16 +114,18 @@ fn pair(value: &Value) -> Result<Point, String> {
     Ok((x, y))
 }
 
-fn label(object: &Value, inherited: &str) -> String {
+fn feature<'a>(object: &'a Value, inherited: Feature<'a>) -> Feature<'a> {
     let properties = &object["properties"];
-    properties["name"]
-        .as_str()
-        .or_else(|| properties["title"].as_str())
-        .unwrap_or(inherited)
-        .to_owned()
+    Feature {
+        name: properties["name"]
+            .as_str()
+            .or_else(|| properties["title"].as_str())
+            .unwrap_or(inherited.name),
+        background: inherited.background || properties["role"] == "basemap",
+    }
 }
 
-impl Map {
+impl<'a> Map<'a> {
     fn transform_point(&self, (x, y): Point) -> Result<Point, String> {
         let (x, y) = match self.transform {
             Some(((sx, sy), (tx, ty))) => (x * sx + tx, y * sy + ty),
@@ -162,41 +193,41 @@ impl Map {
 
     fn geometry(
         &mut self,
-        object: &Value,
-        inherited: &str,
+        object: &'a Value,
+        inherited: Feature<'a>,
         topology: bool,
         depth: usize,
     ) -> Result<(), String> {
-        if depth > 32 || self.shapes.len() > 1_000 {
+        if depth > 32 {
             return Err("map exceeds geometry limits".into());
         }
         if object.is_null() {
             return Ok(());
         }
-        let name = label(object, inherited);
+        let feature = feature(object, inherited);
         match object["type"].as_str().ok_or("missing geometry type")? {
             "FeatureCollection" => {
                 for f in object["features"].as_array().ok_or("missing features")? {
-                    self.geometry(f, &name, false, depth + 1)?;
+                    self.geometry(f, feature, false, depth + 1)?;
                 }
             }
-            "Feature" => self.geometry(&object["geometry"], &name, false, depth + 1)?,
+            "Feature" => self.geometry(&object["geometry"], feature, false, depth + 1)?,
             "GeometryCollection" => {
                 for g in object["geometries"]
                     .as_array()
                     .ok_or("missing geometries")?
                 {
-                    self.geometry(g, &name, topology, depth + 1)?;
+                    self.geometry(g, feature, topology, depth + 1)?;
                 }
             }
             "Point" => {
                 let p = self.point(&object["coordinates"], topology)?;
-                self.shapes.push(Shape::Point(p, name));
+                self.shapes.push(Shape::Point(p, feature));
             }
             "MultiPoint" => {
                 for p in object["coordinates"].as_array().ok_or("missing points")? {
                     let p = self.point(p, topology)?;
-                    self.shapes.push(Shape::Point(p, name.clone()));
+                    self.shapes.push(Shape::Point(p, feature));
                 }
             }
             "LineString" => {
@@ -208,7 +239,7 @@ impl Map {
                     },
                     topology,
                 )?;
-                self.shapes.push(Shape::Line(line, name));
+                self.shapes.push(Shape::Line(line, feature));
             }
             "MultiLineString" => {
                 for line in (if topology {
@@ -220,7 +251,7 @@ impl Map {
                 .ok_or("missing lines")?
                 {
                     let line = self.line(line, topology)?;
-                    self.shapes.push(Shape::Line(line, name.clone()));
+                    self.shapes.push(Shape::Line(line, feature));
                 }
             }
             "Polygon" => {
@@ -232,7 +263,7 @@ impl Map {
                     },
                     topology,
                 )?;
-                self.shapes.push(Shape::Polygon(rings, name));
+                self.shapes.push(Shape::Polygon(rings, feature));
             }
             "MultiPolygon" => {
                 for polygon in (if topology {
@@ -244,7 +275,7 @@ impl Map {
                 .ok_or("missing polygons")?
                 {
                     let rings = self.rings(polygon, topology)?;
-                    self.shapes.push(Shape::Polygon(rings, name.clone()));
+                    self.shapes.push(Shape::Polygon(rings, feature));
                 }
             }
             other => return Err(format!("unsupported geometry {other}")),
@@ -267,7 +298,7 @@ impl Map {
         Ok(rings)
     }
 
-    fn svg(&self) -> Result<String, String> {
+    fn svg(&self, labels: bool, legend: bool) -> Result<String, String> {
         let points = self
             .shapes
             .iter()
@@ -329,22 +360,34 @@ impl Map {
                 220.0 - (mercator(y) - (miny + maxy) / 2.0) * scale,
             )
         };
-        let mut svg = String::from(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"440\" viewBox=\"0 0 640 440\"><rect width=\"640\" height=\"440\" fill=\"#f8fafc\"/>",
+        let mut shapes = self.shapes.iter().collect::<Vec<_>>();
+        // Draw geographic context first, then fills, lines, and point markers.
+        shapes.sort_by_key(|shape| (!shape.feature().background, 2 - shape.kind()));
+        let height = if legend { 474 } else { 440 };
+        let mut svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"{height}\" viewBox=\"0 0 640 {height}\"><rect width=\"640\" height=\"{height}\" fill=\"#f8fafc\"/>",
         );
-        for shape in &self.shapes {
-            let name = match shape {
-                Shape::Point(_, n) | Shape::Line(_, n) | Shape::Polygon(_, n) => n,
-            };
-            write!(svg, "<g><title>{}</title>", escape(name)).unwrap();
-            match shape {
+        let mut names = Vec::new();
+        let mut kinds = [false; 4];
+        for shape in shapes {
+            let Feature { name, background } = shape.feature();
+            let kind = if background { 3 } else { shape.kind() };
+            kinds[kind] = true;
+            let (fill, stroke) = PALETTE[kind];
+            let layer = if background { "basemap" } else { "data" };
+            write!(svg, "<g class=\"map-{layer}\">").unwrap();
+            if !name.is_empty() {
+                write!(svg, "<title>{}</title>", escape(name)).unwrap();
+            }
+            let anchor = match shape {
                 Shape::Point(point, _) => {
                     let (x, y) = project(*point);
                     write!(
                         svg,
-                        "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"5\" fill=\"#dc2626\"/>"
+                        "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"5\" fill=\"{fill}\"/>"
                     )
                     .unwrap();
+                    Some((x, y))
                 }
                 Shape::Line(points, _) => {
                     let coords = points
@@ -355,7 +398,11 @@ impl Map {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
-                    write!(svg,"<polyline points=\"{coords}\" fill=\"none\" stroke=\"#2563eb\" stroke-width=\"2\"/>").unwrap();
+                    write!(svg,"<polyline points=\"{coords}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"2\"/>").unwrap();
+                    let middle = points.len() / 2;
+                    let (x, y) = project(points[middle - 1]);
+                    let (right, bottom) = project(points[middle]);
+                    Some(((x + right) / 2.0, (y + bottom) / 2.0))
                 }
                 Shape::Polygon(rings, _) => {
                     let path = rings
@@ -373,12 +420,149 @@ impl Map {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
-                    write!(svg,"<path d=\"{path}\" fill=\"#bfdbfe\" fill-rule=\"evenodd\" stroke=\"#1d4ed8\"/>").unwrap();
+                    write!(svg,"<path d=\"{path}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{stroke}\"/>").unwrap();
+                    if labels && !name.is_empty() && !background {
+                        polygon_anchor(rings, project)
+                    } else {
+                        None
+                    }
                 }
+            };
+            if labels
+                && !name.is_empty()
+                && !background
+                && let Some(anchor) = anchor
+            {
+                names.push((kind, name, anchor));
             }
             svg.push_str("</g>");
+        }
+        if labels {
+            map_labels(&mut svg, names);
+        }
+        if legend {
+            map_legend(&mut svg, kinds);
         }
         svg.push_str("</svg>");
         Ok(svg)
     }
+}
+
+const PALETTE: [(&str, &str); 4] = [
+    ("#dc2626", "#dc2626"),
+    ("#2563eb", "#2563eb"),
+    ("#bfdbfe", "#1d4ed8"),
+    ("#e2e8f0", "#94a3b8"),
+];
+
+fn polygon_anchor(rings: &[Vec<Point>], project: impl Fn(Point) -> Point) -> Option<Point> {
+    let rings: Vec<Vec<Point>> = rings
+        .iter()
+        .map(|ring| ring.iter().copied().map(&project).collect())
+        .collect();
+    let (top, bottom) = rings[0].iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(top, bottom), &(_, y)| (top.min(y), bottom.max(y)),
+    );
+    let mut best = None;
+    let mut width = 0.0;
+    // Midpoints of the widest interior spans, respecting holes via even-odd fill.
+    for fraction in [0.5, 0.25, 0.75] {
+        let y = top + (bottom - top) * fraction;
+        let mut crossings = Vec::new();
+        for edge in rings.iter().flat_map(|ring| ring.windows(2)) {
+            let [(x1, y1), (x2, y2)] = [edge[0], edge[1]];
+            if (y1 > y) != (y2 > y) {
+                crossings.push(x1 + (x2 - x1) * (y - y1) / (y2 - y1));
+            }
+        }
+        crossings.sort_by(f64::total_cmp);
+        for interval in crossings.chunks_exact(2) {
+            if interval[1] - interval[0] > width {
+                width = interval[1] - interval[0];
+                best = Some(((interval[0] + interval[1]) / 2.0, y));
+            }
+        }
+    }
+    best
+}
+
+fn map_labels(svg: &mut String, mut names: Vec<(usize, &str, Point)>) {
+    names.sort_by_key(|&(kind, _, _)| kind);
+    let mut shown = BTreeSet::new();
+    let mut occupied: Vec<(f64, f64, f64, f64)> = Vec::new();
+    svg.push_str("<g class=\"map-labels\" font-family=\"sans-serif\" font-size=\"13\" fill=\"#0f172a\" stroke=\"#f8fafc\" stroke-width=\"3\" paint-order=\"stroke\">");
+    for (kind, name, (x, y)) in names {
+        let name = name.trim();
+        if name.is_empty() || shown.contains(name) || name.chars().take(41).count() > 40 {
+            continue;
+        }
+        let width = name
+            .chars()
+            .map(|ch| if ch.is_ascii() { 8.0 } else { 14.0 })
+            .sum::<f64>();
+        let candidates = if kind == 0 {
+            [
+                (x + 8.0, y + 4.0),
+                (x - width - 8.0, y + 4.0),
+                (x - width / 2.0, y - 9.0),
+            ]
+        } else {
+            [
+                (x - width / 2.0, y - 6.0),
+                (x - width / 2.0, y + 17.0),
+                (x + 8.0, y + 4.0),
+            ]
+        };
+        for (left, baseline) in candidates {
+            let (right, top, bottom) = (left + width, baseline - 13.0, baseline + 4.0);
+            if left < 4.0
+                || right > 636.0
+                || top < 4.0
+                || bottom > 436.0
+                || occupied
+                    .iter()
+                    .any(|&(l, t, r, b)| left < r && right > l && top < b && bottom > t)
+            {
+                continue;
+            }
+            occupied.push((left, top, right, bottom));
+            shown.insert(name);
+            write!(
+                svg,
+                "<text x=\"{left:.2}\" y=\"{baseline:.2}\">{}</text>",
+                escape(name)
+            )
+            .unwrap();
+            break;
+        }
+        if occupied.len() == 80 {
+            break;
+        }
+    }
+    svg.push_str("</g>");
+}
+
+fn map_legend(svg: &mut String, kinds: [bool; 4]) {
+    svg.push_str(
+        "<g class=\"map-legend\" font-family=\"sans-serif\" font-size=\"13\" fill=\"#0f172a\">",
+    );
+    let mut x = 20;
+    for (kind, label) in ["Points", "Lines", "Areas", "Basemap"]
+        .into_iter()
+        .enumerate()
+    {
+        if !kinds[kind] {
+            continue;
+        }
+        let (fill, stroke) = PALETTE[kind];
+        match kind {
+            0 => write!(svg, "<circle cx=\"{}\" cy=\"454\" r=\"5\" fill=\"{fill}\"/>", x + 7),
+            1 => write!(svg, "<path d=\"M{x} 454h14\" stroke=\"{stroke}\" stroke-width=\"2\"/>"),
+            _ => write!(svg, "<rect x=\"{x}\" y=\"449\" width=\"14\" height=\"10\" fill=\"{fill}\" stroke=\"{stroke}\"/>"),
+        }.unwrap();
+        write!(svg, "<text x=\"{}\" y=\"459\">{label}</text>", x + 20).unwrap();
+        x += 105;
+    }
+    svg.push_str("</g>");
 }

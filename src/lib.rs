@@ -9,6 +9,7 @@
 mod ascii;
 mod bibliography;
 mod bpmn;
+#[cfg(feature = "browser-mockups")]
 mod browser;
 mod chart;
 mod fence;

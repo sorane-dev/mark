@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -138,6 +140,7 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
     let mut rows = Vec::new();
     let mut details = String::new();
     for (path, methods) in entries(&root["paths"]) {
+        let methods = local_target(methods, &root).unwrap_or(methods);
         for (method, operation) in entries(methods) {
             if !matches!(
                 method,
@@ -156,36 +159,52 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
                 repr(&operation["summary"]),
             ]);
             if selected.is_some() {
-                let parameters =
-                    items(&methods["parameters"]).chain(items(&operation["parameters"]));
                 details.push_str(&table(
                     "Parameters",
-                    &["Name", "In", "Required", "Type or reference"],
-                    parameters.map(|param| {
-                        vec![
-                            repr(&param["name"]),
-                            repr(&param["in"]),
-                            repr(&param["required"]),
-                            schema_type(&param["schema"], &root).or_ref(param),
-                        ]
-                    }),
+                    &["Name", "In", "Required", "Type", "Reference"],
+                    parameters(methods, operation, &root),
                 ));
+                let mut responses = Vec::new();
+                for (status, response) in entries(&operation["responses"]) {
+                    let target = local_target(response, &root).unwrap_or(response);
+                    for (media, schema) in media_types(target, &root) {
+                        responses.push(vec![
+                            status.into(),
+                            repr(&target["description"]),
+                            media,
+                            schema,
+                            repr(&response["$ref"]),
+                        ]);
+                    }
+                }
                 details.push_str(&table(
                     "Responses",
-                    &["Status", "Description", "Reference"],
-                    entries(&operation["responses"]).map(|(status, response)| {
-                        vec![
-                            status.into(),
-                            repr(&response["description"]),
-                            repr(&response["$ref"]),
-                        ]
-                    }),
+                    &["Status", "Description", "Media type", "Schema", "Reference"],
+                    responses,
                 ));
+                let body = &operation["requestBody"];
+                let target = local_target(body, &root).unwrap_or(body);
                 let security = operation.get("security").unwrap_or(&root["security"]);
                 details.push_str(&table(
                     "Request",
-                    &["Body", "Security"],
-                    [vec![repr(&operation["requestBody"]), repr(security)]],
+                    &[
+                        "Description",
+                        "Required",
+                        "Media type",
+                        "Schema",
+                        "Reference",
+                        "Security",
+                    ],
+                    media_types(target, &root).map(|(media, schema)| {
+                        vec![
+                            repr(&target["description"]),
+                            repr(&target["required"]),
+                            media,
+                            schema,
+                            repr(&body["$ref"]),
+                            repr(security),
+                        ]
+                    }),
                 ));
             }
         }
@@ -212,53 +231,109 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
     Ok(out)
 }
 
-trait ReferenceLabel {
-    fn or_ref(self, object: &Value) -> String;
-}
-
-impl ReferenceLabel for String {
-    fn or_ref(self, object: &Value) -> String {
-        if self.is_empty() {
-            repr(&object["$ref"])
+fn parameters(methods: &Value, operation: &Value, root: &Value) -> Vec<Vec<String>> {
+    let mut rows = Vec::<Vec<String>>::new();
+    for param in items(&methods["parameters"]).chain(items(&operation["parameters"])) {
+        let target = local_target(param, root).unwrap_or(param);
+        let row = vec![
+            repr(&target["name"]),
+            repr(&target["in"]),
+            repr(&target["required"]),
+            schema_type(&target["schema"], root),
+            repr(&param["$ref"]),
+        ];
+        if !row[0].is_empty()
+            && !row[1].is_empty()
+            && let Some(previous) = rows.iter_mut().find(|previous| previous[..2] == row[..2])
+        {
+            *previous = row;
         } else {
-            self
+            rows.push(row);
         }
     }
+    rows
+}
+
+fn media_types<'a>(
+    object: &'a Value,
+    root: &'a Value,
+) -> impl Iterator<Item = (String, String)> + 'a {
+    let content = &object["content"];
+    let placeholder = content.as_object().is_none_or(|object| object.is_empty());
+    entries(content)
+        .map(|(media, value)| (media.into(), schema_type(&value["schema"], root)))
+        .chain(placeholder.then(|| (String::new(), String::new())))
+}
+
+fn local_target<'a>(mut current: &'a Value, root: &'a Value) -> Option<&'a Value> {
+    let mut visited = Vec::new();
+    while let Some(reference) = current.get("$ref") {
+        let reference = reference.as_str()?;
+        if visited.len() == 16 || visited.contains(&reference) {
+            return None;
+        }
+        visited.push(reference);
+        let pointer = decode_fragment(reference.strip_prefix('#')?)?;
+        current = root.pointer(&pointer)?;
+    }
+    Some(current)
+}
+
+fn decode_fragment(fragment: &str) -> Option<Cow<'_, str>> {
+    if !fragment.contains('%') {
+        return Some(Cow::Borrowed(fragment));
+    }
+    let mut output = Vec::with_capacity(fragment.len());
+    let mut input = fragment.bytes();
+    while let Some(byte) = input.next() {
+        let byte = if byte == b'%' {
+            let high = char::from(input.next()?).to_digit(16)?;
+            let low = char::from(input.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        };
+        output.push(byte);
+    }
+    String::from_utf8(output).ok().map(Cow::Owned)
 }
 
 fn schema_type(schema: &Value, root: &Value) -> String {
     let reference = text(&schema["$ref"]);
-    if let Some(target) = reference
-        .strip_prefix('#')
-        .and_then(|path| root.pointer(path))
-    {
-        let kind = repr(&target["type"]);
+    if reference.is_empty() {
+        return repr(&schema["type"]);
+    }
+    if let Some(target) = local_target(schema, root) {
+        let kind = repr(schema.get("type").unwrap_or(&target["type"]));
         if !kind.is_empty() {
             return format!("{kind} ({reference})");
         }
     }
-    if !reference.is_empty() {
-        return reference.into();
-    }
-    repr(&schema["type"])
+    reference.into()
 }
 
 fn json_schema(source: &str) -> Rendered {
     let root = value(source)?;
-    let properties = root["properties"]
+    let schema = local_target(&root, &root).unwrap_or(&root);
+    let properties = schema["properties"]
         .as_object()
         .ok_or("expected a schema with properties")?;
     let rows = properties.iter().map(|(name, property)| {
-        let required = items(&root["required"]).any(|field| field.as_str() == Some(name));
+        let required = items(&schema["required"]).any(|field| field.as_str() == Some(name));
+        let target = local_target(property, &root).unwrap_or(property);
         vec![
             name.clone(),
             schema_type(property, &root),
             if required { "yes" } else { "" }.into(),
-            repr(&property["enum"]),
-            repr(&property["description"]),
+            repr(property.get("enum").unwrap_or(&target["enum"])),
+            repr(
+                property
+                    .get("description")
+                    .unwrap_or(&target["description"]),
+            ),
         ]
     });
-    let caption = text(&root["title"]);
+    let caption = text(root.get("title").unwrap_or(&schema["title"]));
     Ok(table(
         if caption.is_empty() {
             "JSON Schema"

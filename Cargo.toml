@@ -15,6 +15,8 @@ categories = ["parser-implementations", "text-processing", "wasm"]
 crate-type = ["rlib", "cdylib"]
 
 [features]
+default = ["browser-mockups"]
+browser-mockups = ["dep:turbo-dom-raster"]
 wasm = ["dep:wasm-bindgen"]
 
 [dependencies]
@@ -36,6 +38,6 @@ serde-saphyr = { version = "2.2", default-features = false, features = ["deseria
 sqlparser = { version = "0.64", default-features = false, features = ["std"] }
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 toml_parser = { version = "1.1", default-features = false }
-turbo-dom-raster = { version = "0.8.10", default-features = false }
+turbo-dom-raster = { version = "0.8.10", default-features = false, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.128", optional = true }
