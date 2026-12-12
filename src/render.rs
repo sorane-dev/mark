@@ -10,7 +10,10 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::p
 use regex::Regex;
 
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
-use crate::{Diagnostic, DiagnosticKind, Document, Fence, Heading, Metadata, RenderOptions};
+use crate::{
+    Diagnostic, DiagnosticKind, Document, Fence, Heading, Metadata, PreviewFormat, RenderOptions,
+    preview,
+};
 
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
 
@@ -158,6 +161,7 @@ impl<'a> Renderer<'a> {
                         .iter()
                         .position(|(event, _)| *event == Event::End(TagEnd::CodeBlock))
                         .expect("balanced fence");
+                    let mut rendered = None;
                     if let CodeBlockKind::Fenced(info) = kind {
                         let content: String = tail[..end]
                             .iter()
@@ -166,20 +170,31 @@ impl<'a> Renderer<'a> {
                                 _ => None,
                             })
                             .collect();
-                        let language = info.split_whitespace().next().unwrap_or_default();
+                        let mut words = info.split_whitespace();
+                        let language = words.next().unwrap_or_default();
                         if matches!(language, "math" | "latex" | "tex") {
-                            let rendered = self.math(&content, MathDisplay::Block, range.start);
-                            self.output.push(html(format!("{rendered}\n")));
-                        } else {
-                            self.output.push(event.clone());
-                            self.output
-                                .extend(tail[..=end].iter().map(|(event, _)| event.clone()));
+                            let markup = self.math(&content, MathDisplay::Block, range.start);
+                            rendered = Some(format!("{markup}\n"));
+                        } else if words.next() == Some("preview")
+                            && words.next().is_none()
+                            && let Some(format) = PreviewFormat::from_name(language)
+                        {
+                            match preview(&content, format) {
+                                Ok(preview) => rendered = Some(preview.html),
+                                Err(_) => self.diagnostic(
+                                    DiagnosticKind::InvalidStructuredPreview,
+                                    range.start,
+                                ),
+                            }
                         }
                         self.document.fences.push(Fence {
                             language: language.to_owned(),
                             info: info.to_string(),
                             source: content,
                         });
+                    }
+                    if let Some(markup) = rendered {
+                        self.output.push(html(markup));
                     } else {
                         self.output.push(event.clone());
                         self.output

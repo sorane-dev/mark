@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, error::Error, fmt};
 
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Number, Value};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use toml_parser::{Source, lexer::TokenKind};
@@ -55,18 +55,7 @@ pub fn parse_metadata(source: &str, format: MetadataFormat) -> Result<Metadata, 
     let fail = |message| MetadataError { format, message };
     let values = match format {
         MetadataFormat::Yaml if source.trim().is_empty() => BTreeMap::new(),
-        MetadataFormat::Yaml => {
-            let options = serde_saphyr::options! {
-                strict_booleans: true,
-                strict_indentation: true,
-                duplicate_keys: DuplicateKeyPolicy::Error,
-                merge_keys: MergeKeyPolicy::Error,
-                reject_unsupported_tags: true,
-                budget: serde_saphyr::budget! { max_documents: 1, max_aliases: 0 },
-            };
-            serde_saphyr::from_str_with_options(source, options)
-                .map_err(|error| fail(error.to_string()))?
-        }
+        MetadataFormat::Yaml => parse_yaml(source).map_err(|error| fail(error.to_string()))?,
         MetadataFormat::Toml => {
             let table =
                 toml::from_str::<toml::Table>(source).map_err(|error| fail(error.to_string()))?;
@@ -78,6 +67,18 @@ pub fn parse_metadata(source: &str, format: MetadataFormat) -> Result<Metadata, 
         }
     };
     Ok(Metadata { format, values })
+}
+
+pub(crate) fn parse_yaml<T: DeserializeOwned>(source: &str) -> Result<T, serde_saphyr::Error> {
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+        strict_indentation: true,
+        duplicate_keys: DuplicateKeyPolicy::Error,
+        merge_keys: MergeKeyPolicy::Error,
+        reject_unsupported_tags: true,
+        budget: serde_saphyr::budget! { max_documents: 1, max_aliases: 0 },
+    };
+    serde_saphyr::from_str_with_options(source, options)
 }
 
 fn toml_value(value: toml::Value) -> Result<Value, String> {

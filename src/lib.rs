@@ -9,6 +9,7 @@
 mod inline;
 mod metadata;
 mod notes;
+mod preview;
 mod render;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
+pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 
 /// Options shared by native builds and WebAssembly builds.
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -75,6 +77,7 @@ pub struct Diagnostic {
 pub enum DiagnosticKind {
     DuplicateFootnote,
     InvalidMath,
+    InvalidStructuredPreview,
     UnsafeUrl,
     UnknownTerm,
 }
@@ -90,7 +93,7 @@ pub fn render(source: &str, options: &RenderOptions) -> Result<Document, Metadat
 mod wasm {
     use wasm_bindgen::prelude::*;
 
-    use crate::{RenderOptions, render};
+    use crate::{PreviewFormat, RenderOptions, preview, render};
 
     /// Render to the same JSON representation as `sorane-render --json`.
     #[wasm_bindgen]
@@ -104,5 +107,14 @@ mod wasm {
         let document =
             render(source, &options).map_err(|error| JsError::new(&error.to_string()))?;
         serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Render structured data to the same JSON as `sorane-render --format FORMAT --json`.
+    #[wasm_bindgen]
+    pub fn preview_json(source: &str, format: &str) -> Result<String, JsError> {
+        let format = PreviewFormat::from_name(format)
+            .ok_or_else(|| JsError::new(&format!("unknown format {format}")))?;
+        let preview = preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
     }
 }

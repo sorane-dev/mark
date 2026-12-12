@@ -2,13 +2,14 @@
 
 use std::{env, error::Error, fs, io, process::ExitCode};
 
-use sorane_markup::{RenderOptions, render};
+use sorane_markup::{PreviewFormat, RenderOptions, preview, render};
 
-const USAGE: &str = "Usage: sorane-render [--json] [--options FILE] [FILE|-]";
+const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [FILE|-]";
 
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut json = false;
+    let mut format = None;
     let mut options = RenderOptions::default();
     let mut input = None;
     while let Some(arg) = args.next() {
@@ -18,6 +19,17 @@ fn run() -> Result<(), Box<dyn Error>> {
                 return Ok(());
             }
             Some("--json") => json = true,
+            Some("--format") => {
+                let name = args.next().ok_or("--format requires a name")?;
+                let name = name.to_str().ok_or("format name must be UTF-8")?;
+                format = match name {
+                    "markdown" => None,
+                    _ => Some(
+                        PreviewFormat::from_name(name)
+                            .ok_or_else(|| format!("unknown format {name}"))?,
+                    ),
+                };
+            }
             Some("--options") => {
                 let file = args.next().ok_or("--options requires a file")?;
                 options = serde_json::from_str(&fs::read_to_string(file)?)?;
@@ -33,11 +45,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
     };
-    let document = render(&source, &options)?;
-    if json {
-        println!("{}", serde_json::to_string(&document)?);
+    if let Some(format) = format {
+        let result = preview(&source, format)?;
+        if json {
+            println!("{}", serde_json::to_string(&result)?);
+        } else {
+            print!("{}", result.html);
+        }
     } else {
-        print!("{}", document.html);
+        let document = render(&source, &options)?;
+        if json {
+            println!("{}", serde_json::to_string(&document)?);
+        } else {
+            print!("{}", document.html);
+        }
     }
     Ok(())
 }

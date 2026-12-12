@@ -3,7 +3,7 @@
 A Rust library and CLI for rendering Markdown with Sorane extensions. The same
 crate builds for native platforms and WebAssembly. It accepts UTF-8 strings and
 produces HTML fragments, structured metadata, heading IDs, a fence inventory,
-and rendering diagnostics.
+and rendering diagnostics. It also renders structured data previews.
 
 ## Use from Rust
 
@@ -48,6 +48,39 @@ fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
 
+## Structured data previews
+
+`preview(source, PreviewFormat)` returns an HTML table and its format.
+The CLI takes `--format json|jsonl|yaml|toml|csv|tsv|xml`. The aliases
+`ndjson`, `yml`, and `tab` are also accepted. With `--json` it serializes
+the same result as the `preview_json(source, format)` Wasm export.
+
+Use a format name followed by `preview` to embed one of these tables in Markdown.
+An invalid preview falls back to escaped code and produces an
+`invalid_structured_preview` diagnostic. The usual language-only fence
+still renders as code.
+
+````markdown
+```json preview
+{"id": 9007199254740993, "label": "窓口"}
+```
+````
+
+- JSON preserves member order and number spelling. Paths start at `$` and use
+  JSON Pointer escaping. JSONL skips blank lines and prefixes each path with
+  the original one-based line number.
+- YAML uses the same parsing profile as front matter and accepts single
+  sequences and scalar roots. TOML follows the front matter value model.
+- CSV and TSV use the first record as the header and show the original text
+  values in each cell. Record widths must match the header.
+- XML displays elements, text, and attributes, with expanded namespace names
+  and sibling positions. DTD processing is disabled. XML names and values are
+  displayed as text.
+
+The previews accept UTF-8 with an optional BOM. Each source is limited to
+1 MiB, the rendered HTML to 2 MiB, the tree to 32 levels, and the table to 1,000
+fields. CSV and TSV count each header and data cell toward that limit.
+
 ## Syntax and rendering
 
 - CommonMark blocks and inlines, plus pipe tables with alignment, task lists,
@@ -76,15 +109,16 @@ Run native library and CLI tests from the soraneSites checkout. The suite
 covers full Japanese and TOML document HTML, CLI errors, a long repeated input,
 malformed input and mixed extensions. The CommonMark runner checks all 652
 examples in the pinned 0.31.2 corpus. The companion runner checks YAML Test
-Suite, toml-test 1.1, and cmark-gfm tables, strikethrough, and task lists. GFM and
+Suite, toml-test 1.1, JSONTestSuite, and cmark-gfm tables, strikethrough, and task lists. GFM and
 CommonMark policy differences are recorded by case and output fingerprint.
 The metadata tests compare decoded values and validate both invalid inputs and
 the crate's narrower metadata rules.
 
-CI compares native and Node Wasm JSON, including metadata and JSON-options
-errors. It checks the actual Sites YAML configuration against the TypeScript
-reader, then runs the Japanese reference with Wasm in Chromium and checks the
-resulting DOM under a strict CSP. It also checks the crate archive.
+CI compares native and Node Wasm JSON, including structured previews, metadata
+errors, and JSON options errors. It checks the actual Sites YAML configuration
+against the TypeScript reader, then renders the Japanese reference and structured
+previews with Wasm in Chromium and checks the DOM under a strict CSP. It also
+checks the crate archive.
 
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml --all-features

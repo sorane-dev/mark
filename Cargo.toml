@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
-description = "Rust Markdown rendering with YAML and TOML metadata and Sorane extensions"
+description = "Rust Markdown rendering with Sorane extensions and structured data previews"
 homepage = "https://sorane.dev"
 repository = "https://github.com/sorane-dev/sites"
 readme = "README.md"
@@ -18,11 +18,13 @@ crate-type = ["rlib", "cdylib"]
 wasm = ["dep:wasm-bindgen"]
 
 [dependencies]
+csv = "1.4"
 math-core = "0.9.1"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 regex = "1.13"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 toml_parser = { version = "1.1", default-features = false }
