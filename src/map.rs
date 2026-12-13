@@ -367,7 +367,7 @@ impl<'a> Map<'a> {
         shapes.sort_by_key(|shape| (!shape.feature().background, 2 - shape.kind()));
         let height = if legend { 474 } else { 440 };
         let mut svg = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"{height}\" viewBox=\"0 0 640 {height}\"><rect width=\"640\" height=\"{height}\" fill=\"#f8fafc\"/>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"{height}\" viewBox=\"0 0 640 {height}\">",
         );
         let mut names = Vec::new();
         let mut kinds = [false; 4];

@@ -112,7 +112,8 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         .get_or_init(Resources::load)
         .as_ref()
         .map_err(Clone::clone)?;
-    let content = format!("#set page(width: {width}pt, height: auto, margin: 16pt)\n{source}");
+    let content =
+        format!("#set page(width: {width}pt, height: auto, margin: 16pt, fill: none)\n{source}");
     let world = FenceWorld {
         source: Source::detached(content),
         resources,

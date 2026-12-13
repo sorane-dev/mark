@@ -90,7 +90,9 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     if grid.width() > 2400 || grid.height() > 6000 {
         return Err("ABNF diagram is too large; select a rule with rule=".into());
     }
-    let svg = Diagram::with_default_css(grid).to_string();
+    let mut diagram = Diagram::with_default_css(grid);
+    diagram.add_css("svg.railroad { background: transparent; }");
+    let svg = diagram.to_string();
     let figure = render_image(source, "abnf", attrs, DiagramImage::Svg(svg))?;
     Ok(format!(
         "{figure}<details class=\"grammar-source\"><summary>ABNF source</summary><pre><code class=\"language-abnf\">{}</code></pre></details>\n",

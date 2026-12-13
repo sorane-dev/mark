@@ -1,12 +1,30 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::sync::Once;
+
 use charts_rs::{
-    BarChart, BoxPlotChart, BoxPlotSeries, Color, HeatmapChart, HistogramChart, HorizontalBarChart,
-    LineChart, PieChart, RadarChart, RadarIndicator, ScatterChart, Series,
+    BarChart, BoxPlotChart, BoxPlotSeries, Color, DiagramLanguage, DiagramRenderOptions,
+    HeatmapChart, HistogramChart, HorizontalBarChart, LineChart, PieChart, RadarChart,
+    RadarIndicator, ScatterChart, Series,
 };
 use serde::Deserialize;
 
 use crate::metadata::parse_yaml;
+
+pub(crate) fn render_diagram(language: DiagramLanguage, source: &str) -> Result<String, String> {
+    const THEME_NAME: &str = "sorane-mark-transparent";
+    static REGISTER_THEME: Once = Once::new();
+    REGISTER_THEME.call_once(|| {
+        let mut theme = (*charts_rs::get_theme(charts_rs::THEME_LIGHT)).clone();
+        theme.background_color.a = 0;
+        charts_rs::add_theme(THEME_NAME, theme);
+    });
+
+    // A theme default lets declarations such as DOT's bgcolor take precedence.
+    let mut options = DiagramRenderOptions::default();
+    options.theme = Some(THEME_NAME.into());
+    charts_rs::render_diagram(language, source, &options).map_err(|error| error.to_string())
+}
 
 #[derive(Deserialize)]
 struct Chart {
@@ -120,6 +138,7 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
         ($chart:expr) => {{
             let mut plot = $chart;
             plot.title.text = chart.title;
+            plot.background_color.a = 0;
             if !palette.is_empty() {
                 plot.series.colors.clone_from(&palette);
             }

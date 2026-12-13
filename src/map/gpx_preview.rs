@@ -147,7 +147,7 @@ impl Profile {
             )
         };
         let mut svg = String::from(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><rect width="720" height="194" fill="#fff"/><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><g font-family="sans-serif" font-size="13" fill="#26374b">"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><g font-family="sans-serif" font-size="13" fill="#26374b">"##,
         );
         write!(svg, r#"<text x="76" y="30" text-anchor="end">{high:.0} m</text><text x="76" y="151" text-anchor="end">{low:.0} m</text><text x="82" y="174">0 km</text><text x="690" y="174" text-anchor="end">{:.2} km</text></g>"#, self.distance / 1000.0).unwrap();
         for section in &self.sections {

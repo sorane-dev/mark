@@ -35,6 +35,8 @@ fn packet_fields_keep_bit_widths_labels_and_original_source() {
     }
     assert!(svg.contains("width=\"120.00\""));
     assert!(svg.contains("width=\"360.00\""));
+    assert!(svg.contains("fill=\"#eff6ff\""));
+    assert!(!svg.contains("<rect width=\"688\""));
 }
 
 #[cfg(feature = "diagrams")]
