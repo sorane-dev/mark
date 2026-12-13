@@ -5,6 +5,23 @@ use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 const PUBLICATION: &str = include_str!("fixtures/compatibility/static-publication-blocks.md");
 
 #[test]
+fn prompt_preserves_text_and_escapes_its_title_and_body() {
+    let source = "Compare <client> & server.\n  Keep indentation.";
+    let info = r#"prompt title="TLS <check>""#;
+    let expected = concat!(
+        r#"<figure class="prompt-preview"><figcaption>TLS &lt;check&gt;</figcaption>"#,
+        "<pre><code>Compare &lt;client&gt; &amp; server.\n  Keep indentation.</code></pre></figure>\n",
+    );
+    assert_eq!(render_fence(source, info).unwrap().unwrap(), expected);
+    let markdown = format!("```{info}\n{source}\n```\n");
+    let document = render(&markdown, &RenderOptions::default()).unwrap();
+    assert!(document.diagnostics.is_empty());
+    assert!(document.html.contains(expected.trim_end()));
+    assert_eq!(document.fences[0].source.trim_end(), source);
+    assert!(render_fence(source, "code").is_none());
+}
+
+#[test]
 fn document_renders_patch_tables_and_timed_transcripts() {
     let document = render(PUBLICATION, &RenderOptions::default()).unwrap();
     assert!(

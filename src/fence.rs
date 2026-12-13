@@ -169,7 +169,7 @@ fn render_fence_with_options(
         && !publication_preview
         && !matches!(
             language,
-            "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg"
+            "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg" | "prompt"
         )
     {
         return None;
@@ -320,6 +320,14 @@ fn render_core(
             .map_err(|error| error.to_string());
     }
     match language {
+        "prompt" => {
+            let title = attribute(attrs, "title").filter(|title| !title.trim().is_empty());
+            Ok(format!(
+                "<figure class=\"prompt-preview\"><figcaption>{}</figcaption><pre><code>{}</code></pre></figure>\n",
+                escape(title.as_deref().unwrap_or("Prompt")),
+                escape(source),
+            ))
+        }
         "word-bibliography" => crate::bibliography::read(source)
             .map(|entries| crate::bibliography::list_html(&entries, false))
             .ok_or_else(|| "invalid Word bibliography".into()),

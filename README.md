@@ -129,6 +129,19 @@ document, while page chrome and webfont delivery belong to the host.
   inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
   below the outer table.
 
+### Prompts
+
+Use a `prompt` fence for plain text a reader can paste into an assistant.
+The optional `title="…"` labels the block. The renderer preserves the text and
+escapes HTML. A host can offer a copy button on the rendered block.
+
+~~~markdown
+```prompt title="Compare two TLS observations"
+List the negotiated key exchange group and the server authentication signature
+for each connection. Mark any field that is missing from the output.
+```
+~~~
+
 ### Patch and subtitle previews
 
 Use the `preview` flag to publish a unified patch or a text transcript.
