@@ -480,6 +480,14 @@ field widths, labels, source retention and malformed packet diagnostics.
 The corpus runners download pinned upstream inputs and check their SHA-256.
 The authored Rust tests run offline once their dependencies have been fetched.
 
+## Releases
+
+Update the version in `Cargo.toml` and refresh `Cargo.lock`. After CI passes
+on `main`, push the matching tag, for example `v0.1.1`. The publish workflow
+checks the tag and the successful CI run for its commit, then publishes using
+crates.io Trusted Publishing. Run the workflow manually from `main` to verify
+its authentication without releasing a version.
+
 ## License
 
 Licensed under either the [MIT license](LICENSE-MIT) or the [Apache License,

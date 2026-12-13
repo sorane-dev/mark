@@ -1,0 +1,61 @@
+name: Publish sorane-mark
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: crates.io Trusted Publishing
+    if: >-
+      github.repository == 'sorane-dev/mark' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        if: github.event_name == 'push'
+        run: rustup toolchain install 1.96.0 --profile minimal
+      - name: Verify release tag and CI
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cargo +1.96.0 metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sorane-mark") | .version')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must match Cargo.toml (expected v$version)"
+            exit 1
+          fi
+          commit=$(git rev-parse HEAD)
+          tested_commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --event push --branch main --commit "$commit" --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty')
+          if [[ "$tested_commit" != "$commit" ]]; then
+            echo "::error::The tagged commit requires a successful CI run on main"
+            exit 1
+          fi
+      - name: Authenticate with crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish tagged version
+        if: github.event_name == 'push'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo +1.96.0 publish --locked --all-features --registry crates-io
