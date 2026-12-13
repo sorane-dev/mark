@@ -258,6 +258,27 @@ if (flags.includes("--browser")) {
     assert.equal(await page.locator(".diagram--abnf img").getAttribute("alt"), "受付メッセージの構文図");
     assert.match(await page.locator(".grammar-source code").textContent(), /2\*4DIGIT/);
     assert.equal(await page.getByText("SHACL property shapes", { exact: true }).count(), 1);
+
+    // An actual narrow viewport must contain both the disclosure and the source view.
+    const bom = JSON.parse(semantic.split("```cyclonedx preview\n")[1].split("\n```")[0]);
+    const longName = `Certificate-${"x".repeat(140)}`;
+    bom.components.push({ type: "cryptographic-asset", name: longName, description: "Certificate details" });
+    const bomSource = JSON.stringify(bom, null, 2);
+    const bomMarkdown = `\`\`\`cyclonedx preview view=crypto source=full\n${bomSource}\n\`\`\`\n`;
+    const bomRendered = await render(page, bomMarkdown, options);
+    assertDocument(bomRendered, nativeJson(bomMarkdown), "Chromium CycloneDX disclosure");
+    await page.setViewportSize({ width: 390, height: 780 });
+    await page.evaluate((html) => { document.body.innerHTML = html; }, JSON.parse(bomRendered).html);
+    const component = page.locator(".cyclonedx-entry").filter({ hasText: longName });
+    assert.equal(await component.locator("dl").isVisible(), false);
+    await component.locator("summary").press("Enter");
+    assert.equal(await component.locator("dl").isVisible(), true);
+    const sourcePanel = page.locator(".cyclonedx-source");
+    assert.equal(await sourcePanel.locator("pre").isVisible(), false);
+    await sourcePanel.locator("summary").press("Space");
+    assert.equal(await sourcePanel.locator("pre").isVisible(), true);
+    assert.equal(await sourcePanel.locator("code").textContent(), `${bomSource}\n`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     console.log("Chromium loads only used modules, shares concurrent loads, preserves failed fences, and retries a failed module.");
   } finally {
     await browser.close();
