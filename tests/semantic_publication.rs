@@ -50,8 +50,7 @@ fn publishes_the_five_previews_in_a_shared_document() {
     assert!(
         svg.root_element()
             .children()
-            .filter(|node| node.has_tag_name("style"))
-            .last()
+            .rfind(|node| node.has_tag_name("style"))
             .and_then(|node| node.text())
             .unwrap()
             .contains("background: transparent")
