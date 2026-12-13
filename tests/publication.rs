@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use sorane_markup::{DiagnosticKind, RenderOptions, render};
+use sorane_mark::{DiagnosticKind, RenderOptions, render};
 
 #[test]
 fn publication_links_and_table_merges_preserve_content_and_targets() {

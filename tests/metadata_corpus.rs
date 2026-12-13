@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sorane_markup::{MetadataFormat, parse_metadata};
+use sorane_mark::{MetadataFormat, parse_metadata};
 
 fn corpus_path(variable: &str) -> PathBuf {
     PathBuf::from(env::var_os(variable).expect("run scripts/test-markup-corpora.sh"))

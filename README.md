@@ -1,4 +1,4 @@
-# sorane-markup
+# soraneMark
 
 A Rust library and CLI for rendering Markdown with Sorane extensions. The same
 crate builds for native platforms and WebAssembly. It accepts UTF-8 strings and
@@ -7,8 +7,11 @@ and rendering diagnostics. It also renders structured data previews.
 
 ## Use from Rust
 
+The Cargo package is `sorane-mark` and its Rust library name is `sorane_mark`.
+Rust 1.96 or newer is required.
+
 ```rust
-use sorane_markup::{RenderOptions, render};
+use sorane_mark::{RenderOptions, render};
 
 let document = render(
     "---\ntitle: 案内\n---\n\n## 手続 {#apply}\n\n{申請|しんせい}の案内。",
@@ -35,11 +38,17 @@ non-finite floats are rejected.
 
 ## Use from the command line
 
-From the soraneSites checkout with Rust 1.96 or newer:
+Install `sorane-render` from the source repository with Rust 1.96 or newer:
 
 ```sh
-cargo run --locked --manifest-path rust/Cargo.toml -p sorane-markup --bin sorane-render -- page.md
-cargo run --locked --manifest-path rust/Cargo.toml -p sorane-markup --bin sorane-render -- --json page.md
+cargo install --locked --git https://github.com/sorane-dev/mark --bin sorane-render
+```
+
+From a local checkout:
+
+```sh
+cargo run --locked -p sorane-mark --bin sorane-render -- page.md
+cargo run --locked -p sorane-mark --bin sorane-render -- --json page.md
 ```
 
 With `-` or no input path, the command reads from standard input. Supply a JSON
@@ -47,6 +56,8 @@ file with `--options FILE` to resolve glossary terms, linked notes, and images. 
 fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
+For standalone HTML pages, include [sorane-mark.css](assets/sorane-mark.css)
+for Japanese composition and fence styles.
 
 ## Publication markup
 
@@ -108,15 +119,15 @@ Format references include [Git patch format](https://git-scm.com/docs/diff-forma
 ## Split WebAssembly for previews
 
 With the Rust `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.128
-installed, build the loader and its modules from the soraneSites checkout:
+installed, build the loader and its modules from this checkout:
 
 ```sh
-rust/sorane-markup/wasm/build.sh dist/markup-wasm
+wasm/build.sh dist/markup-wasm
 ```
 
 Serve the output directory with its subdirectories intact and use the
-loader from an ES module. Node also supports importing the loader from the
-local filesystem.
+loader from an ES module. The output includes the preview stylesheet.
+Node also supports importing the loader from the local filesystem.
 
 ```js
 import { renderJson, fenceHtml, previewJson } from "./markup-wasm/loader.mjs";
@@ -434,7 +445,7 @@ are embedded as images during the build and pages need no diagram script.
 
 ## Regression tests
 
-Run native library and CLI tests from the soraneSites checkout. The suite
+Run native library and CLI tests from this checkout. The suite
 covers full Japanese and TOML document HTML, CLI errors, a long repeated input,
 malformed input and mixed extensions. The CommonMark runner checks all 652
 examples in the pinned 0.31.2 corpus. The companion runner checks YAML Test
@@ -444,19 +455,19 @@ The metadata tests compare decoded values and validate both invalid inputs and
 the crate's narrower metadata rules.
 
 CI compares native and Node Wasm JSON, including structured previews, metadata
-errors, and JSON options errors. It checks the actual Sites YAML configuration
-against the TypeScript reader, then renders the Japanese reference and structured
-previews and a mixed diagram document with Wasm in Chromium under a strict CSP.
+errors, and JSON options errors. It renders the Japanese reference, structured
+previews, and a mixed diagram document with Wasm in Chromium under a strict CSP.
 The split Wasm test compares document output with the native CLI and
 checks lazy loading, shared module initialization, and recovery from an
-unavailable renderer in Chromium. CI also exercises native fences in the
-Sites build and checks the crate archive.
+unavailable renderer in Chromium. The Sites build integration and comparison
+with the Sites YAML reader run in the [Sites repository](https://github.com/sorane-dev/sites).
+This repository checks that the crate archive builds independently.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml --all-features
+cargo test --locked --all-features
 scripts/test-markup-commonmark.sh
 scripts/test-markup-corpora.sh
-cargo package --locked --manifest-path rust/Cargo.toml -p sorane-markup --all-features
+cargo package --locked -p sorane-mark --all-features
 ```
 
 The ASCII compatibility fixtures are shared inputs for both products. Set

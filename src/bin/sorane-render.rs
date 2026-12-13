@@ -3,7 +3,7 @@
 use std::{env, error::Error, fs, io, process::ExitCode};
 
 use serde::{Deserialize, Serialize};
-use sorane_markup::{PreviewFormat, RenderOptions, preview, render, render_fence};
+use sorane_mark::{PreviewFormat, RenderOptions, preview, render, render_fence};
 
 const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [FILE|-]";
 

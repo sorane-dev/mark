@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, env, fs, sync::LazyLock};
 
 use regex::{Captures, Regex};
-use sorane_markup::{RenderOptions, render};
+use sorane_mark::{RenderOptions, render};
 
 mod support;
 

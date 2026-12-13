@@ -2,7 +2,7 @@
 
 #[cfg(feature = "standard-fences")]
 mod publication {
-    use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
+    use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
     #[test]
     fn renders_citations_rdf_skos_and_terminal_transcripts_in_one_document() {
@@ -136,7 +136,7 @@ mod publication {
 #[test]
 fn typst_lays_out_math_and_pages_using_the_embedded_world() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use sorane_markup::render_fence;
+    use sorane_mark::render_fence;
 
     let source = "= Formula\n$ sum_(i=1)^3 i = 6 $\n#pagebreak()\nThe second page.";
     let html = render_fence(

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::json;
-use sorane_markup::{
+use sorane_mark::{
     DiagnosticKind, Document, GlossaryTerm, MetadataFormat, RenderOptions, parse_metadata, render,
 };
 

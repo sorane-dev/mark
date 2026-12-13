@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const [directory, binary, ...flags] = process.argv.slice(2);
+assert.ok(directory && binary && flags.every((flag) => flag === "--browser"),
+  "Usage: node scripts/test-markup-wasm-split.mjs SPLIT_DIRECTORY NATIVE_BINARY [--browser]");
+
+const fixtures = new URL("../tests/fixtures/", import.meta.url);
+const optionsPath = fileURLToPath(new URL("options.json", fixtures));
+const read = (name) => readFileSync(new URL(name, fixtures), "utf8");
+const options = read("options.json");
+const map = read("compatibility/static-map.md");
+const mixed = read("native-fences.md");
+const publication = read("compatibility/extended-publication.md");
+const staticBlocks = read("compatibility/static-publication-blocks.md");
+const data = read("compatibility/data-publication.md");
+const references = read("compatibility/linked-data-and-references.md");
+const csl = read("compatibility/csl-publication.md");
+const semantic = read("compatibility/semantic-publication.md");
+const allModules = references + "\n" + mixed + "\n" + map + "\n" + data + "\n" + semantic;
+const sample = [
+  "\uFEFF---", "title: 分割プレビュー", "id: 9007199254740993", "---", "",
+  "## 地図", "", map.replace(/\n$/, ""), "",
+  "> ```topojson", '> {"type":"Topology","arcs":[],"objects":{"site":{"type":"Point","coordinates":[139,35]}}}',
+  "> ```", "", "```text", "mermaid はここでは原文", "```", "",
+].join("\r\n");
+const cases = [
+  ["Japanese reference", read("reference-ja.md")],
+  ["Structured metadata", read("portable.toml.md")],
+  ["All renderer groups", allModules],
+  ["Charts, GPX, calendar, and JSON Canvas", data],
+  ["RDF graph, bibliography, and terminal screens", references],
+  ["CSL-JSON bibliography", csl],
+  ["Grammars, specifications, inventory, and RDF shapes", semantic],
+  ["Publication links and table merges", read("compatibility/publication.md") + "\n" + map],
+  ["Publication directives, notes, and nested tables", publication + "\n::::{note}\n\n" + map + "\n::::\n"],
+  ["Static patch and timed transcripts", staticBlocks],
+  ["Mermaid SVG with HTML labels", read("compatibility/mermaid-svg-labels.md")],
+  ["Nested fences with BOM and CRLF", sample],
+  ["Mixed success, error, and unknown", [
+    "```mermaid", "unknown diagram", "```", "",
+    "```plantuml", "@startuml", "!include example.puml", "@enduml", "```", "",
+    "```geojson", '{"type":"Point","coordinates":[200,0]}', "```", "",
+    "```json preview", '{"number":9007199254740993}', "```", "",
+    "```unknown-engine", "<script>inert</script>", "```", "",
+    "```abnf preview", "token = 4*2DIGIT", "```", "",
+  ].join("\n")],
+];
+
+function nativeJson(source) {
+  const result = spawnSync(binary, ["--json", "--options", optionsPath, "-"], { input: source, encoding: "utf8" });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trimEnd();
+}
+
+const normalizePng = (json) => json.replaceAll(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, "data:image/png;base64,MOCKUP");
+function assertDocument(actual, expected, label) {
+  actual = normalizePng(actual);
+  expected = normalizePng(expected);
+  if (actual === expected) return;
+  let offset = 0;
+  while (offset < actual.length && offset < expected.length && actual[offset] === expected[offset]) offset++;
+  assert.fail(`${label} differs at character ${offset}. Actual ${JSON.stringify(actual.slice(offset, offset + 100))}; expected ${JSON.stringify(expected.slice(offset, offset + 100))}`);
+}
+
+const loader = await import(pathToFileURL(resolve(directory, "loader.mjs")));
+for (const [name, source] of cases) {
+  assertDocument(await loader.renderJson(source, options), nativeJson(source), name);
+}
+assert.match(await loader.renderJson(sample), /"id":9007199254740993/);
+assert.equal(await loader.fenceHtml("fn main() {}", "rust"), undefined);
+assert.match(await loader.fenceHtml("https://example.org", "link"), /href="https:\/\/example\.org"/);
+assert.match(await loader.fenceHtml("flowchart LR\nA --> B", "mermaid"), /data:image\/svg\+xml/);
+await assert.rejects(loader.fenceHtml("not a graph", "mermaid"), /mermaid fence/);
+assert.match(await loader.previewJson("value\n123", "csv"), /123/);
+assert.match(await loader.fenceHtml("@@ -1 +1 @@\n-before\n+after\n", "diff preview"), /<ins>\+after<\/ins>/);
+await assert.rejects(loader.fenceHtml("WEBVTT\n\n", "vtt preview"), /no subtitle cues/);
+const mapsOnly = await import(pathToFileURL(resolve(directory, "maps/sorane_mark.js")));
+assert.equal(mapsOnly.render_json, undefined);
+assert.equal(mapsOnly.fence_html("https://example.org", "link"), undefined);
+const core = await import(pathToFileURL(resolve(directory, "core/sorane_mark.js")));
+const requested = JSON.parse(core.fence_requests_json(data, options)).map(({ module }) => module);
+assert.deepEqual([...new Set(requested)], ["diagrams", "maps", "calendars", "canvases"]);
+const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);
+assert.deepEqual([...new Set(publicationModules)], ["references", "rdf", "terminals"]);
+const semanticModules = JSON.parse(core.fence_requests_json(semantic, options)).map(({ module }) => module);
+assert.deepEqual([...new Set(semanticModules)], ["grammars", "specifications", "rdf"]);
+assert.deepEqual(JSON.parse(core.fence_requests_json("# Other content\n\n" + csl, options)), []);
+console.log(`Split Wasm matches native in Node for ${cases.length} documents and standalone fences.`);
+
+if (flags.includes("--browser")) {
+  const { chromium } = await import("@playwright/test");
+  const executablePath = process.env.SORANE_MARKUP_CHROME;
+  const browser = await chromium.launch(executablePath ? { executablePath } : {});
+  const groups = ["core", "diagrams", "maps", "plantuml", "specifications", "browser-mockups", "calendars", "canvases",
+    "rdf", "terminals", "references", "grammars"];
+  const artifacts = new Map([["/loader.mjs", "text/javascript"]]);
+  for (const group of groups) {
+    artifacts.set(`/${group}/sorane_mark.js`, "text/javascript");
+    artifacts.set(`/${group}/sorane_mark_bg.wasm`, "application/wasm");
+  }
+  const render = (page, source, options) => page.evaluate(async ({ source, options }) => {
+    const loader = await import("/loader.mjs");
+    return loader.renderJson(source, options);
+  }, { source, options });
+  const wasmPath = (group) => `/${group}/sorane_mark_bg.wasm`;
+
+  try {
+    const page = await browser.newPage();
+    const requests = [];
+    let failMaps = false;
+    await page.route("https://split-markup.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/") {
+        return route.fulfill({
+          contentType: "text/html",
+          headers: {
+            "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src data:; style-src 'self'",
+          },
+          body: '<!doctype html><meta charset="utf-8">',
+        });
+      }
+      if (path === "/main.css") return route.fulfill({
+        contentType: "text/css",
+        path: join(directory, "sorane-mark.css"),
+      });
+      const contentType = artifacts.get(path);
+      if (!contentType) return route.abort();
+      requests.push(path);
+      if (failMaps && path === wasmPath("maps")) return route.fulfill({ status: 503 });
+      return route.fulfill({ contentType, path: join(directory, path) });
+    });
+    await page.goto("https://split-markup.test/");
+
+    const plain = "## [25]{.tcy}日\n\n```rust\nfn main() {}\n```";
+    assert.equal(await render(page, plain, options), nativeJson(plain));
+    assert.deepEqual(requests, ["/loader.mjs", "/core/sorane_mark.js", wasmPath("core")]);
+    const publicationJson = await render(page, publication, options);
+    assert.equal(publicationJson, nativeJson(publication));
+    assert.equal(requests.length, 3, "publication directives use only the core module");
+    const publicationDom = await page.evaluate((html) => {
+      const body = document.createElement("article");
+      body.innerHTML = html;
+      return {
+        mathNamespace: body.querySelector("#eq_total math")?.namespaceURI,
+        linkingToFigure: body.querySelector('a[href="#fig_total"]')?.hash,
+        nestedTables: body.querySelectorAll("table table").length,
+        headerSpan: body.querySelector("tbody > tr > th")?.rowSpan,
+      };
+    }, JSON.parse(publicationJson).html);
+    assert.deepEqual(publicationDom, {
+      mathNamespace: "http://www.w3.org/1998/Math/MathML",
+      linkingToFigure: "#fig_total",
+      nestedTables: 3,
+      headerSpan: 3,
+    });
+    const staticJson = await render(page, staticBlocks, options);
+    assert.equal(staticJson, nativeJson(staticBlocks));
+    assert.equal(requests.length, 3, "patch and subtitle blocks use only the core module");
+    const staticDom = await page.evaluate((html) => {
+      const body = document.createElement("article");
+      body.innerHTML = html;
+      return {
+        addedLines: [...body.querySelectorAll(".patch-added ins")].map((line) => line.textContent),
+        speakers: [...body.querySelectorAll(".transcript-speaker")].map((speaker) => speaker.textContent),
+        lastTime: [...body.querySelectorAll("time")].at(-1)?.dateTime,
+        scripts: body.querySelectorAll("script").length,
+      };
+    }, JSON.parse(staticJson).html);
+    assert.deepEqual(staticDom, {
+      addedLines: ["+ 新手順 <reviewed>", "+ 受付番号を控える"],
+      speakers: ["受付係:"],
+      lastTime: "PT6.020S",
+      scripts: 0,
+    });
+    await assert.rejects(render(page, mixed, "{"), /JSON|object|column/i);
+    await assert.rejects(render(page, "---\nbad: [\n---\n" + mixed, options), /YAML|bracket|sequence/i);
+    assert.equal(requests.length, 3);
+
+    failMaps = true;
+    const failed = JSON.parse(await render(page, sample + "\n```mermaid\nflowchart LR\nA --> B\n```", options));
+    assert.equal(failed.diagnostics.length, 2);
+    assert.ok(failed.diagnostics.every(({ kind }) => kind === "invalid_fence"));
+    assert.match(failed.html, /language-geojson/);
+    assert.match(failed.html, /language-topojson/);
+    assert.match(failed.html, /diagram--mermaid/);
+    assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 1);
+    assert.equal(requests.filter((path) => path === wasmPath("diagrams")).length, 1);
+    assert.equal(requests.length, 7);
+
+    failMaps = false;
+    assert.equal(await render(page, sample, options), nativeJson(sample));
+    assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 2);
+    const rendered = await render(page, allModules, options);
+    assertDocument(rendered, nativeJson(allModules), "Chromium document");
+    for (const name of groups.filter((group) => group !== "maps")) {
+      assert.equal(requests.filter((path) => path === wasmPath(name)).length, 1, name);
+    }
+    await render(page, allModules, options);
+    assert.equal(requests.length, artifacts.size + 1, "the loader reuses all initialized modules");
+    const images = await page.evaluate(async (html) => {
+      document.body.innerHTML = html;
+      const images = [...document.images];
+      await Promise.all(images.map((image) => image.decode()));
+      return images.length;
+    }, JSON.parse(rendered).html);
+    assert.ok(images >= 16);
+    await page.addStyleTag({ url: "/main.css" });
+    assert.equal(await page.locator(".terminal-preview .term-fg-2").evaluate((span) => getComputedStyle(span).color),
+      "rgb(126, 216, 145)");
+    assert.equal(await page.locator('a[href="#sorane-bib-Guide"]').textContent(), "1, p. 12");
+    assert.equal(await page.locator("#sorane-bib-Guide").count(), 1);
+    assert.equal(await page.locator(".rdf-preview table").count(), 5);
+    assert.equal(await page.locator(".diagram--abnf img").getAttribute("alt"), "受付メッセージの構文図");
+    assert.match(await page.locator(".grammar-source code").textContent(), /2\*4DIGIT/);
+    assert.equal(await page.getByText("SHACL property shapes", { exact: true }).count(), 1);
+    console.log("Chromium loads only used modules, shares concurrent loads, preserves failed fences, and retries a failed module.");
+  } finally {
+    await browser.close();
+  }
+}

@@ -1,12 +1,12 @@
 [package]
-name = "sorane-markup"
+name = "sorane-mark"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "Rust Markdown rendering with Sorane extensions and structured data previews"
 homepage = "https://sorane.dev"
-repository = "https://github.com/sorane-dev/sites"
+repository = "https://github.com/sorane-dev/mark"
 readme = "README.md"
 keywords = ["markdown", "yaml", "toml", "mathml", "ruby"]
 categories = ["parser-implementations", "text-processing", "wasm"]

@@ -2,7 +2,7 @@
 
 #[cfg(any(feature = "standard-fences", feature = "maps"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
+use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
 #[cfg(feature = "standard-fences")]
 const FIXTURE: &str = include_str!("fixtures/native-fences.md");

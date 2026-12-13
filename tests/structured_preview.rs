@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use sorane_markup::{DiagnosticKind, PreviewFormat, RenderOptions, preview, render};
+use sorane_mark::{DiagnosticKind, PreviewFormat, RenderOptions, preview, render};
 
 #[test]
 fn json_preserves_number_spelling_member_order_and_repeated_keys() {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
+use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
 const PUBLICATION: &str = include_str!("fixtures/compatibility/static-publication-blocks.md");
 

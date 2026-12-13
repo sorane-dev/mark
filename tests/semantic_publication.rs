@@ -3,7 +3,7 @@
 #![cfg(feature = "standard-fences")]
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
+use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
 const SOURCE: &str = include_str!("fixtures/compatibility/semantic-publication.md");
 

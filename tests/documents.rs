@@ -8,8 +8,8 @@ use std::{
 
 use serde_json::{Value, json};
 #[cfg(feature = "diagrams")]
-use sorane_markup::DiagnosticKind;
-use sorane_markup::{Document, RenderOptions, render};
+use sorane_mark::DiagnosticKind;
+use sorane_mark::{Document, RenderOptions, render};
 
 const REFERENCE: &str = include_str!("fixtures/reference-ja.md");
 const PORTABLE: &str = include_str!("fixtures/portable.toml.md");

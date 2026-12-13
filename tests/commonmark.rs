@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, env, fs, sync::LazyLock};
 
 use regex::Regex;
 use serde::Deserialize;
-use sorane_markup::{MetadataError, RenderOptions, render};
+use sorane_mark::{MetadataError, RenderOptions, render};
 
 mod support;
 

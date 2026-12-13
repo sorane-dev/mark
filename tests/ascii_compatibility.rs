@@ -2,7 +2,7 @@
 
 #[cfg(feature = "diagrams")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sorane_markup::{DiagnosticKind, RenderOptions, render};
+use sorane_mark::{DiagnosticKind, RenderOptions, render};
 
 #[cfg(feature = "diagrams")]
 fn image(html: &str) -> String {

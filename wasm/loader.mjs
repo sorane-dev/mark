@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 const imports = new Map([
-  ["core", () => import("./core/sorane_markup.js")],
-  ["diagrams", () => import("./diagrams/sorane_markup.js")],
-  ["maps", () => import("./maps/sorane_markup.js")],
-  ["plantuml", () => import("./plantuml/sorane_markup.js")],
-  ["specifications", () => import("./specifications/sorane_markup.js")],
-  ["browser-mockups", () => import("./browser-mockups/sorane_markup.js")],
-  ["calendars", () => import("./calendars/sorane_markup.js")],
-  ["canvases", () => import("./canvases/sorane_markup.js")],
-  ["rdf", () => import("./rdf/sorane_markup.js")],
-  ["terminals", () => import("./terminals/sorane_markup.js")],
-  ["references", () => import("./references/sorane_markup.js")],
-  ["grammars", () => import("./grammars/sorane_markup.js")],
+  ["core", () => import("./core/sorane_mark.js")],
+  ["diagrams", () => import("./diagrams/sorane_mark.js")],
+  ["maps", () => import("./maps/sorane_mark.js")],
+  ["plantuml", () => import("./plantuml/sorane_mark.js")],
+  ["specifications", () => import("./specifications/sorane_mark.js")],
+  ["browser-mockups", () => import("./browser-mockups/sorane_mark.js")],
+  ["calendars", () => import("./calendars/sorane_mark.js")],
+  ["canvases", () => import("./canvases/sorane_mark.js")],
+  ["rdf", () => import("./rdf/sorane_mark.js")],
+  ["terminals", () => import("./terminals/sorane_mark.js")],
+  ["references", () => import("./references/sorane_mark.js")],
+  ["grammars", () => import("./grammars/sorane_mark.js")],
 ]);
 const modules = new Map();
 
@@ -23,7 +23,7 @@ function load(name) {
   if (!importModule) throw new Error(`Unknown fence module ${name}`);
   const ready = (async () => {
     const module = await importModule();
-    const wasm = new URL(`./${name}/sorane_markup_bg.wasm`, import.meta.url);
+    const wasm = new URL(`./${name}/sorane_mark_bg.wasm`, import.meta.url);
     if (wasm.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
       const { readFile } = await import("node:fs/promises");
       await module.default({ module_or_path: await readFile(wasm) });
