@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, fmt::Write};
 
 use crate::inline::escape;
 
+pub(crate) mod gpx_preview;
+
 type Point = (f64, f64);
 
 #[derive(Clone, Copy, Default)]

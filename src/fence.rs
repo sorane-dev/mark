@@ -52,16 +52,23 @@ pub(crate) enum FenceModule {
     Plantuml,
     Specifications,
     BrowserMockups,
+    Calendars,
+    Canvases,
 }
 
 impl FenceModule {
-    pub(crate) fn for_language(language: &str) -> Option<Self> {
+    pub(crate) fn for_info(info: &str) -> Option<Self> {
+        let (language, attrs) = fence_info(info)?;
+        let preview = attrs.split_whitespace().next() == Some("preview");
         Some(match language {
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
             | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
             | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree" => Self::Diagrams,
             "plantuml" | "puml" => Self::Plantuml,
             "geojson" | "topojson" => Self::Maps,
+            "gpx" if preview => Self::Maps,
+            "icalendar" if preview => Self::Calendars,
+            "jsoncanvas" => Self::Canvases,
             "browser" | "window" => Self::BrowserMockups,
             "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
             | "sql-ddl" => Self::Specifications,
@@ -78,6 +85,8 @@ impl FenceModule {
             Self::Plantuml => "plantuml",
             Self::Specifications => "specifications",
             Self::BrowserMockups => "browser-mockups",
+            Self::Calendars => "calendars",
+            Self::Canvases => "canvases",
         }
     }
 
@@ -86,7 +95,9 @@ impl FenceModule {
         feature = "maps",
         feature = "plantuml",
         feature = "specifications",
-        feature = "browser-mockups"
+        feature = "browser-mockups",
+        feature = "calendars",
+        feature = "canvases"
     )))]
     fn unavailable(self) -> String {
         match self {
@@ -95,6 +106,8 @@ impl FenceModule {
             Self::Maps => "map previews require the maps feature",
             Self::Plantuml => "PlantUML previews require the plantuml feature",
             Self::Specifications => "specification previews require the specifications feature",
+            Self::Calendars => "iCalendar previews require the calendars feature",
+            Self::Canvases => "JSON Canvas previews require the canvases feature",
         }
         .into()
     }
@@ -104,7 +117,7 @@ impl FenceModule {
 /// Returns `None` for a language without a renderer.
 pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    if let Some(module) = FenceModule::for_language(language) {
+    if let Some(module) = FenceModule::for_info(info) {
         return Some(render_module(module, source, language, attrs));
     }
     let data_format = PreviewFormat::from_name(language).filter(|format| {
@@ -129,7 +142,7 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
 #[cfg(all(feature = "wasm-fences", not(feature = "wasm"), target_arch = "wasm32"))]
 pub(crate) fn render_module_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    let module = FenceModule::for_language(language)?;
+    let module = FenceModule::for_info(info)?;
     Some(render_module(module, source, language, attrs))
 }
 
@@ -156,6 +169,10 @@ fn render_module(
             #[cfg(feature = "plantuml")]
             FenceModule::Plantuml => plantuml::render(source, language, attrs),
             #[cfg(feature = "maps")]
+            FenceModule::Maps if language == "gpx" => {
+                crate::map::gpx_preview::render(source, attrs)
+            }
+            #[cfg(feature = "maps")]
             FenceModule::Maps => crate::map::render(
                 source,
                 language == "topojson",
@@ -168,12 +185,19 @@ fn render_module(
                 .and_then(|image| render_image(source, language, attrs, image)),
             #[cfg(feature = "specifications")]
             FenceModule::Specifications => crate::spec::render(language, source, attrs),
+            #[cfg(feature = "calendars")]
+            FenceModule::Calendars => crate::calendar::render(source, attrs),
+            #[cfg(feature = "canvases")]
+            FenceModule::Canvases => crate::canvas::render(source, attrs)
+                .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg))),
             #[cfg(not(all(
                 feature = "diagrams",
                 feature = "maps",
                 feature = "plantuml",
                 feature = "specifications",
-                feature = "browser-mockups"
+                feature = "browser-mockups",
+                feature = "calendars",
+                feature = "canvases"
             )))]
             module => Err(module.unavailable()),
         },
@@ -250,7 +274,7 @@ fn render_core(
     }
 }
 
-fn render_image(
+pub(crate) fn render_image(
     source: &str,
     language: &str,
     attrs: &str,
@@ -282,12 +306,15 @@ fn render_image(
             "plantuml" | "puml" => "PlantUML diagram".into(),
             "qr" | "qrcode" => "QR code".into(),
             "chart" => "Chart".into(),
+            "gpx" => "GPX route map".into(),
+            "gpx-profile" => "GPX elevation profile".into(),
+            "jsoncanvas" => "JSON Canvas diagram".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);
     // SVG is an image document, isolated from the page (including IDs and CSS).
     let encoded = STANDARD.encode(bytes);
-    let caption = if matches!(language, "geojson" | "topojson") {
+    let caption = if matches!(language, "geojson" | "topojson" | "gpx") {
         attribute(attrs, "attribution")
             .filter(|text| !text.trim().is_empty())
             .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))

@@ -136,7 +136,9 @@ on error. `previewJson(source, format)` uses the core module.
 | --- | --- |
 | `core` | Markdown, metadata, math, structured data previews, patches, transcripts, bibliography, raw SVG, QR, links |
 | `diagrams` | Mermaid, charts, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
-| `maps` | GeoJSON, TopoJSON |
+| `maps` | GeoJSON, TopoJSON, GPX |
+| `calendars` | iCalendar event tables |
+| `canvases` | JSON Canvas diagrams |
 | `plantuml` | PlantUML |
 | `specifications` | OpenAPI, JSON Schema, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
@@ -246,13 +248,61 @@ Desk --> Applicant: 受付番号
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. Conditions and default BPMN routes appear in edge labels. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut and radar. A CSV chart uses column bars. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots. A CSV chart uses column bars. |
 | `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
+| `gpx preview` | Route and track maps with waypoints, plus an elevation profile when heights are available. |
+| `icalendar preview` | A static event table for an explicit date range and display timezone. |
+| `jsoncanvas` | Static SVG with text, groups, labeled references, and edges at the submitted coordinates. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
+
+#### Statistical charts
+
+Keep the existing `chart` fence and choose the data shape with `type`.
+
+| Type | Values |
+| --- | --- |
+| `scatter` | `[x, y]` pairs in each series |
+| `histogram` | Raw numeric samples and optional `bins` from 1 to 100 |
+| `heatmap` | Categories across columns and one named series per row |
+| `boxplot` | Categories with `[min, q1, median, q3, max]` in each series |
+
+~~~markdown
+```chart alt="Processing time and request count"
+type: scatter
+title: Processing time and request count
+series:
+  - Service desk: [[10, 2], [15, 4], [20, 5]]
+```
+~~~
+
+#### GPX, iCalendar, and JSON Canvas
+
+- For `gpx preview`, paste the GPX XML in the fence body. The default
+  `view=both` draws the route map and, when available, the elevation profile.
+  `view=map` and `view=profile` select one view. The profile uses cumulative
+  distance along each route or track segment and shows a break at missing
+  elevations or between segments. The map accepts `labels=false`,
+  `legend=true`, and `attribution="…"`.
+- For `icalendar preview`, use `from=YYYY-MM-DD to=YYYY-MM-DD` with an exclusive
+  end up to 366 days later. Set `timezone=Asia/Tokyo` or another time-zone
+  identifier to display timed events in that zone. UTC is the default.
+  Floating events retain their local clock and all-day events retain their
+  calendar dates. Recurrences honor excluded and added dates and event
+  overrides. Canceled, private, and confidential events are omitted from the
+  table. The fence renders up to 512 occurrences, and secondly or minutely
+  rules require an explicit `COUNT` of 512 or fewer.
+- For `jsoncanvas`, paste the JSON Canvas document in the body. The diagram
+  keeps the node stacking order and positions, edge sides, arrows, and labels.
+  Markdown text nodes show their text and list markers. File and link nodes
+  show their reference labels, and group nodes show their label and outline.
+  The renderer accepts up to 256 nodes and 512 edges.
+
+See the [shared publication fixture](tests/fixtures/compatibility/data-publication.md)
+for complete examples. Failed previews keep their original fenced source.
 
 Diagram fences are self-contained. Invalid input falls back to code and emits
 an `invalid_fence` diagnostic. The supported diagram syntax does not cover

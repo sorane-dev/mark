@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use charts_rs::{
-    BarChart, HorizontalBarChart, LineChart, PieChart, RadarChart, RadarIndicator, Series,
+    BarChart, BoxPlotChart, BoxPlotSeries, HeatmapChart, HistogramChart, HorizontalBarChart,
+    LineChart, PieChart, RadarChart, RadarIndicator, ScatterChart, Series,
 };
 use serde::Deserialize;
 
@@ -17,8 +18,10 @@ struct Chart {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
-    #[serde(alias = "labels", alias = "x")]
+    #[serde(default, alias = "labels", alias = "x")]
     categories: Vec<Label>,
+    #[serde(default)]
+    bins: Option<usize>,
     #[serde(alias = "data")]
     series: Vec<InputSeries>,
 }
@@ -37,8 +40,34 @@ enum Label {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum InputSeries {
-    Named { name: String, values: Vec<f32> },
-    Mapping(std::collections::BTreeMap<String, Vec<f32>>),
+    Named { name: String, values: Vec<Sample> },
+    Mapping(std::collections::BTreeMap<String, Vec<Sample>>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Sample {
+    Scalar(f32),
+    Tuple(Vec<f32>),
+}
+
+impl Sample {
+    fn numbers(&self) -> &[f32] {
+        match self {
+            Self::Scalar(value) => std::slice::from_ref(value),
+            Self::Tuple(tuple) => tuple,
+        }
+    }
+}
+
+fn scalars(samples: &[Sample]) -> Result<Vec<f32>, String> {
+    samples
+        .iter()
+        .map(|sample| match sample {
+            Sample::Scalar(value) => Ok(*value),
+            Sample::Tuple(_) => Err("expected scalar series values".into()),
+        })
+        .collect()
 }
 
 pub(crate) fn render(source: &str) -> Result<String, String> {
@@ -59,25 +88,142 @@ pub(crate) fn render(source: &str) -> Result<String, String> {
             Label::Number(label) => label.to_string(),
         })
         .collect();
-    let mut series = Vec::new();
+    let mut inputs = Vec::new();
     for data in chart.series {
         let (name, values) = match data {
             InputSeries::Named { name, values } => (name, values),
             InputSeries::Mapping(map) if map.len() == 1 => map.into_iter().next().unwrap(),
             InputSeries::Mapping(_) => return Err("each series needs one name".into()),
         };
-        if values.len() != categories.len()
+        if values.is_empty()
+            || values.len() > 1_000
+            || values.iter().any(|sample| sample.numbers().len() > 5)
             || values
                 .iter()
+                .flat_map(Sample::numbers)
                 .any(|value| !value.is_finite() || value.abs() > 1e15)
         {
-            return Err("series values must be finite, in range and match the categories".into());
+            return Err("expected 1–1,000 finite values or tuples per series".into());
         }
-        series.push(Series::from((name.as_str(), values)));
+        inputs.push((name, values));
     }
-    if categories.is_empty() || categories.len() > 100 || series.is_empty() || series.len() > 24 {
-        return Err("expected 1–100 categories and 1–24 series".into());
+    if categories.len() > 100 || inputs.is_empty() || inputs.len() > 24 {
+        return Err("expected at most 100 categories and 1–24 series".into());
     }
+
+    macro_rules! draw {
+        ($chart:expr) => {{
+            let mut plot = $chart;
+            plot.title.text = chart.title;
+            if let Some(width) = chart.width {
+                plot.width = width.clamp(160, 1600) as f32;
+            }
+            if let Some(height) = chart.height {
+                plot.height = height.clamp(120, 1200) as f32;
+            }
+            plot.svg().map_err(|error| error.to_string())
+        }};
+    }
+
+    match chart.kind.as_str() {
+        "scatter" => {
+            let series = inputs
+                .iter()
+                .map(|(name, samples)| {
+                    let mut points = Vec::with_capacity(samples.len() * 2);
+                    for sample in samples {
+                        let [x, y] = sample.numbers() else {
+                            return Err("scatter points must be [x, y] pairs");
+                        };
+                        points.extend([*x, *y]);
+                    }
+                    Ok(Series::from((name.as_str(), points)))
+                })
+                .collect::<Result<_, _>>()?;
+            return draw!(ScatterChart::new(series));
+        }
+        "histogram" => {
+            let series = inputs
+                .iter()
+                .map(|(name, samples)| {
+                    Ok::<_, String>(Series::from((name.as_str(), scalars(samples)?)))
+                })
+                .collect::<Result<_, _>>()?;
+            let mut plot = HistogramChart::new(series);
+            if let Some(bins) = chart.bins {
+                if !(1..=100).contains(&bins) {
+                    return Err("expected 1–100 histogram bins".into());
+                }
+                plot.bin_count = bins;
+            }
+            return draw!(plot);
+        }
+        _ => {}
+    }
+
+    if categories.is_empty()
+        || inputs
+            .iter()
+            .any(|(_, values)| values.len() != categories.len())
+    {
+        return Err("series values must match the chart categories".into());
+    }
+    if chart.kind == "boxplot" || chart.kind == "box-plot" {
+        let series = inputs
+            .into_iter()
+            .map(|(name, samples)| {
+                let data = samples
+                    .iter()
+                    .map(|sample| {
+                        let values: [f32; 5] = sample
+                            .numbers()
+                            .try_into()
+                            .map_err(|_| "box plots require [min, q1, median, q3, max]")?;
+                        if !values.is_sorted() {
+                            return Err("box plot statistics must be ordered");
+                        }
+                        Ok(values)
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok::<_, &str>(BoxPlotSeries {
+                    name,
+                    data,
+                    index: None,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        return draw!(BoxPlotChart::new(series, categories));
+    }
+    if chart.kind == "heatmap" {
+        let mut rows = Vec::with_capacity(inputs.len());
+        let mut cells = Vec::with_capacity(inputs.len() * categories.len());
+        for (name, samples) in inputs {
+            rows.push(name);
+            let offset = cells.len();
+            cells.extend(
+                scalars(&samples)?
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| (offset + index, value)),
+            );
+        }
+        let (min, max) = cells.iter().fold(
+            (f32::INFINITY, f32::NEG_INFINITY),
+            |(min, max), &(_, value)| (min.min(value), max.max(value)),
+        );
+        let mut plot = HeatmapChart::new(cells, categories, rows);
+        plot.heatmap_series.min = min;
+        plot.heatmap_series.max = if min == max {
+            max + max.abs().max(1.0) / 2.0
+        } else {
+            max
+        };
+        return draw!(plot);
+    }
+    let mut series = inputs
+        .iter()
+        .map(|(name, samples)| Ok::<_, String>(Series::from((name.as_str(), scalars(samples)?))))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let percent = matches!(
         chart.kind.as_str(),
@@ -108,20 +254,6 @@ pub(crate) fn render(source: &str) -> Result<String, String> {
         for series in &mut series {
             series.stack = Some("total".into());
         }
-    }
-
-    macro_rules! draw {
-        ($chart:expr) => {{
-            let mut plot = $chart;
-            plot.title.text = chart.title;
-            if let Some(width) = chart.width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            if let Some(height) = chart.height {
-                plot.height = height.clamp(120, 1200) as f32;
-            }
-            plot.svg().map_err(|error| error.to_string())
-        }};
     }
 
     match chart.kind.as_str() {
@@ -201,7 +333,7 @@ fn from_csv(source: &str) -> Result<Chart, String> {
             let values = row
                 .iter()
                 .skip(1)
-                .map(|value| value.trim().parse::<f32>())
+                .map(|value| value.trim().parse::<f32>().map(Sample::Scalar))
                 .collect::<Result<_, _>>()
                 .map_err(|error| error.to_string())?;
             Ok::<_, String>(InputSeries::Named { name, values })
@@ -212,6 +344,7 @@ fn from_csv(source: &str) -> Result<Chart, String> {
         title: String::new(),
         width: None,
         height: None,
+        bins: None,
         categories,
         series,
     })

@@ -7,6 +7,8 @@ const imports = new Map([
   ["plantuml", () => import("./plantuml/sorane_markup.js")],
   ["specifications", () => import("./specifications/sorane_markup.js")],
   ["browser-mockups", () => import("./browser-mockups/sorane_markup.js")],
+  ["calendars", () => import("./calendars/sorane_markup.js")],
+  ["canvases", () => import("./canvases/sorane_markup.js")],
 ]);
 const modules = new Map();
 

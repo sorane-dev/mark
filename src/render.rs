@@ -143,8 +143,7 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
             continue;
         };
-        let language = info.split_whitespace().next().unwrap_or_default();
-        let Some(module) = crate::fence::FenceModule::for_language(language) else {
+        let Some(module) = crate::fence::FenceModule::for_info(&info) else {
             continue;
         };
         let mut source = String::new();

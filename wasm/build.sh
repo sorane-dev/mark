@@ -23,7 +23,7 @@ build_module() {
 }
 
 build_module core wasm
-for module in diagrams maps plantuml specifications browser-mockups; do
+for module in diagrams maps plantuml specifications browser-mockups calendars canvases; do
   build_module "$module" "wasm-fences,$module"
 done
 

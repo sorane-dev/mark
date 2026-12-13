@@ -13,6 +13,10 @@ mod bibliography;
 mod bpmn;
 #[cfg(feature = "browser-mockups")]
 mod browser;
+#[cfg(feature = "calendars")]
+mod calendar;
+#[cfg(feature = "canvases")]
+mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
 mod fence;
@@ -198,10 +202,9 @@ mod wasm {
                 metadata,
                 &options,
                 &mut |offset, source, info| {
-                    let language = info.split_whitespace().next().unwrap_or_default();
-                    if FenceModule::for_language(language).is_some() {
+                    if FenceModule::for_info(info).is_some() {
                         return Some(results.remove(&offset).flatten().ok_or_else(|| FenceError {
-                            language: language.into(),
+                            language: info.split_whitespace().next().unwrap_or_default().into(),
                             message: "fence module did not render the source".into(),
                         }));
                     }
@@ -214,7 +217,7 @@ mod wasm {
         /// Identify the lazy-loaded module for a fence, if any.
         #[wasm_bindgen]
         pub fn fence_module(info: &str) -> Option<String> {
-            let module = FenceModule::for_language(info.split_whitespace().next()?)?;
+            let module = FenceModule::for_info(info)?;
             Some(module.name().to_owned())
         }
 
