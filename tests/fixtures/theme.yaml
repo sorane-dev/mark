@@ -1,0 +1,9 @@
+name: example
+colors:
+  surface: '#f9fafb'
+  text: '#111827'
+  link: 'var(--my-link)'
+  chart: ['var(--my-link)', '#f59e0b']
+typography:
+  sizes: {body: 12, h1: 24}
+  line_height: 1.65

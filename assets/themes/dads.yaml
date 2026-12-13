@@ -1,0 +1,25 @@
+# Mapping for @digital-go-jp/design-tokens v2.1.0 (tokens.css or tokens-simple.css).
+# https://github.com/digital-go-jp/design-tokens
+name: dads
+colors:
+  primary: 'var(--color-primitive-blue-900)'
+  secondary: 'var(--color-primitive-blue-1000)'
+  surface: 'var(--color-neutral-white)'
+  surface_subtle: 'var(--color-primitive-blue-50)'
+  text: 'var(--color-neutral-solid-gray-900)'
+  text_muted: 'var(--color-neutral-solid-gray-700)'
+  link: 'var(--color-primitive-blue-900)'
+  visited_link: 'var(--color-primitive-purple-900)'
+  info: 'var(--color-primitive-blue-900)'
+  success: 'var(--color-semantic-success-2)'
+  warning: 'var(--color-semantic-warning-orange-2)'
+  danger: 'var(--color-semantic-error-2)'
+  chart:
+    - 'var(--color-primitive-blue-900)'
+    - 'var(--color-primitive-green-800)'
+    - 'var(--color-primitive-orange-800)'
+    - 'var(--color-primitive-purple-900)'
+typography:
+  font_family: Noto Sans JP
+  heading_font_family: Noto Sans JP
+  mono_font_family: Noto Sans Mono

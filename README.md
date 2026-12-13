@@ -59,6 +59,59 @@ The JSON result is the same as the native CLI output with `--json`.
 For standalone HTML pages, include [sorane-mark.css](assets/sorane-mark.css)
 for Japanese composition and fence styles.
 
+## Document themes
+
+`Theme::from_yaml` accepts the Web fields of a Docs/Sites `tokens.yaml` file.
+Use `render_with_theme` for scoped HTML and a separate `stylesheet`. Hosts can
+select a theme using their own `design_system` mapping and load it before rendering.
+The theme CSS covers document colors, links, callouts, font families, type scale,
+and paragraph and heading spacing. `colors.chart` supplies colors inside chart
+images and falls back to `colors.accents` if the chart palette is empty. Code colors
+use `colors.code_text` and `colors.code_background`.
+
+```sh
+sorane-render --theme DesignSystems/service-guide/tokens.yaml --json page.md
+```
+
+The JSON contains the normal document fields and `stylesheet.css` for a CSS
+asset. Link the theme stylesheet after the base CSS. With `--theme` alone the
+CLI emits the stylesheet inline before the themed fragment. `--fences-json`
+also accepts `--theme` for batch chart rendering.
+
+### External color tokens
+
+Use the [DADS mapping](assets/themes/dads.yaml) with the Digital Agency's
+`@digital-go-jp/design-tokens` v2.1.0 `dist/tokens.css` or `dist/tokens-simple.css`.
+
+```sh
+sorane-render --theme assets/themes/dads.yaml \
+  --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css page.md
+```
+
+Use the [Carbon mapping](assets/themes/carbon.yaml) with a Carbon theme exported
+as `--cds-*` custom properties in a top-level `:root` rule. Select the White or
+Gray 100 token set at export time to render a light or dark document. The same
+`var(--name)` syntax works with [GOV.UK functional colours](https://design-system.service.gov.uk/styles/colour/)
+and [USWDS design tokens](https://designsystem.digital.gov/design-tokens/) when
+their Sass functions export the selected colors as custom properties. The importer reads top-level
+`:root` declarations and resolves aliases, `var()` fallbacks, and opaque named or hex colors.
+Supply one resolved palette per theme.
+
+With `--theme-tokens-json FILE` or `ThemeTokenSource::Dtcg`, refer to color tokens
+by name in the YAML. The importer resolves `{group.token}` aliases and supports
+hex values and opaque DTCG `srgb` colors.
+
+```yaml
+colors:
+  link: '{color.action}'
+  chart: ['{color.series.blue}', '{color.series.green}']
+```
+
+Native and Wasm hosts pass local token data explicitly. In split Wasm use
+`renderThemedJson(markdown, yaml, { format: "css", source: css })` or use
+`format: "dtcg"` with JSON. The supplied palette and typography describe the
+document, while page chrome and webfont delivery belong to the host.
+
 ## Publication markup
 
 - MyST code and colon fences support `{figure}`, `{math}` and admonitions such

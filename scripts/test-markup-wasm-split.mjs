@@ -52,8 +52,8 @@ const cases = [
   ].join("\n")],
 ];
 
-function nativeJson(source) {
-  const result = spawnSync(binary, ["--json", "--options", optionsPath, "-"], { input: source, encoding: "utf8" });
+function nativeJson(source, extra = []) {
+  const result = spawnSync(binary, ["--json", "--options", optionsPath, ...extra, "-"], { input: source, encoding: "utf8" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trimEnd();
@@ -74,6 +74,25 @@ for (const [name, source] of cases) {
   assertDocument(await loader.renderJson(source, options), nativeJson(source), name);
 }
 assert.match(await loader.renderJson(sample), /"id":9007199254740993/);
+const themedSource = [
+  "---", "id: 9007199254740993", "---", "", "# 申請", "", "[案内](/guide)", "",
+  "```chart", "type: column", "categories: [One]", "series:", "  - First: [1]", "```", "",
+].join("\n");
+const themeYaml = read("theme.yaml");
+const themeTokens = { format: "css", source: read("theme-tokens.css") };
+const themeArgs = [
+  "--theme", fileURLToPath(new URL("theme.yaml", fixtures)),
+  "--theme-tokens-css", fileURLToPath(new URL("theme-tokens.css", fixtures)),
+];
+const nativeThemed = nativeJson(themedSource, themeArgs);
+assert.match(nativeThemed, /"id":9007199254740993/);
+const themed = await loader.renderThemedJson(themedSource, themeYaml, themeTokens, options);
+assertDocument(themed, nativeThemed, "themed document with localized chart rendering");
+const styled = JSON.parse(themed);
+assert.match(styled.stylesheet.css, /--sm-link: #135b90/);
+const image = styled.html.match(/data:image\/svg\+xml;base64,([^\"]+)/);
+assert.ok(image);
+assert.match(Buffer.from(image[1], "base64").toString(), /#135b90/i);
 assert.equal(await loader.fenceHtml("fn main() {}", "rust"), undefined);
 assert.match(await loader.fenceHtml("https://example.org", "link"), /href="https:\/\/example\.org"/);
 assert.match(await loader.fenceHtml("flowchart LR\nA --> B", "mermaid"), /data:image\/svg\+xml/);
@@ -130,6 +149,7 @@ if (flags.includes("--browser")) {
         contentType: "text/css",
         path: join(directory, "sorane-mark.css"),
       });
+      if (path === "/theme.css") return route.fulfill({ contentType: "text/css", body: styled.stylesheet.css });
       const contentType = artifacts.get(path);
       if (!contentType) return route.abort();
       requests.push(path);
@@ -199,6 +219,24 @@ if (flags.includes("--browser")) {
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 2);
     const rendered = await render(page, allModules, options);
     assertDocument(rendered, nativeJson(allModules), "Chromium document");
+    const browserThemed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {
+      const loader = await import("/loader.mjs");
+      return loader.renderThemedJson(source, themeYaml, themeTokens, options);
+    }, { source: themedSource, themeYaml, themeTokens, options });
+    assertDocument(browserThemed, nativeThemed, "Chromium themed document");
+    await page.addStyleTag({ url: "/theme.css" });
+    const colors = await page.evaluate(({ html, className }) => {
+      const section = document.createElement("section");
+      section.innerHTML = `${html}<a href="/outside">Outside</a>`;
+      document.body.append(section);
+      const themed = section.querySelector(`.${className}`);
+      const result = [getComputedStyle(themed).backgroundColor, getComputedStyle(themed.querySelector("a")).color,
+        getComputedStyle(section.querySelector("a[href='/outside']")).color];
+      section.remove();
+      return result;
+    }, { html: styled.html, className: styled.stylesheet.class_name });
+    assert.deepEqual(colors.slice(0, 2), ["rgb(249, 250, 251)", "rgb(19, 91, 144)"]);
+    assert.notEqual(colors[2], colors[1]);
     for (const name of groups.filter((group) => group !== "maps")) {
       assert.equal(requests.filter((path) => path === wasmPath(name)).length, 1, name);
     }

@@ -5,7 +5,12 @@ use charts_rs::{DiagramLanguage, DiagramRenderOptions};
 use super::{DiagramImage, attribute, render_image};
 use crate::{ascii, bpmn, chart, structurizr};
 
-pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
+pub(super) fn render(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
     if language == "dbml"
         && let Some(name) = attribute(attrs, "table")
     {
@@ -23,7 +28,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     } else {
         match language {
             "mermaid" => oxmaid::render(source).map_err(|error| error.to_string()),
-            "chart" => chart::render(source),
+            "chart" => chart::render(source, theme),
             "bpmn" => bpmn::xml(source),
             "bpmn-yaml" => bpmn::yaml(source),
             "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),

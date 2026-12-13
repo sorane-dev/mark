@@ -1,0 +1,4 @@
+:root {
+  --my-blue: #135b90;
+  --my-link: var(--my-blue);
+}

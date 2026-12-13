@@ -44,6 +44,7 @@ mod structurizr;
 mod table_spans;
 #[cfg(feature = "terminals")]
 mod terminal;
+mod theme;
 mod transcript;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
@@ -52,9 +53,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub use fence::{FenceError, render_fence};
+pub use fence::{FenceError, render_fence, render_fence_with_theme};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
+pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
 /// Options shared by native builds and WebAssembly builds.
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -94,6 +96,15 @@ pub struct Document {
     pub headings: Vec<Heading>,
     pub fences: Vec<Fence>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// An HTML fragment to use with its scoped stylesheet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct ThemedDocument {
+    #[serde(flatten)]
+    pub document: Document,
+    pub stylesheet: ThemeStylesheet,
 }
 
 /// A heading in document order with its actual output ID.
@@ -146,22 +157,48 @@ pub fn render(source: &str, options: &RenderOptions) -> Result<Document, Metadat
     ))
 }
 
+/// Render using a theme explicitly supplied by the host.
+pub fn render_with_theme(
+    source: &str,
+    options: &RenderOptions,
+    theme: &Theme,
+) -> Result<ThemedDocument, MetadataError> {
+    let (metadata, body_offset) = metadata::front_matter(source)?;
+    let document = render::document(
+        source,
+        body_offset,
+        metadata,
+        options,
+        &mut |_, source, info| render_fence_with_theme(source, info, theme),
+    );
+    Ok(theme_document(document, theme))
+}
+
+fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
+    let stylesheet = theme.stylesheet();
+    document.html = format!(
+        "<div class=\"{}\">\n{}</div>\n",
+        stylesheet.class_name, document.html
+    );
+    ThemedDocument {
+        document,
+        stylesheet,
+    }
+}
+
 #[cfg(all(feature = "wasm-fences", target_arch = "wasm32"))]
 mod wasm {
     use wasm_bindgen::prelude::*;
-
-    #[cfg(not(feature = "wasm"))]
-    use crate::fence::render_module_fence as render_fence;
-    #[cfg(feature = "wasm")]
-    use crate::render_fence;
 
     #[cfg(feature = "wasm")]
     mod document {
         use std::collections::HashMap;
 
-        use super::render_fence;
         use crate::fence::FenceModule;
-        use crate::{FenceError, PreviewFormat, RenderOptions, metadata, preview, render};
+        use crate::{
+            FenceError, PreviewFormat, RenderOptions, Theme, ThemeTokenSource, metadata, preview,
+            render, render_fence,
+        };
         use wasm_bindgen::prelude::*;
 
         fn options(options_json: Option<String>) -> Result<RenderOptions, JsError> {
@@ -179,6 +216,51 @@ mod wasm {
             let document = render(source, &options(options_json)?)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// A validated theme shared by stylesheet generation and lazy fence modules.
+        #[wasm_bindgen]
+        pub struct CompiledTheme(Theme);
+
+        #[wasm_bindgen]
+        impl CompiledTheme {
+            #[wasm_bindgen(constructor)]
+            pub fn new(
+                yaml: &str,
+                css_tokens: Option<String>,
+                dtcg_tokens: Option<String>,
+            ) -> Result<Self, JsError> {
+                let source = match (css_tokens.as_deref(), dtcg_tokens.as_deref()) {
+                    (Some(_), Some(_)) => {
+                        return Err(JsError::new("pass one external token source"));
+                    }
+                    (Some(css), None) => Some(ThemeTokenSource::Css(css)),
+                    (None, Some(dtcg)) => Some(ThemeTokenSource::Dtcg(dtcg)),
+                    (None, None) => None,
+                };
+                Theme::from_yaml_with_tokens(yaml, source)
+                    .map(Self)
+                    .map_err(|error| JsError::new(&error.to_string()))
+            }
+
+            /// Resolved tokens for the diagram module, independent of the theme's source format.
+            pub fn fence_tokens_json(&self) -> Option<String> {
+                let chart = self.0.chart_colors();
+                (!chart.is_empty())
+                    .then(|| serde_json::json!({"colors": {"chart": chart}}).to_string())
+            }
+
+            /// Render with trusted lazy fence results and preserve exact metadata numbers in JSON.
+            pub fn render_with_fences_json(
+                &self,
+                source: &str,
+                results_json: &str,
+                options_json: Option<String>,
+            ) -> Result<String, JsError> {
+                let document = document_with_fences(source, results_json, options_json)?;
+                let result = crate::theme_document(document, &self.0);
+                serde_json::to_string(&result).map_err(|error| JsError::new(&error.to_string()))
+            }
         }
 
         /// Collect external renderer requests with their UTF-8 source offsets.
@@ -201,12 +283,21 @@ mod wasm {
             results_json: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
+            let document = document_with_fences(source, results_json, options_json)?;
+            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        fn document_with_fences(
+            source: &str,
+            results_json: &str,
+            options_json: Option<String>,
+        ) -> Result<crate::Document, JsError> {
             let options = options(options_json)?;
             let (metadata, body_offset) =
                 metadata::front_matter(source).map_err(|error| JsError::new(&error.to_string()))?;
             let mut results: HashMap<usize, Option<String>> = serde_json::from_str(results_json)
                 .map_err(|error| JsError::new(&error.to_string()))?;
-            let document = crate::render::document(
+            Ok(crate::render::document(
                 source,
                 body_offset,
                 metadata,
@@ -220,8 +311,7 @@ mod wasm {
                     }
                     render_fence(source, info)
                 },
-            );
-            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+            ))
         }
 
         /// Identify the lazy-loaded module for a fence, if any.
@@ -245,7 +335,35 @@ mod wasm {
     /// Render a single fence as HTML, or return no result for an unknown language.
     #[wasm_bindgen]
     pub fn fence_html(source: &str, info: &str) -> Result<Option<String>, JsError> {
-        render_fence(source, info)
+        fence_html_impl(source, info, None)
+    }
+
+    /// Render a fence with the resolved color tokens produced by the core module.
+    #[cfg(feature = "diagrams")]
+    #[wasm_bindgen]
+    pub fn themed_fence_html(
+        source: &str,
+        info: &str,
+        tokens: &str,
+    ) -> Result<Option<String>, JsError> {
+        let theme =
+            crate::Theme::from_yaml(tokens).map_err(|error| JsError::new(&error.to_string()))?;
+        fence_html_impl(source, info, Some(&theme))
+    }
+
+    fn fence_html_impl(
+        source: &str,
+        info: &str,
+        theme: Option<&crate::Theme>,
+    ) -> Result<Option<String>, JsError> {
+        #[cfg(not(feature = "wasm"))]
+        let output = crate::fence::render_module_fence(source, info, theme);
+        #[cfg(feature = "wasm")]
+        let output = match theme {
+            Some(theme) => crate::render_fence_with_theme(source, info, theme),
+            None => crate::render_fence(source, info),
+        };
+        output
             .transpose()
             .map_err(|error| JsError::new(&error.to_string()))
     }
