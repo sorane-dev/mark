@@ -23,6 +23,7 @@ mod map;
 mod metadata;
 mod myst;
 mod notes;
+mod patch;
 mod preview;
 mod references;
 mod render;
@@ -31,6 +32,7 @@ mod spec;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
+mod transcript;
 
 use std::collections::BTreeMap;
 

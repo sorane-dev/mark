@@ -16,6 +16,41 @@ fn svg(html: &str) -> String {
 
 #[cfg(feature = "standard-fences")]
 #[test]
+fn mermaid_svg_preserves_links_and_html_label_layout_in_image_documents() {
+    let source = include_str!("fixtures/compatibility/mermaid-svg-labels.md");
+    let report = render(source, &RenderOptions::default()).unwrap();
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    let images: Vec<_> = report
+        .html
+        .match_indices("data:image/svg+xml;base64,")
+        .map(|(start, _)| svg(&report.html[start..]))
+        .collect();
+    assert_eq!(images.len(), 3);
+    let link = roxmltree::Document::parse(&images[0]).unwrap();
+    assert!(link.descendants().any(|node| {
+        node.attribute(("http://www.w3.org/1999/xlink", "href"))
+            == Some("https://example.org/guide")
+    }));
+    let event = roxmltree::Document::parse(&images[1]).unwrap();
+    assert!(
+        event
+            .descendants()
+            .any(|node| node.text().is_some_and(|text| text.contains('\u{a0}')))
+    );
+    let map = roxmltree::Document::parse(&images[2]).unwrap();
+    assert!(map.descendants().any(|node| node.tag_name().name() == "br"));
+    assert!(
+        render_fence(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><text>A&nbsp;B</text></svg>"#,
+            "svg"
+        )
+        .unwrap()
+        .is_err()
+    );
+}
+
+#[cfg(feature = "standard-fences")]
+#[test]
 fn native_fences_render_a_mixed_japanese_document_with_sources_retained() {
     let doc = render(FIXTURE, &RenderOptions::default()).unwrap();
     assert_eq!(

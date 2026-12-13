@@ -110,7 +110,10 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
     let data_format = PreviewFormat::from_name(language).filter(|format| {
         attrs == "preview" || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
     });
+    let publication_preview = matches!(language, "diff" | "patch" | "vtt" | "webvtt" | "srt")
+        && attrs.split_whitespace().next() == Some("preview");
     if data_format.is_none()
+        && !publication_preview
         && !matches!(
             language,
             "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg"
@@ -237,6 +240,12 @@ fn render_core(
             attrs,
             DiagramImage::Svg(source.to_owned()),
         ),
+        "diff" | "patch" => crate::patch::render(source, attribute(attrs, "title").as_deref()),
+        "vtt" | "webvtt" | "srt" => crate::transcript::render(
+            source,
+            language != "srt",
+            attribute(attrs, "title").as_deref(),
+        ),
         _ => unreachable!("unknown core fence"),
     }
 }
@@ -250,20 +259,7 @@ fn render_image(
     let (media_type, bytes) = match image {
         #[cfg(feature = "browser-mockups")]
         DiagramImage::Png(bytes) => ("image/png", bytes),
-        DiagramImage::Svg(svg) => {
-            if svg.len() > MAX_IMAGE_BYTES {
-                return Err("diagram image exceeds 1 MiB".into());
-            }
-            let doc =
-                roxmltree::Document::parse(&svg).map_err(|_| "renderer returned invalid SVG")?;
-            if !doc
-                .root_element()
-                .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
-            {
-                return Err("renderer did not return an SVG root".into());
-            }
-            ("image/svg+xml", svg.into_bytes())
-        }
+        DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg, language)?),
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("diagram image exceeds 1 MiB".into());
@@ -302,6 +298,34 @@ fn render_image(
     Ok(format!(
         "<figure class=\"diagram diagram--{language}\"><img src=\"data:{media_type};base64,{encoded}\" alt=\"{alt}\" decoding=\"async\">{caption}</figure>\n"
     ))
+}
+
+fn svg_bytes(svg: String, language: &str) -> Result<Vec<u8>, String> {
+    let validation = validate_svg(&svg);
+    #[cfg(feature = "diagrams")]
+    if language == "mermaid" && validation == Err("renderer returned invalid SVG") {
+        let repaired = diagrams::normalize_svg(svg);
+        validate_svg(&repaired)?;
+        return Ok(repaired.into_bytes());
+    }
+    #[cfg(not(feature = "diagrams"))]
+    let _ = language;
+    validation?;
+    Ok(svg.into_bytes())
+}
+
+fn validate_svg(svg: &str) -> Result<(), &'static str> {
+    if svg.len() > MAX_IMAGE_BYTES {
+        return Err("diagram image exceeds 1 MiB");
+    }
+    let document = roxmltree::Document::parse(svg).map_err(|_| "renderer returned invalid SVG")?;
+    if !document
+        .root_element()
+        .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
+    {
+        return Err("renderer did not return an SVG root");
+    }
+    Ok(())
 }
 
 fn qr(source: &str) -> Result<String, String> {

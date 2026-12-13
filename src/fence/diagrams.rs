@@ -35,6 +35,21 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     render_image(source, language, attrs, DiagramImage::Svg(svg))
 }
 
+pub(super) fn normalize_svg(svg: String) -> String {
+    // Oxmaid emits HTML line breaks and named spaces inside some SVG labels.
+    // SVG served as an image uses XML syntax for both.
+    let mut svg = svg.replace("<br>", "<br/>").replace("&nbsp;", "&#160;");
+    if svg.starts_with("<svg ")
+        && svg
+            .split_once('>')
+            .is_some_and(|(root, _)| !root.contains("xmlns:xlink"))
+        && svg.contains("xlink:")
+    {
+        svg.insert_str(4, r#" xmlns:xlink="http://www.w3.org/1999/xlink""#);
+    }
+    svg
+}
+
 fn diagram_language(language: &str) -> Option<DiagramLanguage> {
     Some(match language {
         "dbml" => DiagramLanguage::Dbml,

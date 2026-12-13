@@ -65,6 +65,46 @@ The JSON result is the same as the native CLI output with `--json`.
   inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
   below the outer table.
 
+### Patch and subtitle previews
+
+Use the `preview` flag to publish a unified patch or a text transcript.
+Each fence accepts an optional `title="…"`.
+
+~~~markdown
+```diff preview title="Reception guide"
+--- old.txt
++++ new.txt
+@@ -1 +1 @@
+-Bring your receipt.
++Bring your reception number.
+```
+
+```vtt preview title="Reception desk"
+WEBVTT
+
+00:01.000 --> 00:04.500
+<v Clerk>Please keep your reception number.</v>
+```
+~~~
+
+- `diff preview` and `patch preview` show unified hunks with separate old
+  and new line numbers. Git file headers, metadata such as renames, and
+  missing final newlines are shown. Combined merge diffs and Git binary
+  patch payloads fall back to fenced source.
+- `vtt preview` (also `webvtt preview`) and `srt preview` produce selectable
+  text with time ranges, line breaks, and basic cue formatting. WebVTT voice
+  names are shown as text. WebVTT style, region, and placement instructions
+  apply to video playback and are skipped for the transcript.
+
+These previews use the core Rust module and work with
+`--no-default-features`. In Sites builds, enable native fences and supply
+`sorane-render` to publish the HTML. A normal language fence without
+`preview` stays a code block.
+
+Format references include [Git patch format](https://git-scm.com/docs/diff-format#_generating_patch_text_with_p),
+[WebVTT](https://www.w3.org/TR/webvtt/), and the
+[Library of Congress description of SRT](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml).
+
 ## Split WebAssembly for previews
 
 With the Rust `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.128
@@ -94,7 +134,7 @@ on error. `previewJson(source, format)` uses the core module.
 
 | Module | Renderers |
 | --- | --- |
-| `core` | Markdown, metadata, math, structured data previews, bibliography, raw SVG, QR, links |
+| `core` | Markdown, metadata, math, structured data previews, patches, transcripts, bibliography, raw SVG, QR, links |
 | `diagrams` | Mermaid, charts, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
 | `maps` | GeoJSON, TopoJSON |
 | `plantuml` | PlantUML |
