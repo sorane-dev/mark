@@ -1,0 +1,18 @@
+# Mapping for Carbon theme custom properties generated with the default cds prefix.
+# https://github.com/carbon-design-system/carbon/tree/main/packages/themes
+name: carbon
+colors:
+  primary: 'var(--cds-interactive)'
+  surface: 'var(--cds-background)'
+  surface_subtle: 'var(--cds-layer-01)'
+  text: 'var(--cds-text-primary)'
+  text_muted: 'var(--cds-text-secondary)'
+  link: 'var(--cds-link-primary)'
+  visited_link: 'var(--cds-link-visited)'
+  info: 'var(--cds-support-info)'
+  success: 'var(--cds-support-success)'
+  warning: 'var(--cds-support-warning)'
+  danger: 'var(--cds-support-error)'
+typography:
+  font_family: IBM Plex Sans
+  mono_font_family: IBM Plex Mono

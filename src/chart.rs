@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use charts_rs::{
-    BarChart, BoxPlotChart, BoxPlotSeries, HeatmapChart, HistogramChart, HorizontalBarChart,
+    BarChart, BoxPlotChart, BoxPlotSeries, Color, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, PieChart, RadarChart, RadarIndicator, ScatterChart, Series,
 };
 use serde::Deserialize;
@@ -70,7 +70,7 @@ fn scalars(samples: &[Sample]) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-pub(crate) fn render(source: &str) -> Result<String, String> {
+pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
     let chart: Chart = if source
         .lines()
         .find(|line| !line.trim().is_empty())
@@ -111,10 +111,18 @@ pub(crate) fn render(source: &str) -> Result<String, String> {
         return Err("expected at most 100 categories and 1–24 series".into());
     }
 
+    let palette: Vec<_> = theme
+        .into_iter()
+        .flat_map(crate::Theme::chart_colors)
+        .map(|color| Color::from(color.as_str()))
+        .collect();
     macro_rules! draw {
         ($chart:expr) => {{
             let mut plot = $chart;
             plot.title.text = chart.title;
+            if !palette.is_empty() {
+                plot.series.colors.clone_from(&palette);
+            }
             if let Some(width) = chart.width {
                 plot.width = width.clamp(160, 1600) as f32;
             }
@@ -212,6 +220,9 @@ pub(crate) fn render(source: &str) -> Result<String, String> {
             |(min, max), &(_, value)| (min.min(value), max.max(value)),
         );
         let mut plot = HeatmapChart::new(cells, categories, rows);
+        if palette.len() >= 2 {
+            plot.heatmap_series.colors.clone_from(&palette);
+        }
         plot.heatmap_series.min = min;
         plot.heatmap_series.max = if min == max {
             max + max.abs().max(1.0) / 2.0

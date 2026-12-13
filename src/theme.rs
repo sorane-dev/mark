@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Write};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+mod tokens;
+pub use tokens::ThemeTokenSource;
+use tokens::{Tokens, color_literal};
+
+const COLORS: &[(&str, &str)] = &[
+    ("primary", "primary"),
+    ("secondary", "secondary"),
+    ("surface", "surface"),
+    ("surface_subtle", "surface-subtle"),
+    ("text", "text"),
+    ("text_muted", "text-muted"),
+    ("link", "link"),
+    ("visited_link", "link-visited"),
+    ("info", "info"),
+    ("success", "success"),
+    ("warning", "warning"),
+    ("danger", "danger"),
+    ("code_text", "code-text"),
+    ("code_background", "code-background"),
+];
+
+/// A validated document theme compatible with the Web subset of Docs `tokens.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Theme {
+    properties: BTreeMap<&'static str, String>,
+    chart_colors: Vec<String>,
+}
+
+/// A scoped stylesheet to link or inline alongside a rendered HTML fragment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ThemeStylesheet {
+    pub class_name: String,
+    pub css: String,
+}
+
+/// An unsupported value or unresolvable theme reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeError(String);
+
+impl ThemeError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ThemeError {}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Input {
+    colors: BTreeMap<String, Value>,
+    typography: Typography,
+    spacing: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Typography {
+    font_family: Option<String>,
+    east_asian_font: Option<String>,
+    heading_font_family: Option<String>,
+    mono_font_family: Option<String>,
+    sizes: BTreeMap<String, Value>,
+    line_height: Option<f64>,
+}
+
+impl Theme {
+    /// Validate local YAML tokens. Size numbers have the same point-based interpretation as Docs.
+    pub fn from_yaml(yaml: &str) -> Result<Self, ThemeError> {
+        Self::from_yaml_with_tokens(yaml, None)
+    }
+
+    /// Resolve mapped colors from optional compiled CSS or DTCG JSON before generating styles.
+    /// Neither the theme nor the external source may fetch resources.
+    pub fn from_yaml_with_tokens(
+        yaml: &str,
+        source: Option<ThemeTokenSource<'_>>,
+    ) -> Result<Self, ThemeError> {
+        if yaml.len() > 64 * 1024 {
+            return Err(ThemeError::new("theme YAML exceeds 64 KiB"));
+        }
+        let yaml = yaml.strip_prefix('\u{feff}').unwrap_or(yaml);
+        let input: Input = crate::metadata::parse_yaml(yaml)
+            .map_err(|error| ThemeError::new(format!("invalid theme YAML: {error}")))?;
+        let tokens = source.map(Tokens::parse).transpose()?;
+        let mut theme = Self::default();
+        for &(key, property) in COLORS {
+            if let Some(value) = input.colors.get(key) {
+                theme
+                    .properties
+                    .insert(property, color(value, key, tokens.as_ref())?);
+            }
+        }
+        for key in ["chart", "accents"] {
+            if let Some(value) = input.colors.get(key) {
+                let colors = value
+                    .as_array()
+                    .ok_or_else(|| ThemeError::new(format!("colors.{key} must be a list")))?;
+                if colors.len() > 256 {
+                    return Err(ThemeError::new(format!("colors.{key} exceeds 256 colors")));
+                }
+                if theme.chart_colors.is_empty() {
+                    theme.chart_colors = colors
+                        .iter()
+                        .map(|value| color(value, key, tokens.as_ref()))
+                        .collect::<Result<_, _>>()?;
+                }
+            }
+        }
+        theme.apply_typography(input.typography)?;
+        for (key, property) in [
+            ("paragraph_after", "paragraph-after"),
+            ("heading_before", "heading-before"),
+            ("heading_after", "heading-after"),
+        ] {
+            if let Some(value) = input.spacing.get(key) {
+                theme.properties.insert(property, rem(value, key, true)?);
+            }
+        }
+        Ok(theme)
+    }
+
+    fn apply_typography(&mut self, typography: Typography) -> Result<(), ThemeError> {
+        let fonts = [typography.font_family, typography.east_asian_font]
+            .into_iter()
+            .flatten()
+            .map(|value| font(&value))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !fonts.is_empty() {
+            self.properties.insert(
+                "font-body",
+                format!("{}, system-ui, sans-serif", fonts.join(", ")),
+            );
+        }
+        if let Some(value) = typography.heading_font_family {
+            self.properties.insert(
+                "font-heading",
+                format!(
+                    "{}, var(--sm-font-body, system-ui, sans-serif)",
+                    font(&value)?
+                ),
+            );
+        }
+        if let Some(value) = typography.mono_font_family {
+            self.properties
+                .insert("font-mono", format!("{}, monospace", font(&value)?));
+        }
+        for (key, property) in [
+            ("body", "size-body"),
+            ("h1", "size-h1"),
+            ("h2", "size-h2"),
+            ("h3", "size-h3"),
+            ("h4", "size-h4"),
+            ("h5", "size-h5"),
+            ("h6", "size-h6"),
+        ] {
+            if let Some(value) = typography.sizes.get(key) {
+                self.properties.insert(property, rem(value, key, false)?);
+            }
+        }
+        if let Some(height) = typography.line_height {
+            if !height.is_finite() || height <= 0.0 {
+                return Err(ThemeError::new(
+                    "typography.line_height must be positive and finite",
+                ));
+            }
+            self.properties.insert("line-height", height.to_string());
+        }
+        Ok(())
+    }
+
+    /// Ordered series colors. `colors.chart` takes precedence over `colors.accents`.
+    pub fn chart_colors(&self) -> &[String] {
+        &self.chart_colors
+    }
+
+    /// Return the selected document colors in canonical `#rrggbb` notation.
+    pub fn color(&self, role: &str) -> Option<&str> {
+        let (_, property) = COLORS.iter().find(|&&(key, _)| key == role)?;
+        self.properties.get(property).map(String::as_str)
+    }
+
+    /// Generate a deterministic, document-scoped stylesheet.
+    pub fn stylesheet(&self) -> ThemeStylesheet {
+        let mut declarations = String::new();
+        for (property, value) in &self.properties {
+            writeln!(declarations, "  --sm-{property}: {value};").unwrap();
+        }
+        // Stable FNV-1a over the CSS variables. The identifier provides CSS scoping, not authentication.
+        let id = declarations
+            .bytes()
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let class_name = format!("sorane-theme-{id:016x}");
+        let scope = format!(":where(.{class_name})");
+        let mut css = format!("{scope} {{\n{declarations}");
+        for (key, property) in [
+            ("surface", "background-color"),
+            ("text", "color"),
+            ("font-body", "font-family"),
+            ("size-body", "font-size"),
+            ("line-height", "line-height"),
+        ] {
+            if self.properties.contains_key(key) {
+                writeln!(css, "  {property}: var(--sm-{key});").unwrap();
+            }
+        }
+        css.push_str("}\n");
+        for (key, selector, property) in [
+            ("link", "a", "color"),
+            ("link-visited", "a:visited", "color"),
+            ("primary", ":focus-visible", "outline-color"),
+            ("font-heading", ":is(h1,h2,h3,h4,h5,h6)", "font-family"),
+            ("font-mono", ":is(pre,code)", "font-family"),
+            ("code-text", ":is(pre,code)", "color"),
+            ("code-background", ":is(pre,code)", "background-color"),
+            ("surface-subtle", "thead", "background-color"),
+            ("text-muted", ":is(caption,figcaption)", "color"),
+            ("paragraph-after", "p", "margin-block-end"),
+            (
+                "heading-before",
+                ":is(h1,h2,h3,h4,h5,h6)",
+                "margin-block-start",
+            ),
+            (
+                "heading-after",
+                ":is(h1,h2,h3,h4,h5,h6)",
+                "margin-block-end",
+            ),
+            ("size-h1", "h1", "font-size"),
+            ("size-h2", "h2", "font-size"),
+            ("size-h3", "h3", "font-size"),
+            ("size-h4", "h4", "font-size"),
+            ("size-h5", "h5", "font-size"),
+            ("size-h6", "h6", "font-size"),
+        ] {
+            if self.properties.contains_key(key) {
+                writeln!(css, "{scope} {selector} {{ {property}: var(--sm-{key}); }}").unwrap();
+            }
+        }
+        for (key, selector) in [
+            ("info", ".callout-note"),
+            ("success", ".callout-tip"),
+            ("warning", ".callout-warning"),
+            ("danger", ".callout-caution"),
+            ("primary", ".callout-important"),
+        ] {
+            if self.properties.contains_key(key) {
+                writeln!(
+                    css,
+                    "{scope} aside{selector} {{ border-inline-start-color: var(--sm-{key}); }}"
+                )
+                .unwrap();
+            }
+        }
+        ThemeStylesheet { class_name, css }
+    }
+}
+
+fn color(value: &Value, role: &str, tokens: Option<&Tokens>) -> Result<String, ThemeError> {
+    let code = value
+        .as_str()
+        .ok_or_else(|| ThemeError::new(format!("colors.{role} must be a color string")))?
+        .trim();
+    color_literal(code)
+        .or_else(|| tokens.and_then(|tokens| tokens.color(code)))
+        .ok_or_else(|| {
+            ThemeError::new(format!(
+                "colors.{role} must be an opaque hex or named color or a resolvable color token"
+            ))
+        })
+}
+
+fn rem(value: &Value, field: &str, allow_zero: bool) -> Result<String, ThemeError> {
+    let fail = || {
+        ThemeError::new(format!(
+            "{field} must be a valid length in points, px, rem, em or mm"
+        ))
+    };
+    let normalized = if let Some(number) = value.as_f64() {
+        number / 12.0
+    } else {
+        let text = value.as_str().ok_or_else(fail)?.trim();
+        let split = text
+            .trim_end_matches(|character: char| character.is_ascii_alphabetic())
+            .len();
+        let (number, unit) = text.split_at(split);
+        let factor = match unit {
+            "" | "pt" => 1.0 / 12.0,
+            "px" => 1.0 / 16.0,
+            "rem" | "em" => 1.0,
+            "mm" => 6.0 / 25.4,
+            _ => return Err(fail()),
+        };
+        number.trim().parse::<f64>().map_err(|_| fail())? * factor
+    };
+    if !normalized.is_finite() || normalized < 0.0 || (normalized == 0.0 && !allow_zero) {
+        return Err(fail());
+    }
+    Ok(format!("{normalized}rem"))
+}
+
+fn font(value: &str) -> Result<String, ThemeError> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return Err(ThemeError::new(
+            "font family must be a nonempty name without control characters",
+        ));
+    }
+    let mut result = String::from("\"");
+    for character in value.chars() {
+        if matches!(character, '"' | '\\' | '<' | '>') {
+            write!(result, "\\{:x} ", u32::from(character)).unwrap();
+        } else {
+            result.push(character);
+        }
+    }
+    result.push('"');
+    Ok(result)
+}

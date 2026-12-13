@@ -3,9 +3,12 @@
 use std::{env, error::Error, fs, io, process::ExitCode};
 
 use serde::{Deserialize, Serialize};
-use sorane_mark::{PreviewFormat, RenderOptions, preview, render, render_fence};
+use sorane_mark::{
+    PreviewFormat, RenderOptions, Theme, ThemeTokenSource, preview, render, render_fence,
+    render_fence_with_theme, render_with_theme,
+};
 
-const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [FILE|-]";
+const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE]\n                     [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]";
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -25,11 +28,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut fences_json = false;
     let mut format = None;
     let mut options = RenderOptions::default();
+    let mut theme_file = None;
+    let mut token_file = None;
     let mut input = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
-                println!("{USAGE}\n       sorane-render --fences-json [FILE|-]");
+                println!("{USAGE}\n       sorane-render --fences-json [--theme FILE] [FILE|-]");
                 return Ok(());
             }
             Some("--json") => json = true,
@@ -49,6 +54,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 let file = args.next().ok_or("--options requires a file")?;
                 options = serde_json::from_str(&fs::read_to_string(file)?)?;
             }
+            Some("--theme") => theme_file = Some(args.next().ok_or("--theme requires a file")?),
+            Some(flag @ ("--theme-tokens-css" | "--theme-tokens-json")) => {
+                if token_file.is_some() {
+                    return Err("pass only one external theme token file".into());
+                }
+                let file = args.next().ok_or("theme token option requires a file")?;
+                token_file = Some((flag == "--theme-tokens-css", file));
+            }
             Some(flag) if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("unexpected argument {flag}\n{USAGE}").into());
             }
@@ -56,6 +69,27 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ => return Err(format!("expected a single input file\n{USAGE}").into()),
         }
     }
+    let theme = match (theme_file, token_file) {
+        (None, Some(_)) => return Err("external theme tokens require --theme".into()),
+        (Some(_), _) if format.is_some() => {
+            return Err("--theme applies to Markdown documents or fences".into());
+        }
+        (Some(file), tokens) => {
+            let yaml = fs::read_to_string(file)?;
+            let tokens = tokens
+                .map(|(css, file)| fs::read_to_string(file).map(|text| (css, text)))
+                .transpose()?;
+            let input = tokens.as_ref().map(|(css, text)| {
+                if *css {
+                    ThemeTokenSource::Css(text)
+                } else {
+                    ThemeTokenSource::Dtcg(text)
+                }
+            });
+            Some(Theme::from_yaml_with_tokens(&yaml, input)?)
+        }
+        (None, None) => None,
+    };
     let source = match input {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
@@ -64,15 +98,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         let fences: Vec<FenceInput> = serde_json::from_str(&source)?;
         let output: Vec<FenceOutput> = fences
             .iter()
-            .map(
-                |fence| match render_fence(&fence.source, &fence.info).transpose() {
+            .map(|fence| {
+                let output = match &theme {
+                    Some(theme) => render_fence_with_theme(&fence.source, &fence.info, theme),
+                    None => render_fence(&fence.source, &fence.info),
+                };
+                match output.transpose() {
                     Ok(html) => FenceOutput { html, error: None },
                     Err(error) => FenceOutput {
                         html: None,
                         error: Some(error.to_string()),
                     },
-                },
-            )
+                }
+            })
             .collect();
         println!("{}", serde_json::to_string(&output)?);
     } else if let Some(format) = format {
@@ -81,6 +119,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             println!("{}", serde_json::to_string(&result)?);
         } else {
             print!("{}", result.html);
+        }
+    } else if let Some(theme) = theme {
+        let result = render_with_theme(&source, &options, &theme)?;
+        if json {
+            println!("{}", serde_json::to_string(&result)?);
+        } else {
+            print!(
+                "<style>\n{}</style>\n{}",
+                result.stylesheet.css, result.document.html
+            );
         }
     } else {
         let document = render(&source, &options)?;

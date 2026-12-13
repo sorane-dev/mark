@@ -42,18 +42,46 @@ function load(name) {
 /** Same JSON as the synchronous Rust renderer, with renderer loads on demand. */
 export async function renderJson(source, optionsJson) {
   const core = await load("core");
+  const results = await renderFences(core, source, optionsJson);
+  return results === undefined ? core.render_json(source, optionsJson)
+    : core.render_with_fences_json(source, results, optionsJson);
+}
+
+async function renderFences(core, source, optionsJson, diagramTokens) {
   const requests = JSON.parse(core.fence_requests_json(source, optionsJson));
-  if (!requests.length) return core.render_json(source, optionsJson);
+  if (!requests.length) return undefined;
 
   const results = await Promise.all(requests.map(async (request) => {
     try {
       const module = await load(request.module);
-      return [request.offset, module.fence_html(request.source, request.info) ?? null];
+      const html = diagramTokens && request.module === "diagrams"
+        ? module.themed_fence_html(request.source, request.info, diagramTokens)
+        : module.fence_html(request.source, request.info);
+      return [request.offset, html ?? null];
     } catch {
       return [request.offset, null];
     }
   }));
-  return core.render_with_fences_json(source, JSON.stringify(Object.fromEntries(results)), optionsJson);
+  return JSON.stringify(Object.fromEntries(results));
+}
+
+/** Render a document with a host-supplied theme and its scoped stylesheet. */
+export async function renderThemedJson(source, themeYaml, themeTokens, optionsJson) {
+  const core = await load("core");
+  if (themeTokens && themeTokens.format !== "css" && themeTokens.format !== "dtcg") {
+    throw new Error(`Unknown theme token format ${themeTokens.format}`);
+  }
+  const theme = new core.CompiledTheme(
+    themeYaml,
+    themeTokens?.format === "css" ? themeTokens.source : undefined,
+    themeTokens?.format === "dtcg" ? themeTokens.source : undefined,
+  );
+  try {
+    const results = await renderFences(core, source, optionsJson, theme.fence_tokens_json());
+    return theme.render_with_fences_json(source, results ?? "{}", optionsJson);
+  } finally {
+    theme.free();
+  }
 }
 
 /** Render a standalone fence with the same diagnostics as the synchronous API. */

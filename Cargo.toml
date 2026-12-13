@@ -36,6 +36,7 @@ wasm-fences = ["dep:wasm-bindgen"]
 abnf = { version = "0.13", optional = true }
 base64 = "0.23"
 charts-rs = { version = "2.6", default-features = false, features = ["c4", "d2", "dbml", "dot", "sources", "svgbob", "wavedrom"], optional = true }
+cssparser = "0.37"
 csv = "1.4"
 dbml-rs = { version = "1.0.1", optional = true }
 gherkin = { version = "0.16", optional = true }

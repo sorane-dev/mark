@@ -137,9 +137,26 @@ impl FenceModule {
 /// Render a recognized diagram or specification fence as a safe HTML fragment.
 /// Returns `None` for a language without a renderer.
 pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
+    render_fence_with_options(source, info, None)
+}
+
+/// Render a fence using the selected document theme where supported.
+pub fn render_fence_with_theme(
+    source: &str,
+    info: &str,
+    theme: &crate::Theme,
+) -> Option<Result<String, FenceError>> {
+    render_fence_with_options(source, info, Some(theme))
+}
+
+fn render_fence_with_options(
+    source: &str,
+    info: &str,
+    theme: Option<&crate::Theme>,
+) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
     if let Some(module) = FenceModule::for_info(info) {
-        return Some(render_module(module, source, language, attrs));
+        return Some(render_module(module, source, language, attrs, theme));
     }
     let data_format = PreviewFormat::from_name(language).filter(|format| {
         attrs == "preview" || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
@@ -163,10 +180,14 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
 }
 
 #[cfg(all(feature = "wasm-fences", not(feature = "wasm"), target_arch = "wasm32"))]
-pub(crate) fn render_module_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
+pub(crate) fn render_module_fence(
+    source: &str,
+    info: &str,
+    theme: Option<&crate::Theme>,
+) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
     let module = FenceModule::for_info(info)?;
-    Some(render_module(module, source, language, attrs))
+    Some(render_module(module, source, language, attrs, theme))
 }
 
 fn fence_info(info: &str) -> Option<(&str, &str)> {
@@ -180,6 +201,7 @@ fn render_module(
     source: &str,
     language: &str,
     attrs: &str,
+    _theme: Option<&crate::Theme>,
 ) -> Result<String, FenceError> {
     render_checked(
         source,
@@ -188,7 +210,7 @@ fn render_module(
         module == FenceModule::Maps,
         || match module {
             #[cfg(feature = "diagrams")]
-            FenceModule::Diagrams => diagrams::render(source, language, attrs),
+            FenceModule::Diagrams => diagrams::render(source, language, attrs, _theme),
             #[cfg(feature = "plantuml")]
             FenceModule::Plantuml => plantuml::render(source, language, attrs),
             #[cfg(feature = "maps")]
