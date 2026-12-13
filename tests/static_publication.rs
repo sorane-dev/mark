@@ -16,8 +16,10 @@ fn prompt_preserves_text_and_escapes_its_title_and_body() {
     let markdown = format!("```{info}\n{source}\n```\n");
     let document = render(&markdown, &RenderOptions::default()).unwrap();
     assert!(document.diagnostics.is_empty());
-    assert!(document.html.contains(expected.trim_end()));
-    assert_eq!(document.fences[0].source.trim_end(), source);
+    let from_markdown = &document.fences[0].source;
+    assert_eq!(from_markdown, &format!("{source}\n"));
+    let expected_markdown = render_fence(from_markdown, info).unwrap().unwrap();
+    assert!(document.html.contains(expected_markdown.trim_end()));
     assert!(render_fence(source, "code").is_none());
 }
 
