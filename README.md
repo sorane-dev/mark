@@ -139,11 +139,12 @@ on error. `previewJson(source, format)` uses the core module.
 | `maps` | GeoJSON, TopoJSON, GPX |
 | `calendars` | iCalendar event tables |
 | `canvases` | JSON Canvas diagrams |
-| `rdf` | Turtle and N-Triples tables and SKOS vocabularies |
+| `rdf` | Turtle and N-Triples tables, SKOS vocabularies, and SHACL shape tables |
 | `terminals` | ANSI and asciicast terminal snapshots |
 | `references` | BibTeX and CSL-JSON bibliographies |
+| `grammars` | ABNF railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, JSON Schema, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
+| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for
@@ -257,6 +258,11 @@ Desk --> Applicant: 受付番号
 | `icalendar preview` | A static event table for an explicit date range and display timezone. |
 | `jsoncanvas` | Static SVG with text, groups, labeled references, and edges at the submitted coordinates. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
+| `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
+| `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |
+| `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
+| `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
+| `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
@@ -334,6 +340,36 @@ for complete examples. Failed previews keep their original fenced source.
 
 See [RDF, BibTeX and terminal examples](tests/fixtures/compatibility/linked-data-and-references.md)
 and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
+
+#### Grammars and machine-readable specifications
+
+- `abnf preview` renders RFC 5234 rules and RFC 7405 string literals as
+  a railroad diagram. It joins incremental `=/` alternatives using
+  case-insensitive rule names and labels the repetition bounds. Use
+  `rule=Name` to select a rule and `alt=…` to name the diagram. The original
+  fence text is available beneath the diagram. Groups and options are
+  limited to 32 levels, and the diagram to 1,024 grammar nodes.
+- `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
+  operation direction, channel address, message content type, top-level
+  payload and header fields, and examples. Select by `operation=…` or
+  `channel=…`, using the channel identifier or address. Local JSON Pointers
+  are expanded and unresolved references appear as text. The plain
+  `asyncapi` fence continues to render a generic specification table.
+- `table-schema preview` reads a Frictionless Table Schema descriptor.
+  It displays fields in declared order, including types, descriptions,
+  required status, field or table missing-value markers, and key mappings.
+- `cyclonedx preview` reads CycloneDX 1.6 or 1.7 JSON. Use
+  `view=components`, `view=crypto`, or `view=dependencies` to choose a
+  table. The overview also lists the BOM subject. Inputs may contain up to
+  256 KiB, 6,000 lines, 512 components, and 2,048 displayed dependency edges.
+- `turtle preview view=shacl` displays SHACL Core shapes and paths as
+  tables. It groups properties by their owners and shows target declarations,
+  cardinality, selected constraints, and descriptions. Use `lang=…` to
+  select names and descriptions as in the SKOS table. Paths can include
+  sequences, alternatives, inverse links, and repetition. The tables
+  document the constraints in the fence for readers.
+
+See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 
 #### Native Typst
 

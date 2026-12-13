@@ -16,7 +16,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["standard-fences", "browser-mockups"]
-standard-fences = ["diagrams", "maps", "plantuml", "specifications", "calendars", "canvases", "rdf", "terminals", "references"]
+standard-fences = ["diagrams", "maps", "plantuml", "specifications", "calendars", "canvases", "rdf", "terminals", "references", "grammars"]
 diagrams = ["dep:charts-rs", "dep:dbml-rs", "dep:oxmaid"]
 maps = ["dep:gpx"]
 calendars = ["dep:ical-rs"]
@@ -24,6 +24,7 @@ canvases = ["dep:unicode-width"]
 rdf = ["dep:getrandom", "dep:oxrdf", "dep:oxttl"]
 terminals = ["dep:vt100"]
 references = ["dep:hayagriva"]
+grammars = ["dep:abnf", "dep:railroad"]
 typst-preview = ["dep:typst", "dep:typst-assets", "dep:typst-layout", "dep:typst-svg"]
 plantuml = ["dep:puml"]
 specifications = ["dep:gherkin", "dep:sqlparser"]
@@ -32,6 +33,7 @@ wasm = ["wasm-fences"]
 wasm-fences = ["dep:wasm-bindgen"]
 
 [dependencies]
+abnf = { version = "0.13", optional = true }
 base64 = "0.23"
 charts-rs = { version = "2.6", default-features = false, features = ["c4", "d2", "dbml", "dot", "sources", "svgbob", "wavedrom"], optional = true }
 csv = "1.4"
@@ -47,6 +49,7 @@ oxttl = { version = "0.2.6", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 puml = { version = "0.2.6", default-features = false, optional = true }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+railroad = { version = "0.3.12", default-features = false, optional = true }
 regex = "1.13"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }

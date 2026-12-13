@@ -8,6 +8,10 @@ use serde_json::Value;
 use crate::fence::{attribute, catalog_title, table};
 use crate::metadata::parse_yaml;
 
+mod asyncapi;
+mod cyclonedx;
+mod table_schema;
+
 type Rendered = Result<String, String>;
 
 pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
@@ -19,6 +23,11 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "dmn" => dmn(source, attribute(attrs, "decision").as_deref()),
         "traceability" => traceability(source),
         "sql-ddl" => sql_ddl(source, attrs),
+        "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
+            asyncapi::render(source, attrs)
+        }
+        "cyclonedx" => cyclonedx::render(source, attrs),
+        "table-schema" => table_schema::render(source, attrs),
         _ => catalog(
             source,
             catalog_title(language).expect("supported specification"),

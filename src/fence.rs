@@ -57,6 +57,7 @@ pub(crate) enum FenceModule {
     Rdf,
     Terminals,
     References,
+    Grammars,
 }
 
 impl FenceModule {
@@ -75,6 +76,8 @@ impl FenceModule {
             "turtle" | "ttl" | "ntriples" if preview => Self::Rdf,
             "ansi" | "asciicast" if preview => Self::Terminals,
             "bibtex" | "csl-json" if preview => Self::References,
+            "abnf" if preview => Self::Grammars,
+            "table-schema" | "cyclonedx" if preview => Self::Specifications,
             "browser" | "window" => Self::BrowserMockups,
             "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
             | "sql-ddl" => Self::Specifications,
@@ -96,6 +99,7 @@ impl FenceModule {
             Self::Rdf => "rdf",
             Self::Terminals => "terminals",
             Self::References => "references",
+            Self::Grammars => "grammars",
         }
     }
 
@@ -109,7 +113,8 @@ impl FenceModule {
         feature = "canvases",
         feature = "rdf",
         feature = "terminals",
-        feature = "references"
+        feature = "references",
+        feature = "grammars"
     )))]
     fn unavailable(self) -> String {
         match self {
@@ -123,6 +128,7 @@ impl FenceModule {
             Self::Rdf => "RDF previews require the rdf feature",
             Self::Terminals => "terminal previews require the terminals feature",
             Self::References => "bibliography previews require the references feature",
+            Self::Grammars => "ABNF previews require the grammars feature",
         }
         .into()
     }
@@ -213,6 +219,8 @@ fn render_module(
             FenceModule::Terminals => crate::terminal::render(source, language, attrs),
             #[cfg(feature = "references")]
             FenceModule::References => crate::academic::render(source, language),
+            #[cfg(feature = "grammars")]
+            FenceModule::Grammars => crate::grammar::render(source, attrs),
             #[cfg(not(all(
                 feature = "diagrams",
                 feature = "maps",
@@ -223,7 +231,8 @@ fn render_module(
                 feature = "canvases",
                 feature = "rdf",
                 feature = "terminals",
-                feature = "references"
+                feature = "references",
+                feature = "grammars"
             )))]
             module => Err(module.unavailable()),
         },
@@ -237,7 +246,7 @@ fn render_checked(
     map: bool,
     render: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, FenceError> {
-    validate_input(source, attrs, map)
+    validate_input(source, language, attrs, map)
         .and_then(|()| render())
         .and_then(|html| {
             if html.len() <= 2 * MAX_IMAGE_BYTES {
@@ -252,17 +261,29 @@ fn render_checked(
         })
 }
 
-fn validate_input(source: &str, attrs: &str, map: bool) -> Result<(), String> {
-    if map && source.len() > 2 * 1024 * 1024 {
-        Err("map source exceeds 2 MiB".into())
-    } else if !map && (source.len() > MAX_SOURCE_BYTES || source.lines().count() > MAX_SOURCE_LINES)
-    {
-        Err("source exceeds 64 KiB or 800 lines".into())
-    } else if attribute(attrs, "src").is_some() {
-        Err("put the source in the fence body".into())
+fn validate_input(source: &str, language: &str, attrs: &str, map: bool) -> Result<(), String> {
+    let (bytes, lines, limit) = if map {
+        (2 * 1024 * 1024, None, "map source exceeds 2 MiB")
+    } else if language == "cyclonedx" {
+        (
+            256 * 1024,
+            Some(6_000),
+            "CycloneDX source exceeds 256 KiB or 6000 lines",
+        )
     } else {
-        Ok(())
+        (
+            MAX_SOURCE_BYTES,
+            Some(MAX_SOURCE_LINES),
+            "source exceeds 64 KiB or 800 lines",
+        )
+    };
+    if source.len() > bytes || lines.is_some_and(|lines| source.lines().nth(lines).is_some()) {
+        return Err(limit.into());
     }
+    if attribute(attrs, "src").is_some() {
+        return Err("put the source in the fence body".into());
+    }
+    Ok(())
 }
 
 fn render_core(
@@ -342,6 +363,7 @@ pub(crate) fn render_image(
             "gpx-profile" => "GPX elevation profile".into(),
             "jsoncanvas" => "JSON Canvas diagram".into(),
             "typst" => "Typst document fragment".into(),
+            "abnf" => "ABNF grammar railroad diagram".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);

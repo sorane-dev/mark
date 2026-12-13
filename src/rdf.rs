@@ -7,6 +7,8 @@ use oxttl::{NTriplesParser, TurtleParser};
 
 use crate::fence::{attribute, table};
 
+mod shacl;
+
 const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
 const MAX_TRIPLES: usize = 512;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
@@ -26,6 +28,7 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     let mut blank_ids = HashMap::new();
     let table = match attribute(attrs, "view").as_deref() {
         Some("skos") => concepts(triples, &mut blank_ids, attrs),
+        Some("shacl") => shacl::render(triples, attrs),
         Some("triples") | None => {
             let rows = triples.into_iter().map(|triple| {
                 vec![
@@ -41,7 +44,7 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
             let title = attribute(attrs, "title").unwrap_or_else(|| "RDF triples".into());
             Ok(table(&title, &["Subject", "Predicate", "Object"], rows))
         }
-        _ => Err("expected view=triples or view=skos".into()),
+        _ => Err("expected view=triples, view=skos, or view=shacl".into()),
     }?;
     if table.len() > MAX_PREVIEW_BYTES {
         return Err("RDF table exceeds 512 KiB".into());

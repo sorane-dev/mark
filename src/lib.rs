@@ -22,6 +22,8 @@ mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
 mod fence;
+#[cfg(feature = "grammars")]
+mod grammar;
 mod inline;
 mod local_links;
 #[cfg(feature = "maps")]

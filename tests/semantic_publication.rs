@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#![cfg(feature = "standard-fences")]
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use sorane_markup::{DiagnosticKind, RenderOptions, render, render_fence};
+
+const SOURCE: &str = include_str!("fixtures/compatibility/semantic-publication.md");
+
+#[test]
+fn publishes_the_five_previews_in_a_shared_document() {
+    let document = render(SOURCE, &RenderOptions::default()).unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    let html = document.html;
+    for expected in [
+        r#"<figure class="diagram diagram--abnf">"#,
+        r#"alt="受付メッセージの構文図""#,
+        r#"<summary>ABNF source</summary>"#,
+        "unused =",
+        "受付イベント · Operations",
+        "<td>sendNotice</td><td>send</td><td>desks/{deskId}/notices</td>",
+        "<td>DeskNotice</td><td>Payload</td><td>body</td><td>string</td><td>yes</td>",
+        "開庁の案内",
+        "窓口データ辞書",
+        "<td>name</td><td>名称</td><td>any</td>",
+        r#"<td>desk_id</td><td>窓口 ID</td><td>integer</td><td></td><td>yes</td>"#,
+        "<td>Foreign key</td><td>area</td><td>areas</td><td>area_code</td>",
+        "<td>DeskLib</td><td>1.1</td>",
+        "MIT OR Apache-2.0",
+        "<td>SHA-256</td><td>algorithm</td>",
+        "<td>窓口アプリ 2 (app)</td><td>dependsOn</td><td>DeskLib 1.1 (lib)</td>",
+        "<td>DeskLib 1.1 (lib)</td><td>provides</td><td>SHA-256 (hash)</td>",
+        "<td>公開窓口 (https://example.org/DeskShape)</td>",
+        "&lt;https://example.org/name&gt;</td><td>1</td><td>1</td>",
+        "(&lt;https://example.org/contact&gt; / (&lt;https://example.org/email&gt; | &lt;https://example.org/phone&gt;))",
+        "sh:in [&quot;市役所&quot;, &quot;出張所&quot;]",
+        "公開する名称 &lt;script&gt;例&lt;/script&gt;",
+    ] {
+        assert!(html.contains(expected), "missing {expected}");
+    }
+    assert!(!html.contains("<td>receiveNotice</td>"));
+    assert!(!html.contains("<script>"));
+    let data = html.split_once("data:image/svg+xml;base64,").unwrap().1;
+    let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
+    let svg = roxmltree::Document::parse(&svg).unwrap();
+    let labels: Vec<_> = svg
+        .descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| node.text().map(str::trim))
+        .collect();
+    for expected in [
+        "Desk-Message",
+        "%s\"Desk\"",
+        "%i\"archive\"",
+        "2–4 total",
+        "at least 1",
+        "%x2F",
+        "DIGIT",
+    ] {
+        assert!(
+            labels.contains(&expected),
+            "missing {expected} from {labels:?}"
+        );
+    }
+    assert!(!labels.contains(&"unused"));
+    assert_eq!(
+        render(SOURCE, &RenderOptions::default()).unwrap().html,
+        html
+    );
+}
+
+#[test]
+fn supports_legacy_asyncapi_tables_and_explicit_selectors() {
+    let legacy = render_fence("title: Old API\naction: receive", "asyncapi")
+        .unwrap()
+        .unwrap();
+    assert!(legacy.contains("<caption>Old API</caption>"));
+    let source = r#"{"asyncapi":"3.0.0","channels":{"news":{"address":"public/news","messages":{"announcement":{"$ref":"https://example.org/message.json"}}}}}"#;
+    let preview = render_fence(source, "asyncapi preview channel=public/news")
+        .unwrap()
+        .unwrap();
+    assert!(preview.contains("<td>news</td><td>public/news</td>"));
+    assert!(preview.contains("<td>https://example.org/message.json</td>"));
+    assert!(
+        render_fence(source, "asyncapi preview channel=missing")
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn renders_only_crypto_in_cyclonedx_crypto_view() {
+    let source = SOURCE
+        .split_once("```cyclonedx preview\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0
+        .replace("1.6", "1.7");
+    let preview = render_fence(&source, "cyclonedx preview view=crypto")
+        .unwrap()
+        .unwrap();
+    assert!(preview.contains("Cryptographic assets"));
+    assert!(preview.contains("SHA-256"));
+    assert!(!preview.contains("DeskLib"));
+    assert!(!preview.contains("dependsOn"));
+}
+
+#[test]
+fn table_schema_preserves_legacy_columns_and_current_self_references() {
+    let source = r#"{"fields":[{"name":"id"},{"name":"parent","type":"date","format":"fmt:%Y-%m-%d"},{"name":"id"}],
+        "foreignKeys":[{"fields":["parent"],"reference":{"fields":["id"]}}]}"#;
+    let preview = render_fence(source, "table-schema preview")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        preview.matches("<td>id</td><td></td><td>any</td>").count(),
+        2
+    );
+    assert!(preview.contains("<td>date</td><td>%Y-%m-%d</td>"));
+    assert!(preview.contains("<td>[&quot;&quot;]</td>"));
+    assert!(preview.contains("<td>parent</td><td>(this resource)</td><td>id</td>"));
+}
+
+#[test]
+fn malformed_previews_preserve_source_with_a_diagnostic() {
+    for (info, source) in [
+        ("abnf preview", "token = 4*2DIGIT"),
+        ("abnf preview", "token = %x70-20"),
+        ("abnf preview", "token = one\nToken = two"),
+        ("abnf preview", "token = %s\"unfinished"),
+        ("asyncapi preview", "asyncapi: '2.6.0'\nchannels: {}"),
+        ("table-schema preview", r#"{"fields":[{"name":""}]}"#),
+        (
+            "cyclonedx preview",
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.5"}"#,
+        ),
+        (
+            "turtle preview view=shacl",
+            "@prefix sh: <http://www.w3.org/ns/shacl#> . <urn:shape> sh:property [] .",
+        ),
+        (
+            "turtle preview view=shacl",
+            "@prefix sh: <http://www.w3.org/ns/shacl#> . <urn:shape> sh:path _:cycle . _:cycle sh:inversePath _:cycle .",
+        ),
+    ] {
+        let document = render(
+            &format!("```{info}\n{source}\n```\n"),
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(document.diagnostics.len(), 1, "{info}: {source}");
+        assert_eq!(document.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+        assert_eq!(document.fences[0].source, format!("{source}\n"));
+        assert!(document.html.contains("<pre><code"));
+    }
+}
+
+#[test]
+fn grammar_bounds_nested_input_and_keeps_bare_fences_as_code() {
+    let source = format!("value = {}DIGIT{}", "[".repeat(70), "]".repeat(70));
+    let error = render_fence(&source, "abnf preview").unwrap().unwrap_err();
+    assert!(error.message.contains("32 levels"));
+    assert!(render_fence("rule = DIGIT", "abnf").is_none());
+}
