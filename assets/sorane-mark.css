@@ -106,3 +106,46 @@ aside.callout { border-inline-start: .25rem solid currentColor; padding-inline-s
   -webkit-text-emphasis: filled dot;
   text-emphasis: filled dot;
 }
+
+.cyclonedx-preview {
+  --cyclonedx-rule: color-mix(in srgb, currentColor 24%, transparent);
+  --cyclonedx-wash: color-mix(in srgb, currentColor 5%, transparent);
+  box-sizing: border-box;
+  margin: 1rem 0;
+  max-inline-size: 100%;
+  padding: .8rem;
+  border: 1px solid var(--cyclonedx-rule);
+  border-radius: .4rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cyclonedx-preview figcaption { font-weight: bold; }
+.cyclonedx-preview summary { cursor: pointer; }
+.cyclonedx-preview summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cyclonedx-section, .cyclonedx-source { margin-block-start: .75rem; }
+.cyclonedx-section > summary, .cyclonedx-source > summary {
+  border-block-start: 1px solid var(--cyclonedx-rule);
+  padding-block-start: .45rem;
+  font-weight: 650;
+}
+.cyclonedx-count { font-weight: normal; }
+.cyclonedx-entry { margin: .55rem 0 0 .25rem; padding-inline-start: .55rem; border-inline-start: 2px solid var(--cyclonedx-rule); }
+.cyclonedx-entry > summary { padding-block: .15rem; font-weight: 600; }
+.cyclonedx-fields {
+  margin: .35rem 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .4rem .8rem;
+}
+.cyclonedx-fields > div { min-inline-size: 0; }
+.cyclonedx-fields dt { font-size: .875em; font-weight: 600; }
+.cyclonedx-fields dd { margin-inline-start: 0; overflow-wrap: anywhere; }
+.cyclonedx-preview pre {
+  max-block-size: 24rem;
+  overflow: auto;
+  padding: .6rem;
+  background: var(--cyclonedx-wash);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cyclonedx-preview pre code { white-space: inherit; overflow-wrap: inherit; }

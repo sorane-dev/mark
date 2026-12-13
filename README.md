@@ -440,10 +440,15 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
 - `table-schema preview` reads a Frictionless Table Schema descriptor.
   It displays fields in declared order, including types, descriptions,
   required status, field or table missing-value markers, and key mappings.
-- `cyclonedx preview` reads CycloneDX 1.6 or 1.7 JSON. Use
-  `view=components`, `view=crypto`, or `view=dependencies` to choose a
-  table. The overview also lists the BOM subject. Inputs may contain up to
-  256 KiB, 6,000 lines, 512 components, and 2,048 displayed dependency edges.
+- `cyclonedx preview` reads CycloneDX 1.6 or 1.7 JSON. Its default disclosure
+  view shows the BOM overview and expandable software, cryptography, and
+  dependency sections. A section with one record opens the record by default
+  when it is the only section. Use `view=components`, `view=crypto`, or
+  `view=dependencies` to filter the structured preview. In the disclosure view,
+  `source=full` adds a collapsed copy of the entire input JSON. `layout=json`
+  shows the input as code. Use `layout=table` for the tabular output. Inputs
+  may contain up to 256 KiB and 6,000 lines. Structured previews support
+  512 components and 2,048 displayed dependency edges.
 - `turtle preview view=shacl` displays SHACL Core shapes and paths as
   tables. It groups properties by their owners and shows target declarations,
   cardinality, selected constraints, and descriptions. Use `lang=…` to
