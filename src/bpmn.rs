@@ -5,10 +5,10 @@ use std::{
     fmt::Write as _,
 };
 
-use charts_rs::{DiagramLanguage, diagram_to_svg};
+use charts_rs::DiagramLanguage;
 use serde::Deserialize;
 
-use crate::{inline::escape, metadata::parse_yaml};
+use crate::{chart, inline::escape, metadata::parse_yaml};
 
 const MODEL: &str = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 const DIAGRAM: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
@@ -159,7 +159,7 @@ pub(crate) fn yaml(source: &str) -> Result<String, String> {
         }
     }
     graph.push('}');
-    diagram_to_svg(DiagramLanguage::Dot, &graph).map_err(|error| error.to_string())
+    chart::render_diagram(DiagramLanguage::Dot, &graph)
 }
 
 fn register_id<'a>(ids: &mut BTreeSet<&'a str>, id: &'a str) -> Result<(), String> {

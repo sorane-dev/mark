@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use charts_rs::{DiagramLanguage, DiagramRenderOptions};
+use std::{collections::BTreeMap, sync::OnceLock};
+
+use charts_rs::DiagramLanguage;
+use oxmaid::{Diagram, RenderOptions, config::Value};
 
 use super::{DiagramImage, attribute, render_image};
 use crate::{ascii, bpmn, chart, structurizr};
@@ -22,12 +25,10 @@ pub(super) fn render(
     {
         packet
     } else if let Some(diagram) = diagram_language(language) {
-        let mut options = DiagramRenderOptions::default();
-        options.allow_links = false;
-        charts_rs::render_diagram(diagram, source, &options).map_err(|error| error.to_string())
+        chart::render_diagram(diagram, source)
     } else {
         match language {
-            "mermaid" => oxmaid::render(source).map_err(|error| error.to_string()),
+            "mermaid" => mermaid(source),
             "chart" => chart::render(source, theme),
             "bpmn" => bpmn::xml(source),
             "bpmn-yaml" => bpmn::yaml(source),
@@ -71,7 +72,56 @@ fn diagram_language(language: &str) -> Option<DiagramLanguage> {
 
 fn source_diagram(source: &str, format: charts_rs::SourceFormat) -> Result<String, String> {
     let diagram = charts_rs::convert_source(format, source).map_err(|error| error.to_string())?;
-    oxmaid::render(&diagram.source).map_err(|error| error.to_string())
+    mermaid(&diagram.source)
+}
+
+fn mermaid(source: &str) -> Result<String, String> {
+    static OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
+    let options = OPTIONS.get_or_init(RenderOptions::default);
+    let mut diagram = oxmaid::parse_with(source, options).map_err(|error| error.to_string())?;
+    let (config, section) = match &mut diagram {
+        Diagram::Wardley(map) => (&mut map.config, "wardley"),
+        Diagram::XYChart(chart) => (&mut chart.config, "xyChart"),
+        _ => return Ok(diagram.to_svg(options)),
+    };
+    let vars = config
+        .raw
+        .as_ref()
+        .and_then(|raw| raw.get("themeVariables"));
+    let has_background = vars.is_some_and(|vars| {
+        let background = vars
+            .get(section)
+            .and_then(|group| group.get("backgroundColor"));
+        background.is_some_and(|value| !matches!(value, Value::Null))
+            || (section == "wardley"
+                && vars
+                    .get("background")
+                    .is_some_and(|value| !matches!(value, Value::Null)))
+    });
+    if !has_background {
+        let vars = map_value(config.raw.get_or_insert_with(empty_map))
+            .entry("themeVariables".into())
+            .or_insert_with(empty_map);
+        let group = map_value(vars)
+            .entry(section.into())
+            .or_insert_with(empty_map);
+        map_value(group).insert("backgroundColor".into(), Value::Str("transparent".into()));
+    }
+    Ok(diagram.to_svg(options))
+}
+
+fn empty_map() -> Value {
+    Value::Map(BTreeMap::new())
+}
+
+fn map_value(value: &mut Value) -> &mut BTreeMap<String, Value> {
+    if !matches!(value, Value::Map(_)) {
+        *value = empty_map();
+    }
+    let Value::Map(map) = value else {
+        unreachable!()
+    };
+    map
 }
 
 fn dbml_table(source: &str, selected: &str) -> Result<String, String> {

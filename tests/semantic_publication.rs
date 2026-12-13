@@ -47,6 +47,14 @@ fn publishes_the_five_previews_in_a_shared_document() {
     let data = html.split_once("data:image/svg+xml;base64,").unwrap().1;
     let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
     let svg = roxmltree::Document::parse(&svg).unwrap();
+    assert!(
+        svg.root_element()
+            .children()
+            .rfind(|node| node.has_tag_name("style"))
+            .and_then(|node| node.text())
+            .unwrap()
+            .contains("background: transparent")
+    );
     let labels: Vec<_> = svg
         .descendants()
         .filter(|node| node.has_tag_name("text"))

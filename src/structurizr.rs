@@ -5,10 +5,10 @@ use std::{
     fmt::Write as _,
 };
 
-use charts_rs::{DiagramLanguage, diagram_to_svg};
+use charts_rs::DiagramLanguage;
 use serde_json::Value;
 
-use crate::bpmn::quote;
+use crate::{bpmn::quote, chart};
 
 pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, String> {
     let workspace: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -86,7 +86,7 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
         }
     }
     graph.push('}');
-    diagram_to_svg(DiagramLanguage::Dot, &graph).map_err(|error| error.to_string())
+    chart::render_diagram(DiagramLanguage::Dot, &graph)
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {

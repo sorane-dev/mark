@@ -161,6 +161,18 @@ fn typst_lays_out_math_and_pages_using_the_embedded_world() {
             .any(|node| node.tag_name().name() == "path")
     );
     assert!(svg.contains("360"));
+    let root = document.root_element();
+    assert!(root.children().all(|node| !node.has_tag_name("path")));
+
+    let explicit = render_fence(
+        "#set page(fill: rgb(\"#e8ddba\"))\nA page with a fill",
+        "typst preview",
+    )
+    .unwrap()
+    .unwrap();
+    let data = explicit.split_once("data:image/svg+xml;base64,").unwrap().1;
+    let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
+    assert!(svg.contains("fill=\"#e8ddba\""));
     for invalid in [
         "#read(\"secret.txt\")",
         "#import \"@preview/example:1.0.0\": *",

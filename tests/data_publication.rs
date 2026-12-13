@@ -52,6 +52,13 @@ fn document_publishes_statistical_charts_route_calendar_and_canvas() {
     }
     assert_eq!(images[5].matches("<polyline").count(), 2);
     assert!(images[5].contains("93 m"));
+    let profile = roxmltree::Document::parse(&images[5]).unwrap();
+    assert!(
+        !profile
+            .root_element()
+            .children()
+            .any(|node| node.has_tag_name("rect"))
+    );
     assert!(images[6].contains("class=\"canvas-edge\""));
     assert!(images[6].contains("引き継ぎ"));
     assert!(images[6].find("受付の流れ") < images[6].find("申請"));

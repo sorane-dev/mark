@@ -90,7 +90,7 @@ pub(crate) fn packet(source: &str) -> Option<Result<String, String>> {
     }
     let height = 38 + rows.len() * 54;
     let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"688\" height=\"{height}\" viewBox=\"0 0 688 {height}\"><rect width=\"688\" height=\"{height}\" fill=\"white\"/>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"688\" height=\"{height}\" viewBox=\"0 0 688 {height}\">"
     );
     for bit in 0..bit_count {
         let x = 24.0 + 640.0 * (bit as f64 + 0.5) / bit_count as f64;

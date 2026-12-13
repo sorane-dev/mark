@@ -16,6 +16,74 @@ fn svg(html: &str) -> String {
 
 #[cfg(feature = "standard-fences")]
 #[test]
+fn generated_diagrams_use_transparent_canvases_and_keep_explicit_fills() {
+    let fixtures = render(FIXTURE, &RenderOptions::default()).unwrap();
+    for fence in fixtures.fences.iter().filter(|fence| {
+        matches!(
+            fence.language.as_str(),
+            "dot" | "d2" | "dbml" | "wavedrom" | "bpmn-yaml" | "structurizr" | "chart"
+        )
+    }) {
+        let image = svg(&render_fence(&fence.source, &fence.info).unwrap().unwrap());
+        let document = roxmltree::Document::parse(&image).unwrap();
+        let root = document.root_element();
+        assert!(
+            !root.children().any(|node| {
+                node.has_tag_name("rect")
+                    && node.attribute("width") == root.attribute("width")
+                    && node.attribute("height") == root.attribute("height")
+            }),
+            "{}",
+            fence.language
+        );
+    }
+
+    let image = |source: &str, info: &str| svg(&render_fence(source, info).unwrap().unwrap());
+    assert!(
+        image(r##"digraph { bgcolor="#e8ddba"; A -> B }"##, "dot").contains("fill=\"#E8DDBA\"")
+    );
+    let default_plantuml = image("@startuml\nAlice -> Bob: Hello\n@enduml", "plantuml");
+    assert!(!default_plantuml.contains("<rect width=\"100%\" height=\"100%\""));
+    assert!(default_plantuml.contains("fill=\"#f6f6f6\""));
+    let explicit_plantuml = image(
+        "@startuml\nskinparam backgroundColor #ffffff\nAlice -> Bob: Hello\n@enduml",
+        "plantuml",
+    );
+    assert!(explicit_plantuml.contains("width=\"100%\" height=\"100%\" fill=\"#ffffff\""));
+    let json = image("@startjson\n{\"hello\": \"world\"}\n@endjson", "plantuml");
+    assert!(!json.contains("<rect width=\"100%\" height=\"100%\""));
+
+    for (kind, body, class) in [
+        (
+            "wardley",
+            "wardley-beta\nanchor User [0.95, 0.63]",
+            "wardley-background",
+        ),
+        (
+            "xyChart",
+            "xychart-beta\n  x-axis [Jan, Feb]\n  bar [10, 30]",
+            "background",
+        ),
+    ] {
+        let explicit = format!(
+            "---\nconfig:\n  themeVariables:\n    {kind}:\n      backgroundColor: '#e8ddba'\n---\n{body}"
+        );
+        for (source, expected) in [(body, "transparent"), (&explicit, "#e8ddba")] {
+            let image = image(source, "mermaid");
+            let doc = roxmltree::Document::parse(&image).unwrap();
+            let background = doc
+                .descendants()
+                .find(|node| node.attribute("class") == Some(class));
+            assert_eq!(
+                background.and_then(|node| node.attribute("fill")),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[cfg(feature = "standard-fences")]
+#[test]
 fn mermaid_svg_preserves_links_and_html_label_layout_in_image_documents() {
     let source = include_str!("fixtures/compatibility/mermaid-svg-labels.md");
     let report = render(source, &RenderOptions::default()).unwrap();
@@ -262,6 +330,11 @@ fn static_map_paints_context_first_and_renders_readable_labels_attribution_and_l
     );
     let image = svg(&document.html);
     let xml = roxmltree::Document::parse(&image).unwrap();
+    assert!(
+        !xml.root_element()
+            .children()
+            .any(|node| node.has_tag_name("rect"))
+    );
     let groups: Vec<_> = xml
         .root_element()
         .children()

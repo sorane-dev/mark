@@ -349,6 +349,11 @@ Desk --> Applicant: 受付番号
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
 
+Generated diagrams, charts, maps, and document previews use transparent SVG
+canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
+`page(fill: ...)` can paint the canvas. QR symbols include their light modules
+and quiet zone, and raw `svg` fences keep their supplied fills.
+
 #### Statistical charts
 
 Keep the existing `chart` fence and choose the data shape with `type`.
