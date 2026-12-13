@@ -10,6 +10,9 @@ aside.callout { border-inline-start: .25rem solid currentColor; padding-inline-s
 
 .patch-preview, .transcript { margin-inline: 0; }
 .patch-preview figcaption, .transcript figcaption { font-weight: bold; margin-block-end: .5rem; }
+.prompt-preview { margin-inline: 0; }
+.prompt-preview figcaption { font-weight: bold; }
+.prompt-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .patch-file { overflow-x: auto; margin-block: .75rem; }
 .patch-file caption { text-align: start; overflow-wrap: anywhere; }
 .patch-number, .transcript time { font-variant-numeric: tabular-nums; white-space: nowrap; }
