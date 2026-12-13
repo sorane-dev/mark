@@ -164,6 +164,7 @@ fn glossary() -> RenderOptions {
                 },
             ),
         ]),
+        ..RenderOptions::default()
     }
 }
 

@@ -45,11 +45,24 @@ pub(crate) fn document<'f>(
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
 ) -> Document {
-    let source = &source[body_offset..];
+    document_at_depth(source, body_offset, metadata, options, fences, 0)
+}
+
+fn document_at_depth<'f>(
+    source: &str,
+    body_offset: usize,
+    metadata: Option<Metadata>,
+    options: &RenderOptions,
+    fences: &'f mut FenceRenderer<'f>,
+    table_depth: usize,
+) -> Document {
+    let normalized = crate::myst::normalize(&source[body_offset..]);
+    let source = normalized.text.as_ref();
     let events: Vec<_> = parser(source).into_offset_iter().collect();
     let mut renderer = Renderer {
         source,
         body_offset,
+        normalized: &normalized,
         options,
         output: Vec::new(),
         document: Document {
@@ -62,8 +75,10 @@ pub(crate) fn document<'f>(
         anchors: Anchors::new(&events, source),
         heading_label: None,
         labels: HashMap::new(),
+        directive_labels: HashMap::new(),
         local_links: Vec::new(),
         in_table: false,
+        table_depth,
         math: None,
         notes: Footnotes::new(&events),
         links: Vec::new(),
@@ -77,7 +92,9 @@ pub(crate) fn document<'f>(
         &mut renderer.output,
         &renderer.document.headings,
         &renderer.labels,
+        &renderer.directive_labels,
         renderer.local_links,
+        options,
     );
     crate::references::resolve(&mut renderer.output, &renderer.document.headings);
     if let Some(entries) = renderer.bibliography {
@@ -119,7 +136,8 @@ pub(crate) struct FenceRequest {
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceRequest> {
-    let mut events = parser(&source[body_offset..]).into_offset_iter();
+    let normalized = crate::myst::normalize(&source[body_offset..]);
+    let mut events = parser(&normalized.text).into_offset_iter();
     let mut requests = Vec::new();
     while let Some((event, range)) = events.next() {
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
@@ -138,7 +156,7 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
             }
         }
         requests.push(FenceRequest {
-            offset: body_offset + range.start,
+            offset: body_offset + normalized.original(range.start),
             module: module.name(),
             info: info.into_string(),
             source,
@@ -150,14 +168,17 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
 struct Renderer<'a, 'f> {
     source: &'a str,
     body_offset: usize,
+    normalized: &'a crate::myst::Normalized<'a>,
     options: &'a RenderOptions,
     output: Vec<Event<'a>>,
     document: Document,
     anchors: Anchors,
     heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
+    directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
     in_table: bool,
+    table_depth: usize,
     math: Option<LatexToMathML>,
     notes: Footnotes,
     links: Vec<bool>,
@@ -205,6 +226,13 @@ impl<'a> Renderer<'a, '_> {
                             }
                             Span::Wiki(raw)
                                 if self.links.is_empty()
+                                    && let Some(image) =
+                                        local_links::wiki_image(raw, self.options) =>
+                            {
+                                image
+                            }
+                            Span::Wiki(raw)
+                                if self.links.is_empty()
                                     && let Some(target) = Target::wiki(raw) =>
                             {
                                 self.local_links
@@ -225,6 +253,19 @@ impl<'a> Renderer<'a, '_> {
                 Event::End(TagEnd::Table) => {
                     self.in_table = false;
                     event.clone()
+                }
+                Event::InlineHtml(raw)
+                    if self.in_table && matches!(raw.trim(), "<br>" | "<br/>" | "<br />") =>
+                {
+                    html("<br>".into())
+                }
+                Event::InlineHtml(raw)
+                    if self.in_table
+                        && self.table_depth < 8
+                        && let Some(source) = crate::table_spans::nested_source(raw)
+                        && let Some(table) = self.nested_table(&source) =>
+                {
+                    html(table)
                 }
                 Event::InlineHtml(raw)
                     if self.in_table && crate::table_spans::marker(raw).is_some() =>
@@ -308,6 +349,8 @@ impl<'a> Renderer<'a, '_> {
                         {
                             self.bibliography = Some(entries);
                             rendered = Some(String::new());
+                        } else if matches!(language, crate::myst::FIGURE | crate::myst::MATH) {
+                            rendered = self.myst(language, &content, range.start);
                         } else if matches!(language, "math" | "latex" | "tex") {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
@@ -323,8 +366,11 @@ impl<'a> Renderer<'a, '_> {
                                 ),
                             }
                         } else if language != "word-bibliography"
-                            && let Some(result) =
-                                (self.fences)(self.body_offset + range.start, &content, info)
+                            && let Some(result) = (self.fences)(
+                                self.body_offset + self.normalized.original(range.start),
+                                &content,
+                                info,
+                            )
                         {
                             match result {
                                 Ok(markup) => rendered = Some(markup),
@@ -333,10 +379,28 @@ impl<'a> Renderer<'a, '_> {
                                 }
                             }
                         }
-                        self.document.fences.push(Fence {
-                            language: language.to_owned(),
-                            info: info.to_string(),
-                            source: content,
+                        self.document.fences.push(match language {
+                            crate::myst::FIGURE
+                                if let Some((path, body)) = content
+                                    .strip_prefix(":src: ")
+                                    .and_then(|value| value.split_once('\n')) =>
+                            {
+                                Fence {
+                                    language: "{figure}".into(),
+                                    info: format!("{{figure}} {path}"),
+                                    source: body.into(),
+                                }
+                            }
+                            crate::myst::MATH => Fence {
+                                language: "{math}".into(),
+                                info: "{math}".into(),
+                                source: content,
+                            },
+                            _ => Fence {
+                                language: language.to_owned(),
+                                info: info.to_string(),
+                                source: content,
+                            },
                         });
                     }
                     if let Some(markup) = rendered {
@@ -427,6 +491,92 @@ impl<'a> Renderer<'a, '_> {
         }
     }
 
+    fn nested_table(&self, source: &str) -> Option<String> {
+        let events: Vec<_> = parser(source).collect();
+        if !matches!(
+            events.as_slice(),
+            [Event::Start(Tag::Table(_)), .., Event::End(TagEnd::Table)]
+        ) || events
+            .iter()
+            .filter(|event| **event == Event::End(TagEnd::Table))
+            .count()
+            != 1
+        {
+            return None;
+        }
+        let document = document_at_depth(
+            source,
+            0,
+            None,
+            self.options,
+            &mut |_, source, info| crate::render_fence(source, info),
+            self.table_depth + 1,
+        );
+        Some(document.html)
+    }
+
+    fn myst(&mut self, language: &str, content: &str, offset: usize) -> Option<String> {
+        let options = crate::myst::Options::read(content);
+        let id = if let Some(label) = options.label {
+            let id = self.anchors.next(Some(label), label);
+            self.directive_labels
+                .entry(label.into())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(id.clone()));
+            format!(" id=\"{}\"", escape(&id))
+        } else {
+            String::new()
+        };
+        if language == crate::myst::MATH {
+            let math = self.math(options.body, MathDisplay::Block, offset);
+            return Some(format!("<div class=\"myst-math\"{id}>{math}</div>\n"));
+        }
+        let src = options.src?;
+        let src = self
+            .options
+            .image_links
+            .get(src)
+            .filter(|url| crate::inline::safe_url(url, true))
+            .map_or(src, String::as_str);
+        let class = options.align.map_or_else(String::new, |align| {
+            format!(" class=\"myst-align-{align}\"")
+        });
+        let width = options
+            .width
+            .map_or_else(String::new, |value| format!(" width=\"{value}\""));
+        let height = options
+            .height
+            .map_or_else(String::new, |value| format!(" height=\"{value}\""));
+        let caption = if options.body.is_empty() {
+            String::new()
+        } else {
+            // A caption is a paragraph with inline Markdown.
+            let events: Vec<_> = parser(options.body).collect();
+            let paragraph = matches!(
+                events.as_slice(),
+                [
+                    Event::Start(Tag::Paragraph),
+                    ..,
+                    Event::End(TagEnd::Paragraph)
+                ]
+            ) && events
+                .iter()
+                .filter(|event| **event == Event::End(TagEnd::Paragraph))
+                .count()
+                == 1;
+            let rendered = paragraph
+                .then(|| crate::render(options.body, self.options).ok())
+                .flatten()
+                .map_or_else(|| escape(options.body), |document| document.html);
+            format!("<figcaption>{rendered}</figcaption>")
+        };
+        Some(format!(
+            "<figure{id}{class}><img src=\"{}\" alt=\"{}\"{width}{height}>{caption}</figure>\n",
+            escape(src),
+            escape(options.alt)
+        ))
+    }
+
     fn math(&mut self, source: &str, display: MathDisplay, offset: usize) -> String {
         let converter = self.math.get_or_insert_with(|| {
             LatexToMathML::new(MathCoreConfig::default(), Vec::new())
@@ -477,7 +627,7 @@ impl<'a> Renderer<'a, '_> {
     fn diagnostic(&mut self, kind: DiagnosticKind, offset: usize) {
         self.document.diagnostics.push(Diagnostic {
             kind,
-            offset: offset + self.body_offset,
+            offset: self.normalized.original(offset) + self.body_offset,
         });
     }
 }
@@ -555,6 +705,23 @@ impl Anchors {
             })
             .chain((0..events.len()).filter_map(|index| {
                 local_links::heading_label(&events[index..], source).map(str::to_owned)
+            }))
+            .chain(events.iter().enumerate().filter_map(|(index, (event, _))| {
+                let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
+                    return None;
+                };
+                if !matches!(info.as_ref(), crate::myst::FIGURE | crate::myst::MATH) {
+                    return None;
+                }
+                let mut source = String::new();
+                for (event, _) in &events[index + 1..] {
+                    match event {
+                        Event::Text(text) => source.push_str(text),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                }
+                crate::myst::Options::read(&source).label.map(str::to_owned)
             }))
             .collect();
         Self {

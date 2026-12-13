@@ -21,6 +21,7 @@ mod local_links;
 #[cfg(feature = "maps")]
 mod map;
 mod metadata;
+mod myst;
 mod notes;
 mod preview;
 mod references;
@@ -45,6 +46,19 @@ pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub struct RenderOptions {
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
     pub glossary: BTreeMap<String, GlossaryTerm>,
+    /// Published paths or aliases for resolving Obsidian note links.
+    pub note_links: BTreeMap<String, NoteLink>,
+    /// Published image URLs keyed by the source-relative attachment path.
+    pub image_links: BTreeMap<String, String>,
+}
+
+/// A published note and the anchors of its headings.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoteLink {
+    pub href: String,
+    #[serde(default)]
+    pub headings: BTreeMap<String, String>,
 }
 
 /// A link target supplied by the site that owns the glossary.

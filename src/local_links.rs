@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use pulldown_cmark::{Event, Tag, TagEnd};
 
 use crate::{
-    Heading,
-    inline::{SpannedEvent, escape, html},
+    Heading, RenderOptions,
+    inline::{SpannedEvent, escape, html, safe_url},
 };
 
 pub(crate) fn valid_label(label: &str) -> bool {
@@ -48,6 +48,7 @@ pub(crate) struct Target<'a> {
 enum Kind {
     Label,
     Heading,
+    Note,
 }
 
 impl<'a> Target<'a> {
@@ -62,11 +63,17 @@ impl<'a> Target<'a> {
     }
 
     pub(crate) fn wiki(source: &'a str) -> Option<Self> {
-        let body = source.strip_prefix("[[#")?.strip_suffix("]]")?;
+        let body = source.strip_prefix("[[")?.strip_suffix("]]")?;
         let (target, label) = body.split_once('|').unwrap_or((body, body));
-        let (target, label) = (target.trim(), label.trim());
+        let target = target.trim();
+        let (kind, target) = if let Some(heading) = target.strip_prefix('#') {
+            (Kind::Heading, heading.trim())
+        } else {
+            (Kind::Note, target)
+        };
+        let label = label.trim().strip_prefix('#').unwrap_or(label.trim());
         (!target.is_empty() && !label.is_empty()).then_some(Self {
-            kind: Kind::Heading,
+            kind,
             target,
             label,
         })
@@ -109,7 +116,9 @@ pub(crate) fn resolve(
     events: &mut [Event<'_>],
     headings: &[Heading],
     labels: &HashMap<String, usize>,
+    directives: &HashMap<String, Option<String>>,
     links: Vec<Pending>,
+    options: &RenderOptions,
 ) {
     let by_id: HashMap<_, _> = headings
         .iter()
@@ -125,19 +134,88 @@ pub(crate) fn resolve(
 
     for link in links {
         let exact = by_id.get(link.target.as_str()).copied();
-        let heading = match link.kind {
-            Kind::Label if labels.get(&link.target).is_some_and(|&count| count > 1) => None,
-            Kind::Label => exact,
-            Kind::Heading => {
-                exact.or_else(|| by_title.get(&link.target.to_lowercase()).copied().flatten())
+        let href = match link.kind {
+            Kind::Label
+                if labels.get(&link.target).is_some_and(|&count| count > 1)
+                    || (labels.contains_key(&link.target)
+                        && directives.contains_key(&link.target)) =>
+            {
+                None
             }
+            Kind::Label => directives.get(&link.target).map_or_else(
+                || exact.map(|heading| format!("#{}", heading.id)),
+                |id| id.as_ref().map(|id| format!("#{id}")),
+            ),
+            Kind::Heading => exact
+                .or_else(|| by_title.get(&link.target.to_lowercase()).copied().flatten())
+                .map(|heading| format!("#{}", heading.id)),
+            Kind::Note => note_href(&link.target, options),
         };
-        if let Some(heading) = heading {
+        if let Some(href) = href {
             events[link.index] = html(format!(
-                "<a href=\"#{}\">{}</a>",
-                escape(&heading.id),
-                escape(&link.label),
+                "<a href=\"{}\">{}</a>",
+                escape(&href),
+                escape(&link.label)
             ));
         }
     }
+}
+
+fn note_href(target: &str, options: &RenderOptions) -> Option<String> {
+    let (note, section) = target
+        .split_once('#')
+        .map_or((target, None), |(note, part)| (note, Some(part)));
+    let name = note.trim().to_lowercase();
+    let key = name.strip_suffix(".md").unwrap_or(&name);
+    let destination = options.note_links.get(key)?;
+    if !safe_url(&destination.href, false) {
+        return None;
+    }
+    match section {
+        None => Some(destination.href.clone()),
+        Some(section) => {
+            let section = section.trim();
+            let anchor = destination
+                .headings
+                .get(section)
+                .or_else(|| destination.headings.get(&section.to_lowercase()))?;
+            Some(format!("{}#{anchor}", destination.href))
+        }
+    }
+}
+
+pub(crate) fn wiki_image(source: &str, options: &RenderOptions) -> Option<Event<'static>> {
+    let body = source.strip_prefix("![[")?.strip_suffix("]]")?;
+    let (path, size) = body
+        .split_once('|')
+        .map_or((body, None), |(path, size)| (path, Some(size)));
+    let path = path.trim();
+    let url = options.image_links.get(path)?;
+    if !safe_url(url, true) {
+        return None;
+    }
+    let mut attributes = String::new();
+    if let Some(size) = size {
+        use std::fmt::Write;
+        let (width, height) = size
+            .trim()
+            .split_once('x')
+            .map_or((size.trim(), None), |(w, h)| (w, Some(h)));
+        let parse = |dimension: &str| {
+            dimension
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=10_000).contains(n))
+        };
+        write!(attributes, " width=\"{}\"", parse(width)?).unwrap();
+        if let Some(height) = height {
+            write!(attributes, " height=\"{}\"", parse(height)?).unwrap();
+        }
+    }
+    let alt = path.rsplit('/').next().unwrap_or(path);
+    Some(html(format!(
+        "<img src=\"{}\" alt=\"{}\"{attributes}>",
+        escape(url),
+        escape(alt)
+    )))
 }

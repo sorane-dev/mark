@@ -43,10 +43,27 @@ cargo run --locked --manifest-path rust/Cargo.toml -p sorane-markup --bin sorane
 ```
 
 With `-` or no input path, the command reads from standard input. Supply a JSON
-file with `--options FILE` to resolve glossary terms. The [`options.json` test
+file with `--options FILE` to resolve glossary terms, linked notes, and images. The [`options.json` test
 fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
+
+## Publication markup
+
+- MyST code and colon fences support `{figure}`, `{math}` and admonitions such
+  as `{note}` and `{warning}`. Figures support alt text, fixed dimensions,
+  alignment and a Markdown caption. A unique label on a figure, formula or
+  heading is a target for `{ref}` with explicit link text.
+- Obsidian `[[Note#Heading|Link text]]` and `![[images/chart.png|120x80]]`
+  accept URLs supplied by the host. Set `note_links` using lowercase note names
+  or paths without a final `.md`. Each note has an `href` and a `headings` map
+  from heading names or IDs to their published fragments. Set `image_links`
+  using the attachment paths written in the source. Unresolved links and images
+  remain visible as Markdown text.
+- GFM table cells support `colspan`, `vmerge:start`, `vmerge:continue` and
+  `nested-table` comments. Within a nested-table comment, write `<br>` between
+  inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
+  below the outer table.
 
 ## Split WebAssembly for previews
 

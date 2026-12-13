@@ -36,6 +36,28 @@ pub(crate) fn marker(comment: &str) -> Option<Marker> {
     }
 }
 
+pub(crate) fn nested_source(comment: &str) -> Option<String> {
+    let body = comment
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?
+        .trim();
+    let markdown = body.strip_prefix("nested-table:")?.trim();
+    if markdown.len() > 64 * 1024 {
+        return None;
+    }
+    Some(
+        markdown
+            .replace("<br>", "\n")
+            .replace("<br/>", "\n")
+            .replace("<br />", "\n")
+            .replace("\\|", "|")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
 struct Cell {
     start: usize,
     end: usize,
@@ -152,12 +174,8 @@ fn apply_layout(rows: &mut [Row]) {
                 continue;
             }
             let width = origin.width;
-            let head = rows[row].head;
             let mut height = 1;
             for continuation in &mut rows[row + 1..] {
-                if continuation.head != head {
-                    break;
-                }
                 let Some(cell) = continuation.cells.get_mut(column) else {
                     break;
                 };
@@ -191,7 +209,7 @@ pub(crate) fn apply(events: &mut [Event<'_>]) {
         else {
             break;
         };
-        let events = &mut events[index..index + length];
+        let events = &mut events[index..=index + length];
         index += length + 1;
         if !events
             .iter()
@@ -201,6 +219,24 @@ pub(crate) fn apply(events: &mut [Event<'_>]) {
         }
         let mut rows = rows(events);
         apply_layout(&mut rows);
+        // HTML row spans cannot cross a row group. Share the body group in
+        // this case, while retaining header cells in its first row.
+        let shared_group = rows
+            .first()
+            .is_some_and(|row| row.head && row.cells.iter().any(|cell| cell.height > 1));
+        if shared_group {
+            events[0] = html("<table><tbody>".into());
+            events[length] = html("</tbody></table>\n".into());
+            for event in events.iter_mut() {
+                match event {
+                    Event::Start(Tag::TableHead | Tag::TableRow) => *event = html("<tr>".into()),
+                    Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                        *event = html("</tr>\n".into())
+                    }
+                    _ => {}
+                }
+            }
+        }
         for row in rows {
             let tag = if row.head { "th" } else { "td" };
             for (column, cell) in row.cells.into_iter().enumerate() {
@@ -212,6 +248,9 @@ pub(crate) fn apply(events: &mut [Event<'_>]) {
                     events[index] = html(String::new());
                 }
                 let mut open = format!("<{tag}");
+                if shared_group && row.head {
+                    open.push_str(" scope=\"col\"");
+                }
                 match alignment.get(column) {
                     Some(Alignment::Left) => open.push_str(" align=\"left\""),
                     Some(Alignment::Center) => open.push_str(" align=\"center\""),

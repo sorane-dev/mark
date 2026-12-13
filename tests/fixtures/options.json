@@ -10,5 +10,12 @@
       "href": "terms.html#reservation",
       "description": "手続が完了する前の予約です。"
     }
+  },
+  "note_links": {
+    "資料/手順": {"href": "/notes/review/", "headings": {"確認手順": "review"}},
+    "旧手順": {"href": "/notes/review/", "headings": {}}
+  },
+  "image_links": {
+    "images/chart.png": "/assets/chart.png"
   }
 }

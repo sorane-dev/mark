@@ -12,7 +12,7 @@ pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
-        r"(?P<wiki>!?\[\[#[^\[\]\r\n]+\]\])|",
+        r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
         r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|em)\}",
