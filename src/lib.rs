@@ -6,6 +6,8 @@
 //! not read files, fetch resources, or execute code in fenced blocks. See the
 //! crate README for the syntax and output contract.
 
+#[cfg(feature = "references")]
+mod academic;
 #[cfg(feature = "diagrams")]
 mod ascii;
 mod bibliography;
@@ -29,6 +31,8 @@ mod myst;
 mod notes;
 mod patch;
 mod preview;
+#[cfg(feature = "rdf")]
+mod rdf;
 mod references;
 mod render;
 #[cfg(feature = "specifications")]
@@ -36,7 +40,11 @@ mod spec;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
+#[cfg(feature = "terminals")]
+mod terminal;
 mod transcript;
+#[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
+mod typst_preview;
 
 use std::collections::BTreeMap;
 

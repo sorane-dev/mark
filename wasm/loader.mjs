@@ -9,6 +9,9 @@ const imports = new Map([
   ["browser-mockups", () => import("./browser-mockups/sorane_markup.js")],
   ["calendars", () => import("./calendars/sorane_markup.js")],
   ["canvases", () => import("./canvases/sorane_markup.js")],
+  ["rdf", () => import("./rdf/sorane_markup.js")],
+  ["terminals", () => import("./terminals/sorane_markup.js")],
+  ["references", () => import("./references/sorane_markup.js")],
 ]);
 const modules = new Map();
 

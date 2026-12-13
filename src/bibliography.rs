@@ -34,13 +34,7 @@ pub(crate) fn read(source: &str) -> Option<Vec<(String, String)>> {
         };
         let tag = field("Tag");
         let title = field("Title");
-        if tag.is_empty()
-            || !tag
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || title.is_empty()
-            || entries.iter().any(|(id, _)| id == tag)
-        {
+        if !valid_id(tag) || title.is_empty() || entries.iter().any(|(id, _)| id == tag) {
             return None;
         }
         let authors = node
@@ -59,7 +53,36 @@ pub(crate) fn read(source: &str) -> Option<Vec<(String, String)>> {
     (!entries.is_empty()).then_some(entries)
 }
 
-pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)]) {
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+pub(crate) fn is_academic_fence(language: &str) -> bool {
+    matches!(language, "bibtex" | "csl-json")
+}
+
+pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
+    let document = roxmltree::Document::parse(html).ok()?;
+    let list = document.root_element();
+    if !list.has_tag_name("ol")
+        || list.attribute("class") != Some("bibliography bibliography-academic")
+    {
+        return None;
+    }
+    list.children()
+        .filter(roxmltree::Node::is_element)
+        .map(|item| {
+            let id = item.attribute("id")?.strip_prefix("sorane-bib-")?;
+            (item.has_tag_name("li") && valid_id(id))
+                .then(|| (id.to_owned(), item.text().unwrap_or_default().to_owned()))
+        })
+        .collect()
+}
+
+pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)], academic: bool) {
     let mut printed = false;
     let mut cited = false;
     let numbers: HashMap<_, _> = entries
@@ -67,7 +90,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)])
         .enumerate()
         .map(|(idx, (id, _))| (id.as_str(), idx + 1))
         .collect();
-    let list = list_html(entries);
+    let list = list_html(entries, academic);
     let mut output = Vec::with_capacity(events.len());
     let mut iter = std::mem::take(events).into_iter().peekable();
     let mut literal = false;
@@ -127,14 +150,18 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)])
         }
         output.push(event);
     }
-    if cited && !printed {
+    if (cited || academic) && !printed {
         output.push(html(list));
     }
     *events = output;
 }
 
-pub(crate) fn list_html(entries: &[(String, String)]) -> String {
-    let mut list = String::from("<ol class=\"bibliography\">");
+pub(crate) fn list_html(entries: &[(String, String)], academic: bool) -> String {
+    let mut list = String::from(if academic {
+        "<ol class=\"bibliography bibliography-academic\">"
+    } else {
+        "<ol class=\"bibliography\">"
+    });
     for (id, description) in entries {
         use std::fmt::Write;
         write!(

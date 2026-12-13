@@ -139,6 +139,9 @@ on error. `previewJson(source, format)` uses the core module.
 | `maps` | GeoJSON, TopoJSON, GPX |
 | `calendars` | iCalendar event tables |
 | `canvases` | JSON Canvas diagrams |
+| `rdf` | Turtle and N-Triples tables and SKOS vocabularies |
+| `terminals` | ANSI and asciicast terminal snapshots |
+| `references` | BibTeX and CSL-JSON bibliographies |
 | `plantuml` | PlantUML |
 | `specifications` | OpenAPI, JSON Schema, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
@@ -253,6 +256,10 @@ Desk --> Applicant: 受付番号
 | `gpx preview` | Route and track maps with waypoints, plus an elevation profile when heights are available. |
 | `icalendar preview` | A static event table for an explicit date range and display timezone. |
 | `jsoncanvas` | Static SVG with text, groups, labeled references, and edges at the submitted coordinates. |
+| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
+| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot. |
+| `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
+| `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
@@ -304,13 +311,48 @@ series:
 See the [shared publication fixture](tests/fixtures/compatibility/data-publication.md)
 for complete examples. Failed previews keep their original fenced source.
 
+#### RDF, terminal screens, and references
+
+- Turtle and N-Triples accept up to 512 triples and 512 KiB of expanded
+  triples or table markup. Use `base=…` to supply a
+  base IRI for relative Turtle identifiers. With `view=skos lang=ja`, the
+  table shows preferred labels, definitions, and direct broader concepts.
+  Label selection tries an exact language tag, then the primary language,
+  then untagged text, then the first available text.
+- ANSI accepts real ESC bytes and the written forms `\x1b` and `\u001b`.
+  Use `cols=… rows=…` to set the screen size. Asciicast accepts v2 and v3
+  recordings, honors resize events, and shows the visible screen after the
+  final event or at `at=SECONDS`. It displays up to 160 columns by 80 rows.
+  The stylesheet renders a fixed 16-color palette, with 256-color and RGB
+  values mapped to the nearest palette color.
+- Put one BibTeX bibliography or CSL-JSON array in the first block after
+  front matter. The Sorane numeric style shows up to 128 entries in input
+  order. Use `{{cite:Guide#12; Survey}}` for citation links and
+  `::: bibliography` to place the list. The list otherwise appears at the
+  end of the document, including uncited entries. Later bibliography
+  fences stay as source examples.
+
+See [RDF, BibTeX and terminal examples](tests/fixtures/compatibility/linked-data-and-references.md)
+and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
+
+#### Native Typst
+
+Build the CLI with `--features typst-preview`. Use `typst preview` for
+self-contained fragments, with optional `width=480` in points, `alt=…`,
+and `caption=…`. The compiler reads the fence and the approved fonts.
+`SORANE_TYPST_FONTS` adds build-host font files using the platform path
+separator, for example a CJK family used by `#set text(font: "…")`. The
+renderer accepts up to four pages sized at most 2400 × 2400 pt, within the
+shared 1 MiB image budget. The SVG embeds glyph outlines for the reader.
+
 Diagram fences are self-contained. Invalid input falls back to code and emits
 an `invalid_fence` diagnostic. The supported diagram syntax does not cover
 every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
 
-The default CLI and monolithic Wasm builds include all renderers. Use
+The default CLI and monolithic Wasm builds include the standard renderer
+modules and browser mockups. Use
 `--no-default-features --features standard-fences` for the compact CLI and
 `--no-default-features --features wasm,standard-fences` for compact Wasm.
 The `standard-fences` feature enables all renderer modules except
@@ -400,3 +442,10 @@ The diagram dependencies have their own licenses and asset notices, including
 [Oxmaid](https://github.com/oxmark/oxmaid), [PUML](https://github.com/alliecatowo/puml),
 [charts-rs](https://github.com/vicanso/charts-rs), and the bundled fonts in
 [turbo-dom-layout](https://github.com/miaskiewicz/turbo-dom/tree/main/crates/turbo-dom-layout/assets/fonts).
+
+The optional native Typst feature includes Typst's bundled fonts and its
+Hayagriva dependency with the CSL archive. See the
+[Typst assets notices](https://github.com/typst/typst-assets/blob/main/NOTICE)
+and the [Hayagriva license notes](https://github.com/typst/hayagriva#license).
+The standalone references module uses the repository's
+[Sorane numeric style](src/bibliography.csl).

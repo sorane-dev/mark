@@ -85,6 +85,7 @@ fn document_at_depth<'f>(
         images: Vec::new(),
         quotes: Vec::new(),
         bibliography: None,
+        academic_bibliography: false,
         fences,
     };
     renderer.emit(&events);
@@ -98,7 +99,11 @@ fn document_at_depth<'f>(
     );
     crate::references::resolve(&mut renderer.output, &renderer.document.headings);
     if let Some(entries) = renderer.bibliography {
-        crate::bibliography::resolve(&mut renderer.output, &entries);
+        crate::bibliography::resolve(
+            &mut renderer.output,
+            &entries,
+            renderer.academic_bibliography,
+        );
     }
     renderer.notes.link_back(&mut renderer.output);
     crate::table_spans::apply(&mut renderer.output);
@@ -146,6 +151,11 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
         let Some(module) = crate::fence::FenceModule::for_info(&info) else {
             continue;
         };
+        if module == crate::fence::FenceModule::References
+            && !normalized.text[..range.start].trim().is_empty()
+        {
+            continue;
+        }
         let mut source = String::new();
         for (event, _) in events.by_ref() {
             match event {
@@ -184,6 +194,7 @@ struct Renderer<'a, 'f> {
     images: Vec<bool>,
     quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
+    academic_bibliography: bool,
     fences: &'f mut FenceRenderer<'f>,
 }
 
@@ -342,6 +353,7 @@ impl<'a> Renderer<'a, '_> {
                             .collect();
                         let mut words = info.split_whitespace();
                         let language = words.next().unwrap_or_default();
+                        let academic = crate::bibliography::is_academic_fence(language);
                         if language == "word-bibliography"
                             && range.start == 0
                             && let Some(entries) = crate::bibliography::read(&content)
@@ -365,6 +377,7 @@ impl<'a> Renderer<'a, '_> {
                                 ),
                             }
                         } else if language != "word-bibliography"
+                            && (!academic || self.source[..range.start].trim().is_empty())
                             && let Some(result) = (self.fences)(
                                 self.body_offset + self.normalized.original(range.start),
                                 &content,
@@ -372,7 +385,18 @@ impl<'a> Renderer<'a, '_> {
                             )
                         {
                             match result {
-                                Ok(markup) => rendered = Some(markup),
+                                Ok(markup) => {
+                                    if academic
+                                        && let Some(entries) =
+                                            crate::bibliography::read_rendered(&markup)
+                                    {
+                                        self.bibliography = Some(entries);
+                                        self.academic_bibliography = true;
+                                        rendered = Some(String::new());
+                                    } else {
+                                        rendered = Some(markup);
+                                    }
+                                }
                                 Err(_) => {
                                     self.diagnostic(DiagnosticKind::InvalidFence, range.start)
                                 }

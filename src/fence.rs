@@ -54,6 +54,9 @@ pub(crate) enum FenceModule {
     BrowserMockups,
     Calendars,
     Canvases,
+    Rdf,
+    Terminals,
+    References,
 }
 
 impl FenceModule {
@@ -69,6 +72,9 @@ impl FenceModule {
             "gpx" if preview => Self::Maps,
             "icalendar" if preview => Self::Calendars,
             "jsoncanvas" => Self::Canvases,
+            "turtle" | "ttl" | "ntriples" if preview => Self::Rdf,
+            "ansi" | "asciicast" if preview => Self::Terminals,
+            "bibtex" | "csl-json" if preview => Self::References,
             "browser" | "window" => Self::BrowserMockups,
             "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
             | "sql-ddl" => Self::Specifications,
@@ -87,6 +93,9 @@ impl FenceModule {
             Self::BrowserMockups => "browser-mockups",
             Self::Calendars => "calendars",
             Self::Canvases => "canvases",
+            Self::Rdf => "rdf",
+            Self::Terminals => "terminals",
+            Self::References => "references",
         }
     }
 
@@ -97,7 +106,10 @@ impl FenceModule {
         feature = "specifications",
         feature = "browser-mockups",
         feature = "calendars",
-        feature = "canvases"
+        feature = "canvases",
+        feature = "rdf",
+        feature = "terminals",
+        feature = "references"
     )))]
     fn unavailable(self) -> String {
         match self {
@@ -108,6 +120,9 @@ impl FenceModule {
             Self::Specifications => "specification previews require the specifications feature",
             Self::Calendars => "iCalendar previews require the calendars feature",
             Self::Canvases => "JSON Canvas previews require the canvases feature",
+            Self::Rdf => "RDF previews require the rdf feature",
+            Self::Terminals => "terminal previews require the terminals feature",
+            Self::References => "bibliography previews require the references feature",
         }
         .into()
     }
@@ -123,8 +138,10 @@ pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceErro
     let data_format = PreviewFormat::from_name(language).filter(|format| {
         attrs == "preview" || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
     });
-    let publication_preview = matches!(language, "diff" | "patch" | "vtt" | "webvtt" | "srt")
-        && attrs.split_whitespace().next() == Some("preview");
+    let publication_preview = matches!(
+        language,
+        "diff" | "patch" | "vtt" | "webvtt" | "srt" | "typst"
+    ) && attrs.split_whitespace().next() == Some("preview");
     if data_format.is_none()
         && !publication_preview
         && !matches!(
@@ -190,6 +207,12 @@ fn render_module(
             #[cfg(feature = "canvases")]
             FenceModule::Canvases => crate::canvas::render(source, attrs)
                 .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg))),
+            #[cfg(feature = "rdf")]
+            FenceModule::Rdf => crate::rdf::render(source, language, attrs),
+            #[cfg(feature = "terminals")]
+            FenceModule::Terminals => crate::terminal::render(source, language, attrs),
+            #[cfg(feature = "references")]
+            FenceModule::References => crate::academic::render(source, language),
             #[cfg(not(all(
                 feature = "diagrams",
                 feature = "maps",
@@ -197,7 +220,10 @@ fn render_module(
                 feature = "specifications",
                 feature = "browser-mockups",
                 feature = "calendars",
-                feature = "canvases"
+                feature = "canvases",
+                feature = "rdf",
+                feature = "terminals",
+                feature = "references"
             )))]
             module => Err(module.unavailable()),
         },
@@ -252,7 +278,7 @@ fn render_core(
     }
     match language {
         "word-bibliography" => crate::bibliography::read(source)
-            .map(|entries| crate::bibliography::list_html(&entries))
+            .map(|entries| crate::bibliography::list_html(&entries, false))
             .ok_or_else(|| "invalid Word bibliography".into()),
         "link" | "url" => render_link(source, attrs),
         "qr" | "qrcode" => {
@@ -270,6 +296,12 @@ fn render_core(
             language != "srt",
             attribute(attrs, "title").as_deref(),
         ),
+        #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
+        "typst" => crate::typst_preview::render(source, attrs),
+        #[cfg(not(all(feature = "typst-preview", not(target_arch = "wasm32"))))]
+        "typst" => {
+            Err("Typst previews require a native build with the typst-preview feature".into())
+        }
         _ => unreachable!("unknown core fence"),
     }
 }
@@ -309,19 +341,20 @@ pub(crate) fn render_image(
             "gpx" => "GPX route map".into(),
             "gpx-profile" => "GPX elevation profile".into(),
             "jsoncanvas" => "JSON Canvas diagram".into(),
+            "typst" => "Typst document fragment".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);
     // SVG is an image document, isolated from the page (including IDs and CSS).
     let encoded = STANDARD.encode(bytes);
-    let caption = if matches!(language, "geojson" | "topojson" | "gpx") {
-        attribute(attrs, "attribution")
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let caption = match language {
+        "geojson" | "topojson" | "gpx" => attribute(attrs, "attribution"),
+        "typst" => attribute(attrs, "caption"),
+        _ => None,
+    }
+    .filter(|text| !text.trim().is_empty())
+    .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
+    .unwrap_or_default();
     Ok(format!(
         "<figure class=\"diagram diagram--{language}\"><img src=\"data:{media_type};base64,{encoded}\" alt=\"{alt}\" decoding=\"async\">{caption}</figure>\n"
     ))
@@ -422,7 +455,7 @@ pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
     })
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "specifications", feature = "rdf"))]
 pub(crate) fn table(
     caption: &str,
     headers: &[&str],
