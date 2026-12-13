@@ -12,6 +12,7 @@ pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
+        r"(?P<wiki>!?\[\[#[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
         r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|em)\}",
@@ -73,6 +74,8 @@ impl TextRun {
                         .partition_point(|&(start, _)| start <= whole.start());
                     let (start, source_start) = self.offsets[part - 1];
                     Span::Term(term, source_start + whole.start() - start)
+                } else if let Some(wiki) = get("wiki") {
+                    Span::Wiki(wiki)
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
                     Span::Ruby(base, reading)
                 } else if let Some(reading) = get("reading") {
@@ -129,6 +132,7 @@ pub(crate) enum Span<'a> {
     Text(&'a str),
     Ruby(&'a str, &'a str),
     Term(&'a str, usize),
+    Wiki(&'a str),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
 }
@@ -138,6 +142,7 @@ impl<'a> Span<'a> {
         match *self {
             Self::Text(text)
             | Self::Term(text, _)
+            | Self::Wiki(text)
             | Self::Ruby(text, _)
             | Self::Styled(_, text)
             | Self::Japanese(_, text) => text,
@@ -146,7 +151,9 @@ impl<'a> Span<'a> {
 
     pub(crate) fn event(self) -> Event<'static> {
         match self {
-            Self::Text(text) | Self::Term(text, _) => Event::Text(text.to_owned().into()),
+            Self::Text(text) | Self::Term(text, _) | Self::Wiki(text) => {
+                Event::Text(text.to_owned().into())
+            }
             Self::Ruby(base, reading) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),

@@ -15,6 +15,7 @@ use crate::{
     RenderOptions, preview,
 };
 
+use crate::local_links::{self, Pending, Target};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
 
 // Only generated table cells can match this pattern because source HTML is escaped.
@@ -58,7 +59,11 @@ pub(crate) fn document<'f>(
             fences: Vec::new(),
             diagnostics: Vec::new(),
         },
-        anchors: Anchors::new(&events),
+        anchors: Anchors::new(&events, source),
+        heading_label: None,
+        labels: HashMap::new(),
+        local_links: Vec::new(),
+        in_table: false,
         math: None,
         notes: Footnotes::new(&events),
         links: Vec::new(),
@@ -68,11 +73,18 @@ pub(crate) fn document<'f>(
         fences,
     };
     renderer.emit(&events);
+    local_links::resolve(
+        &mut renderer.output,
+        &renderer.document.headings,
+        &renderer.labels,
+        renderer.local_links,
+    );
     crate::references::resolve(&mut renderer.output, &renderer.document.headings);
     if let Some(entries) = renderer.bibliography {
         crate::bibliography::resolve(&mut renderer.output, &entries);
     }
     renderer.notes.link_back(&mut renderer.output);
+    crate::table_spans::apply(&mut renderer.output);
     push_html(&mut renderer.document.html, renderer.output.into_iter());
     if let std::borrow::Cow::Owned(html) =
         TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
@@ -142,6 +154,10 @@ struct Renderer<'a, 'f> {
     output: Vec<Event<'a>>,
     document: Document,
     anchors: Anchors,
+    heading_label: Option<&'a str>,
+    labels: HashMap<String, usize>,
+    local_links: Vec<Pending>,
+    in_table: bool,
     math: Option<LatexToMathML>,
     notes: Footnotes,
     links: Vec<bool>,
@@ -158,6 +174,13 @@ impl<'a> Renderer<'a, '_> {
             events = tail;
             let raw = &self.source[range.clone()];
             let output = match event {
+                Event::Start(Tag::Paragraph)
+                    if let Some(label) = local_links::heading_label(current, self.source) =>
+                {
+                    self.heading_label = Some(label);
+                    events = &tail[2..];
+                    continue;
+                }
                 Event::Start(Tag::Paragraph) if matches!(raw.trim(), "[TOC]" | "::: toc") => {
                     let Some(end) = tail
                         .iter()
@@ -180,6 +203,14 @@ impl<'a> Renderer<'a, '_> {
                                     None => span.event(),
                                 }
                             }
+                            Span::Wiki(raw)
+                                if self.links.is_empty()
+                                    && let Some(target) = Target::wiki(raw) =>
+                            {
+                                self.local_links
+                                    .push(Pending::new(self.output.len(), target));
+                                span.event()
+                            }
                             _ => span.event(),
                         };
                         self.output.push(event);
@@ -187,10 +218,28 @@ impl<'a> Renderer<'a, '_> {
                     events = &tail[count - 1..];
                     continue;
                 }
+                Event::Start(Tag::Table(_)) => {
+                    self.in_table = true;
+                    event.clone()
+                }
+                Event::End(TagEnd::Table) => {
+                    self.in_table = false;
+                    event.clone()
+                }
+                Event::InlineHtml(raw)
+                    if self.in_table && crate::table_spans::marker(raw).is_some() =>
+                {
+                    event.clone()
+                }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, id, .. }) => {
                     let text = heading_text(tail, self.source, self.options);
-                    let id = self.anchors.next(id.as_deref(), &text);
+                    let myst_label = self.heading_label.take();
+                    let requested = id.as_deref().filter(|id| valid_id(id)).or(myst_label);
+                    if let Some(label) = requested {
+                        *self.labels.entry(label.to_owned()).or_default() += 1;
+                    }
+                    let id = self.anchors.next(requested, &text);
                     self.document.headings.push(Heading {
                         level: *level as u8,
                         id: id.clone(),
@@ -340,6 +389,19 @@ impl<'a> Renderer<'a, '_> {
                 Event::End(TagEnd::Strikethrough) if !raw.starts_with("~~") => {
                     html("</sub>".into())
                 }
+                Event::Code(code)
+                    if self.images.is_empty()
+                        && self.links.is_empty()
+                        && local_links::role_prefix(&self.source[..range.start])
+                        && let Some(target) = Target::role(code)
+                        && let Some(Event::Text(text)) = self.output.last_mut()
+                        && let Some(prefix) = text.strip_suffix("{ref}") =>
+                {
+                    *text = prefix.to_owned().into();
+                    self.local_links
+                        .push(Pending::new(self.output.len(), target));
+                    Event::Text(format!("{{ref}}{raw}").into())
+                }
                 Event::InlineMath(math) if self.images.is_empty() => {
                     html(self.math(math, MathDisplay::Inline, range.start))
                 }
@@ -482,7 +544,7 @@ struct Anchors {
 }
 
 impl Anchors {
-    fn new(events: &[SpannedEvent<'_>]) -> Self {
+    fn new(events: &[SpannedEvent<'_>], source: &str) -> Self {
         let explicit = events
             .iter()
             .filter_map(|(event, _)| match event {
@@ -491,6 +553,9 @@ impl Anchors {
                 }
                 _ => None,
             })
+            .chain((0..events.len()).filter_map(|index| {
+                local_links::heading_label(&events[index..], source).map(str::to_owned)
+            }))
             .collect();
         Self {
             used: HashSet::new(),

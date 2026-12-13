@@ -127,6 +127,17 @@ fields. CSV and TSV count each header and data cell toward that limit.
   strikethrough, and named footnotes with return links.
 - Explicit heading IDs such as `## 手続 {#apply}` and stable, unique generated
   IDs. The heading inventory is in document order.
+- A MyST heading label such as `(review)=` on its own line immediately before
+  a heading supplies its ID. An explicit heading ID takes precedence.
+  `{ref}` with a code-span argument such as `手続の案内 <review>` links to the
+  heading, including forward references. Obsidian-style
+  `[[#申請の流れ|手順]]` links by heading ID or title within the document.
+  Unresolved references and references to duplicated explicit labels retain
+  their source.
+- GFM tables accept the Docs suffix markers `<!-- colspan:2 -->` and
+  `<!-- vmerge:start -->` / `<!-- vmerge:continue -->`. The cells covered by
+  a merge must be empty. Vertical continuations must match the start column
+  and width within the same HTML row group.
 - A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
   linked to those heading IDs, including headings following the marker.
 - A leading `word-bibliography` fence can supply Word bibliography XML

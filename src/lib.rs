@@ -17,6 +17,7 @@ mod browser;
 mod chart;
 mod fence;
 mod inline;
+mod local_links;
 #[cfg(feature = "maps")]
 mod map;
 mod metadata;
@@ -28,6 +29,7 @@ mod render;
 mod spec;
 #[cfg(feature = "diagrams")]
 mod structurizr;
+mod table_spans;
 
 use std::collections::BTreeMap;
 
