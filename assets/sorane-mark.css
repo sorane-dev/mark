@@ -5,8 +5,9 @@
 .myst-align-right { text-align: right; }
 .myst-math { overflow-x: auto; }
 .diagram img, figure.myst-align-left img, figure.myst-align-center img, figure.myst-align-right img { max-width: 100%; object-fit: contain; }
-aside.callout { border-inline-start: .25rem solid currentColor; padding-inline-start: 1rem; }
-.callout-title { font-weight: bold; }
+aside.callout, details.callout { border-inline-start: .25rem solid currentColor; padding-inline-start: 1rem; }
+.callout-title, .callout > summary { font-weight: bold; }
+.callout > summary { cursor: pointer; }
 
 .patch-preview, .transcript { margin-inline: 0; }
 .patch-preview figcaption, .transcript figcaption { font-weight: bold; margin-block-end: .5rem; }
@@ -95,8 +96,11 @@ aside.callout { border-inline-start: .25rem solid currentColor; padding-inline-s
 .terminal-preview .term-fg-17 { color: var(--term-17); }
 .terminal-preview .term-bg-17 { background-color: var(--term-17); }
 @media (max-width: 600px) {
-  .diagram--chart, .diagram--gpx, .diagram--gpx-profile, .diagram--jsoncanvas, .diagram--typst, .diagram--abnf { margin-inline: 0; }
+  .diagram { margin-inline: 0; }
 }
+.grammar-source { margin-block: .5rem 1rem; }
+.grammar-source > summary { cursor: pointer; }
+.sorane-spec, .sorane-data-preview { max-inline-size: 100%; }
 
 .sorane-tcy {
   text-combine-upright: all;

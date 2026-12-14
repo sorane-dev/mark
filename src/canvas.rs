@@ -9,7 +9,7 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::{fence::attribute, inline::escape};
+use crate::{fence::nonempty_attr, inline::escape};
 
 #[derive(Deserialize)]
 struct Canvas {
@@ -102,7 +102,7 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         right = right.max(node.x + node.width as i32);
         bottom = bottom.max(node.y + node.height as i32);
     }
-    let title = attribute(attrs, "title").unwrap_or_else(|| "JSON Canvas".into());
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Canvas".into());
     let width = right - left + 96;
     let height = bottom - top + 96;
     let scale = 1.0_f64
@@ -117,6 +117,10 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         escape(&title)
     );
     svg.push_str(r##"<defs><marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#46596d"/></marker></defs>"##);
+    // JSON Canvas explicitly stores node stacking order in the array; draw edges above nodes/groups.
+    for (index, node) in canvas.nodes.iter().enumerate() {
+        node.render(&mut svg, index)?;
+    }
     let mut edges = HashSet::new();
     for edge in &canvas.edges {
         if edge.id.is_empty() || !edges.insert(edge.id.as_str()) {
@@ -129,10 +133,6 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             .get(edge.to_node.as_str())
             .ok_or("edge references a missing destination node")?;
         render_edge(&mut svg, edge, from, to)?;
-    }
-    // JSON Canvas explicitly stores node stacking order in the array.
-    for (index, node) in canvas.nodes.iter().enumerate() {
-        node.render(&mut svg, index)?;
     }
     svg.push_str("</svg>");
     Ok(svg)

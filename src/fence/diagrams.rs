@@ -41,7 +41,7 @@ pub(super) fn render(
     render_image(source, language, attrs, DiagramImage::Svg(svg))
 }
 
-pub(super) fn normalize_svg(svg: String) -> String {
+fn normalize_svg(svg: String) -> String {
     // Oxmaid emits HTML line breaks and named spaces inside some SVG labels.
     // SVG served as an image uses XML syntax for both.
     let mut svg = svg.replace("<br>", "<br/>").replace("&nbsp;", "&#160;");
@@ -79,35 +79,41 @@ fn mermaid(source: &str) -> Result<String, String> {
     static OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
     let options = OPTIONS.get_or_init(RenderOptions::default);
     let mut diagram = oxmaid::parse_with(source, options).map_err(|error| error.to_string())?;
-    let (config, section) = match &mut diagram {
-        Diagram::Wardley(map) => (&mut map.config, "wardley"),
-        Diagram::XYChart(chart) => (&mut chart.config, "xyChart"),
-        _ => return Ok(diagram.to_svg(options)),
-    };
-    let vars = config
-        .raw
-        .as_ref()
-        .and_then(|raw| raw.get("themeVariables"));
-    let has_background = vars.is_some_and(|vars| {
-        let background = vars
-            .get(section)
-            .and_then(|group| group.get("backgroundColor"));
-        background.is_some_and(|value| !matches!(value, Value::Null))
-            || (section == "wardley"
-                && vars
-                    .get("background")
-                    .is_some_and(|value| !matches!(value, Value::Null)))
-    });
-    if !has_background {
-        let vars = map_value(config.raw.get_or_insert_with(empty_map))
-            .entry("themeVariables".into())
-            .or_insert_with(empty_map);
-        let group = map_value(vars)
-            .entry(section.into())
-            .or_insert_with(empty_map);
-        map_value(group).insert("backgroundColor".into(), Value::Str("transparent".into()));
+    if let Some((config, section)) = match &mut diagram {
+        Diagram::Wardley(map) => Some((&mut map.config, "wardley")),
+        Diagram::XYChart(chart) => Some((&mut chart.config, "xyChart")),
+        _ => None,
+    } {
+        let vars = config
+            .raw
+            .as_ref()
+            .and_then(|raw| raw.get("themeVariables"));
+        let has_background = vars.is_some_and(|vars| {
+            let background = vars
+                .get(section)
+                .and_then(|group| group.get("backgroundColor"));
+            background.is_some_and(|value| !matches!(value, Value::Null))
+                || (section == "wardley"
+                    && vars
+                        .get("background")
+                        .is_some_and(|value| !matches!(value, Value::Null)))
+        });
+        if !has_background {
+            let vars = map_value(config.raw.get_or_insert_with(empty_map))
+                .entry("themeVariables".into())
+                .or_insert_with(empty_map);
+            let group = map_value(vars)
+                .entry(section.into())
+                .or_insert_with(empty_map);
+            map_value(group).insert("backgroundColor".into(), Value::Str("transparent".into()));
+        }
     }
-    Ok(diagram.to_svg(options))
+    let svg = diagram.to_svg(options);
+    Ok(if super::validate_svg(&svg).is_err() {
+        normalize_svg(svg)
+    } else {
+        svg
+    })
 }
 
 fn empty_map() -> Value {

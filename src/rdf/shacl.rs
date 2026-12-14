@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use oxrdf::{Literal, Term, Triple, vocab::rdf};
 
-use crate::fence::{attribute, table};
+use crate::fence::{attribute, nonempty_attr, table};
 
 use super::{blank, choose, subject};
 
@@ -60,19 +60,23 @@ impl Graph {
             .filter_map(move |(predicate, value)| (predicate == iri).then_some(value))
     }
 
-    fn values<'a>(&'a self, id: &str, property: &str) -> impl Iterator<Item = &'a Object> {
-        let iri = format!("{SH}{property}");
+    fn values<'a, 'p>(
+        &'a self,
+        id: &str,
+        property: &'p str,
+    ) -> impl Iterator<Item = &'a Object> + use<'a, 'p> {
         self.0
             .get(id)
             .into_iter()
             .flatten()
-            .filter_map(move |(predicate, value)| (predicate == &iri).then_some(value))
+            .filter_map(move |(predicate, value)| {
+                (predicate.strip_prefix(SH) == Some(property)).then_some(value)
+            })
     }
 
     fn has_type(&self, id: &str, kind: &str) -> bool {
-        let class = format!("{SH}{kind}");
         self.objects(id, rdf::TYPE.as_str())
-            .any(|object| object.node() == Some(&class))
+            .any(|object| object.node().and_then(|node| node.strip_prefix(SH)) == Some(kind))
     }
 
     fn localized(&self, id: &str, field: &str, lang: &str) -> String {
@@ -250,7 +254,7 @@ const CONSTRAINTS: &[&str] = &[
 pub(super) fn render(triples: Vec<Triple>, attrs: &str) -> Result<String, String> {
     let graph = Graph::from_triples(triples);
     let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
-    let title = attribute(attrs, "title").unwrap_or_else(|| "SHACL shapes".into());
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SHACL shapes".into());
     let mut owners = BTreeMap::<&str, BTreeSet<&str>>::new();
     let mut nodes = Vec::new();
     for id in graph.0.keys() {

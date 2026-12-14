@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::fence::{attribute, catalog_title, table};
+use crate::fence::{attribute, catalog_title, nonempty_attr, parse_xml, table};
 use crate::metadata::parse_yaml;
 
 mod asyncapi;
@@ -13,6 +13,8 @@ mod cyclonedx;
 mod table_schema;
 
 type Rendered = Result<String, String>;
+
+const MAX_SPEC_ROWS: usize = 1_024;
 
 pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     match language {
@@ -36,11 +38,12 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
 }
 
 fn value(source: &str) -> Result<Value, String> {
-    if source.trim_start().starts_with('{') {
-        serde_json::from_str(source).map_err(|error| error.to_string())
-    } else {
-        parse_yaml(source).map_err(|error| error.to_string())
+    if source.trim_start().starts_with('{')
+        && let Ok(parsed) = serde_json::from_str(source)
+    {
+        return Ok(parsed);
     }
+    parse_yaml(source).map_err(|error| error.to_string())
 }
 
 fn text(value: &Value) -> &str {
@@ -87,6 +90,9 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
             if selected.is_some_and(|selected| selected != id) {
                 continue;
             }
+            if rows.len() >= MAX_SPEC_ROWS {
+                return Err("OpenAPI preview exceeds 1024 operations".into());
+            }
             rows.push(vec![
                 method.to_ascii_uppercase(),
                 path.into(),
@@ -94,15 +100,21 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
                 repr(&operation["summary"]),
             ]);
             if selected.is_some() {
-                details.push_str(&table(
-                    "Parameters",
-                    &["Name", "In", "Required", "Type", "Reference"],
-                    parameters(methods, operation, &root),
-                ));
+                let params = parameters(methods, operation, &root)?;
+                if !params.is_empty() {
+                    details.push_str(&table(
+                        "Parameters",
+                        &["Name", "In", "Required", "Type", "Reference"],
+                        params,
+                    ));
+                }
                 let mut responses = Vec::new();
                 for (status, response) in entries(&operation["responses"]) {
                     let target = local_target(response, &root).unwrap_or(response);
                     for (media, schema) in media_types(target, &root) {
+                        if responses.len() >= MAX_SPEC_ROWS {
+                            return Err("OpenAPI preview exceeds 1024 responses".into());
+                        }
                         responses.push(vec![
                             status.into(),
                             repr(&target["description"]),
@@ -112,35 +124,44 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
                         ]);
                     }
                 }
-                details.push_str(&table(
-                    "Responses",
-                    &["Status", "Description", "Media type", "Schema", "Reference"],
-                    responses,
-                ));
+                if !responses.is_empty() {
+                    details.push_str(&table(
+                        "Responses",
+                        &["Status", "Description", "Media type", "Schema", "Reference"],
+                        responses,
+                    ));
+                }
                 let body = &operation["requestBody"];
-                let target = local_target(body, &root).unwrap_or(body);
-                let security = operation.get("security").unwrap_or(&root["security"]);
-                details.push_str(&table(
-                    "Request",
-                    &[
-                        "Description",
-                        "Required",
-                        "Media type",
-                        "Schema",
-                        "Reference",
-                        "Security",
-                    ],
-                    media_types(target, &root).map(|(media, schema)| {
-                        vec![
+                if !body.is_null() {
+                    let target = local_target(body, &root).unwrap_or(body);
+                    let security = operation.get("security").unwrap_or(&root["security"]);
+                    let mut requests = Vec::new();
+                    for (media, schema) in media_types(target, &root) {
+                        if requests.len() >= MAX_SPEC_ROWS {
+                            return Err("OpenAPI preview exceeds 1024 request entries".into());
+                        }
+                        requests.push(vec![
                             repr(&target["description"]),
                             repr(&target["required"]),
                             media,
                             schema,
                             repr(&body["$ref"]),
                             repr(security),
-                        ]
-                    }),
-                ));
+                        ]);
+                    }
+                    details.push_str(&table(
+                        "Request",
+                        &[
+                            "Description",
+                            "Required",
+                            "Media type",
+                            "Schema",
+                            "Reference",
+                            "Security",
+                        ],
+                        requests,
+                    ));
+                }
             }
         }
     }
@@ -166,7 +187,11 @@ fn openapi(source: &str, selected: Option<&str>) -> Rendered {
     Ok(out)
 }
 
-fn parameters(methods: &Value, operation: &Value, root: &Value) -> Vec<Vec<String>> {
+fn parameters(
+    methods: &Value,
+    operation: &Value,
+    root: &Value,
+) -> Result<Vec<Vec<String>>, String> {
     let mut rows = Vec::<Vec<String>>::new();
     for param in items(&methods["parameters"]).chain(items(&operation["parameters"])) {
         let target = local_target(param, root).unwrap_or(param);
@@ -183,10 +208,13 @@ fn parameters(methods: &Value, operation: &Value, root: &Value) -> Vec<Vec<Strin
         {
             *previous = row;
         } else {
+            if rows.len() >= MAX_SPEC_ROWS {
+                return Err("OpenAPI preview exceeds 1024 parameters".into());
+            }
             rows.push(row);
         }
     }
-    rows
+    Ok(rows)
 }
 
 fn media_types<'a>(
@@ -253,6 +281,9 @@ fn json_schema(source: &str) -> Rendered {
     let properties = schema["properties"]
         .as_object()
         .ok_or("expected a schema with properties")?;
+    if properties.len() > MAX_SPEC_ROWS {
+        return Err("JSON Schema exceeds 1024 properties".into());
+    }
     let rows = properties.iter().map(|(name, property)| {
         let required = items(&schema["required"]).any(|field| field.as_str() == Some(name));
         let target = local_target(property, &root).unwrap_or(property);
@@ -305,6 +336,11 @@ fn decision_table(source: &str) -> Rendered {
         .chain(&decision.outputs)
         .map(String::as_str)
         .collect::<Vec<_>>();
+    if decision.rules.len() > MAX_SPEC_ROWS
+        || headers.len().saturating_mul(decision.rules.len()) > 4_096
+    {
+        return Err("decision table exceeds size limits".into());
+    }
     let rows = decision
         .rules
         .iter()
@@ -337,7 +373,7 @@ fn caption(title: &str, policy: &str) -> String {
 }
 
 fn dmn(source: &str, selected: Option<&str>) -> Rendered {
-    let xml = roxmltree::Document::parse(source).map_err(|error| error.to_string())?;
+    let xml = parse_xml(source, 8_192).map_err(|error| error.to_string())?;
     let root = xml.root_element();
     let ns = root
         .tag_name()
@@ -347,6 +383,7 @@ fn dmn(source: &str, selected: Option<&str>) -> Rendered {
         return Err("expected DMN definitions".into());
     }
     let mut html = String::new();
+    let mut total_rows = 0usize;
     for decision in root
         .children()
         .filter(|node| node.has_tag_name((ns, "decision")))
@@ -398,6 +435,10 @@ fn dmn(source: &str, selected: Option<&str>) -> Rendered {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
+        total_rows += rows.len();
+        if total_rows > MAX_SPEC_ROWS {
+            return Err("DMN preview exceeds 1024 rules".into());
+        }
         if headers.is_empty() || rows.iter().any(|row| row.len() != headers.len()) {
             return Err("DMN rule width does not match the columns".into());
         }
@@ -439,6 +480,9 @@ fn traceability(source: &str) -> Rendered {
     let trace: Traceability = parse_yaml(source).map_err(|error| error.to_string())?;
     if trace.requirements.is_empty() {
         return Err("expected at least one requirement".into());
+    }
+    if trace.requirements.len() > MAX_SPEC_ROWS {
+        return Err("traceability matrix exceeds 1024 requirements".into());
     }
     let rows = trace.requirements.into_iter().map(|requirement| {
         vec![
@@ -492,6 +536,9 @@ fn gherkin(source: &str, tag: Option<&str>) -> Rendered {
                 .flat_map(|body| body.steps.iter())
                 .chain(&scenario.steps);
             for step in steps {
+                if rows.len() >= MAX_SPEC_ROWS {
+                    return Err("Gherkin preview exceeds 1024 rows".into());
+                }
                 let mut content = step.to_string();
                 if let Some(docstring) = &step.docstring {
                     content.push_str(&format!(" · {docstring}"));
@@ -503,6 +550,9 @@ fn gherkin(source: &str, tag: Option<&str>) -> Rendered {
             }
             for example in &scenario.examples {
                 if let Some(table) = &example.table {
+                    if rows.len() >= MAX_SPEC_ROWS {
+                        return Err("Gherkin preview exceeds 1024 rows".into());
+                    }
                     let mut content = example
                         .name
                         .as_deref()
@@ -550,9 +600,14 @@ fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     let selected = attribute(attrs, "table");
     let matches = |name: &str| selected.as_ref().is_none_or(|selected| selected == name);
     let mut output = String::new();
+    let mut total_rows = 0usize;
     for statement in statements {
         match statement {
             Statement::CreateTable(def) if matches(&def.name.to_string()) => {
+                total_rows += def.columns.len() + def.constraints.len();
+                if total_rows > MAX_SPEC_ROWS {
+                    return Err("SQL DDL preview exceeds 1024 entries".into());
+                }
                 output.push_str(&table(
                     &def.name.to_string(),
                     &["Column", "Type", "Options"],
@@ -581,6 +636,10 @@ fn sql_ddl(source: &str, attrs: &str) -> Rendered {
                 }
             }
             Statement::CreateIndex(index) if matches(&index.table_name.to_string()) => {
+                total_rows += 1;
+                if total_rows > MAX_SPEC_ROWS {
+                    return Err("SQL DDL preview exceeds 1024 entries".into());
+                }
                 output.push_str(&table(
                     "Index",
                     &["Table", "Definition"],
@@ -626,7 +685,7 @@ fn catalog(source: &str, caption: &str) -> Rendered {
             if headers.is_empty() {
                 continue;
             }
-            if headers.len() * rows.len() > 1_000 {
+            if headers.len().saturating_mul(rows.len()) > 1_000 {
                 return Err(format!("too many table cells in {name}"));
             }
             let caption = format!("{caption} · {name}");

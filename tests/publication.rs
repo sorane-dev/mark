@@ -137,3 +137,30 @@ fn nested_table_limit_preserves_the_unexpanded_marker() {
     assert!(document.html.contains("&lt;!-- nested-table:"));
     assert!(document.html.contains("最深部"));
 }
+
+#[test]
+fn nested_table_and_myst_caption_propagate_diagnostics() {
+    let nested = "| 見出し |\n| --- |\n| <!-- nested-table: \\| 内側 \\|<br>\\| --- \\|<br>\\| [x](javascript:alert(1)) \\| --> |\n";
+    let nested_doc = render(nested, &RenderOptions::default()).unwrap();
+    assert!(
+        nested_doc
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::UnsafeUrl),
+        "{:?}",
+        nested_doc.diagnostics
+    );
+    assert!(!nested_doc.html.contains("javascript:"));
+
+    let figure = ":::{figure} fig.png\n[x](javascript:alert(1))\n:::\n";
+    let figure_doc = render(figure, &RenderOptions::default()).unwrap();
+    assert!(
+        figure_doc
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::UnsafeUrl),
+        "{:?}",
+        figure_doc.diagnostics
+    );
+    assert!(!figure_doc.html.contains("javascript:"));
+}

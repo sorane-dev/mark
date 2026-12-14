@@ -462,11 +462,15 @@ See the [shared specification fixture](tests/fixtures/compatibility/semantic-pub
 
 Build the CLI with `--features typst-preview`. Use `typst preview` for
 self-contained fragments, with optional `width=480` in points, `alt=…`,
-and `caption=…`. The compiler reads the fence and the approved fonts.
+and `caption=…`. The compiler reads the fence and the approved fonts without
+network or source file access.
 `SORANE_TYPST_FONTS` adds build-host font files using the platform path
 separator, for example a CJK family used by `#set text(font: "…")`. The
 renderer accepts up to four pages sized at most 2400 × 2400 pt, within the
 shared 1 MiB image budget. The SVG embeds glyph outlines for the reader.
+Typst evaluates scripting expressions without a CPU or memory step limit, so
+hosts rendering untrusted `typst preview` blocks should isolate or time-bound
+compilation.
 
 Diagram fences are self-contained. Invalid input falls back to code and emits
 an `invalid_fence` diagnostic. The supported diagram syntax does not cover

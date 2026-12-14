@@ -231,3 +231,17 @@ fn json_test_suite() {
         passed[0], passed[1], passed[2],
     );
 }
+
+#[test]
+fn json_preview_handles_nested_empty_containers_escaped_keys_and_repeated_keys() {
+    let input = r#"{"a/b~c":{},"arr":[],"dup":1,"dup":9007199254740993,"str":"line\n\"q\""}"#;
+    let table = preview(input, PreviewFormat::Json).unwrap();
+    assert!(table.html.contains("$/a~1b~0c"));
+    assert!(table.html.contains("<code>{}</code>"));
+    assert!(table.html.contains("<code>[]</code>"));
+    assert_eq!(table.html.matches("$/dup").count(), 2);
+    assert!(table.html.contains("<code>1</code>"));
+    assert!(table.html.contains("<code>9007199254740993</code>"));
+    assert!(table.html.contains(r"&quot;line\n\&quot;q\&quot;&quot;"));
+    assert!(preview("<!DOCTYPE r [<!ENTITY a 'x'>]><r/>", PreviewFormat::Xml).is_err());
+}

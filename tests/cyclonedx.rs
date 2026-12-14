@@ -85,3 +85,12 @@ fn table_layout_preserves_the_existing_columns_and_selector() {
             .is_err()
     );
 }
+
+#[test]
+fn rejects_invalid_source_attribute() {
+    assert!(
+        render_fence(SOURCE, "cyclonedx preview source=bogus")
+            .unwrap()
+            .is_err()
+    );
+}

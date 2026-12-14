@@ -16,17 +16,48 @@ fn plantuml(source: &str) -> Result<String, String> {
     {
         return Err("PlantUML preprocessor directives are disabled in Markdown fences".into());
     }
-    let mut svg = puml::render_source_to_svg(source).map_err(|error| error.message)?;
-    if let Some(background) = canvas_background(&svg)
-        && !has_explicit_background(source)
-    {
+    let (mut svg, explicit_background) = if is_specialized_source(source) {
+        let svg = puml::render_source_to_svg(source).map_err(|error| error.message)?;
+        let header = source.trim_start().lines().next().unwrap_or_default();
+        let ditaa_bg = starts_with_ignore_ascii_case(header, "@startditaa")
+            && header.to_ascii_lowercase().contains("background=");
+        (svg, ditaa_bg)
+    } else {
+        let document = puml::parse(source).map_err(|error| error.message)?;
+        let explicit = has_explicit_background(&document);
+        let model = puml::normalize_family(document).map_err(|error| error.message)?;
+        let pages = puml::render_svg_pages_from_model(&model);
+        if pages.len() > 1 {
+            return Err("multiple pages detected; use render_source_to_svgs or --multi".into());
+        }
+        (pages.into_iter().next().unwrap_or_default(), explicit)
+    };
+    if !explicit_background && let Some(background) = canvas_background(&svg) {
         svg.replace_range(background, "");
     }
     Ok(svg)
 }
 
+fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn is_specialized_source(source: &str) -> bool {
+    let trimmed = source.trim_start();
+    [
+        "@startregex",
+        "@startebnf",
+        "@startmath",
+        "@startlatex",
+        "@startditaa",
+    ]
+    .iter()
+    .any(|prefix| starts_with_ignore_ascii_case(trimmed, prefix))
+}
+
 fn canvas_background(svg: &str) -> Option<std::ops::Range<usize>> {
-    let doc = roxmltree::Document::parse(svg).ok()?;
+    let doc = super::parse_xml(svg, 32_768).ok()?;
     let root = doc.root_element();
     // puml emits the canvas as the first drawn element, even in families
     // whose renderers hard-code their canvas color.
@@ -47,26 +78,15 @@ fn canvas_background(svg: &str) -> Option<std::ops::Range<usize>> {
     .then(|| rect.range())
 }
 
-fn has_explicit_background(source: &str) -> bool {
-    let header = source.trim_start().lines().next().unwrap_or_default();
-    let header = header.to_ascii_lowercase();
-    if header.starts_with("@startditaa") && header.contains("background=") {
-        return true;
-    }
-    if !source.to_ascii_lowercase().contains("backgroundcolor") {
-        return false;
-    }
-
-    puml::parse(source).is_ok_and(|doc| {
-        doc.statements
-            .iter()
-            .any(|statement| match &statement.kind {
-                StatementKind::SkinParam { key, .. } => key.eq_ignore_ascii_case("backgroundcolor"),
-                StatementKind::StyleParam { key, property, .. } => key
-                    .as_deref()
-                    .unwrap_or(property)
-                    .eq_ignore_ascii_case("backgroundcolor"),
-                _ => false,
-            })
-    })
+fn has_explicit_background(doc: &puml::ast::Document) -> bool {
+    doc.statements
+        .iter()
+        .any(|statement| match &statement.kind {
+            StatementKind::SkinParam { key, .. } => key.eq_ignore_ascii_case("backgroundcolor"),
+            StatementKind::StyleParam { key, property, .. } => key
+                .as_deref()
+                .unwrap_or(property)
+                .eq_ignore_ascii_case("backgroundcolor"),
+            _ => false,
+        })
 }

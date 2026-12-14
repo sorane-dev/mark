@@ -2,19 +2,11 @@
 
 #![cfg(feature = "standard-fences")]
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod support;
+
 use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
 const SOURCE: &str = include_str!("fixtures/compatibility/data-publication.md");
-
-fn svg_images(html: &str) -> Vec<String> {
-    html.split("data:image/svg+xml;base64,")
-        .skip(1)
-        .map(|data| {
-            String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap()
-        })
-        .collect()
-}
 
 #[test]
 fn document_publishes_statistical_charts_route_calendar_and_canvas() {
@@ -31,7 +23,7 @@ fn document_publishes_statistical_charts_route_calendar_and_canvas() {
             .join("\n")
     );
     let html = document.html;
-    let images = svg_images(&html);
+    let images = support::decode_svgs(&html);
     assert_eq!(images.len(), 7);
     for (index, expected) in [
         "受付時間と処理件数",
@@ -109,11 +101,11 @@ fn gpx_views_handle_route_points_and_missing_elevations() {
         .unwrap()
         .unwrap();
     assert!(html.contains("diagram--gpx-profile"));
-    assert_eq!(svg_images(&html)[0].matches("<circle").count(), 2);
+    assert_eq!(support::decode_svgs(&html)[0].matches("<circle").count(), 2);
     let html = render_fence(source, "gpx preview view=map")
         .unwrap()
         .unwrap();
-    assert_eq!(svg_images(&html).len(), 1);
+    assert_eq!(support::decode_svgs(&html).len(), 1);
     assert!(
         render_fence(source, "gpx preview view=surface")
             .unwrap()
@@ -186,7 +178,7 @@ fn canvas_treats_reference_labels_as_text_and_rejects_duplicate_nodes() {
     let html = render_fence(&format!(r#"{{"nodes":[{link}]}}"#), "jsoncanvas")
         .unwrap()
         .unwrap();
-    let decoded = svg_images(&html);
+    let decoded = support::decode_svgs(&html);
     assert!(decoded[0].contains("https://example.org/?a=1&amp;b=2"));
     assert!(!decoded[0].contains("href="));
     assert!(
@@ -194,4 +186,70 @@ fn canvas_treats_reference_labels_as_text_and_rejects_duplicate_nodes() {
             .unwrap()
             .is_err()
     );
+}
+
+#[test]
+fn calendar_rejects_excessive_rrule_count_and_cartesian_expansions() {
+    let base = concat!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:Test\nBEGIN:VEVENT\n",
+        "UID:1\nDTSTAMP:20261201T000000Z\nDTSTART:20261201T010000Z\n",
+    );
+    let info = "icalendar preview from=2026-12-01 to=2026-12-31";
+    let huge_count =
+        format!("{base}SUMMARY:Many\nRRULE:FREQ=DAILY;COUNT=10000\nEND:VEVENT\nEND:VCALENDAR\n");
+    assert!(render_fence(&huge_count, info).unwrap().is_err());
+
+    let cartesian = format!(
+        "{base}SUMMARY:Cartesian\nRRULE:FREQ=YEARLY;BYMONTHDAY=1;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11;BYMINUTE=0,10,20,30,40,50;BYSECOND=0,10,20,30,40,50\nEND:VEVENT\nEND:VCALENDAR\n"
+    );
+    assert!(render_fence(&cartesian, info).unwrap().is_err());
+
+    let valid =
+        format!("{base}SUMMARY:Valid\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR\n");
+    let html = render_fence(&valid, info).unwrap().unwrap();
+    assert!(html.contains("Valid"));
+}
+
+#[test]
+fn gpx_rejects_doctype_and_renders_elevation_profile_attribution() {
+    let doctype = "<!DOCTYPE gpx [<!ENTITY a 'x'>]><gpx version=\"1.1\"/>";
+    let error = render_fence(doctype, "gpx preview view=map")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.message.contains("GPX document types are unsupported"));
+
+    let route = concat!(
+        r#"<gpx version="1.1"><rte>"#,
+        r#"<rtept lat="35.0" lon="139.0"><ele>10</ele></rtept>"#,
+        r#"<rtept lat="35.1" lon="139.1"><ele>50</ele></rtept></rte></gpx>"#,
+    );
+    let html = render_fence(route, r#"gpx preview view=profile attribution="© Survey""#)
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("<figcaption>© Survey</figcaption>"));
+}
+
+#[test]
+fn chart_supports_csv_with_colons_and_yaml_with_commas() {
+    let csv = "Slot:A,Count\n09:00,3\n10:00,5\n";
+    let csv_svg = support::decode_svg(&render_fence(csv, "chart").unwrap().unwrap());
+    assert!(csv_svg.contains("09:00"));
+
+    let yaml = "title: \"A, B\"\ntype: column\ncategories: [One, Two]\nseries:\n  - S: [1, 2]\n";
+    let yaml_svg = support::decode_svg(&render_fence(yaml, "chart").unwrap().unwrap());
+    assert!(yaml_svg.contains("A, B"));
+}
+
+#[test]
+fn jsoncanvas_draws_edges_above_nodes() {
+    let source = concat!(
+        r#"{"nodes":["#,
+        r#"{"id":"a","type":"text","x":0,"y":0,"width":100,"height":60,"text":"A"},"#,
+        r#"{"id":"b","type":"text","x":200,"y":0,"width":100,"height":60,"text":"B"}"#,
+        r#"],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}"#,
+    );
+    let svg = support::decode_svg(&render_fence(source, "jsoncanvas").unwrap().unwrap());
+    let rect = svg.find("<rect").unwrap();
+    let edge = svg.find("marker-end=\"url(#arrow)\"").unwrap();
+    assert!(rect < edge);
 }

@@ -8,7 +8,12 @@ use std::{
 use charts_rs::DiagramLanguage;
 use serde::Deserialize;
 
-use crate::{chart, inline::escape, metadata::parse_yaml};
+use crate::{
+    chart::{self, quote},
+    fence::parse_xml,
+    inline::escape,
+    metadata::parse_yaml,
+};
 
 const MODEL: &str = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 const DIAGRAM: &str = "http://www.omg.org/spec/BPMN/20100524/DI";
@@ -182,12 +187,8 @@ fn flow_label(name: &str, condition: Option<&str>, is_default: bool) -> String {
     }
 }
 
-pub(crate) fn quote(label: &str) -> String {
-    serde_json::to_string(label).expect("strings can be encoded")
-}
-
 pub(crate) fn xml(source: &str) -> Result<String, String> {
-    let doc = roxmltree::Document::parse(source).map_err(|error| error.to_string())?;
+    let doc = parse_xml(source, 8_192).map_err(|error| error.to_string())?;
     if !doc.root_element().has_tag_name((MODEL, "definitions")) {
         return Err("expected BPMN 2.0 definitions".into());
     }
@@ -235,7 +236,10 @@ pub(crate) fn xml(source: &str) -> Result<String, String> {
                 .collect::<Vec<_>>()
                 .join(" ");
             writeln!(edges, "<polyline points=\"{path}\" fill=\"none\" stroke=\"#334155\" marker-end=\"url(#arrow)\"/>").unwrap();
-            let (x, y) = points[points.len() / 2];
+            let mid = points.len() / 2;
+            let (x0, y0) = points[mid - 1];
+            let (x1, y1) = points[mid];
+            let (x, y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             let label = if model.has_tag_name((MODEL, "sequenceFlow")) {
                 let condition = model
                     .children()
@@ -250,7 +254,7 @@ pub(crate) fn xml(source: &str) -> Result<String, String> {
             } else {
                 label.to_owned()
             };
-            text(&mut edges, x, y - 6.0, &label);
+            text(&mut edges, &mut view, x, y - 6.0, &label);
         } else if element.has_tag_name((DIAGRAM, "BPMNShape")) {
             let bounds = element
                 .children()
@@ -271,27 +275,26 @@ pub(crate) fn xml(source: &str) -> Result<String, String> {
             let kind = model.tag_name().name();
             if matches!(kind, "participant" | "lane") {
                 writeln!(background, "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"none\" stroke=\"#64748b\"/>").unwrap();
-                text(&mut background, x + 30.0, y + 16.0, label);
+                text(&mut background, &mut view, x + 30.0, y + 16.0, label);
                 continue;
             }
             if kind.ends_with("Event") {
                 let stroke = if kind == "endEvent" { 4 } else { 2 };
                 writeln!(nodes, "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" fill=\"white\" stroke=\"#0f172a\" stroke-width=\"{stroke}\"/>", w/2.0, h/2.0).unwrap();
-                text(&mut nodes, cx, y + h + 14.0, label);
-                view.include(cx, y + h + 14.0);
+                text(&mut nodes, &mut view, cx, y + h + 14.0, label);
             } else if kind.ends_with("Gateway") {
                 writeln!(nodes, "<polygon points=\"{cx},{y} {},{cy} {cx},{} {x},{cy}\" fill=\"#fef3c7\" stroke=\"#0f172a\"/>", x+w,y+h).unwrap();
                 text(
                     &mut nodes,
+                    &mut view,
                     cx,
                     cy + 4.0,
                     if kind == "parallelGateway" { "+" } else { "×" },
                 );
-                text(&mut nodes, cx, y + h + 14.0, label);
-                view.include(cx, y + h + 14.0);
+                text(&mut nodes, &mut view, cx, y + h + 14.0, label);
             } else {
                 writeln!(nodes, "<rect x=\"{x}\" y=\"{y}\" rx=\"8\" width=\"{w}\" height=\"{h}\" fill=\"#eff6ff\" stroke=\"#334155\"/>").unwrap();
-                text(&mut nodes, cx, cy + 4.0, label);
+                text(&mut nodes, &mut view, cx, cy + 4.0, label);
             }
         }
     }
@@ -320,6 +323,16 @@ impl View {
             None => (x, y, x, y),
         });
     }
+
+    fn include_label(&mut self, x: f64, y: f64, label: &str) {
+        let half = label
+            .chars()
+            .map(|ch| if ch.is_ascii() { 7.5 } else { 13.0 })
+            .sum::<f64>()
+            / 2.0;
+        self.include(x - half, y - 14.0);
+        self.include(x + half, y + 4.0);
+    }
 }
 
 fn coordinate(node: roxmltree::Node<'_, '_>, key: &str) -> Result<f64, String> {
@@ -329,8 +342,9 @@ fn coordinate(node: roxmltree::Node<'_, '_>, key: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("invalid BPMN coordinate {key}"))
 }
 
-fn text(svg: &mut String, x: f64, y: f64, label: &str) {
+fn text(svg: &mut String, view: &mut View, x: f64, y: f64, label: &str) {
     if !label.is_empty() {
+        view.include_label(x, y, label);
         writeln!(svg, "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"#0f172a\">{}</text>", escape(label)).unwrap();
     }
 }

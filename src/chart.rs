@@ -11,6 +11,10 @@ use serde::Deserialize;
 
 use crate::metadata::parse_yaml;
 
+pub(crate) fn quote(label: &str) -> String {
+    serde_json::to_string(label).expect("strings can be encoded")
+}
+
 pub(crate) fn render_diagram(language: DiagramLanguage, source: &str) -> Result<String, String> {
     const THEME_NAME: &str = "sorane-mark-transparent";
     static REGISTER_THEME: Once = Once::new();
@@ -89,14 +93,22 @@ fn scalars(samples: &[Sample]) -> Result<Vec<f32>, String> {
 }
 
 pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
-    let chart: Chart = if source
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| line.contains(',') && !line.contains(':'))
-    {
-        from_csv(source)?
-    } else {
-        parse_yaml(source).map_err(|error| error.to_string())?
+    let chart: Chart = match parse_yaml(source) {
+        Ok(chart) => chart,
+        Err(yaml_error) => match from_csv(source) {
+            Ok(chart) => chart,
+            Err(csv_error) => {
+                let looks_csv = source
+                    .lines()
+                    .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+                    .is_some_and(|line| line.contains(',') && !line.contains(':'));
+                return Err(if looks_csv {
+                    csv_error
+                } else {
+                    yaml_error.to_string()
+                });
+            }
+        },
     };
     let categories: Vec<String> = chart
         .categories

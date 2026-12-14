@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, error::Error, fmt};
 
-use serde::{Deserialize, Serialize, de};
+use serde::Serialize;
 use serde_json::{Value, value::RawValue};
 
 use crate::inline::escape;
@@ -188,7 +188,7 @@ impl Table {
     fn json_document(&mut self, source: &str, path: &str) -> Result<(), PreviewError> {
         let root = serde_json::from_str::<&RawValue>(source)
             .map_err(|error| self.error(error.to_string()))?;
-        self.json(root, path, 1)
+        JsonCursor::new(root.get()).read_value(self, path, 1)
     }
 
     fn json_lines(&mut self, source: &str) -> Result<(), PreviewError> {
@@ -202,41 +202,6 @@ impl Table {
             }
         }
         Ok(())
-    }
-
-    fn json(&mut self, value: &RawValue, path: &str, depth: usize) -> Result<(), PreviewError> {
-        self.check_depth(depth)?;
-        let raw = value.get();
-        match raw.as_bytes()[0] {
-            b'{' => {
-                let fields = serde_json::from_str::<JsonFields<'_>>(raw)
-                    .map_err(|error| self.error(error.to_string()))?;
-                if !fields.0.is_empty() {
-                    for (key, item) in fields.0 {
-                        self.json(item, &pointer(path, &key), depth + 1)?;
-                    }
-                    return Ok(());
-                }
-                self.field(path, "{}")
-            }
-            b'[' => {
-                let items = serde_json::from_str::<Vec<&RawValue>>(raw)
-                    .map_err(|error| self.error(error.to_string()))?;
-                if !items.is_empty() {
-                    for (index, item) in items.into_iter().enumerate() {
-                        self.json(item, &format!("{path}/{index}"), depth + 1)?;
-                    }
-                    return Ok(());
-                }
-                self.field(path, "[]")
-            }
-            b'"' => {
-                let text: String =
-                    serde_json::from_str(raw).map_err(|error| self.error(error.to_string()))?;
-                self.field(path, &Value::String(text).to_string())
-            }
-            _ => self.field(path, raw),
-        }
     }
 
     fn value(&mut self, value: &Value, path: &str, depth: usize) -> Result<(), PreviewError> {
@@ -293,11 +258,7 @@ impl Table {
     }
 
     fn xml_document(&mut self, source: &str) -> Result<(), PreviewError> {
-        let options = roxmltree::ParsingOptions {
-            nodes_limit: MAX_FIELDS as u32 * 8,
-            ..Default::default()
-        };
-        let document = roxmltree::Document::parse_with_options(source, options)
+        let document = crate::fence::parse_xml(source, MAX_FIELDS as u32 * 8)
             .map_err(|error| self.error(error.to_string()))?;
         let root = document.root_element();
         let name = expanded_name(root.tag_name());
@@ -345,31 +306,135 @@ impl Table {
     }
 }
 
-// Keep member order and raw scalars, including numbers outside the finite f64
-// range. A preview also shows repeated member names as separate fields.
-struct JsonFields<'a>(Vec<(String, &'a RawValue)>);
+struct JsonCursor<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
 
-impl<'de> Deserialize<'de> for JsonFields<'de> {
-    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct FieldsVisitor;
+impl<'a> JsonCursor<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
 
-        impl<'de> de::Visitor<'de> for FieldsVisitor {
-            type Value = JsonFields<'de>;
+    fn skip_ws(&mut self) {
+        while matches!(self.bytes.get(self.pos), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.pos += 1;
+        }
+    }
 
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
 
-            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                let mut fields = Vec::new();
-                while let Some(entry) = map.next_entry()? {
-                    fields.push(entry);
+    fn scan_string_raw(&mut self, table: &Table) -> Result<&'a str, PreviewError> {
+        let start = self.pos;
+        if self.peek() != Some(b'"') {
+            return Err(table.error("expected JSON string"));
+        }
+        self.pos += 1;
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            self.pos += 1;
+            match byte {
+                b'\\' => {
+                    if self.pos >= self.bytes.len() {
+                        return Err(table.error("unterminated JSON string escape"));
+                    }
+                    self.pos += 1;
                 }
-                Ok(JsonFields(fields))
+                b'"' => return Ok(&self.src[start..self.pos]),
+                _ => {}
             }
         }
+        Err(table.error("unterminated JSON string"))
+    }
 
-        deserializer.deserialize_map(FieldsVisitor)
+    // Keep member order and raw scalars, including numbers outside the finite f64
+    // range. A preview also shows repeated member names as separate fields.
+    fn read_value(
+        &mut self,
+        table: &mut Table,
+        path: &str,
+        depth: usize,
+    ) -> Result<(), PreviewError> {
+        table.check_depth(depth)?;
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => {
+                self.pos += 1;
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return table.field(path, "{}");
+                }
+                loop {
+                    self.skip_ws();
+                    let key_raw = self.scan_string_raw(table)?;
+                    let key: String = serde_json::from_str(key_raw)
+                        .map_err(|error| table.error(error.to_string()))?;
+                    self.skip_ws();
+                    if self.peek() != Some(b':') {
+                        return Err(table.error("expected ':' in JSON object"));
+                    }
+                    self.pos += 1;
+                    self.read_value(table, &pointer(path, &key), depth + 1)?;
+                    self.skip_ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(table.error("expected ',' or '}' in JSON object")),
+                    }
+                }
+                Ok(())
+            }
+            Some(b'[') => {
+                self.pos += 1;
+                self.skip_ws();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return table.field(path, "[]");
+                }
+                let mut index = 0usize;
+                loop {
+                    self.read_value(table, &format!("{path}/{index}"), depth + 1)?;
+                    index += 1;
+                    self.skip_ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(table.error("expected ',' or ']' in JSON array")),
+                    }
+                }
+                Ok(())
+            }
+            Some(b'"') => {
+                let raw = self.scan_string_raw(table)?;
+                let text: String =
+                    serde_json::from_str(raw).map_err(|error| table.error(error.to_string()))?;
+                table.field(path, &Value::String(text).to_string())
+            }
+            Some(_) => {
+                let start = self.pos;
+                while let Some(&byte) = self.bytes.get(self.pos) {
+                    if matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}') {
+                        break;
+                    }
+                    self.pos += 1;
+                }
+                table.field(path, &self.src[start..self.pos])
+            }
+            None => Err(table.error("unexpected end of JSON input")),
+        }
     }
 }
 

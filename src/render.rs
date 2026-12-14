@@ -10,13 +10,11 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::p
 use regex::Regex;
 
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
-use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, PreviewFormat,
-    RenderOptions, preview,
-};
-
-use crate::local_links::{self, Pending, Target};
+use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+use crate::{
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, RenderOptions,
+};
 
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
@@ -24,7 +22,6 @@ static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<(th|td) style="text-align: (left|center|right)">"#)
         .expect("fixed table attribute")
 });
-const TOC_PLACEHOLDER: &str = "<!-- sorane-table-of-contents -->";
 
 fn parser(source: &str) -> Parser<'_> {
     let syntax = Options::ENABLE_TABLES
@@ -72,11 +69,12 @@ fn document_at_depth<'f>(
             fences: Vec::new(),
             diagnostics: Vec::new(),
         },
-        anchors: Anchors::new(&events, source),
+        anchors: Anchors::new(&events, source, &normalized),
         heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
         local_links: Vec::new(),
+        toc_positions: Vec::new(),
         in_table: false,
         table_depth,
         math: None,
@@ -89,7 +87,7 @@ fn document_at_depth<'f>(
         fences,
     };
     renderer.emit(&events);
-    local_links::resolve(
+    let unsafe_links = local_links::resolve(
         &mut renderer.output,
         &renderer.document.headings,
         &renderer.labels,
@@ -97,23 +95,14 @@ fn document_at_depth<'f>(
         renderer.local_links,
         options,
     );
-    crate::references::resolve(&mut renderer.output, &renderer.document.headings);
-    if let Some(entries) = renderer.bibliography {
-        crate::bibliography::resolve(
-            &mut renderer.output,
-            &entries,
-            renderer.academic_bibliography,
-        );
+    for offset in unsafe_links {
+        renderer.document.diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::UnsafeUrl,
+            offset,
+        });
     }
-    renderer.notes.link_back(&mut renderer.output);
-    crate::table_spans::apply(&mut renderer.output);
-    push_html(&mut renderer.document.html, renderer.output.into_iter());
-    if let std::borrow::Cow::Owned(html) =
-        TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
-    {
-        renderer.document.html = html;
-    }
-    if renderer.document.html.contains(TOC_PLACEHOLDER) {
+    renderer.document.diagnostics.sort_by_key(|d| d.offset);
+    if !renderer.toc_positions.is_empty() {
         let mut toc =
             String::from("<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>");
         for heading in &renderer.document.headings {
@@ -125,7 +114,25 @@ fn document_at_depth<'f>(
             ));
         }
         toc.push_str("</ul></nav>\n");
-        renderer.document.html = renderer.document.html.replace(TOC_PLACEHOLDER, &toc);
+        for pos in renderer.toc_positions {
+            renderer.output[pos] = html(toc.clone());
+        }
+    }
+    renderer.notes.link_back(&mut renderer.output);
+    crate::table_spans::apply(&mut renderer.output);
+    crate::references::resolve(&mut renderer.output, &renderer.anchors.used);
+    if let Some(entries) = renderer.bibliography {
+        crate::bibliography::resolve(
+            &mut renderer.output,
+            &entries,
+            renderer.academic_bibliography,
+        );
+    }
+    push_html(&mut renderer.document.html, renderer.output.into_iter());
+    if let std::borrow::Cow::Owned(html) =
+        TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
+    {
+        renderer.document.html = html;
     }
     renderer.document
 }
@@ -186,6 +193,7 @@ struct Renderer<'a, 'f> {
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
+    toc_positions: Vec<usize>,
     in_table: bool,
     table_depth: usize,
     math: Option<LatexToMathML>,
@@ -220,7 +228,8 @@ impl<'a> Renderer<'a, '_> {
                         self.output.push(event.clone());
                         continue;
                     };
-                    self.output.push(html(TOC_PLACEHOLDER.to_owned()));
+                    self.toc_positions.push(self.output.len());
+                    self.output.push(html(String::new()));
                     events = &tail[end + 1..];
                     continue;
                 }
@@ -234,20 +243,26 @@ impl<'a> Renderer<'a, '_> {
                                     None => span.event(),
                                 }
                             }
-                            Span::Wiki(raw)
-                                if self.links.is_empty()
-                                    && let Some(image) =
-                                        local_links::wiki_image(raw, self.options) =>
-                            {
-                                image
-                            }
-                            Span::Wiki(raw)
-                                if self.links.is_empty()
-                                    && let Some(target) = Target::wiki(raw) =>
-                            {
-                                self.local_links
-                                    .push(Pending::new(self.output.len(), target));
-                                span.event()
+                            Span::Wiki(raw, offset) if self.links.is_empty() => {
+                                match local_links::wiki_image(raw, self.options) {
+                                    WikiImage::Resolved(image) => image,
+                                    WikiImage::UnsafeUrl => {
+                                        self.diagnostic(DiagnosticKind::UnsafeUrl, offset);
+                                        span.event()
+                                    }
+                                    WikiImage::Unresolved => {
+                                        if let Some(target) = Target::wiki(raw) {
+                                            let source_offset =
+                                                self.normalized.original(offset) + self.body_offset;
+                                            self.local_links.push(Pending::new(
+                                                self.output.len(),
+                                                target,
+                                                source_offset,
+                                            ));
+                                        }
+                                        span.event()
+                                    }
+                                }
                             }
                             _ => span.event(),
                         };
@@ -273,7 +288,7 @@ impl<'a> Renderer<'a, '_> {
                     if self.in_table
                         && self.table_depth < 8
                         && let Some(source) = crate::table_spans::nested_source(raw)
-                        && let Some(table) = self.nested_table(&source) =>
+                        && let Some(table) = self.nested_table(&source, range.start) =>
                 {
                     html(table)
                 }
@@ -354,28 +369,20 @@ impl<'a> Renderer<'a, '_> {
                         let mut words = info.split_whitespace();
                         let language = words.next().unwrap_or_default();
                         let academic = crate::bibliography::is_academic_fence(language);
+                        let generated_myst = self.normalized.is_generated_fence(range.start);
                         if language == "word-bibliography"
-                            && range.start == 0
+                            && self.source[..range.start].trim().is_empty()
                             && let Some(entries) = crate::bibliography::read(&content)
                         {
                             self.bibliography = Some(entries);
                             rendered = Some(String::new());
-                        } else if matches!(language, crate::myst::FIGURE | crate::myst::MATH) {
+                        } else if generated_myst
+                            && matches!(language, crate::myst::FIGURE | crate::myst::MATH)
+                        {
                             rendered = self.myst(language, &content, range.start);
                         } else if matches!(language, "math" | "latex" | "tex") {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
-                        } else if words.next() == Some("preview")
-                            && words.next().is_none()
-                            && let Some(format) = PreviewFormat::from_name(language)
-                        {
-                            match preview(&content, format) {
-                                Ok(preview) => rendered = Some(preview.html),
-                                Err(_) => self.diagnostic(
-                                    DiagnosticKind::InvalidStructuredPreview,
-                                    range.start,
-                                ),
-                            }
                         } else if language != "word-bibliography"
                             && (!academic || self.source[..range.start].trim().is_empty())
                             && let Some(result) = (self.fences)(
@@ -398,15 +405,23 @@ impl<'a> Renderer<'a, '_> {
                                     }
                                 }
                                 Err(_) => {
-                                    self.diagnostic(DiagnosticKind::InvalidFence, range.start)
+                                    let kind = if crate::fence::structured_preview_format(info)
+                                        .is_some()
+                                    {
+                                        DiagnosticKind::InvalidStructuredPreview
+                                    } else {
+                                        DiagnosticKind::InvalidFence
+                                    };
+                                    self.diagnostic(kind, range.start);
                                 }
                             }
                         }
                         self.document.fences.push(match language {
                             crate::myst::FIGURE
-                                if let Some((path, body)) = content
-                                    .strip_prefix(":src: ")
-                                    .and_then(|value| value.split_once('\n')) =>
+                                if generated_myst
+                                    && let Some((path, body)) = content
+                                        .strip_prefix(":src: ")
+                                        .and_then(|value| value.split_once('\n')) =>
                             {
                                 Fence {
                                     language: "{figure}".into(),
@@ -414,7 +429,7 @@ impl<'a> Renderer<'a, '_> {
                                     source: body.into(),
                                 }
                             }
-                            crate::myst::MATH => Fence {
+                            crate::myst::MATH if generated_myst => Fence {
                                 language: "{math}".into(),
                                 info: "{math}".into(),
                                 source: content,
@@ -456,8 +471,12 @@ impl<'a> Renderer<'a, '_> {
                         html("<span>".into())
                     }
                 }
-                Event::End(TagEnd::Link) if !self.links.pop().expect("balanced links") => {
-                    html("</span>".into())
+                Event::End(TagEnd::Link) => {
+                    if self.links.pop().expect("balanced links") {
+                        event.clone()
+                    } else {
+                        html("</span>".into())
+                    }
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     let safe = safe_url(dest_url, true);
@@ -469,8 +488,12 @@ impl<'a> Renderer<'a, '_> {
                         html("<span>".into())
                     }
                 }
-                Event::End(TagEnd::Image) if !self.images.pop().expect("balanced images") => {
-                    html("</span>".into())
+                Event::End(TagEnd::Image) => {
+                    if self.images.pop().expect("balanced images") {
+                        event.clone()
+                    } else {
+                        html("</span>".into())
+                    }
                 }
                 Event::Start(Tag::Strikethrough) if !raw.starts_with("~~") => html("<sub>".into()),
                 Event::End(TagEnd::Strikethrough) if !raw.starts_with("~~") => {
@@ -485,8 +508,9 @@ impl<'a> Renderer<'a, '_> {
                         && let Some(prefix) = text.strip_suffix("{ref}") =>
                 {
                     *text = prefix.to_owned().into();
+                    let source_offset = self.normalized.original(range.start) + self.body_offset;
                     self.local_links
-                        .push(Pending::new(self.output.len(), target));
+                        .push(Pending::new(self.output.len(), target, source_offset));
                     Event::Text(format!("{{ref}}{raw}").into())
                 }
                 Event::InlineMath(math) if self.images.is_empty() => {
@@ -514,7 +538,7 @@ impl<'a> Renderer<'a, '_> {
         }
     }
 
-    fn nested_table(&self, source: &str) -> Option<String> {
+    fn nested_table(&mut self, source: &str, offset: usize) -> Option<String> {
         let events: Vec<_> = parser(source).collect();
         if !matches!(
             events.as_slice(),
@@ -532,9 +556,12 @@ impl<'a> Renderer<'a, '_> {
             0,
             None,
             self.options,
-            &mut |_, source, info| crate::render_fence(source, info),
+            self.fences,
             self.table_depth + 1,
         );
+        for diagnostic in document.diagnostics {
+            self.diagnostic(diagnostic.kind, offset);
+        }
         Some(document.html)
     }
 
@@ -555,12 +582,14 @@ impl<'a> Renderer<'a, '_> {
             return Some(format!("<div class=\"myst-math\"{id}>{math}</div>\n"));
         }
         let src = options.src?;
-        let src = self
-            .options
-            .image_links
-            .get(src)
-            .filter(|url| crate::inline::safe_url(url, true))
-            .map_or(src, String::as_str);
+        let src = match self.options.image_links.get(src) {
+            Some(url) if crate::inline::safe_url(url, true) => url.as_str(),
+            Some(_) => {
+                self.diagnostic(DiagnosticKind::UnsafeUrl, offset);
+                src
+            }
+            None => src,
+        };
         let class = options.align.map_or_else(String::new, |align| {
             format!(" class=\"myst-align-{align}\"")
         });
@@ -587,10 +616,22 @@ impl<'a> Renderer<'a, '_> {
                 .filter(|event| **event == Event::End(TagEnd::Paragraph))
                 .count()
                 == 1;
-            let rendered = paragraph
-                .then(|| crate::render(options.body, self.options).ok())
-                .flatten()
-                .map_or_else(|| escape(options.body), |document| document.html);
+            let rendered = if paragraph {
+                let document = document_at_depth(
+                    options.body,
+                    0,
+                    None,
+                    self.options,
+                    self.fences,
+                    self.table_depth,
+                );
+                for diagnostic in document.diagnostics {
+                    self.diagnostic(diagnostic.kind, offset);
+                }
+                document.html
+            } else {
+                escape(options.body)
+            };
             format!("<figcaption>{rendered}</figcaption>")
         };
         Some(format!(
@@ -717,7 +758,11 @@ struct Anchors {
 }
 
 impl Anchors {
-    fn new(events: &[SpannedEvent<'_>], source: &str) -> Self {
+    fn new(
+        events: &[SpannedEvent<'_>],
+        source: &str,
+        normalized: &crate::myst::Normalized<'_>,
+    ) -> Self {
         let explicit = events
             .iter()
             .filter_map(|(event, _)| match event {
@@ -729,23 +774,31 @@ impl Anchors {
             .chain((0..events.len()).filter_map(|index| {
                 local_links::heading_label(&events[index..], source).map(str::to_owned)
             }))
-            .chain(events.iter().enumerate().filter_map(|(index, (event, _))| {
-                let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
-                    return None;
-                };
-                if !matches!(info.as_ref(), crate::myst::FIGURE | crate::myst::MATH) {
-                    return None;
-                }
-                let mut source = String::new();
-                for (event, _) in &events[index + 1..] {
-                    match event {
-                        Event::Text(text) => source.push_str(text),
-                        Event::End(TagEnd::CodeBlock) => break,
-                        _ => {}
-                    }
-                }
-                crate::myst::Options::read(&source).label.map(str::to_owned)
-            }))
+            .chain(
+                events
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (event, range))| {
+                        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event
+                        else {
+                            return None;
+                        };
+                        if !normalized.is_generated_fence(range.start)
+                            || !matches!(info.as_ref(), crate::myst::FIGURE | crate::myst::MATH)
+                        {
+                            return None;
+                        }
+                        let mut source = String::new();
+                        for (event, _) in &events[index + 1..] {
+                            match event {
+                                Event::Text(text) => source.push_str(text),
+                                Event::End(TagEnd::CodeBlock) => break,
+                                _ => {}
+                            }
+                        }
+                        crate::myst::Options::read(&source).label.map(str::to_owned)
+                    }),
+            )
             .collect();
         Self {
             used: HashSet::new(),

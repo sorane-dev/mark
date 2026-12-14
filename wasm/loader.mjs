@@ -65,17 +65,21 @@ async function renderFences(core, source, optionsJson, diagramTokens) {
   return JSON.stringify(Object.fromEntries(results));
 }
 
-/** Render a document with a host-supplied theme and its scoped stylesheet. */
-export async function renderThemedJson(source, themeYaml, themeTokens, optionsJson) {
-  const core = await load("core");
+function createTheme(core, themeYaml, themeTokens) {
   if (themeTokens && themeTokens.format !== "css" && themeTokens.format !== "dtcg") {
     throw new Error(`Unknown theme token format ${themeTokens.format}`);
   }
-  const theme = new core.CompiledTheme(
+  return new core.CompiledTheme(
     themeYaml,
     themeTokens?.format === "css" ? themeTokens.source : undefined,
     themeTokens?.format === "dtcg" ? themeTokens.source : undefined,
   );
+}
+
+/** Render a document with a host-supplied theme and its scoped stylesheet. */
+export async function renderThemedJson(source, themeYaml, themeTokens, optionsJson) {
+  const core = await load("core");
+  const theme = createTheme(core, themeYaml, themeTokens);
   try {
     const results = await renderFences(core, source, optionsJson, theme.fence_tokens_json());
     return theme.render_with_fences_json(source, results ?? "{}", optionsJson);
@@ -85,11 +89,28 @@ export async function renderThemedJson(source, themeYaml, themeTokens, optionsJs
 }
 
 /** Render a standalone fence with the same diagnostics as the synchronous API. */
-export async function fenceHtml(source, info) {
+export async function fenceHtml(source, info, themeYaml, themeTokens) {
   const core = await load("core");
   const name = core.fence_module(info);
   const module = name ? await load(name) : core;
-  return module.fence_html(source, info);
+  if (themeYaml == null && themeTokens == null) {
+    return module.fence_html(source, info);
+  }
+  const theme = createTheme(core, themeYaml ?? "", themeTokens);
+  try {
+    if (!name) {
+      return theme.fence_html(source, info);
+    }
+    if (typeof module.themed_fence_html === "function") {
+      const tokens = theme.fence_tokens_json();
+      if (tokens) {
+        return module.themed_fence_html(source, info, tokens);
+      }
+    }
+    return module.fence_html(source, info);
+  } finally {
+    theme.free();
+  }
 }
 
 /** Render a structured preview without loading any fence modules. */

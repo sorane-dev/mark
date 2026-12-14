@@ -187,3 +187,30 @@ fn cli_reads_stdin_and_fails_without_partial_html_on_bad_metadata() {
     assert!(invalid.stdout.is_empty());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("TOML metadata"));
 }
+
+#[test]
+fn cli_rejects_fences_json_combined_with_format_or_options() {
+    let options_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/options.json");
+    for extra in [
+        vec!["--format", "json"],
+        vec!["--options", options_path.to_str().unwrap()],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+            .arg("--fences-json")
+            .args(extra)
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"# test\n").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--fences-json cannot be combined with --format or --options"),
+            "{stderr}"
+        );
+    }
+}

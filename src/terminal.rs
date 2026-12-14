@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{fmt::Write, num::NonZeroU16, time::Duration};
+use std::{borrow::Cow, fmt::Write, num::NonZeroU16, time::Duration};
 
 use serde::Deserialize;
 use vt100::{Cell, Color, Parser, Screen};
 
-use crate::{fence::attribute, inline::escape};
+use crate::{
+    fence::{attribute, nonempty_attr, uint_attr},
+    inline::escape,
+};
 
 #[derive(Deserialize)]
 struct Header {
@@ -26,20 +29,20 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     let (parser, title) = if language == "asciicast" {
         cast(source, attrs)?
     } else {
-        let rows = number(attrs, "rows", 24)?;
-        let cols = number(attrs, "cols", 80)?;
+        let rows = uint_attr(attrs, "rows", 24, 0, u16::MAX as u32, || {
+            "invalid terminal rows".into()
+        })? as u16;
+        let cols = uint_attr(attrs, "cols", 80, 0, u16::MAX as u32, || {
+            "invalid terminal cols".into()
+        })? as u16;
         let (rows, cols) = size(rows, cols)?;
         let mut parser = Parser::new(rows, cols, 0);
-        let data = source
-            .replace("\\x1b", "\x1b")
-            .replace("\\u001b", "\x1b")
-            .replace("\r\n", "\n")
-            .replace('\n', "\r\n");
+        let data = normalize_ansi(source);
         parser.process(data.as_bytes());
         (parser, None)
     };
     let mut html = String::from("<figure class=\"terminal-preview\">");
-    if let Some(title) = attribute(attrs, "title").or(title) {
+    if let Some(title) = nonempty_attr(attrs, "title").or(title) {
         write!(html, "<figcaption>{}</figcaption>", escape(&title)).unwrap();
     }
     html.push_str("<pre><code>");
@@ -48,10 +51,37 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     Ok(html)
 }
 
-fn number(attrs: &str, key: &str, default: u16) -> Result<u16, String> {
-    attribute(attrs, key).map_or(Ok(default), |value| {
-        value.parse().map_err(|_| format!("invalid terminal {key}"))
-    })
+fn normalize_ansi(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let mut last = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if source[i..].starts_with("\\x1b") => {
+                out.push_str(&source[last..i]);
+                out.push('\x1b');
+                i += 4;
+                last = i;
+            }
+            b'\\' if source[i..].starts_with("\\u001b") => {
+                out.push_str(&source[last..i]);
+                out.push('\x1b');
+                i += 6;
+                last = i;
+            }
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => i += 2,
+            b'\n' => {
+                out.push_str(&source[last..i]);
+                out.push_str("\r\n");
+                i += 1;
+                last = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&source[last..]);
+    out
 }
 
 fn size(rows: u16, cols: u16) -> Result<(NonZeroU16, NonZeroU16), &'static str> {
@@ -62,7 +92,7 @@ fn size(rows: u16, cols: u16) -> Result<(NonZeroU16, NonZeroU16), &'static str> 
 }
 
 fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>), String> {
-    let mut lines = source.trim_start_matches('\u{feff}').lines();
+    let mut lines = source.lines();
     let header: Header = serde_json::from_str(lines.next().ok_or("missing asciicast header")?)
         .map_err(|error| format!("invalid asciicast header: {error}"))?;
     let (rows, cols) = match header.version {
@@ -91,7 +121,7 @@ fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>), String> {
         if line.trim().is_empty() {
             continue;
         }
-        let (time, kind, data): (f64, &str, String) = serde_json::from_str(line)
+        let (time, kind, data): (f64, Cow<'_, str>, String) = serde_json::from_str(line)
             .map_err(|error| format!("asciicast line {}: {error}", index + 2))?;
         let time = Duration::try_from_secs_f64(time)
             .map_err(|_| format!("invalid timestamp on asciicast line {}", index + 2))?;
@@ -104,7 +134,7 @@ fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>), String> {
         if at.is_some_and(|limit| elapsed > limit) {
             continue;
         }
-        match kind {
+        match kind.as_ref() {
             "o" => parser.process(data.as_bytes()),
             "r" => {
                 let (cols, rows) = data
@@ -157,26 +187,29 @@ impl From<&Cell> for Style {
 
 fn screen_html(screen: &Screen, html: &mut String) {
     let (rows, cols) = screen.size();
-    let row_end = |row| {
-        (0..cols.get())
-            .rev()
-            .find(|col| {
-                screen.cell(row, *col).is_some_and(|cell| {
-                    !cell.contents().is_empty() || Style::from(cell).bg != DEFAULT.bg
+    let ends: Vec<u16> = (0..rows.get())
+        .map(|row| {
+            (0..cols.get())
+                .rev()
+                .find(|col| {
+                    screen.cell(row, *col).is_some_and(|cell| {
+                        !cell.contents().is_empty() || Style::from(cell).bg != DEFAULT.bg
+                    })
                 })
-            })
-            .map_or(0, |col| col + 1)
-    };
-    let bottom = (0..rows.get())
-        .rev()
-        .find(|row| row_end(*row) > 0)
+                .map_or(0, |col| col + 1)
+        })
+        .collect();
+    let bottom = ends
+        .iter()
+        .rposition(|&end| end > 0)
         .map_or(0, |row| row + 1);
-    for row in 0..bottom {
+    for (row_idx, &end) in ends.iter().take(bottom).enumerate() {
+        let row = row_idx as u16;
         if row > 0 {
             html.push('\n');
         }
         let mut previous = DEFAULT;
-        for col in 0..row_end(row) {
+        for col in 0..end {
             let Some(cell) = screen.cell(row, col) else {
                 continue;
             };

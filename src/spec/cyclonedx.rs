@@ -4,7 +4,7 @@ use std::{collections::HashMap, fmt::Write as _};
 
 use serde_json::Value;
 
-use super::{Rendered, attribute, items, repr, table, text};
+use super::{Rendered, attribute, items, nonempty_attr, repr, table, text};
 use crate::inline::escape;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         Some("json") => Layout::Json,
         Some(_) => return Err("expected layout=tree, table, or json".into()),
     };
-    let title = attribute(attrs, "title").unwrap_or_else(|| format!("CycloneDX {version}"));
+    let include_source = match attribute(attrs, "source").as_deref() {
+        None => false,
+        Some("full") => true,
+        Some(_) => return Err("expected source=full".into()),
+    };
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| format!("CycloneDX {version}"));
     if layout == Layout::Json {
         let mut html = preview(&title);
         append_source(&mut html, source);
@@ -191,7 +196,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     if sections.is_empty() {
         html.push_str("<p>No entries in this view.</p>\n");
     }
-    if attribute(attrs, "source").as_deref() == Some("full") {
+    if include_source {
         html.push_str("<details class=\"cyclonedx-source\"><summary>Original JSON</summary>");
         append_source(&mut html, source);
         html.push_str("</details>\n");

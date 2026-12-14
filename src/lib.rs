@@ -3,8 +3,11 @@
 //! Render Markdown with Sorane extensions and YAML or TOML metadata.
 //!
 //! The renderer consumes a UTF-8 string and returns an HTML fragment. It does
-//! not read files, fetch resources, or execute code in fenced blocks. See the
-//! crate README for the syntax and output contract.
+//! not read files, fetch network resources, or execute scripts or commands in
+//! fenced blocks (the optional native `typst-preview` feature compiles Typst
+//! typesetting expressions in an I/O-disabled world, optionally reading host
+//! font files listed in `SORANE_TYPST_FONTS`). See the crate README for the
+//! syntax and output contract.
 
 #[cfg(feature = "references")]
 mod academic;
@@ -250,6 +253,23 @@ mod wasm {
                     .then(|| serde_json::json!({"colors": {"chart": chart}}).to_string())
             }
 
+            /// Render a document with built-in fences and preserve exact metadata numbers in JSON.
+            pub fn render_json(
+                &self,
+                source: &str,
+                options_json: Option<String>,
+            ) -> Result<String, JsError> {
+                let options = options(options_json)?;
+                let document = crate::render_with_theme(source, &options, &self.0)
+                    .map_err(|error| JsError::new(&error.to_string()))?;
+                serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+            }
+
+            /// Render a standalone fence with this compiled theme.
+            pub fn fence_html(&self, source: &str, info: &str) -> Result<Option<String>, JsError> {
+                super::fence_html_impl(source, info, Some(&self.0))
+            }
+
             /// Render with trusted lazy fence results and preserve exact metadata numbers in JSON.
             pub fn render_with_fences_json(
                 &self,
@@ -346,8 +366,8 @@ mod wasm {
         info: &str,
         tokens: &str,
     ) -> Result<Option<String>, JsError> {
-        let theme =
-            crate::Theme::from_yaml(tokens).map_err(|error| JsError::new(&error.to_string()))?;
+        let theme = crate::Theme::from_chart_tokens_json(tokens)
+            .map_err(|error| JsError::new(&error.to_string()))?;
         fence_html_impl(source, info, Some(&theme))
     }
 

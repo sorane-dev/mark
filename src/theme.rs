@@ -114,11 +114,12 @@ impl Theme {
                 if colors.len() > 256 {
                     return Err(ThemeError::new(format!("colors.{key} exceeds 256 colors")));
                 }
+                let parsed = colors
+                    .iter()
+                    .map(|value| color(value, key, tokens.as_ref()))
+                    .collect::<Result<Vec<_>, _>>()?;
                 if theme.chart_colors.is_empty() {
-                    theme.chart_colors = colors
-                        .iter()
-                        .map(|value| color(value, key, tokens.as_ref()))
-                        .collect::<Result<_, _>>()?;
+                    theme.chart_colors = parsed;
                 }
             }
         }
@@ -133,6 +134,41 @@ impl Theme {
             }
         }
         Ok(theme)
+    }
+
+    #[cfg_attr(
+        not(all(feature = "diagrams", target_arch = "wasm32")),
+        allow(dead_code)
+    )]
+    pub(crate) fn from_chart_tokens_json(json: &str) -> Result<Self, ThemeError> {
+        if json.len() > 64 * 1024 {
+            return Err(ThemeError::new("theme tokens exceed 64 KiB"));
+        }
+        #[derive(Deserialize)]
+        struct FenceTokens {
+            #[serde(default)]
+            colors: FenceColors,
+        }
+        #[derive(Deserialize, Default)]
+        struct FenceColors {
+            #[serde(default)]
+            chart: Vec<Value>,
+        }
+        let tokens: FenceTokens = serde_json::from_str(json)
+            .map_err(|error| ThemeError::new(format!("invalid chart tokens JSON: {error}")))?;
+        if tokens.colors.chart.len() > 256 {
+            return Err(ThemeError::new("colors.chart exceeds 256 colors"));
+        }
+        let chart_colors = tokens
+            .colors
+            .chart
+            .iter()
+            .map(|value| color(value, "chart", None))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            properties: BTreeMap::new(),
+            chart_colors,
+        })
     }
 
     fn apply_typography(&mut self, typography: Typography) -> Result<(), ThemeError> {
@@ -264,7 +300,7 @@ impl Theme {
             if self.properties.contains_key(key) {
                 writeln!(
                     css,
-                    "{scope} aside{selector} {{ border-inline-start-color: var(--sm-{key}); }}"
+                    "{scope} aside{selector}, {scope} details{selector} {{ border-inline-start-color: var(--sm-{key}); }}"
                 )
                 .unwrap();
             }
@@ -333,4 +369,31 @@ fn font(value: &str) -> Result<String, ThemeError> {
     }
     result.push('"');
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Theme;
+
+    #[test]
+    fn from_chart_tokens_json_parses_valid_and_rejects_invalid() {
+        let theme =
+            Theme::from_chart_tokens_json(r##"{"colors":{"chart":["#123456","#abcdef"]}}"##)
+                .unwrap();
+        assert_eq!(theme.chart_colors(), ["#123456", "#abcdef"]);
+        assert!(
+            Theme::from_chart_tokens_json(r##"{"colors":{"chart":["not-a-color"]}}"##).is_err()
+        );
+        let many = vec![r##""#123456""##; 257].join(",");
+        assert!(
+            Theme::from_chart_tokens_json(&format!(r#"{{"colors":{{"chart":[{many}]}}}}"#))
+                .is_err()
+        );
+        assert!(Theme::from_chart_tokens_json("{not json").is_err());
+        let oversized = format!(
+            r##"{{"colors":{{"chart":["#123456"]}},"pad":"{}"}}"##,
+            "x".repeat(65 * 1024)
+        );
+        assert!(Theme::from_chart_tokens_json(&oversized).is_err());
+    }
 }

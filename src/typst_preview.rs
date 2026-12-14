@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{env, fs::File, io::Read as _, sync::OnceLock};
+use std::{
+    env,
+    fs::File,
+    io::Read as _,
+    sync::{Arc, Mutex},
+};
 
 use typst::{
     Library, LibraryExt, World,
@@ -13,7 +18,7 @@ use typst::{
 };
 use typst_layout::PagedDocument;
 
-use crate::fence::{DiagramImage, attribute, render_image};
+use crate::fence::{DiagramImage, render_image, uint_attr};
 
 struct Resources {
     library: LazyHash<Library>,
@@ -21,10 +26,23 @@ struct Resources {
     fonts: Vec<Font>,
 }
 
-static RESOURCES: OnceLock<Result<Resources, String>> = OnceLock::new();
+static RESOURCES: Mutex<Option<Arc<Resources>>> = Mutex::new(None);
+
+fn resources() -> Result<Arc<Resources>, String> {
+    let mut cache = RESOURCES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(loaded) = cache.as_ref() {
+        return Ok(Arc::clone(loaded));
+    }
+    let loaded = Arc::new(Resources::load()?);
+    *cache = Some(Arc::clone(&loaded));
+    Ok(loaded)
+}
 
 impl Resources {
     fn load() -> Result<Self, String> {
+        const MAX_FONT_BYTES: usize = 80 * 1024 * 1024;
         let mut fonts: Vec<_> = typst_assets::fonts()
             .flat_map(|data| Font::iter(Bytes::new(data)))
             .collect();
@@ -41,12 +59,13 @@ impl Resources {
                 {
                     return Err("SORANE_TYPST_FONTS must list font files".into());
                 }
+                let remaining = MAX_FONT_BYTES.saturating_sub(total);
                 let mut data = Vec::new();
-                file.take(80 * 1024 * 1024 + 1)
+                file.take((remaining + 1) as u64)
                     .read_to_end(&mut data)
                     .map_err(|error| error.to_string())?;
                 total += data.len();
-                if total > 80 * 1024 * 1024 {
+                if total > MAX_FONT_BYTES {
                     return Err("additional Typst fonts exceed 80 MiB".into());
                 }
                 let count = fonts.len();
@@ -103,20 +122,15 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     if source.trim().is_empty() {
         return Err("expected Typst document content".into());
     }
-    let width = attribute(attrs, "width")
-        .map_or(Ok(480), |width| width.parse::<u16>())
-        .ok()
-        .filter(|width| (120..=1200).contains(width))
-        .ok_or("expected width in points from 120 to 1200")?;
-    let resources = RESOURCES
-        .get_or_init(Resources::load)
-        .as_ref()
-        .map_err(Clone::clone)?;
+    let width = uint_attr(attrs, "width", 480, 120, 1200, || {
+        "expected width in points from 120 to 1200".into()
+    })?;
+    let resources = resources()?;
     let content =
         format!("#set page(width: {width}pt, height: auto, margin: 16pt, fill: none)\n{source}");
     let world = FenceWorld {
         source: Source::detached(content),
-        resources,
+        resources: &resources,
     };
     let document = typst::compile::<PagedDocument>(&world)
         .output

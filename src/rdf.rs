@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use oxrdf::{NamedOrBlankNode, Term, Triple};
+use oxrdf::{NamedOrBlankNode, Term, Triple, vocab::rdf};
 use oxttl::{NTriplesParser, TurtleParser};
 
-use crate::fence::{attribute, table};
+use crate::fence::{attribute, nonempty_attr, table};
 
 mod shacl;
 
 const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
+const SKOS_CONCEPT: &str = "http://www.w3.org/2004/02/skos/core#Concept";
 const MAX_TRIPLES: usize = 512;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 
@@ -41,7 +42,7 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
                     },
                 ]
             });
-            let title = attribute(attrs, "title").unwrap_or_else(|| "RDF triples".into());
+            let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "RDF triples".into());
             Ok(table(&title, &["Subject", "Predicate", "Object"], rows))
         }
         _ => Err("expected view=triples, view=skos, or view=shacl".into()),
@@ -103,8 +104,8 @@ fn concepts(
     let mut concepts = BTreeMap::<String, Concept>::new();
     for triple in triples {
         let Some(predicate) = triple.predicate.as_str().strip_prefix(SKOS) else {
-            if triple.predicate.as_str() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
-                && matches!(&triple.object, Term::NamedNode(node) if node.as_str() == "http://www.w3.org/2004/02/skos/core#Concept")
+            if triple.predicate.as_str() == rdf::TYPE.as_str()
+                && matches!(&triple.object, Term::NamedNode(node) if node.as_str() == SKOS_CONCEPT)
             {
                 concepts.entry(subject(&triple.subject, ids)).or_default();
             }
@@ -169,7 +170,7 @@ fn concepts(
         })
         .collect();
     rows.sort_by(|a, b| (&a[0], &a[1]).cmp(&(&b[0], &b[1])));
-    let title = attribute(attrs, "title").unwrap_or_else(|| "SKOS concepts".into());
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SKOS concepts".into());
     Ok(table(
         &title,
         &["Concept", "Identifier", "Broader concepts", "Definition"],
