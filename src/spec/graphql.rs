@@ -12,8 +12,8 @@ enum Token {
     Name(String),
     Punct(char),
     Spread,
-    StringLit,
-    NumberLit,
+    StringLit(String),
+    NumberLit(String),
 }
 
 struct GqlEntry {
@@ -44,7 +44,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     for def in &defs {
         if let Some(ref want_kind) = kind_filter
-            && !def.kind.eq_ignore_ascii_case(want_kind)
+            && !matches_kind_filter(def.kind, want_kind)
         {
             continue;
         }
@@ -118,6 +118,14 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ))
 }
 
+fn matches_kind_filter(kind: &str, filter: &str) -> bool {
+    if filter.eq_ignore_ascii_case("operation") || filter.eq_ignore_ascii_case("operations") {
+        matches!(kind, "query" | "mutation" | "subscription")
+    } else {
+        kind.eq_ignore_ascii_case(filter)
+    }
+}
+
 fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
     let bytes = source.as_bytes();
     let len = bytes.len();
@@ -138,30 +146,53 @@ fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
         }
         if source[i..].starts_with("\"\"\"") {
             i += 3;
+            let mut raw = String::new();
             let mut closed = false;
             while i < len {
                 if source[i..].starts_with("\\\"\"\"") {
+                    raw.push_str("\"\"\"");
                     i += 4;
                 } else if source[i..].starts_with("\"\"\"") {
                     i += 3;
                     closed = true;
                     break;
                 } else {
-                    i += source[i..].chars().next().map_or(1, char::len_utf8);
+                    let ch = source[i..].chars().next().unwrap_or('\0');
+                    raw.push(ch);
+                    i += ch.len_utf8();
                 }
             }
             if !closed {
                 return Err("unterminated GraphQL block string literal".into());
             }
-            tokens.push(Token::StringLit);
+            tokens.push(Token::StringLit(normalize_description(&raw)));
             continue;
         }
         if b == b'"' {
             i += 1;
+            let mut value = String::new();
             let mut closed = false;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    i += 1;
+                    if i >= len {
+                        return Err("unterminated escape in GraphQL string literal".into());
+                    }
+                    match bytes[i] {
+                        b'n' => value.push('\n'),
+                        b'r' => value.push('\r'),
+                        b't' => value.push('\t'),
+                        b'"' => value.push('"'),
+                        b'\\' => value.push('\\'),
+                        b'/' => value.push('/'),
+                        _ => {
+                            let ch = source[i..].chars().next().unwrap_or('\0');
+                            value.push(ch);
+                            i += ch.len_utf8();
+                            continue;
+                        }
+                    }
+                    i += 1;
                 } else if bytes[i] == b'"' {
                     i += 1;
                     closed = true;
@@ -169,13 +200,15 @@ fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
                 } else if bytes[i] == b'\n' || bytes[i] == b'\r' {
                     return Err("unterminated single-line GraphQL string".into());
                 } else {
-                    i += 1;
+                    let ch = source[i..].chars().next().unwrap_or('\0');
+                    value.push(ch);
+                    i += ch.len_utf8();
                 }
             }
             if !closed {
                 return Err("unterminated GraphQL string literal".into());
             }
-            tokens.push(Token::StringLit);
+            tokens.push(Token::StringLit(value));
             continue;
         }
         if source[i..].starts_with("...") {
@@ -215,7 +248,7 @@ fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
             {
                 i += 1;
             }
-            tokens.push(Token::NumberLit);
+            tokens.push(Token::NumberLit(source[start..i].to_owned()));
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
@@ -242,7 +275,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
         if defs.len() >= MAX_SPEC_ROWS {
             return Err("GraphQL document exceeds 1024 definitions".into());
         }
-        while matches!(tokens.get(pos), Some(Token::StringLit)) {
+        let mut desc = None;
+        while let Some(Token::StringLit(text)) = tokens.get(pos) {
+            let clean = normalize_description(text);
+            if !clean.is_empty() {
+                desc = Some(clean);
+            }
             pos += 1;
         }
         if pos >= tokens.len() {
@@ -252,10 +290,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
         if matches!(tokens.get(pos), Some(Token::Punct('{'))) {
             let end = matching_brace(tokens, pos)?;
             let fields = collect_selection_fields(&tokens[pos + 1..end]);
+            let mut relations = "selection set".to_owned();
+            append_description(&mut relations, desc);
             defs.push(GqlEntry {
                 kind: "query",
                 name: format!("(anonymous #{})", defs.len() + 1),
-                relations: "selection set".into(),
+                relations,
                 members: fields,
             });
             pos = end + 1;
@@ -305,6 +345,7 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                 } else {
                     relations = "directive-extended".into();
                 }
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "schema",
                     name: "schema".into(),
@@ -357,10 +398,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                 if !dirs.is_empty() {
                     rel_parts.push(dirs.join(" "));
                 }
+                let mut relations = rel_parts.join(" · ");
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind,
                     name,
-                    relations: rel_parts.join(" · "),
+                    relations,
                     members,
                 });
             }
@@ -376,10 +419,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                 } else {
                     return Err(format!("expected '{{' body for GraphQL enum {name}"));
                 };
+                let mut relations = dirs.join(" ");
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "enum",
                     name,
-                    relations: dirs.join(" "),
+                    relations,
                     members,
                 });
             }
@@ -411,11 +456,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                     .map(|(m, _, _)| m.as_str())
                     .collect::<Vec<_>>()
                     .join(" | ");
-                let relations = if dirs.is_empty() {
+                let mut relations = if dirs.is_empty() {
                     union_summary
                 } else {
                     format!("{union_summary} ({})", dirs.join(" "))
                 };
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "union",
                     name,
@@ -427,10 +473,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                 pos += 1;
                 let name = expect_name(tokens, &mut pos, "scalar")?;
                 let dirs = skip_directives(tokens, &mut pos)?;
+                let mut relations = dirs.join(" ");
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "scalar",
                     name,
-                    relations: dirs.join(" "),
+                    relations,
                     members: Vec::new(),
                 });
             }
@@ -474,10 +522,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                         "GraphQL directive @{name} requires target locations"
                     ));
                 }
+                let mut relations = format!("on {}", locs.join(" | "));
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "directive",
                     name: format!("@{name}"),
-                    relations: format!("on {}", locs.join(" | ")),
+                    relations,
                     members: if args.is_empty() {
                         Vec::new()
                     } else {
@@ -520,6 +570,7 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                     }
                     rel.push_str(&dirs.join(" "));
                 }
+                append_description(&mut rel, desc);
                 defs.push(GqlEntry {
                     kind,
                     name,
@@ -542,10 +593,12 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                 let end = matching_brace(tokens, pos)?;
                 let fields = collect_selection_fields(&tokens[pos + 1..end]);
                 pos = end + 1;
+                let mut relations = format!("on {on_type}");
+                append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "fragment",
                     name,
-                    relations: format!("on {on_type}"),
+                    relations,
                     members: fields,
                 });
             }
@@ -611,7 +664,12 @@ fn parse_field_definitions(slice: &[Token]) -> Result<Vec<(String, String, Strin
     let mut pos = 0usize;
     let mut fields = Vec::new();
     while pos < slice.len() {
-        while matches!(slice.get(pos), Some(Token::StringLit)) {
+        let mut desc = None;
+        while let Some(Token::StringLit(text)) = slice.get(pos) {
+            let clean = normalize_description(text);
+            if !clean.is_empty() {
+                desc = Some(clean);
+            }
             pos += 1;
         }
         if pos >= slice.len() {
@@ -631,18 +689,26 @@ fn parse_field_definitions(slice: &[Token]) -> Result<Vec<(String, String, Strin
         }
         pos += 1;
         let return_ty = parse_type_ref(slice, &mut pos)?;
-        if matches!(slice.get(pos), Some(Token::Punct('='))) {
+        let default_val = if matches!(slice.get(pos), Some(Token::Punct('='))) {
             pos += 1;
+            let start = pos;
             skip_value_literal(slice, &mut pos)?;
-        }
+            format_token_slice(&slice[start..pos])
+        } else {
+            String::new()
+        };
         let dirs = skip_directives(slice, &mut pos)?;
-        let detail = if dirs.is_empty() {
+        let mut detail = if dirs.is_empty() {
             args
         } else if args.is_empty() {
             dirs.join(" ")
         } else {
             format!("{args} ({})", dirs.join(" "))
         };
+        if !default_val.is_empty() {
+            append_description(&mut detail, Some(format!("= {default_val}")));
+        }
+        append_description(&mut detail, desc);
         fields.push((field_name, return_ty, detail));
     }
     Ok(fields)
@@ -652,7 +718,12 @@ fn parse_enum_values(slice: &[Token]) -> Result<Vec<(String, String, String)>, S
     let mut pos = 0usize;
     let mut values = Vec::new();
     while pos < slice.len() {
-        while matches!(slice.get(pos), Some(Token::StringLit)) {
+        let mut desc = None;
+        while let Some(Token::StringLit(text)) = slice.get(pos) {
+            let clean = normalize_description(text);
+            if !clean.is_empty() {
+                desc = Some(clean);
+            }
             pos += 1;
         }
         if pos >= slice.len() {
@@ -660,7 +731,9 @@ fn parse_enum_values(slice: &[Token]) -> Result<Vec<(String, String, String)>, S
         }
         let val = expect_name(slice, &mut pos, "enum value")?;
         let dirs = skip_directives(slice, &mut pos)?;
-        values.push((val, "enum value".into(), dirs.join(" ")));
+        let mut detail = dirs.join(" ");
+        append_description(&mut detail, desc);
+        values.push((val, "enum value".into(), detail));
     }
     Ok(values)
 }
@@ -703,7 +776,7 @@ fn skip_value_literal(tokens: &[Token], pos: &mut usize) -> Result<(), String> {
             *pos = end + 1;
             Ok(())
         }
-        Some(Token::Name(_)) | Some(Token::StringLit) | Some(Token::NumberLit) => {
+        Some(Token::Name(_)) | Some(Token::StringLit(_)) | Some(Token::NumberLit(_)) => {
             *pos += 1;
             Ok(())
         }
@@ -773,13 +846,16 @@ fn format_token_slice(tokens: &[Token]) -> String {
     for tok in tokens {
         match tok {
             Token::Name(n) => {
-                if !out.is_empty() && !out.ends_with(['(', '[', '$', '@', ':']) {
+                if !out.is_empty() && !out.ends_with(['(', '[', '$', '@', ':', ' ']) {
                     out.push(' ');
                 }
                 out.push_str(n);
             }
             Token::Punct(ch) => {
                 if *ch == ':' || *ch == '=' {
+                    if *ch == '=' && !out.is_empty() && !out.ends_with(' ') {
+                        out.push(' ');
+                    }
                     out.push(*ch);
                     out.push(' ');
                 } else {
@@ -787,9 +863,39 @@ fn format_token_slice(tokens: &[Token]) -> String {
                 }
             }
             Token::Spread => out.push_str("..."),
-            Token::StringLit => out.push_str("\"...\""),
-            Token::NumberLit => out.push_str("<num>"),
+            Token::StringLit(text) => {
+                if !out.is_empty() && !out.ends_with(['(', '[', ':', '=', ' ']) {
+                    out.push(' ');
+                }
+                out.push_str(&format_string_literal(text));
+            }
+            Token::NumberLit(num) => {
+                if !out.is_empty() && !out.ends_with(['(', '[', ':', '=', ' ']) {
+                    out.push(' ');
+                }
+                out.push_str(num);
+            }
         }
     }
     out.trim().to_owned()
+}
+
+fn normalize_description(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn append_description(target: &mut String, desc: Option<String>) {
+    if let Some(d) = desc {
+        let clean = normalize_description(&d);
+        if !clean.is_empty() {
+            if !target.is_empty() {
+                target.push_str(" · ");
+            }
+            target.push_str(&clean);
+        }
+    }
+}
+
+fn format_string_literal(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"...\"".into())
 }

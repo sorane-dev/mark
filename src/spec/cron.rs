@@ -555,17 +555,50 @@ fn describe_cron(
         return "Every hour on minute 00".into();
     }
     if sec.is_none()
-        && min.bytes().all(|b| b.is_ascii_digit())
-        && hour.bytes().all(|b| b.is_ascii_digit())
+        && min == "0"
+        && let Some(step) = hour.strip_prefix("*/")
         && dom == "*"
         && month == "*"
         && dow == "*"
     {
-        return format!(
-            "Daily at {:02}:{:02}",
-            hour.parse::<u32>().unwrap_or(0),
-            min.parse::<u32>().unwrap_or(0)
-        );
+        return format!("Every {step} hours");
+    }
+    if sec.is_none()
+        && !min.is_empty()
+        && !hour.is_empty()
+        && min.bytes().all(|b| b.is_ascii_digit())
+        && hour.bytes().all(|b| b.is_ascii_digit())
+    {
+        let hh = hour.parse::<u32>().unwrap_or(0);
+        let mm = min.parse::<u32>().unwrap_or(0);
+        if dom == "*" && month == "*" && dow == "*" {
+            return format!("Daily at {hh:02}:{mm:02}");
+        }
+        if dom == "1" && month == "1" && dow == "*" {
+            return format!("Yearly on Jan 1 at {hh:02}:{mm:02}");
+        }
+        if !dom.is_empty() && dom.bytes().all(|b| b.is_ascii_digit()) && month == "*" && dow == "*"
+        {
+            return format!("Monthly on day {dom} at {hh:02}:{mm:02}");
+        }
+        if dom == "*" && month == "*" {
+            if dow == "1-5" || dow.eq_ignore_ascii_case("mon-fri") {
+                return format!("Weekdays at {hh:02}:{mm:02}");
+            }
+            if dow == "0,6"
+                || dow == "6,0"
+                || dow == "6,7"
+                || dow == "7,6"
+                || dow.eq_ignore_ascii_case("sat,sun")
+                || dow.eq_ignore_ascii_case("sun,sat")
+            {
+                return format!("Weekends at {hh:02}:{mm:02}");
+            }
+            if let Some(day) = single_weekday_name(dow) {
+                return format!("Weekly on {day} at {hh:02}:{mm:02}");
+            }
+            return format!("At {hh:02}:{mm:02} on {dow}");
+        }
     }
     let prefix = if sec.is_some() {
         "sec/min/hr/dom/mon/dow"
@@ -573,6 +606,19 @@ fn describe_cron(
         "min/hr/dom/mon/dow"
     };
     format!("Schedule {prefix}: min={min}, hour={hour}, dom={dom}, month={month}, dow={dow}")
+}
+
+fn single_weekday_name(raw: &str) -> Option<&'static str> {
+    Some(match raw.to_ascii_lowercase().as_str() {
+        "0" | "7" | "sun" => "Sunday",
+        "1" | "mon" => "Monday",
+        "2" | "tue" => "Tuesday",
+        "3" | "wed" => "Wednesday",
+        "4" | "thu" => "Thursday",
+        "5" | "fri" => "Friday",
+        "6" | "sat" => "Saturday",
+        _ => return None,
+    })
 }
 
 fn parse_from_timestamp(raw: &str) -> Result<i64, String> {
