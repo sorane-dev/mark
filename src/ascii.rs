@@ -468,6 +468,7 @@ fn parse_structured_mapping(source: &str) -> Result<ParsedPacketTuple, String> {
             .map(str::trim)
             .filter(|c| !c.is_empty())
         {
+            Some(raw) if raw.eq_ignore_ascii_case("slate") => Some("#475569".into()),
             Some(raw) => {
                 Some(color_literal(raw).ok_or_else(|| format!("unsupported field color {raw}"))?)
             }
