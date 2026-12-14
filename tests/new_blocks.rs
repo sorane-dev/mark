@@ -196,10 +196,39 @@ periods:
             let themed = render_fence_with_theme(source, "chart", &theme)
                 .unwrap()
                 .unwrap_or_else(|e| panic!("{name} themed failed: {e}"));
-            let svg = support::decode_svg(&themed);
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
             assert!(
-                svg.contains("#125b9a") || svg.contains("#125B9A"),
-                "{name}: expected theme primary chart color in SVG"
+                svg.contains("#125b9a"),
+                "{name}: expected theme primary chart color in SVG: {svg}"
+            );
+            assert!(
+                svg.contains("#182230"),
+                "{name}: expected theme text color in SVG: {svg}"
+            );
+        }
+
+        for (name, source) in [
+            (
+                "standard-column",
+                "type: column\ntitle: Quarterly\ny_title: Revenue\ncategories: [Q1, Q2]\nseries:\n  - Sales: [10, 20]\n",
+            ),
+            (
+                "standard-line",
+                "type: line\ntitle: Latency\ncategories: [T1, T2]\nseries:\n  - P95: [12, 18]\n",
+            ),
+            (
+                "standard-pie",
+                "type: pie\ntitle: Share\ncategories: [A, B]\nseries:\n  - Mix: [60, 40]\n",
+            ),
+        ] {
+            let themed = render_fence_with_theme(source, "chart", &theme)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name} themed failed: {e}"));
+            assert_transparent_svg(&themed, name);
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            assert!(
+                svg.contains("#125b9a") && svg.contains("#182230"),
+                "{name}: expected theme palette and text color in SVG: {svg}"
             );
         }
     }
@@ -820,11 +849,19 @@ colors:
             (cargo_meta, "cargo-metadata", "Original Cargo metadata"),
             (go_mod, "go-mod-graph", "Original Go module graph"),
             (pkg_lock, "package-lock", "Original package-lock.json"),
-            (sql_ddl, "sql-ddl diagram", "Original source"),
-            (openapi_json, "openapi diagram", "Original source"),
-            (openapi_yaml, "openapi diagram", "Original source"),
-            (json_schema_json, "json-schema diagram", "Original source"),
-            (json_schema_yaml, "json-schema diagram", "Original source"),
+            (sql_ddl, "sql-ddl diagram", "Original SQL DDL"),
+            (openapi_json, "openapi diagram", "Original OpenAPI"),
+            (openapi_yaml, "openapi diagram", "Original OpenAPI"),
+            (
+                json_schema_json,
+                "json-schema diagram",
+                "Original JSON Schema",
+            ),
+            (
+                json_schema_yaml,
+                "json-schema diagram",
+                "Original JSON Schema",
+            ),
             (
                 markdown_doc,
                 "markdown-outline",
@@ -1312,7 +1349,13 @@ duration_ms: 3.4
         let crontab = concat!(
             "CRON_TZ=UTC\n",
             "*/15 * * * * /usr/local/bin/poll\n",
+            "0 */6 * * * /usr/local/bin/sync\n",
             "@daily /usr/local/bin/rotate\n",
+            "@weekly /usr/local/bin/compact\n",
+            "@monthly /usr/local/bin/bill\n",
+            "@yearly /usr/local/bin/archive\n",
+            "30 8 * * 1-5 /usr/local/bin/standup\n",
+            "0 10 * * 0,6 /usr/local/bin/backup\n",
             "@reboot /usr/local/bin/boot\n",
             "0 0 31 2 * /usr/local/bin/never\n",
         );
@@ -1323,6 +1366,13 @@ duration_ms: 3.4
         .unwrap()
         .unwrap();
         assert!(html.contains("Every 15 minutes"));
+        assert!(html.contains("Every 6 hours"));
+        assert!(html.contains("Daily at 00:00"));
+        assert!(html.contains("Weekly on Sunday at 00:00"));
+        assert!(html.contains("Monthly on day 1 at 00:00"));
+        assert!(html.contains("Yearly on Jan 1 at 00:00"));
+        assert!(html.contains("Weekdays at 08:30"));
+        assert!(html.contains("Weekends at 10:00"));
         assert!(html.contains("2026-01-01 00:00:00 UTC"));
         assert!(html.contains("2026-01-01 00:15:00 UTC"));
         assert!(html.contains("No matching UTC occurrences within 4 years"));
@@ -1333,6 +1383,7 @@ duration_ms: 3.4
             .unwrap()
             .unwrap();
         assert!(yaml_html.contains("Asia/Tokyo"));
+        assert!(yaml_html.contains("Weekly on Monday at 04:30"));
         assert!(yaml_html.contains("sync.sh"));
 
         assert!(
@@ -1394,7 +1445,12 @@ duration_ms: 3.4
             "# TYPE http_requests_total counter\n",
             "http_requests_total{method=\"GET\",status=\"200\"} 1024 1704067200 # {trace_id=\"abc\"} 1.0\n",
             "# TYPE request_latency_seconds histogram\n",
-            "request_latency_seconds_bucket{le=\"+Inf\"} +Inf\n",
+            "request_latency_seconds_bucket{le=\"0.1\"} 4\n",
+            "request_latency_seconds_bucket{le=\"+Inf\"} 5\n",
+            "request_latency_seconds_sum 1.25\n",
+            "request_latency_seconds_count 5\n",
+            "# TYPE legacy_metric untyped\n",
+            "legacy_metric 7\n",
             "# EOF\n",
         );
         let html = render_fence(
@@ -1411,7 +1467,33 @@ duration_ms: 3.4
         assert!(preview_tables.contains("method=GET, status=200"));
         assert!(preview_tables.contains("1024"));
         assert!(!preview_tables.contains("request_latency_seconds"));
+        assert!(!preview_tables.contains("legacy_metric"));
         assert!(html.contains("Original metrics"));
+
+        let hist = render_fence(prom, "prometheus preview type=histogram")
+            .unwrap()
+            .unwrap();
+        assert!(hist.contains("request_latency_seconds_bucket"));
+        assert!(hist.contains("request_latency_seconds_sum"));
+        assert!(hist.contains("request_latency_seconds_count"));
+        assert!(hist.contains(">4<"));
+        assert!(!hist.contains("http_requests_total"));
+        assert!(!hist.contains("legacy_metric"));
+
+        let by_family = render_fence(prom, "prometheus preview metric=request_latency_seconds")
+            .unwrap()
+            .unwrap();
+        assert!(by_family.contains("request_latency_seconds_bucket"));
+        assert!(by_family.contains("request_latency_seconds_count"));
+        assert!(!by_family.contains("http_requests_total"));
+
+        let untyped = render_fence(prom, "openmetrics preview type=untyped")
+            .unwrap()
+            .unwrap();
+        assert!(untyped.contains("legacy_metric"));
+        assert!(untyped.contains("untyped"));
+        assert!(!untyped.contains("http_requests_total"));
+        assert!(!untyped.contains("request_latency_seconds"));
     }
 
     #[test]
@@ -1506,11 +1588,20 @@ services:
         let gql = r#"
 directive @auth on FIELD_DEFINITION
 scalar DateTime
-enum Role { ADMIN MEMBER }
+enum Role {
+  """Administrator"""
+  ADMIN
+  MEMBER
+}
 union SearchResult = User | Post
+"""User account"""
 type User @auth {
   id: ID!
+  """Latest posts"""
   posts(limit: Int = 10): [Post!]!
+}
+input PostFilter {
+  tag: String = "rust"
 }
 type Post { id: ID! title: String! }
 query FetchUser($id: ID!) {
@@ -1522,8 +1613,22 @@ query FetchUser($id: ID!) {
             .unwrap();
         assert!(preview_html.contains("FetchUser"));
         assert!(preview_html.contains("[Post!]!"));
+        assert!(preview_html.contains("limit: Int = 10"));
+        assert!(!preview_html.contains("&lt;num&gt;"));
+        assert!(preview_html.contains("User account"));
+        assert!(preview_html.contains("Latest posts"));
+        assert!(preview_html.contains("Administrator"));
+        assert!(preview_html.contains("rust"));
+        assert!(!preview_html.contains("\"...\""));
         assert!(preview_html.contains("Original GraphQL"));
         assert!(!preview_html.contains("data:image/svg+xml"));
+
+        let ops = render_fence(gql, "graphql preview kind=operation")
+            .unwrap()
+            .unwrap();
+        assert!(ops.contains("FetchUser"));
+        assert!(!ops.contains("SearchResult"));
+        assert!(!ops.contains("PostFilter"));
 
         #[cfg(feature = "diagrams")]
         {
@@ -1825,4 +1930,23 @@ mod core_blocks {
         assert!(html.contains("<figcaption>Inline</figcaption>"));
         assert!(html.contains("<details class=\"spec-source\"><summary>Original SVG</summary>"));
     }
+}
+
+#[cfg(all(feature = "diagrams", feature = "specifications"))]
+#[test]
+fn wave_extensions_compatibility_fixture_renders_cleanly() {
+    let doc = sorane_mark::render(
+        include_str!("fixtures/compatibility/wave-extensions.md"),
+        &sorane_mark::RenderOptions::default(),
+    )
+    .expect("wave-extensions fixture should parse cleanly");
+    assert!(
+        doc.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        doc.diagnostics
+    );
+    assert!(doc.html.contains("data:image/svg+xml;base64,"));
+    assert!(doc.html.contains("Weekly on Sunday at 00:00"));
+    assert!(doc.html.contains("limit: Int = 10"));
+    assert!(doc.html.contains("http_latency_seconds_count"));
 }

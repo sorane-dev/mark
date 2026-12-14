@@ -313,14 +313,55 @@ fn parse_legend_str(raw: &str) -> Result<(Option<bool>, Option<Position>), Strin
     }
 }
 
+pub(super) fn apply_common_base(base: &mut charts_rs::ChartBase, common: ChartCommon) {
+    base.title.text = common.title;
+    if !common.subtitle.is_empty() {
+        base.sub_title.text = common.subtitle;
+    }
+    if !common.x_title.is_empty() {
+        base.x_axis.title = common.x_title;
+    }
+    if let Some(ink) = common.theme_text {
+        base.title.font.color = ink;
+        base.sub_title.font.color = ink;
+        base.legend.font.color = ink;
+        base.x_axis.font.color = ink;
+    }
+    if common.legend_show.is_some() {
+        base.legend.show = common.legend_show;
+    }
+    if let Some(pos) = common.legend_position {
+        base.legend.position = Some(pos);
+    }
+    if common.show_values {
+        base.series.label.hide_overlap = true;
+    }
+    base.background_color.a = 0;
+    if !common.palette.is_empty() {
+        base.series.colors.clone_from(&common.palette);
+    }
+    if let Some(width) = common.width {
+        base.width = width.clamp(160, 1600) as f32;
+    }
+    if let Some(height) = common.height {
+        base.height = height.clamp(120, 1200) as f32;
+    }
+}
+
 pub(super) fn apply_y_axis(
     y_axes: &mut Vec<YAxisConfig>,
     y_title: &str,
     y_min: Option<f32>,
     y_max: Option<f32>,
     y_formatter: Option<&str>,
+    theme_text: Option<Color>,
 ) {
-    if y_title.is_empty() && y_min.is_none() && y_max.is_none() && y_formatter.is_none() {
+    if y_title.is_empty()
+        && y_min.is_none()
+        && y_max.is_none()
+        && y_formatter.is_none()
+        && theme_text.is_none()
+    {
         return;
     }
     if y_axes.is_empty() {
@@ -338,6 +379,11 @@ pub(super) fn apply_y_axis(
     }
     if let Some(formatter) = y_formatter {
         axis.formatter = Some(formatter.to_owned());
+    }
+    if let Some(ink) = theme_text {
+        for axis in y_axes.iter_mut() {
+            axis.font.color = ink;
+        }
     }
 }
 
@@ -475,43 +521,27 @@ pub(crate) fn render(
         .map(|color| Color::from(color.as_str()))
         .collect();
     let theme_color = |role: &str| theme.and_then(|t| t.color(role)).map(Color::from);
-    let theme_primary = theme_color("primary");
-    let theme_text = theme_color("text");
-    let theme_surface_subtle = theme_color("surface_subtle");
-    macro_rules! draw {
-        ($chart:expr) => {{
-            let mut plot = $chart;
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
-            }
-            if !x_title.is_empty() {
-                plot.x_axis.title = x_title;
-            }
-            if legend_show.is_some() {
-                plot.legend.show = legend_show;
-            }
-            if let Some(pos) = legend_position {
-                plot.legend.position = Some(pos);
-            }
-            if show_values {
-                plot.series.label.hide_overlap = true;
-            }
-            plot.background_color.a = 0;
-            if !palette.is_empty() {
-                plot.series.colors.clone_from(&palette);
-            }
-            if let Some(width) = width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            if let Some(height) = height {
-                plot.height = height.clamp(120, 1200) as f32;
-            }
-            plot.svg().map_err(|error| error.to_string())
-        }};
-    }
+    let common = ChartCommon {
+        kind,
+        title,
+        subtitle,
+        x_title,
+        y_title,
+        y_min: chart.y_min,
+        y_max: chart.y_max,
+        y_formatter,
+        width,
+        height,
+        legend_show,
+        legend_position,
+        show_values,
+        palette,
+        theme_primary: theme_color("primary"),
+        theme_text: theme_color("text"),
+        theme_surface_subtle: theme_color("surface_subtle"),
+    };
 
-    if extended::is_extended_kind(&kind) {
+    if extended::is_extended_kind(&common.kind) {
         return extended::render(
             extended::ExtendedInput {
                 sort: chart.sort,
@@ -532,29 +562,11 @@ pub(crate) fn render(
             },
             categories,
             &inputs,
-            ChartCommon {
-                kind,
-                title,
-                subtitle,
-                x_title,
-                y_title,
-                y_min: chart.y_min,
-                y_max: chart.y_max,
-                y_formatter,
-                width,
-                height,
-                legend_show,
-                legend_position,
-                show_values,
-                palette,
-                theme_primary,
-                theme_text,
-                theme_surface_subtle,
-            },
+            common,
         );
     }
 
-    if advanced::is_advanced_kind(&kind) {
+    if advanced::is_advanced_kind(&common.kind) {
         return advanced::render(
             advanced::AdvancedInput {
                 start_date: chart.start_date,
@@ -582,33 +594,23 @@ pub(crate) fn render(
             },
             categories,
             &inputs,
-            ChartCommon {
-                kind,
-                title,
-                subtitle,
-                x_title,
-                y_title,
-                y_min: chart.y_min,
-                y_max: chart.y_max,
-                y_formatter,
-                width,
-                height,
-                legend_show,
-                legend_position,
-                show_values,
-                palette,
-                theme_primary,
-                theme_text,
-                theme_surface_subtle,
-            },
+            common,
         );
+    }
+
+    macro_rules! draw {
+        ($chart:expr) => {{
+            let mut plot = $chart;
+            apply_common_base(&mut plot, common);
+            plot.svg().map_err(|error| error.to_string())
+        }};
     }
 
     if inputs.is_empty() {
         return Err("expected at most 100 categories and 1–24 series".into());
     }
 
-    match kind.as_str() {
+    match common.kind.as_str() {
         "scatter" => {
             let series = inputs
                 .iter()
@@ -624,17 +626,18 @@ pub(crate) fn render(
                         points.extend([*x, *y]);
                     }
                     let mut s = Series::from((name.as_str(), points));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     Ok(s)
                 })
                 .collect::<Result<_, _>>()?;
             let mut plot = ScatterChart::new(series);
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                chart.y_min,
-                chart.y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             return draw!(plot);
         }
@@ -643,7 +646,7 @@ pub(crate) fn render(
                 .iter()
                 .map(|(name, samples)| {
                     let mut s = Series::from((name.as_str(), scalars(samples)?));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     Ok::<_, String>(s)
                 })
                 .collect::<Result<_, _>>()?;
@@ -656,10 +659,11 @@ pub(crate) fn render(
             }
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                chart.y_min,
-                chart.y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             return draw!(plot);
         }
@@ -673,7 +677,7 @@ pub(crate) fn render(
     {
         return Err("series values must match the chart categories".into());
     }
-    if kind == "boxplot" || kind == "box-plot" {
+    if common.kind == "boxplot" || common.kind == "box-plot" {
         let series = inputs
             .into_iter()
             .map(|(name, samples)| {
@@ -703,14 +707,15 @@ pub(crate) fn render(
         let mut plot = BoxPlotChart::new(series, categories);
         apply_y_axis(
             &mut plot.y_axis_configs,
-            &y_title,
-            chart.y_min,
-            chart.y_max,
-            y_formatter.as_deref(),
+            &common.y_title,
+            common.y_min,
+            common.y_max,
+            common.y_formatter.as_deref(),
+            common.theme_text,
         );
         return draw!(plot);
     }
-    if kind == "heatmap" {
+    if common.kind == "heatmap" {
         let mut rows = Vec::with_capacity(inputs.len());
         let mut cells = Vec::with_capacity(inputs.len() * categories.len());
         for (name, samples) in inputs {
@@ -728,8 +733,8 @@ pub(crate) fn render(
             |(min, max), &(_, value)| (min.min(value), max.max(value)),
         );
         let mut plot = HeatmapChart::new(cells, categories, rows);
-        if palette.len() >= 2 {
-            plot.heatmap_series.colors.clone_from(&palette);
+        if common.palette.len() >= 2 {
+            plot.heatmap_series.colors.clone_from(&common.palette);
         }
         plot.heatmap_series.min = min;
         plot.heatmap_series.max = if min == max {
@@ -741,14 +746,14 @@ pub(crate) fn render(
     }
 
     let percent = matches!(
-        kind.as_str(),
+        common.kind.as_str(),
         "percent-stacked-column"
             | "100%-stacked-column"
             | "percent-stacked-bar"
             | "100%-stacked-bar"
     );
     let require_complete =
-        percent || matches!(kind.as_str(), "pie" | "doughnut" | "donut" | "radar");
+        percent || matches!(common.kind.as_str(), "pie" | "doughnut" | "donut" | "radar");
     let mut series = inputs
         .iter()
         .map(|(name, samples)| {
@@ -757,7 +762,7 @@ pub(crate) fn render(
             } else {
                 Series::from((name.as_str(), nullable_scalars(samples)?))
             };
-            s.label_show = show_values;
+            s.label_show = common.show_values;
             Ok::<_, String>(s)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -780,13 +785,13 @@ pub(crate) fn render(
             }
         }
     }
-    if kind.contains("stacked") {
+    if common.kind.contains("stacked") {
         for series in &mut series {
             series.stack = Some("total".into());
         }
     }
 
-    match kind.as_str() {
+    match common.kind.as_str() {
         "column"
         | "clustered-column"
         | "stacked-column"
@@ -795,10 +800,11 @@ pub(crate) fn render(
             let mut plot = BarChart::new(series, categories);
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                chart.y_min,
-                chart.y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
@@ -806,23 +812,25 @@ pub(crate) fn render(
             let mut plot = HorizontalBarChart::new(series, categories);
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                chart.y_min,
-                chart.y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
         "line" | "stacked-line" | "area" | "stacked-area" => {
             let mut plot = LineChart::new(series, categories);
-            plot.series.fill = kind.ends_with("area");
+            plot.series.fill = common.kind.ends_with("area");
             plot.series.smooth = smooth;
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                chart.y_min,
-                chart.y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
@@ -841,13 +849,13 @@ pub(crate) fn render(
                 .zip(&series[0].data)
                 .map(|(name, value)| {
                     let mut s = Series::from((name.as_str(), vec![*value]));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     s
                 })
                 .collect();
             let mut plot = PieChart::new(slices);
             plot.rose_type = Some(false);
-            plot.inner_radius = if kind == "pie" { 0.0 } else { 30.0 };
+            plot.inner_radius = if common.kind == "pie" { 0.0 } else { 30.0 };
             draw!(plot)
         }
         "radar" => {
@@ -872,7 +880,7 @@ pub(crate) fn render(
                 .collect();
             draw!(RadarChart::new(series, indicators))
         }
-        _ => Err(format!("unsupported chart type {kind}")),
+        _ => Err(format!("unsupported chart type {}", common.kind)),
     }
 }
 

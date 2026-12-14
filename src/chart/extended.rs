@@ -172,58 +172,15 @@ pub(super) fn render(
     inputs: &[(String, Vec<Option<Sample>>)],
     common: ChartCommon,
 ) -> Result<String, String> {
-    let ChartCommon {
-        kind,
-        title,
-        subtitle,
-        x_title,
-        y_title,
-        y_min,
-        y_max,
-        y_formatter,
-        width,
-        height,
-        legend_show,
-        legend_position,
-        show_values,
-        palette,
-        ..
-    } = common;
-
     macro_rules! draw {
         ($chart:expr) => {{
             let mut plot = $chart;
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
-            }
-            if !x_title.is_empty() {
-                plot.x_axis.title = x_title;
-            }
-            if legend_show.is_some() {
-                plot.legend.show = legend_show;
-            }
-            if let Some(pos) = legend_position {
-                plot.legend.position = Some(pos);
-            }
-            if show_values {
-                plot.series.label.hide_overlap = true;
-            }
-            plot.background_color.a = 0;
-            if !palette.is_empty() {
-                plot.series.colors.clone_from(&palette);
-            }
-            if let Some(width) = width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            if let Some(height) = height {
-                plot.height = height.clamp(120, 1200) as f32;
-            }
+            super::apply_common_base(&mut plot, common);
             plot.svg().map_err(|error| error.to_string())
         }};
     }
 
-    match kind.as_str() {
+    match common.kind.as_str() {
         "waterfall" => {
             let steps = std::mem::take(&mut chart.steps);
             let (data, labels) = if !steps.is_empty() {
@@ -267,26 +224,38 @@ pub(super) fn render(
                     .collect();
                 (data, categories)
             };
-            let mut plot = if !y_title.is_empty()
-                || y_min.is_some()
-                || y_max.is_some()
-                || y_formatter.is_some()
+            let mut plot = if !common.y_title.is_empty()
+                || common.y_min.is_some()
+                || common.y_max.is_some()
+                || common.y_formatter.is_some()
+                || common.theme_text.is_some()
             {
                 let mut axis = serde_json::Map::new();
-                if !y_title.is_empty() {
-                    axis.insert("axis_title".into(), serde_json::Value::String(y_title));
+                if !common.y_title.is_empty() {
+                    axis.insert(
+                        "axis_title".into(),
+                        serde_json::Value::String(common.y_title.clone()),
+                    );
                 }
-                if let Some(min) = y_min {
+                if let Some(min) = common.y_min {
                     axis.insert("axis_min".into(), serde_json::json!(min));
                 }
-                if let Some(max) = y_max {
+                if let Some(max) = common.y_max {
                     axis.insert("axis_max".into(), serde_json::json!(max));
                 }
-                if let Some(ref fmt) = y_formatter {
+                if let Some(ref fmt) = common.y_formatter {
                     axis.insert(
                         "axis_formatter".into(),
                         serde_json::Value::String(fmt.clone()),
                     );
+                }
+                if let Some(ink) = common.theme_text {
+                    let hex = if ink.a == 255 {
+                        format!("#{:02x}{:02x}{:02x}", ink.r, ink.g, ink.b)
+                    } else {
+                        format!("#{:02x}{:02x}{:02x}{:02x}", ink.r, ink.g, ink.b, ink.a)
+                    };
+                    axis.insert("axis_font_color".into(), serde_json::Value::String(hex));
                 }
                 let mut wf = WaterfallChart::from_json(
                     &serde_json::json!({ "y_axis_configs": [axis] }).to_string(),
@@ -298,12 +267,12 @@ pub(super) fn render(
             } else {
                 WaterfallChart::new(data, labels)
             };
-            if !palette.is_empty() {
-                plot.increase_color = palette[0];
-                plot.decrease_color = palette.get(1).copied().unwrap_or(palette[0]);
-                plot.total_color = palette.get(2).copied().unwrap_or(palette[0]);
+            if !common.palette.is_empty() {
+                plot.increase_color = common.palette[0];
+                plot.decrease_color = common.palette.get(1).copied().unwrap_or(common.palette[0]);
+                plot.total_color = common.palette.get(2).copied().unwrap_or(common.palette[0]);
             }
-            plot.label_show = show_values || plot.label_show;
+            plot.label_show = common.show_values || plot.label_show;
             draw!(plot)
         }
         "funnel" => {
@@ -371,7 +340,7 @@ pub(super) fn render(
                 .into_iter()
                 .map(|(name, value)| {
                     let mut s = Series::from((name.as_str(), vec![value]));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     s
                 })
                 .collect();
@@ -447,7 +416,7 @@ pub(super) fn render(
                 let nodes =
                     convert_hierarchy(&chart.items, 1, &mut count, &mut has_children, true)?;
                 if nodes.is_empty() {
-                    return Err(format!("{kind} charts require at least one item"));
+                    return Err(format!("{} charts require at least one item", common.kind));
                 }
                 nodes
             } else if !categories.is_empty()
@@ -456,7 +425,7 @@ pub(super) fn render(
             {
                 let values = scalars(&inputs[0].1)?;
                 if values.iter().any(|value| *value <= 0.0) {
-                    return Err(format!("{kind} values must be positive"));
+                    return Err(format!("{} values must be positive", common.kind));
                 }
                 categories
                     .into_iter()
@@ -470,10 +439,11 @@ pub(super) fn render(
                     .collect()
             } else {
                 return Err(format!(
-                    "{kind} charts require items or categories with one series"
+                    "{} charts require items or categories with one series",
+                    common.kind
                 ));
             };
-            if kind == "treemap" {
+            if common.kind == "treemap" {
                 let mut plot = TreemapChart::new(vec![]);
                 plot.series_data = tree_nodes;
                 plot.show_group_header = has_children;
@@ -482,8 +452,8 @@ pub(super) fn render(
             draw!(SunburstChart::new(tree_nodes))
         }
         "gauge" => {
-            let min = chart.min.or(y_min).unwrap_or(0.0);
-            let max = chart.max.or(y_max).unwrap_or(100.0);
+            let min = chart.min.or(common.y_min).unwrap_or(0.0);
+            let max = chart.max.or(common.y_max).unwrap_or(100.0);
             parse_finite(min, "gauge min")?;
             parse_finite(max, "gauge max")?;
             if min >= max {
@@ -546,11 +516,11 @@ pub(super) fn render(
             if !chart.thresholds.is_empty() {
                 plot.thresholds = std::mem::take(&mut chart.thresholds);
             }
-            if let Some(ref fmt) = y_formatter {
+            if let Some(ref fmt) = common.y_formatter {
                 plot.value_formatter = fmt.clone();
             }
-            if !palette.is_empty() {
-                plot.colors.clone_from(&palette);
+            if !common.palette.is_empty() {
+                plot.colors.clone_from(&common.palette);
             }
             if multi_ring {
                 plot.multi_ring = true;
@@ -603,13 +573,14 @@ pub(super) fn render(
                 });
             }
             let mut plot = BulletChart::new(bullets);
-            plot.label_show = show_values || plot.label_show;
+            plot.label_show = common.show_values || plot.label_show;
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                y_min,
-                y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
@@ -642,7 +613,7 @@ pub(super) fn render(
                     labels.push(label);
                     flat.extend([open, close, low, high]);
                 }
-                (kind.as_str(), labels, flat)
+                (common.kind.as_str(), labels, flat)
             } else if !categories.is_empty()
                 && inputs.len() == 1
                 && inputs[0].1.len() == categories.len()
@@ -671,21 +642,22 @@ pub(super) fn render(
                 );
             };
             let mut plot = CandlestickChart::new(vec![Series::from((series_name, flat))], labels);
-            if kind == "ohlc" {
+            if common.kind == "ohlc" {
                 plot.candlestick_style = CandlestickStyle::Ohlc;
             }
-            if palette.len() >= 2 {
-                plot.candlestick_up_color = palette[0];
-                plot.candlestick_up_border_color = palette[0];
-                plot.candlestick_down_color = palette[1];
-                plot.candlestick_down_border_color = palette[1];
+            if common.palette.len() >= 2 {
+                plot.candlestick_up_color = common.palette[0];
+                plot.candlestick_up_border_color = common.palette[0];
+                plot.candlestick_down_color = common.palette[1];
+                plot.candlestick_down_border_color = common.palette[1];
             }
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                y_min,
-                y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
@@ -779,27 +751,12 @@ pub(super) fn render(
                 });
             }
             let mut plot = TimelineChart::new(periods);
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
+            let auto_height = plot.natural_height().clamp(120.0, 1200.0);
+            let has_height = common.height.is_some();
+            super::apply_common_base(&mut plot, common);
+            if !has_height {
+                plot.height = auto_height;
             }
-            if legend_show.is_some() {
-                plot.legend.show = legend_show;
-            }
-            if let Some(pos) = legend_position {
-                plot.legend.position = Some(pos);
-            }
-            plot.background_color.a = 0;
-            if !palette.is_empty() {
-                plot.series.colors.clone_from(&palette);
-            }
-            if let Some(width) = width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            plot.height = match height {
-                Some(height) => height.clamp(120, 1200) as f32,
-                None => plot.natural_height().clamp(120.0, 1200.0),
-            };
             plot.svg().map_err(|error| error.to_string())
         }
         _ => unreachable!("handled by is_extended_kind"),

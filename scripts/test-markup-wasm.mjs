@@ -58,6 +58,7 @@ const cases = new Map([
   ["RDF, BibTeX, and terminal screens", readFixture("compatibility/linked-data-and-references.md")],
   ["CSL-JSON bibliography", readFixture("compatibility/csl-publication.md")],
   ["Grammars, AsyncAPI, Table Schema, CycloneDX, and SHACL", readFixture("compatibility/semantic-publication.md")],
+  ["Wave 1-3 charts, diagrams, and technical previews", readFixture("compatibility/wave-extensions.md")],
   ["Mermaid SVG with HTML labels", readFixture("compatibility/mermaid-svg-labels.md")],
   ["Unicode ASCII box compatibility", readFixture("compatibility/unicode-boxes.md")],
   ["ASCII box compatibility", readFixture("compatibility/boxes.md")],

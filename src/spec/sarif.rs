@@ -5,11 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 
 use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
+    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
+    source_label_for_lang,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr, table, text};
+use super::{
+    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr,
+    render_disclosure_view, text,
+};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let root: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -179,9 +182,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         source_label: source_label_for_lang("json"),
         include_source,
     };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
-    }
 
     let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
@@ -220,46 +220,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let warnings_str = warning_count.to_string();
     let notes_str = note_count.to_string();
 
-    if layout == Layout::Table {
-        let mut html = table(
-            &title,
-            &["Tool", "Runs", "Findings", "Errors", "Warnings", "Notes"],
-            [vec![
-                tools_summary,
-                runs_str,
-                findings_str,
-                errors_str,
-                warnings_str,
-                notes_str,
-            ]],
-        );
-        for section in &sections {
-            let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
-            html.push_str(&table(&section.title, &columns, rows));
-        }
-        if include_source {
-            append_source_disclosure(&mut html, &config);
-        }
-        return Ok(html);
-    }
+    let overview = [
+        ("Tool", tools_summary.as_str()),
+        ("SARIF version", version),
+        ("Runs", runs_str.as_str()),
+        ("Findings", findings_str.as_str()),
+        ("Errors", errors_str.as_str()),
+        ("Warnings", warnings_str.as_str()),
+        ("Notes", notes_str.as_str()),
+    ];
 
-    Ok(render_tree(
-        &config,
-        &[
-            ("Tool", &tools_summary),
-            ("SARIF version", version),
-            ("Runs", &runs_str),
-            ("Findings", &findings_str),
-            ("Errors", &errors_str),
-            ("Warnings", &warnings_str),
-            ("Notes", &notes_str),
-        ],
-        &sections,
+    Ok(render_disclosure_view(
+        layout, &config, &overview, &sections,
     ))
 }
 

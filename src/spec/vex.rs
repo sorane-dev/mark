@@ -3,12 +3,13 @@
 use serde_json::Value;
 
 use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
+    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
+    render_source_only, source_label_for_lang,
 };
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr, repr, table, text,
+    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr,
+    render_disclosure_view, repr, text,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -142,58 +143,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let not_affected_str = not_affected.to_string();
     let investigating_str = investigating.to_string();
 
-    if layout == Layout::Table {
-        let mut html = table(
-            &title,
-            &[
-                "Document ID",
-                "Author",
-                "Statements",
-                "Affected",
-                "Fixed",
-                "Not affected",
-                "Under investigation",
-            ],
-            [vec![
-                doc_id.to_owned(),
-                author.to_owned(),
-                total_str,
-                affected_str,
-                fixed_str,
-                not_affected_str,
-                investigating_str,
-            ]],
-        );
-        for section in &sections {
-            let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
-            html.push_str(&table(&section.title, &columns, rows));
-        }
-        if include_source {
-            append_source_disclosure(&mut html, &config);
-        }
-        return Ok(html);
-    }
+    let overview = [
+        ("Document ID", doc_id),
+        ("Author", author),
+        ("Role", role),
+        ("Timestamp", timestamp),
+        ("Version", version.as_str()),
+        ("Statements", total_str.as_str()),
+        ("Affected", affected_str.as_str()),
+        ("Fixed", fixed_str.as_str()),
+        ("Not affected", not_affected_str.as_str()),
+        ("Under investigation", investigating_str.as_str()),
+    ];
 
-    Ok(render_tree(
-        &config,
-        &[
-            ("Document ID", doc_id),
-            ("Author", author),
-            ("Role", role),
-            ("Timestamp", timestamp),
-            ("Version", &version),
-            ("Statements", &total_str),
-            ("Affected", &affected_str),
-            ("Fixed", &fixed_str),
-            ("Not affected", &not_affected_str),
-            ("Under investigation", &investigating_str),
-        ],
-        &sections,
+    Ok(render_disclosure_view(
+        layout, &config, &overview, &sections,
     ))
 }
 

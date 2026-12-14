@@ -13,7 +13,7 @@ use super::extended::{
     HierarchyItem, LinkInput, NodeInput, convert_hierarchy, days_from_civil, parse_finite,
     parse_iso_date, parse_optional_color,
 };
-use super::{ChartCommon, Sample, apply_y_axis, nullable_scalars, scalars};
+use super::{ChartCommon, Sample, apply_common_base, apply_y_axis, nullable_scalars, scalars};
 
 pub(super) struct AdvancedInput {
     pub(super) start_date: Option<String>,
@@ -118,66 +118,15 @@ pub(super) fn render(
     inputs: &[(String, Vec<Option<Sample>>)],
     common: ChartCommon,
 ) -> Result<String, String> {
-    let ChartCommon {
-        kind,
-        title,
-        subtitle,
-        x_title,
-        y_title,
-        y_min,
-        y_max,
-        y_formatter,
-        width,
-        height,
-        legend_show,
-        legend_position,
-        show_values,
-        palette,
-        theme_primary,
-        theme_text,
-        theme_surface_subtle,
-    } = common;
-
     macro_rules! draw {
         ($chart:expr) => {{
             let mut plot = $chart;
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
-            }
-            if !x_title.is_empty() {
-                plot.x_axis.title = x_title;
-            }
-            if let Some(ink) = theme_text {
-                plot.title.font.color = ink;
-                plot.sub_title.font.color = ink;
-                plot.legend.font.color = ink;
-                plot.x_axis.font.color = ink;
-            }
-            if legend_show.is_some() {
-                plot.legend.show = legend_show;
-            }
-            if let Some(pos) = legend_position {
-                plot.legend.position = Some(pos);
-            }
-            if show_values {
-                plot.series.label.hide_overlap = true;
-            }
-            plot.background_color.a = 0;
-            if !palette.is_empty() {
-                plot.series.colors.clone_from(&palette);
-            }
-            if let Some(width) = width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            if let Some(height) = height {
-                plot.height = height.clamp(120, 1200) as f32;
-            }
+            apply_common_base(&mut plot, common);
             plot.svg().map_err(|error| error.to_string())
         }};
     }
 
-    match kind.as_str() {
+    match common.kind.as_str() {
         "calendar" => {
             let mut entries = Vec::new();
             let input_days = std::mem::take(&mut chart.days);
@@ -266,11 +215,11 @@ pub(super) fn render(
             });
             lo = lo.min(0.0);
             hi = hi.max(0.0);
-            let min = match chart.min.or(y_min) {
+            let min = match chart.min.or(common.y_min) {
                 Some(v) => parse_finite(v, "calendar min")?,
                 None => lo,
             };
-            let max = match chart.max.or(y_max) {
+            let max = match chart.max.or(common.y_max) {
                 Some(v) => parse_finite(v, "calendar max")?,
                 None => hi.max(min),
             };
@@ -283,9 +232,9 @@ pub(super) fn render(
             let base = BarChart::new(vec![], vec![]).base;
             let auto_w = (base.margin.left + base.margin.right + 30.0 + num_weeks * 16.0)
                 .clamp(240.0, 1600.0);
-            let title_h = if title.is_empty() {
+            let title_h = if common.title.is_empty() {
                 0.0
-            } else if subtitle.is_empty() {
+            } else if common.subtitle.is_empty() {
                 32.0
             } else {
                 56.0
@@ -301,12 +250,16 @@ pub(super) fn render(
             plot.end_date = end_date;
             plot.min = min;
             plot.max = max;
-            plot.min_color = theme_surface_subtle.unwrap_or_else(|| (235, 237, 240).into());
-            plot.max_color = theme_primary
-                .or_else(|| palette.first().copied())
+            plot.min_color = common
+                .theme_surface_subtle
+                .unwrap_or_else(|| (235, 237, 240).into());
+            plot.max_color = common
+                .theme_primary
+                .or_else(|| common.palette.first().copied())
                 .unwrap_or_else(|| (33, 110, 57).into());
             plot.thresholds = chart.thresholds;
-            plot.empty_color = theme_surface_subtle
+            plot.empty_color = common
+                .theme_surface_subtle
                 .map(|c| c.with_alpha(180))
                 .unwrap_or_else(|| Color::from((235, 237, 240)).with_alpha(180));
             plot.cell_size = 13.0;
@@ -314,18 +267,15 @@ pub(super) fn render(
             plot.month_label_height = 20.0;
             plot.week_label_width = 30.0;
             plot.show_dow_labels = vec![1, 3, 5];
-            plot.width = width.map_or(auto_w, |w| w.clamp(160, 1600) as f32);
-            plot.height = height.map_or(auto_h, |h| h.clamp(120, 1200) as f32);
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
+            let has_width = common.width.is_some();
+            let has_height = common.height.is_some();
+            apply_common_base(&mut plot, common);
+            if !has_width {
+                plot.width = auto_w;
             }
-            if let Some(ink) = theme_text {
-                plot.title.font.color = ink;
-                plot.sub_title.font.color = ink;
-                plot.x_axis.font.color = ink;
+            if !has_height {
+                plot.height = auto_h;
             }
-            plot.background_color.a = 0;
             plot.svg().map_err(|error| error.to_string())
         }
         "stat" | "kpi" => {
@@ -409,36 +359,18 @@ pub(super) fn render(
                 plot.columns = cols;
             }
             plot.sparkline_type = sparkline_type;
-            plot.title.text = title;
-            if !subtitle.is_empty() {
-                plot.sub_title.text = subtitle;
-            }
-            if let Some(ink) = theme_text {
-                plot.title.font.color = ink;
-                plot.sub_title.font.color = ink;
-                plot.x_axis.font.color = ink;
-            }
-            plot.card_border_color = theme_primary.or_else(|| palette.first().copied());
-            if let Some(subtle) = theme_surface_subtle {
+            plot.card_border_color = common
+                .theme_primary
+                .or_else(|| common.palette.first().copied());
+            if let Some(subtle) = common.theme_surface_subtle {
                 plot.card_background_color = Some(subtle);
             }
-            if legend_show.is_some() {
-                plot.legend.show = legend_show;
+            let auto_height = plot.natural_height().clamp(120.0, 1200.0);
+            let has_height = common.height.is_some();
+            apply_common_base(&mut plot, common);
+            if !has_height {
+                plot.height = auto_height;
             }
-            if let Some(pos) = legend_position {
-                plot.legend.position = Some(pos);
-            }
-            plot.background_color.a = 0;
-            if !palette.is_empty() {
-                plot.series.colors.clone_from(&palette);
-            }
-            if let Some(width) = width {
-                plot.width = width.clamp(160, 1600) as f32;
-            }
-            plot.height = match height {
-                Some(h) => h.clamp(120, 1200) as f32,
-                None => plot.natural_height().clamp(120.0, 1200.0),
-            };
             plot.svg().map_err(|error| error.to_string())
         }
         "chord" => {
@@ -693,7 +625,7 @@ pub(super) fn render(
                 .filter(|s| !s.is_empty())
             {
                 None => {
-                    if kind.contains("radial") {
+                    if common.kind.contains("radial") {
                         PolarAxis::Radius
                     } else {
                         PolarAxis::Angle
@@ -706,12 +638,12 @@ pub(super) fn render(
             if let Some(angle) = chart.start_angle {
                 parse_finite(angle, "polar start_angle")?;
             }
-            let stacked = kind.contains("stacked");
+            let stacked = common.kind.contains("stacked");
             let series = inputs
                 .iter()
                 .map(|(name, samples)| {
                     let mut s = Series::from((name.as_str(), nullable_scalars(samples)?));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     if stacked {
                         s.stack = Some("total".into());
                     }
@@ -728,10 +660,11 @@ pub(super) fn render(
             }
             apply_y_axis(
                 &mut plot.y_axis_configs,
-                &y_title,
-                y_min,
-                y_max,
-                y_formatter.as_deref(),
+                &common.y_title,
+                common.y_min,
+                common.y_max,
+                common.y_formatter.as_deref(),
+                common.theme_text,
             );
             draw!(plot)
         }
@@ -751,7 +684,7 @@ pub(super) fn render(
                 .iter()
                 .map(|(name, samples)| {
                     let mut s = Series::from((name.as_str(), nullable_scalars(samples)?));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     Ok::<_, String>(s)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -759,7 +692,10 @@ pub(super) fn render(
         }
         "theme-river" | "streamgraph" => {
             if inputs.is_empty() {
-                return Err(format!("{kind} charts require at least one series"));
+                return Err(format!(
+                    "{} charts require at least one series",
+                    common.kind
+                ));
             }
             let steps = if !categories.is_empty() {
                 categories.len()
@@ -767,7 +703,10 @@ pub(super) fn render(
                 inputs.iter().map(|(_, v)| v.len()).max().unwrap_or(0)
             };
             if steps < 2 {
-                return Err(format!("{kind} charts require at least 2 time steps"));
+                return Err(format!(
+                    "{} charts require at least 2 time steps",
+                    common.kind
+                ));
             }
             let mut has_positive = false;
             let series = inputs
@@ -775,18 +714,21 @@ pub(super) fn render(
                 .map(|(name, samples)| {
                     let values = nullable_scalars(samples)?;
                     if values.iter().flatten().any(|&v| v < 0.0) {
-                        return Err(format!("{kind} values must be nonnegative"));
+                        return Err(format!("{} values must be nonnegative", common.kind));
                     }
                     if values.iter().flatten().any(|&v| v > 0.0) {
                         has_positive = true;
                     }
                     let mut s = Series::from((name.as_str(), values));
-                    s.label_show = show_values;
+                    s.label_show = common.show_values;
                     Ok(s)
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             if !has_positive {
-                return Err(format!("{kind} charts require at least one positive value"));
+                return Err(format!(
+                    "{} charts require at least one positive value",
+                    common.kind
+                ));
             }
             draw!(ThemeRiverChart::new(series, categories))
         }
