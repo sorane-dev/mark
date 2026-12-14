@@ -1,0 +1,646 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+mod support;
+
+#[cfg(feature = "diagrams")]
+mod charts_and_traces {
+    use super::support;
+    use sorane_mark::{Theme, render_fence, render_fence_with_theme};
+
+    fn assert_transparent_svg(html: &str, label: &str) {
+        let svg = support::decode_svg(html);
+        let doc = roxmltree::Document::parse(&svg)
+            .unwrap_or_else(|e| panic!("{label}: invalid SVG: {e}"));
+        let root = doc.root_element();
+        assert!(
+            !root.children().any(|node| {
+                node.has_tag_name("rect")
+                    && node.attribute("width") == root.attribute("width")
+                    && node.attribute("height") == root.attribute("height")
+            }),
+            "{label}: expected transparent canvas without full-bleed <rect>"
+        );
+    }
+
+    #[test]
+    fn new_chart_types_render_valid_transparent_svgs_and_respect_theme() {
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+  chart: ["#125b9a", "#0e9f6e", "#d97706", "#7c3aed"]
+"##,
+        )
+        .unwrap();
+
+        let cases = [
+            (
+                "waterfall",
+                r#"
+type: waterfall
+title: Cash flow
+unit: $
+steps:
+  - { label: Start, value: 120 }
+  - { label: Sales, value: 85 }
+  - { label: Costs, value: -45 }
+  - { label: Net, value: 0, total: true }
+"#,
+            ),
+            (
+                "funnel",
+                r#"
+type: funnel
+title: Activation
+stages:
+  - { label: Visit, value: 1000 }
+  - { label: Signup, value: 320 }
+  - { label: Paid, value: 95 }
+"#,
+            ),
+            (
+                "sankey",
+                r##"
+type: sankey
+title: Energy flow
+nodes:
+  - name: Grid
+    color: "#125b9a"
+  - Compute
+  - Cooling
+links:
+  - { source: Grid, target: Compute, value: 70 }
+  - { source: Grid, target: Cooling, value: 30 }
+"##,
+            ),
+            (
+                "treemap",
+                r#"
+type: treemap
+title: Storage breakdown
+items:
+  - name: Media
+    children:
+      - { name: Video, value: 120 }
+      - { name: Audio, value: 45 }
+  - { name: Logs, value: 35 }
+"#,
+            ),
+            (
+                "sunburst",
+                r#"
+type: sunburst
+title: Taxonomy
+items:
+  - name: Platform
+    children:
+      - { name: API, value: 60 }
+      - { name: Worker, value: 40 }
+  - { name: Client, value: 50 }
+"#,
+            ),
+            (
+                "gauge",
+                r#"
+type: gauge
+title: SLO compliance
+value: 92.5
+min: 0
+max: 100
+unit: "%"
+thresholds: [50, 85]
+categories: [Uptime]
+"#,
+            ),
+            (
+                "gauge-multi",
+                r#"
+type: gauge
+title: Pool utilization
+categories: [CPU, Memory]
+series:
+  - Primary: [68, 74]
+"#,
+            ),
+            (
+                "bullet",
+                r#"
+type: bullet
+title: Quarterly OKRs
+bullets:
+  - { name: Throughput, value: 240, target: 250, ranges: [150, 220, 300], min: 0, max: 300 }
+  - { name: Availability, value: 99.9, target: 99.95, ranges: [95, 99, 100] }
+"#,
+            ),
+            (
+                "candlestick",
+                r#"
+type: candlestick
+title: Token rate
+candles:
+  - { label: Mon, open: 100, high: 112, low: 95, close: 108 }
+  - { label: Tue, open: 108, high: 115, low: 102, close: 104 }
+"#,
+            ),
+            (
+                "ohlc",
+                r#"
+type: ohlc
+title: Session spread
+categories: [D1, D2]
+series:
+  - Price: [[20, 24, 18, 25], [24, 21, 19, 26]]
+"#,
+            ),
+            (
+                "gantt-dates",
+                r#"
+type: gantt
+title: Release train
+now: 2026-04-10
+tasks:
+  - { name: Spec, row: Design, category: Planning, start: "2026-04-01", end: "2026-04-06", progress: 1.0 }
+  - { name: Build, row: Core, category: Engineering, start: "2026-04-05", end: "2026-04-18", progress: 0.5 }
+  - { name: Launch, row: Release, start: "2026-04-20" }
+"#,
+            ),
+            (
+                "gantt-numeric",
+                r#"
+type: gantt
+title: Critical path
+tasks:
+  - { name: Init, start: 0, end: 12, progress: 0.75 }
+  - { name: Verify, start: 12, end: 20 }
+"#,
+            ),
+            (
+                "timeline",
+                r#"
+type: timeline
+title: Delivery roadmap
+periods:
+  - { label: Q1, section: Foundation, events: ["Parser hardening", "Test suite"] }
+  - { label: Q2, section: Expansion, events: ["Charts", "OTel waterfall"] }
+"#,
+            ),
+        ];
+
+        for (name, source) in cases {
+            let rendered = render_fence(source, "chart")
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name} failed: {e}"));
+            assert_transparent_svg(&rendered, name);
+            let themed = render_fence_with_theme(source, "chart", &theme)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name} themed failed: {e}"));
+            let svg = support::decode_svg(&themed);
+            assert!(
+                svg.contains("#125b9a") || svg.contains("#125B9A"),
+                "{name}: expected theme primary chart color in SVG"
+            );
+        }
+    }
+
+    #[test]
+    fn new_chart_types_reject_invalid_inputs() {
+        let invalid_cases = [
+            (
+                "sankey cycle",
+                "type: sankey\nlinks:\n  - { source: A, target: B, value: 10 }\n  - { source: B, target: A, value: 5 }\n",
+            ),
+            (
+                "inverted ohlc",
+                "type: candlestick\ncandles:\n  - { label: Bad, open: 10, high: 9, low: 5, close: 8 }\n",
+            ),
+            (
+                "gantt inverted dates",
+                "type: gantt\ntasks:\n  - { name: Bad, start: '2026-05-10', end: '2026-05-01' }\n",
+            ),
+            (
+                "gantt mixed moments",
+                "type: gantt\ntasks:\n  - { name: One, start: '2026-05-01', end: '2026-05-05' }\n  - { name: Two, start: 1, end: 2 }\n",
+            ),
+            ("empty hierarchy", "type: treemap\nitems: []\n"),
+            (
+                "bad color",
+                "type: timeline\nperiods:\n  - { label: Q1, color: 'not-a-color' }\n",
+            ),
+        ];
+        for (name, source) in invalid_cases {
+            assert!(
+                render_fence(source, "chart").unwrap().is_err(),
+                "{name} should fail validation"
+            );
+        }
+    }
+
+    #[cfg(feature = "specifications")]
+    #[test]
+    fn standalone_gantt_fence_keeps_roadmap_catalog_behavior() {
+        let html = render_fence("milestone: Alpha\nstatus: planned\n", "gantt")
+            .unwrap()
+            .unwrap();
+        assert!(html.contains("<caption>Roadmap</caption>"));
+        assert!(html.contains("Alpha"));
+    }
+
+    #[test]
+    fn otel_trace_waterfall_renders_otlp_and_yaml_with_theme_and_layouts() {
+        let otlp = r#"{
+          "resourceSpans": [
+            {
+              "resource": {
+                "attributes": [{ "key": "service.name", "value": { "stringValue": "edge-proxy" } }]
+              },
+              "scopeSpans": [{
+                "spans": [{
+                  "traceId": "0af7651916cd43dd8448eb211c80319c",
+                  "spanId": "span-root",
+                  "name": "GET /checkout",
+                  "kind": 2,
+                  "startTimeUnixNano": "1710000000000000000",
+                  "endTimeUnixNano": "1710000000150000000",
+                  "status": { "code": 1 },
+                  "attributes": [{ "key": "http.status_code", "value": { "intValue": "200" } }]
+                }]
+              }]
+            },
+            {
+              "resource": {
+                "attributes": [{ "key": "service.name", "value": { "stringValue": "billing-db" } }]
+              },
+              "scopeSpans": [{
+                "spans": [{
+                  "traceId": "0af7651916cd43dd8448eb211c80319c",
+                  "spanId": "span-db",
+                  "parentSpanId": "span-root",
+                  "name": "SELECT invoice",
+                  "kind": "SPAN_KIND_CLIENT",
+                  "startTimeUnixNano": "1710000000040000000",
+                  "endTimeUnixNano": "1710000000125000000",
+                  "status": { "code": 2, "message": "lock wait <script>" }
+                }]
+              }]
+            }
+          ]
+        }"#;
+
+        // Plain otel-trace without preview stays unrendered.
+        assert!(render_fence(otlp, "otel-trace").is_none());
+
+        let html = render_fence(otlp, "otel-trace preview alt=\"Checkout trace\"")
+            .unwrap()
+            .unwrap();
+        assert!(html.contains("alt=\"Checkout trace\""));
+        assert_transparent_svg(&html, "otel-trace");
+        let svg = support::decode_svg(&html);
+        assert!(svg.contains("GET /checkout"));
+        assert!(svg.contains("[ERR] SELECT invoice"));
+        assert!(svg.contains("edge-proxy"));
+        assert!(svg.contains("billing-db"));
+
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#1a56db"
+  text: "#111827"
+  surface_subtle: "#cbd5e1"
+  chart: ["#0f766e", "#b45309"]
+"##,
+        )
+        .unwrap();
+        let themed_svg = support::decode_svg(
+            &render_fence_with_theme(otlp, "otel-trace preview", &theme)
+                .unwrap()
+                .unwrap(),
+        );
+        assert!(themed_svg.contains("#1a56db"));
+        assert!(themed_svg.contains("#0f766e"));
+
+        let compact = r#"
+title: Auth flow
+trace_id: trace-abc
+spans:
+  - { id: s1, service: gateway, name: verify_token, start_ms: 0, duration_ms: 42, status: ok }
+  - { id: s2, parent: s1, service: auth-svc, name: check_session, start_ms: 8, duration_ms: 21, attributes: { cache: hit } }
+"#;
+        let filtered = support::decode_svg(
+            &render_fence(compact, "trace-waterfall service=auth-svc")
+                .unwrap()
+                .unwrap(),
+        );
+        assert!(filtered.contains("check_session"));
+        assert!(!filtered.contains("verify_token"));
+
+        let tree = render_fence(otlp, "otel-trace preview layout=tree source=full")
+            .unwrap()
+            .unwrap();
+        assert!(tree.contains("spec-preview"));
+        assert!(tree.contains("lock wait &lt;script&gt;"));
+        assert!(!tree.contains("<script>lock wait"));
+        assert!(tree.contains("<details class=\"spec-source\">"));
+
+        let tbl = render_fence(compact, "trace-waterfall layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(tbl.contains("<table class=\"sorane-spec\">"));
+        assert!(tbl.contains("verify_token"));
+
+        let src = render_fence(compact, "trace-waterfall layout=source")
+            .unwrap()
+            .unwrap();
+        assert!(src.contains("language-yaml"));
+
+        let cycle = "spans:\n  - { id: a, parent: b, name: A, start_ms: 0, duration_ms: 5 }\n  - { id: b, parent: a, name: B, start_ms: 1, duration_ms: 2 }\n";
+        assert!(render_fence(cycle, "trace-waterfall").unwrap().is_err());
+
+        let neg = "spans:\n  - { id: a, name: A, start_ms: 0, duration_ms: -1 }\n";
+        assert!(render_fence(neg, "trace-waterfall").unwrap().is_err());
+    }
+}
+
+#[cfg(feature = "specifications")]
+mod security_and_http_specs {
+    use sorane_mark::render_fence;
+
+    #[test]
+    fn sarif_preview_renders_findings_rules_filters_and_layouts() {
+        let sarif = r#"{
+          "version": "2.1.0",
+          "runs": [{
+            "tool": {
+              "driver": {
+                "name": "Semgrep",
+                "version": "1.64.0",
+                "rules": [
+                  {
+                    "id": "RUST-001",
+                    "name": "UnsafeCommand",
+                    "defaultConfiguration": { "level": "error" },
+                    "shortDescription": { "text": "Command injection risk <script>" },
+                    "helpUri": "https://example.org/rules/RUST-001"
+                  },
+                  {
+                    "id": "RUST-002",
+                    "name": "WeakHash",
+                    "defaultConfiguration": { "level": "note" }
+                  }
+                ]
+              }
+            },
+            "results": [
+              {
+                "ruleIndex": 0,
+                "message": { "text": "Untrusted arg passed to shell" },
+                "locations": [{
+                  "physicalLocation": {
+                    "artifactLocation": { "uri": "src/main.rs" },
+                    "region": {
+                      "startLine": 42,
+                      "startColumn": 9,
+                      "snippet": { "text": "Command::new(\"sh\")" }
+                    }
+                  }
+                }]
+              },
+              {
+                "ruleId": "RUST-002",
+                "suppressions": [{ "kind": "inSource" }],
+                "message": { "text": "MD5 checksum used" }
+              }
+            ]
+          }]
+        }"#;
+
+        assert!(render_fence(sarif, "sarif").is_none());
+
+        let tree = render_fence(sarif, "sarif preview view=all source=full")
+            .unwrap()
+            .unwrap();
+        assert!(tree.contains("Semgrep 1.64.0"));
+        assert!(tree.contains("RUST-001"));
+        assert!(tree.contains("src/main.rs:42:9"));
+        assert!(tree.contains("note [suppressed]"));
+        assert!(tree.contains("Command injection risk &lt;script&gt;"));
+        assert!(!tree.contains("<script>"));
+        assert!(tree.contains("<details class=\"spec-source\">"));
+
+        let filtered = render_fence(sarif, "sarif preview level=error layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(filtered.contains("Untrusted arg"));
+        assert!(!filtered.contains("MD5 checksum"));
+
+        let json_src = render_fence(sarif, "sarif preview layout=json")
+            .unwrap()
+            .unwrap();
+        assert!(json_src.contains("language-json"));
+
+        assert!(
+            render_fence(r#"{"version":"2.0.0","runs":[{}]}"#, "sarif preview")
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn spdx_preview_renders_packages_files_purls_and_relationships() {
+        let spdx = r#"{
+          "spdxVersion": "SPDX-2.3",
+          "dataLicense": "CC0-1.0",
+          "SPDXID": "SPDXRef-DOCUMENT",
+          "name": "sorane-gateway",
+          "creationInfo": {
+            "created": "2026-04-01T00:00:00Z",
+            "creators": ["Tool: syft-1.0"]
+          },
+          "packages": [
+            {
+              "name": "tokio",
+              "SPDXID": "SPDXRef-tokio",
+              "versionInfo": "1.39.0",
+              "licenseConcluded": "MIT",
+              "licenseDeclared": "MIT",
+              "supplier": "Organization: Tokio Contributors",
+              "externalRefs": [
+                { "referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:cargo/tokio@1.39.0" }
+              ]
+            },
+            {
+              "name": "gateway",
+              "SPDXID": "SPDXRef-gateway",
+              "versionInfo": "0.1.0",
+              "licenseConcluded": "Apache-2.0"
+            }
+          ],
+          "files": [
+            {
+              "fileName": "src/main.rs",
+              "SPDXID": "SPDXRef-main",
+              "licenseConcluded": "Apache-2.0",
+              "checksums": [{ "algorithm": "SHA256", "checksumValue": "abcd" }]
+            }
+          ],
+          "relationships": [
+            {
+              "spdxElementId": "SPDXRef-gateway",
+              "relationshipType": "DEPENDS_ON",
+              "relatedSpdxElement": "SPDXRef-tokio"
+            }
+          ]
+        }"#;
+
+        let html = render_fence(spdx, "spdx preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(html.contains("pkg:cargo/tokio@1.39.0"));
+        assert!(html.contains("gateway 0.1.0 (SPDXRef-gateway)"));
+        assert!(html.contains("tokio 1.39.0 (SPDXRef-tokio)"));
+        assert!(html.contains("SHA256: abcd"));
+        assert!(html.contains("Original JSON"));
+
+        let pkgs_only = render_fence(spdx, "spdx preview view=packages layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(pkgs_only.contains("tokio"));
+        assert!(!pkgs_only.contains("DEPENDS_ON"));
+
+        let dup_id = spdx.replace("SPDXRef-gateway", "SPDXRef-tokio");
+        assert!(render_fence(&dup_id, "spdx preview").unwrap().is_err());
+    }
+
+    #[test]
+    fn vex_preview_renders_statements_products_and_filters() {
+        let vex = r#"{
+          "@context": "https://openvex.dev/ns/v0.2.0",
+          "@id": "https://example.org/vex/1",
+          "author": "Security Team",
+          "timestamp": "2026-04-02T12:00:00Z",
+          "version": 1,
+          "statements": [
+            {
+              "vulnerability": { "name": "CVE-2026-0001", "aliases": ["GHSA-1111-2222-3333"] },
+              "products": [{
+                "@id": "pkg:oci/app@1.2",
+                "subcomponents": [{ "@id": "pkg:cargo/openssl@0.10" }]
+              }],
+              "status": "not_affected",
+              "justification": "vulnerable_code_not_in_execute_path",
+              "impact_statement": "Unused helper module"
+            },
+            {
+              "vulnerability": { "name": "CVE-2026-0002" },
+              "products": [{ "@id": "pkg:oci/app@1.2" }],
+              "status": "fixed",
+              "action_statement": "Upgraded dependency to 2.0.1"
+            }
+          ]
+        }"#;
+
+        let tree = render_fence(vex, "vex preview layout=tree")
+            .unwrap()
+            .unwrap();
+        assert!(tree.contains("CVE-2026-0001"));
+        assert!(tree.contains("pkg:oci/app@1.2 [pkg:cargo/openssl@0.10]"));
+        assert!(tree.contains("vulnerable_code_not_in_execute_path"));
+        assert!(tree.contains("Upgraded dependency to 2.0.1"));
+
+        let filtered = render_fence(vex, "vex preview status=fixed layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(filtered.contains("CVE-2026-0002"));
+        assert!(!filtered.contains("CVE-2026-0001"));
+
+        assert!(
+            render_fence(vex.replace("fixed", "bogus").as_str(), "vex preview")
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn har_and_http_exchange_previews_handle_har_yaml_and_raw_http() {
+        let har = r#"{
+          "log": {
+            "creator": { "name": "DevTools", "version": "120" },
+            "entries": [
+              {
+                "time": 42.5,
+                "request": {
+                  "method": "POST",
+                  "url": "https://api.example.org/items",
+                  "headers": [{ "name": "Content-Type", "value": "application/json" }],
+                  "postData": { "text": "{\"name\":\"widget\"}" }
+                },
+                "response": {
+                  "status": 201,
+                  "statusText": "Created",
+                  "headers": [{ "name": "Location", "value": "/items/9" }],
+                  "content": { "text": "{\"id\":9}" }
+                }
+              },
+              {
+                "time": 12.0,
+                "request": {
+                  "method": "GET",
+                  "url": "https://api.example.org/missing"
+                },
+                "response": {
+                  "status": 404,
+                  "statusText": "Not Found"
+                }
+              }
+            ]
+          }
+        }"#;
+
+        let har_html = render_fence(har, "har preview status=2xx headers=true")
+            .unwrap()
+            .unwrap();
+        assert!(har_html.contains("POST https://api.example.org/items"));
+        assert!(har_html.contains("201 Created"));
+        assert!(!har_html.contains("GET https://api.example.org/missing"));
+
+        let no_headers = render_fence(har, "har preview headers=false layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(!no_headers.contains("Request headers"));
+        assert!(no_headers.contains("404 Not Found"));
+
+        let raw_http = format!(
+            "POST /v1/orders HTTP/1.1\nHost: api.example.org\nContent-Type: application/json\n\n{{\"note\":\"<img src=x onerror=1>\",\"pad\":\"{}\"}}\n\nHTTP/1.1 202 Accepted\nContent-Type: application/json\n\n{{\"queued\":true}}\n",
+            "x".repeat(700)
+        );
+        let raw_html = render_fence(&raw_http, "http-exchange preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(raw_html.contains("POST /v1/orders"));
+        assert!(raw_html.contains("202 Accepted"));
+        assert!(raw_html.contains("Original HTTP"));
+        assert!(raw_html.contains("language-http"));
+        assert!(raw_html.contains("&lt;img src=x onerror=1&gt;"));
+        assert!(!raw_html.contains("<img src=x"));
+        assert!(raw_html.contains('…'));
+
+        let yaml_ex = r#"
+title: Health check
+request:
+  method: GET
+  path: /healthz
+response:
+  status: 200
+  status_text: OK
+  body: "ok"
+duration_ms: 3.4
+"#;
+        let yaml_html = render_fence(yaml_ex, "http-exchange preview layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(yaml_html.contains("GET /healthz"));
+        assert!(yaml_html.contains("3.4 ms"));
+    }
+}

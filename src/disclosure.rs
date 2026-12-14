@@ -111,6 +111,7 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "ansi" => "Original ANSI",
         "asciicast" => "Original asciicast",
         "abnf" => "Original ABNF",
+        "http" => "Original HTTP",
         _ => "Original source",
     }
 }

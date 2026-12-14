@@ -19,6 +19,9 @@ pub(super) fn render(
     {
         return dbml_table(source, &name);
     }
+    if matches!(language, "otel-trace" | "trace-waterfall") {
+        return crate::trace::render(source, language, attrs, theme);
+    }
 
     let svg = if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
         && let Some(packet) = ascii::packet(source)

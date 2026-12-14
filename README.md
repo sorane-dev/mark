@@ -255,7 +255,7 @@ on error. `previewJson(source, format)` uses the core module.
 | Module | Renderers |
 | --- | --- |
 | `core` | Markdown, metadata, math, structured data previews, patches, transcripts, bibliography, raw SVG, QR, links |
-| `diagrams` | Mermaid, charts, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
+| `diagrams` | Mermaid, charts, OpenTelemetry trace waterfalls, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
 | `maps` | GeoJSON, TopoJSON, GPX |
 | `calendars` | iCalendar event tables |
 | `canvases` | JSON Canvas diagrams |
@@ -264,7 +264,7 @@ on error. `previewJson(source, format)` uses the core module.
 | `references` | BibTeX and CSL-JSON bibliographies |
 | `grammars` | ABNF railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
+| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, HAR / HTTP exchanges, Gherkin, SQL DDL, decision tables, DMN and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for
@@ -376,7 +376,8 @@ Desk --> Applicant: 受付番号
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, and `timeline`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
+| `otel-trace preview`, `trace-waterfall` | Theme-colored OpenTelemetry distributed trace waterfall from OTLP JSON or compact YAML/JSON spans (`service=`, `width=`, `layout=svg \| tree \| table \| source`, `source=full`). |
 | `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, and attribution. |
 | `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
 | `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
@@ -387,6 +388,10 @@ Desk --> Applicant: 受付番号
 | `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
 | `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
+| `sarif preview` | SARIF 2.1.0 security findings and rule definitions (`view=findings \| rules \| all`, `level=`, `rule=`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `spdx preview` | SPDX 2.x SBOM packages, files, PURLs, and resolved relationships (`view=all \| packages \| files \| relationships`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `vex preview` | OpenVEX vulnerability exploitability statements (`status=`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `har preview`, `http-exchange preview` | HAR 1.2 recordings, structured YAML/JSON HTTP exchanges, and raw HTTP/1.1 transcripts (`method=`, `status=200 \| 2xx`, `headers=false`, `layout=tree \| table \| source`, `source=full`). |
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
@@ -401,7 +406,7 @@ canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
 `page(fill: ...)` can paint the canvas. QR symbols include their light modules
 and quiet zone, and raw `svg` fences keep their supplied fills.
 
-#### Statistical charts
+#### Statistical, financial, hierarchy, and schedule charts
 
 Keep the existing `chart` fence and choose the data shape with `type`.
 
@@ -411,6 +416,20 @@ Keep the existing `chart` fence and choose the data shape with `type`.
 | `histogram` | Raw numeric samples and optional `bins` from 1 to 100 |
 | `heatmap` | Categories across columns and one named series per row |
 | `boxplot` | Categories with `[min, q1, median, q3, max]` in each series |
+| `waterfall` | `steps: [{ label, value, total }]` (or `categories` + `series` + `totals`) |
+| `funnel` | `steps`/`stages: [{ label, value }]` (or `categories` + `series`, optional `sort: ascending`) |
+| `sankey` | `links: [{ source, target, value }]` and optional `nodes: [{ name, color }]` |
+| `treemap`, `sunburst` | `items`/`tree: [{ name, value, children, color }]` (or `categories` + `series`) |
+| `gauge` | Single `value` (or 1–6 scalar series for multi-ring), optional `min`/`max`, `thresholds`, `unit` |
+| `bullet` | `bullets: [{ name, value, target, ranges, min, max }]` |
+| `candlestick`, `ohlc` | `candles: [{ label, open, high, low, close }]` (or `[open, close, low, high]` series) |
+| `gantt` | `tasks: [{ name, start, end, row, category, progress }]` using ISO dates or numbers (inside `chart`) |
+| `timeline` | `periods: [{ label, events, section, color }]` with natural automatic height |
+
+- `otel-trace preview` and `trace-waterfall` accept OTLP JSON (`resourceSpans`)
+  or compact YAML/JSON (`spans: [{ id, parent, service, name, start_ms, duration_ms, status, attributes }]`).
+  They draw a hierarchical, theme-colored SVG waterfall with `service=`
+  filtering, `width=480..1600`, and `layout=svg | tree | table | source`.
 
 ~~~markdown
 ```chart alt="Processing time and request count"
@@ -525,6 +544,22 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   `status`, `owner`, `notes`, and `status=` filtering; `openapi` and
   `json-schema` also expand formats, nullable/array types,
   `oneOf`/`anyOf`/`allOf` combinators, nested objects, and schema constraints.
+- `sarif preview` reads SARIF 2.1.0 JSON logs up to 256 KiB and 6,000 lines.
+  It summarizes tool drivers and severity counts and shows findings and rule
+  metadata (`view=findings | rules | all`, `level=`, `rule=`, `layout=tree | table | source | json`,
+  `source=full`).
+- `spdx preview` reads SPDX 2.x JSON SBOMs up to 256 KiB and 6,000 lines,
+  showing document metadata, packages with PURLs, files, and ID-resolved
+  relationships (`view=all | packages | files | relationships`, `layout=tree | table | source | json`,
+  `source=full`).
+- `vex preview` reads OpenVEX JSON advisories (`affected`, `fixed`,
+  `not_affected`, `under_investigation`), with `status=` filtering, product
+  subcomponents, justifications, and `layout=tree | table | source | json`.
+- `har preview` and `http-exchange preview` show HTTP requests, statuses,
+  timings, headers (`headers=false` to omit), and body previews (`method=`,
+  `status=200 | 2xx`, `layout=tree | table | source`, `source=full`).
+  `http-exchange preview` accepts HAR 1.2 JSON, structured YAML/JSON
+  exchanges, or raw HTTP/1.1 transcripts.
 
 See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 
