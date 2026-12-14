@@ -302,3 +302,59 @@ fn field(html: &mut String, label: &str, value: &str) {
         .unwrap();
     }
 }
+
+#[cfg(any(feature = "diagrams", feature = "specifications", feature = "canvases"))]
+pub(crate) fn render_section_table(title: &str, section: &Section) -> String {
+    let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
+    let rows = section.entries.iter().map(|entry| {
+        std::iter::once(entry.name.clone())
+            .chain(entry.cells.iter().map(Cell::table_text))
+            .collect()
+    });
+    crate::fence::table(title, &columns, rows)
+}
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+pub(crate) fn append_section_tables(html: &mut String, sections: &[Section]) {
+    for section in sections {
+        html.push_str(&render_section_table(&section.title, section));
+    }
+}
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+pub(crate) fn render_disclosure_view(
+    layout: Layout,
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+) -> String {
+    match layout {
+        Layout::Source => render_source_only(config),
+        Layout::Tree => render_tree(config, overview, sections),
+        Layout::Table => {
+            let mut html = String::new();
+            let non_empty: Vec<(&str, &str)> = overview
+                .iter()
+                .copied()
+                .filter(|(_, val)| !val.trim().is_empty())
+                .collect();
+            if !non_empty.is_empty() {
+                let headers: Vec<&str> = non_empty.iter().map(|(key, _)| *key).collect();
+                let row: Vec<String> = non_empty.iter().map(|(_, val)| (*val).to_owned()).collect();
+                html.push_str(&crate::fence::table(config.title, &headers, [row]));
+            }
+            append_section_tables(&mut html, sections);
+            if non_empty.is_empty() && sections.is_empty() {
+                html.push_str(&crate::fence::table(
+                    config.title,
+                    &["Status"],
+                    [vec!["No matching entries.".into()]],
+                ));
+            }
+            if config.include_source {
+                append_source_disclosure(&mut html, config);
+            }
+            html
+        }
+    }
+}

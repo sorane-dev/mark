@@ -146,7 +146,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             );
             let physical = &result["locations"][0]["physicalLocation"];
             let location = format_location(physical);
-            let snippet = truncate_single_line(
+            let snippet = crate::util::truncate_single_line(
                 first_nonempty(
                     text(&physical["region"]["snippet"]["text"]),
                     text(&physical["contextRegion"]["snippet"]["text"]),
@@ -255,20 +255,4 @@ fn first_nonempty<'a>(first: &'a str, second: &'a str) -> &'a str {
     } else {
         second
     }
-}
-
-fn truncate_single_line(raw: &str, max_chars: usize) -> String {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
-        return String::new();
-    }
-    let mut out = String::new();
-    for (idx, ch) in collapsed.chars().enumerate() {
-        if idx >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }

@@ -2,10 +2,9 @@
 
 mod support;
 
-use sorane_mark::{
-    DiagnosticKind, RenderOptions, Theme, render, render_fence, render_fence_svg,
-    render_fence_svg_with_theme,
-};
+use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
+#[cfg(feature = "standard-fences")]
+use sorane_mark::{Theme, render_fence_svg, render_fence_svg_with_theme};
 
 #[cfg(feature = "standard-fences")]
 const FIXTURE: &str = include_str!("fixtures/native-fences.md");

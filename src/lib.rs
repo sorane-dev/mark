@@ -57,6 +57,8 @@ mod trace;
 mod transcript;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+mod util;
 
 use std::collections::BTreeMap;
 

@@ -10,11 +10,12 @@ use serde_json::Value;
 use crate::{
     disclosure::{
         self, Cell, Entry, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        render_source_only, render_tree,
+        render_source_only,
     },
-    fence::{DiagramImage, attribute, nonempty_attr, render_image, table, uint_attr},
+    fence::{DiagramImage, attribute, nonempty_attr, render_image, uint_attr},
     inline::escape,
     metadata::parse_yaml,
+    util::truncate_chars,
 };
 
 const MAX_SPANS: usize = 256;
@@ -1009,31 +1010,6 @@ fn render_structured(
     let err_count = errors.to_string();
     let total_dur = format_ms(total_span);
 
-    if layout == TraceLayout::Table {
-        let mut html = table(
-            config.title,
-            &["Trace ID", "Spans", "Services", "Errors", "Duration"],
-            [vec![
-                trace_id.unwrap_or_default().to_owned(),
-                span_count,
-                svc_count,
-                err_count,
-                total_dur,
-            ]],
-        );
-        let col_refs: Vec<&str> = columns.iter().map(String::as_str).collect();
-        let rows = entries.iter().map(|entry| {
-            std::iter::once(entry.name.clone())
-                .chain(entry.cells.iter().map(Cell::table_text))
-                .collect()
-        });
-        html.push_str(&table("Spans", &col_refs, rows));
-        if config.include_source {
-            append_source_disclosure(&mut html, config);
-        }
-        return Ok(html);
-    }
-
     let sections = [Section {
         title: "Spans".into(),
         columns,
@@ -1049,7 +1025,17 @@ fn render_structured(
         ("Errors", err_count.as_str()),
         ("Duration", total_dur.as_str()),
     ]);
-    Ok(render_tree(config, &overview, &sections))
+    let view_layout = if layout == TraceLayout::Table {
+        disclosure::Layout::Table
+    } else {
+        disclosure::Layout::Tree
+    };
+    Ok(disclosure::render_disclosure_view(
+        view_layout,
+        config,
+        &overview,
+        &sections,
+    ))
 }
 
 fn format_ms(ms: f64) -> String {
@@ -1062,16 +1048,4 @@ fn format_ms(ms: f64) -> String {
     } else {
         format!("{:.0} µs", ms * 1_000.0)
     }
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    for (idx, ch) in text.chars().enumerate() {
-        if idx >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }

@@ -204,10 +204,10 @@ pub fn render_fence_svg_with_theme(
 fn render_fence_svg_with_options(
     source: &str,
     info: &str,
-    theme: Option<&crate::Theme>,
+    _theme: Option<&crate::Theme>,
 ) -> Option<Result<FenceSvg, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    let (limit, svg_result) = if let Some(module) = FenceModule::for_parts(language, attrs) {
+    let svg_result = if let Some(module) = FenceModule::for_parts(language, attrs) {
         let limit = module_input_limit(module, language);
         let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
         if let Err(message) = validate_input(source_stripped, attrs, limit) {
@@ -216,22 +216,24 @@ fn render_fence_svg_with_options(
                 message,
             }));
         }
-        let result = match module {
+        match module {
             #[cfg(feature = "diagrams")]
-            FenceModule::Diagrams => diagrams::render_svg(source_stripped, language, attrs, theme)?,
+            FenceModule::Diagrams => {
+                diagrams::render_svg(source_stripped, language, attrs, _theme)?
+            }
             #[cfg(feature = "plantuml")]
             FenceModule::Plantuml => plantuml::render_svg(source_stripped),
             #[cfg(feature = "maps")]
             FenceModule::Maps if language == "gpx" => {
-                crate::map::gpx_preview::render_svg_only(source_stripped, attrs, theme)
+                crate::map::gpx_preview::render_svg_only(source_stripped, attrs, _theme)
             }
             #[cfg(feature = "maps")]
             FenceModule::Maps => {
-                crate::map::render(source_stripped, language == "topojson", attrs, theme)
+                crate::map::render(source_stripped, language == "topojson", attrs, _theme)
             }
             #[cfg(feature = "canvases")]
             FenceModule::Canvases => {
-                match crate::canvas::render_svg_only(source_stripped, attrs, theme) {
+                match crate::canvas::render_svg_only(source_stripped, attrs, _theme) {
                     Ok(Some(svg)) => Ok(svg),
                     Ok(None) => return None,
                     Err(error) => Err(error),
@@ -239,24 +241,15 @@ fn render_fence_svg_with_options(
             }
             #[cfg(feature = "grammars")]
             FenceModule::Grammars => {
-                match crate::grammar::render_svg_only(source_stripped, attrs, theme) {
+                match crate::grammar::render_svg_only(source_stripped, attrs, _theme) {
                     Ok(Some(svg)) => Ok(svg),
                     Ok(None) => return None,
                     Err(error) => Err(error),
                 }
             }
-            #[cfg(any(
-                not(feature = "diagrams"),
-                not(feature = "plantuml"),
-                not(feature = "maps"),
-                not(feature = "canvases"),
-                not(feature = "grammars"),
-            ))]
-            _ => return None,
             #[allow(unreachable_patterns)]
             _ => return None,
-        };
-        (limit, result)
+        }
     } else if matches!(language, "qr" | "qrcode" | "svg") {
         let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
         if let Err(message) = validate_input(source_stripped, attrs, InputLimit::Default) {
@@ -265,16 +258,14 @@ fn render_fence_svg_with_options(
                 message,
             }));
         }
-        let result = match language {
+        match language {
             "qr" | "qrcode" => qr(source_stripped, attrs),
             "svg" => validate_user_svg(source_stripped).map(|()| source_stripped.to_owned()),
             _ => unreachable!(),
-        };
-        (InputLimit::Default, result)
+        }
     } else {
         return None;
     };
-    let _ = limit;
     let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
     Some(
         svg_result
