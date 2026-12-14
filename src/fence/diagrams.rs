@@ -26,9 +26,11 @@ pub(super) fn render(
     }
 
     let svg = if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
-        && let Some(packet) = ascii::packet(source)
+        && let Some(packet) = ascii::packet(source, theme)
     {
         packet
+    } else if matches!(language, "packet" | "bitfield") {
+        ascii::structured_packet(source, language, attrs, theme)
     } else if let Some(diagram) = diagram_language(language) {
         chart::render_diagram(diagram, source, theme)
     } else {
