@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>soraneMark</title>
+<style>
+body { margin: 0; color: #192937; font: 17px/1.8 system-ui, sans-serif; overflow-wrap: anywhere }
+header { position: sticky; top: 0; background: #f4f8fa; border-bottom: 1px solid #dae4e9;
+  font-size: 14px; display: flex; align-items: center; gap: 1rem; padding: .65rem 4vw; z-index: 1 }
+header b { color: #00675d }
+header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+header small { margin-left: auto; white-space: nowrap; color: #506272 }
+main, #notice { max-width: 54rem; margin: 2rem auto; padding: 0 5vw }
+#notice { color: #953d08; font-size: .9rem }
+#notice:empty { display: none }
+a { color: #006c84 }
+h1,h2,h3 { line-height: 1.4; margin-top: 1.5em; letter-spacing: -.02em }
+:target { scroll-margin-top: 4rem }
+pre, :not(pre)>code { background: #f2f6f8; border-radius: .3rem; padding: .15em .3em }
+pre { padding: 1rem; overflow: auto }
+img,svg { max-width: 100% }
+table { border-collapse: collapse; font-size: .93em }
+th,td { border: 1px solid #cfdae0; padding: .35rem .75rem }
+th { background: #f4f8fa }
+blockquote { border-left: .25rem solid #a7bec8; margin-left: 0; padding-left: 1rem }
+{{css}}
+.patch-file thead th { white-space: nowrap }
+.patch-file code, table.data-preview code { background: transparent; padding: 0 }
+</style>
+<header><b>soraneMark</b><span></span><small></small></header>
+<div role="status" id="notice"></div>
+<main></main>
+<script nonce="{{nonce}}">
+const watch = {{watch}};
+const statusLabel = document.querySelector("header small");
+const article = document.querySelector("main");
+const notice = document.querySelector("#notice");
+let version = "";
+async function refresh() {
+  try {
+    const res = await fetch("document", {
+      headers: version ? {"If-None-Match": version} : {}
+    });
+    if (res.status !== 304) {
+      if (!res.ok) throw Error(res.status);
+      const data = await res.json();
+      document.querySelector("header span").textContent = data.name;
+      document.title = data.name + " · soraneMark";
+      if (data.html !== null) article.innerHTML = data.html;
+      notice.textContent = (data.html === null && version ? "Preview not updated. " : "") + data.message;
+      version = res.headers.get("ETag");
+    }
+    statusLabel.textContent = watch ? "Watching" : "Snapshot";
+  } catch {
+    statusLabel.textContent = "Disconnected";
+  }
+  if (watch) setTimeout(refresh, 500);
+}
+refresh();
+</script>

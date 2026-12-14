@@ -41,6 +41,10 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx playwright install chromium --with-deps
+      - name: Check live preview in Chromium
+        run: |
+          cargo build --locked --features preview-server --bin sorane-preview
+          node scripts/test-preview.mjs
       - name: Compare native and Wasm output in Node and Chrome
         run: |
           cargo build --locked -p sorane-mark --bin sorane-render
