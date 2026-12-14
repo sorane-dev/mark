@@ -178,6 +178,117 @@ enum InputLimit {
     StructuredPreview,
 }
 
+/// A rendered SVG diagram or chart extracted from a fenced block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FenceSvg {
+    pub svg: String,
+    pub alt: String,
+    pub caption: Option<String>,
+}
+
+/// Render a recognized diagram, map, canvas, grammar, QR, or SVG fence directly to raw SVG.
+/// Returns `None` for languages or layouts that do not produce a single SVG image.
+pub fn render_fence_svg(source: &str, info: &str) -> Option<Result<FenceSvg, FenceError>> {
+    render_fence_svg_with_options(source, info, None)
+}
+
+/// Render a recognized SVG fence using the selected document theme where supported.
+pub fn render_fence_svg_with_theme(
+    source: &str,
+    info: &str,
+    theme: &crate::Theme,
+) -> Option<Result<FenceSvg, FenceError>> {
+    render_fence_svg_with_options(source, info, Some(theme))
+}
+
+fn render_fence_svg_with_options(
+    source: &str,
+    info: &str,
+    theme: Option<&crate::Theme>,
+) -> Option<Result<FenceSvg, FenceError>> {
+    let (language, attrs) = fence_info(info)?;
+    let (limit, svg_result) = if let Some(module) = FenceModule::for_parts(language, attrs) {
+        let limit = module_input_limit(module, language);
+        let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+        if let Err(message) = validate_input(source_stripped, attrs, limit) {
+            return Some(Err(FenceError {
+                language: language.into(),
+                message,
+            }));
+        }
+        let result = match module {
+            #[cfg(feature = "diagrams")]
+            FenceModule::Diagrams => diagrams::render_svg(source_stripped, language, attrs, theme)?,
+            #[cfg(feature = "plantuml")]
+            FenceModule::Plantuml => plantuml::render_svg(source_stripped),
+            #[cfg(feature = "maps")]
+            FenceModule::Maps if language == "gpx" => {
+                crate::map::gpx_preview::render_svg_only(source_stripped, attrs, theme)
+            }
+            #[cfg(feature = "maps")]
+            FenceModule::Maps => {
+                crate::map::render(source_stripped, language == "topojson", attrs, theme)
+            }
+            #[cfg(feature = "canvases")]
+            FenceModule::Canvases => match crate::canvas::render_svg_only(source_stripped, attrs, theme) {
+                Ok(Some(svg)) => Ok(svg),
+                Ok(None) => return None,
+                Err(error) => Err(error),
+            },
+            #[cfg(feature = "grammars")]
+            FenceModule::Grammars => match crate::grammar::render_svg_only(source_stripped, attrs, theme) {
+                Ok(Some(svg)) => Ok(svg),
+                Ok(None) => return None,
+                Err(error) => Err(error),
+            },
+            #[cfg(any(
+                not(feature = "diagrams"),
+                not(feature = "plantuml"),
+                not(feature = "maps"),
+                not(feature = "canvases"),
+                not(feature = "grammars"),
+            ))]
+            _ => return None,
+            #[allow(unreachable_patterns)]
+            _ => return None,
+        };
+        (limit, result)
+    } else if matches!(language, "qr" | "qrcode" | "svg") {
+        let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+        if let Err(message) = validate_input(source_stripped, attrs, InputLimit::Default) {
+            return Some(Err(FenceError {
+                language: language.into(),
+                message,
+            }));
+        }
+        let result = match language {
+            "qr" | "qrcode" => qr(source_stripped, attrs),
+            "svg" => validate_user_svg(source_stripped).map(|()| source_stripped.to_owned()),
+            _ => unreachable!(),
+        };
+        (InputLimit::Default, result)
+    } else {
+        return None;
+    };
+    let _ = limit;
+    let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+    Some(
+        svg_result
+            .and_then(|svg| {
+                validate_svg(&svg).map_err(str::to_owned)?;
+                Ok(FenceSvg {
+                    svg,
+                    alt: alt_text(source_stripped, language, attrs),
+                    caption: caption_text(language, attrs),
+                })
+            })
+            .map_err(|message| FenceError {
+                language: language.into(),
+                message,
+            }),
+    )
+}
+
 /// Render a recognized diagram or specification fence as a safe HTML fragment.
 /// Returns `None` for a language without a renderer.
 pub fn render_fence(source: &str, info: &str) -> Option<Result<String, FenceError>> {
@@ -253,14 +364,8 @@ fn fence_info(info: &str) -> Option<(&str, &str)> {
     Some((language, info[language.len()..].trim()))
 }
 
-fn render_module(
-    module: FenceModule,
-    source: &str,
-    language: &str,
-    attrs: &str,
-    _theme: Option<&crate::Theme>,
-) -> Result<String, FenceError> {
-    let limit = if module == FenceModule::Maps {
+fn module_input_limit(module: FenceModule, language: &str) -> InputLimit {
+    if module == FenceModule::Maps {
         InputLimit::Map
     } else if language == "cyclonedx" {
         InputLimit::CycloneDx
@@ -282,7 +387,17 @@ fn render_module(
         InputLimit::LargeSpec
     } else {
         InputLimit::Default
-    };
+    }
+}
+
+fn render_module(
+    module: FenceModule,
+    source: &str,
+    language: &str,
+    attrs: &str,
+    _theme: Option<&crate::Theme>,
+) -> Result<String, FenceError> {
+    let limit = module_input_limit(module, language);
     render_checked(source, language, attrs, limit, |_source| match module {
         #[cfg(feature = "diagrams")]
         FenceModule::Diagrams => diagrams::render(_source, language, attrs, _theme),
@@ -432,21 +547,8 @@ fn render_core(
     }
 }
 
-pub(crate) fn render_image(
-    source: &str,
-    language: &str,
-    attrs: &str,
-    image: DiagramImage,
-) -> Result<String, String> {
-    let (media_type, bytes) = match image {
-        #[cfg(feature = "browser-mockups")]
-        DiagramImage::Png(bytes) => ("image/png", bytes),
-        DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg)?),
-    };
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("diagram image exceeds 1 MiB".into());
-    }
-    let alt = nonempty_attr(attrs, "alt")
+fn alt_text(source: &str, language: &str, attrs: &str) -> String {
+    nonempty_attr(attrs, "alt")
         .or_else(|| {
             (language == "mermaid").then(|| {
                 source.lines().find_map(|line| {
@@ -482,18 +584,38 @@ pub(crate) fn render_image(
             "packet" => "Packet bitfield diagram".into(),
             "bitfield" => "Register bitfield diagram".into(),
             _ => format!("{language} diagram"),
-        });
-    let alt = escape(&alt);
-    // SVG is an image document, isolated from the page (including IDs and CSS).
-    let encoded = STANDARD.encode(bytes);
-    let caption = match language {
+        })
+}
+
+fn caption_text(language: &str, attrs: &str) -> Option<String> {
+    match language {
         "geojson" | "topojson" | "gpx" | "gpx-profile" => {
             nonempty_attr(attrs, "attribution").or_else(|| nonempty_attr(attrs, "caption"))
         }
         _ => nonempty_attr(attrs, "caption"),
     }
-    .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
-    .unwrap_or_default();
+}
+
+pub(crate) fn render_image(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    image: DiagramImage,
+) -> Result<String, String> {
+    let (media_type, bytes) = match image {
+        #[cfg(feature = "browser-mockups")]
+        DiagramImage::Png(bytes) => ("image/png", bytes),
+        DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg)?),
+    };
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("diagram image exceeds 1 MiB".into());
+    }
+    let alt = escape(&alt_text(source, language, attrs));
+    // SVG is an image document, isolated from the page (including IDs and CSS).
+    let encoded = STANDARD.encode(bytes);
+    let caption = caption_text(language, attrs)
+        .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
+        .unwrap_or_default();
     Ok(format!(
         "<figure class=\"diagram diagram--{language}\"><img src=\"data:{media_type};base64,{encoded}\" alt=\"{alt}\" decoding=\"async\">{caption}</figure>\n"
     ))

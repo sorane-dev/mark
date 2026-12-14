@@ -32,6 +32,8 @@ pub enum CriticMarkup {
     Reject,
     /// Show changes and comments. Use this only for a review audience.
     Review,
+    /// Keep CriticMarkup syntax intact without applying or annotating changes.
+    Preserve,
 }
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -299,6 +301,9 @@ pub(super) fn apply<'a>(
     edition: Edition<'_>,
     rendering: bool,
 ) -> Result<(SelectedBody<'a>, Review), MetadataError> {
+    if mode == CriticMarkup::Preserve {
+        return Ok((body, Review::default()));
+    }
     let changes = changes(&body, edition.format)?;
     let mut review = Review::default();
     if changes.is_empty() || (mode == CriticMarkup::Review && !rendering) {

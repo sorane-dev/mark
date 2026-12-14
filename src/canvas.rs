@@ -109,6 +109,26 @@ pub(crate) fn render(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
+    render_inner(source, attrs, theme, false)
+}
+
+pub(crate) fn render_svg_only(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<Option<String>, String> {
+    if parse_canvas_layout(attrs)? != CanvasLayout::Svg {
+        return Ok(None);
+    }
+    render_inner(source, attrs, theme, true).map(Some)
+}
+
+fn render_inner(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+    svg_only: bool,
+) -> Result<String, String> {
     let layout = parse_canvas_layout(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let canvas: Canvas = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -299,6 +319,9 @@ pub(crate) fn render(
         render_prepared_edge(&mut svg, edge, ink, card_fill);
     }
     svg.push_str("</svg>");
+    if svg_only {
+        return Ok(svg);
+    }
     let mut html = render_image(source, "jsoncanvas", attrs, DiagramImage::Svg(svg))?;
     if include_source {
         append_source_disclosure(&mut html, &config);
