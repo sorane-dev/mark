@@ -14,11 +14,13 @@ use crate::{
     metadata::parse_yaml,
 };
 
+mod advanced;
 mod extended;
 
+use advanced::{CalendarDayInput, StatItemInput, WordCloudInput};
 use extended::{
-    BulletInput, CandleInput, GanttTaskInput, HierarchyItem, Moment, SankeyLinkInput,
-    SankeyNodeInput, StepItem, TimelinePeriodInput,
+    BulletInput, CandleInput, GanttTaskInput, HierarchyItem, LinkInput, Moment, NodeInput,
+    StepItem, TimelinePeriodInput,
 };
 
 pub(crate) fn quote(label: &str) -> String {
@@ -155,9 +157,9 @@ struct Chart {
     #[serde(default, alias = "stages")]
     steps: Vec<StepItem>,
     #[serde(default)]
-    nodes: Vec<SankeyNodeInput>,
+    nodes: Vec<NodeInput>,
     #[serde(default)]
-    links: Vec<SankeyLinkInput>,
+    links: Vec<LinkInput>,
     #[serde(default, alias = "tree")]
     items: Vec<HierarchyItem>,
     #[serde(default, alias = "measures")]
@@ -170,6 +172,38 @@ struct Chart {
     now: Option<Moment>,
     #[serde(default, alias = "milestones")]
     periods: Vec<TimelinePeriodInput>,
+    #[serde(default)]
+    start_date: Option<String>,
+    #[serde(default)]
+    end_date: Option<String>,
+    #[serde(default, alias = "entries", alias = "dates", alias = "calendar")]
+    days: Vec<CalendarDayInput>,
+    #[serde(default, alias = "stats", alias = "metrics", alias = "kpis")]
+    cards: Vec<StatItemInput>,
+    #[serde(default)]
+    columns: Option<usize>,
+    #[serde(default)]
+    sparkline_type: Option<String>,
+    #[serde(default)]
+    link_gradient: Option<bool>,
+    #[serde(default)]
+    link_opacity: Option<f32>,
+    #[serde(default)]
+    start_angle: Option<f32>,
+    #[serde(default)]
+    orient: Option<String>,
+    #[serde(default)]
+    layout: Option<String>,
+    #[serde(default)]
+    edge_shape: Option<String>,
+    #[serde(default)]
+    category_axis: Option<String>,
+    #[serde(default)]
+    round_cap: Option<bool>,
+    #[serde(default, alias = "tags", alias = "terms")]
+    words: Vec<WordCloudInput>,
+    #[serde(default)]
+    seed: Option<u64>,
 }
 
 pub(super) struct ChartCommon {
@@ -187,6 +221,9 @@ pub(super) struct ChartCommon {
     pub(super) legend_position: Option<Position>,
     pub(super) show_values: bool,
     pub(super) palette: Vec<Color>,
+    pub(super) theme_primary: Option<Color>,
+    pub(super) theme_text: Option<Color>,
+    pub(super) theme_surface_subtle: Option<Color>,
 }
 
 #[derive(Deserialize)]
@@ -240,7 +277,7 @@ pub(super) fn scalars(samples: &[Option<Sample>]) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-fn nullable_scalars(samples: &[Option<Sample>]) -> Result<Vec<Option<f32>>, String> {
+pub(super) fn nullable_scalars(samples: &[Option<Sample>]) -> Result<Vec<Option<f32>>, String> {
     samples
         .iter()
         .map(|sample| match sample {
@@ -437,6 +474,10 @@ pub(crate) fn render(
         .flat_map(crate::Theme::chart_colors)
         .map(|color| Color::from(color.as_str()))
         .collect();
+    let theme_color = |role: &str| theme.and_then(|t| t.color(role)).map(Color::from);
+    let theme_primary = theme_color("primary");
+    let theme_text = theme_color("text");
+    let theme_surface_subtle = theme_color("surface_subtle");
     macro_rules! draw {
         ($chart:expr) => {{
             let mut plot = $chart;
@@ -506,6 +547,59 @@ pub(crate) fn render(
                 legend_position,
                 show_values,
                 palette,
+                theme_primary,
+                theme_text,
+                theme_surface_subtle,
+            },
+        );
+    }
+
+    if advanced::is_advanced_kind(&kind) {
+        return advanced::render(
+            advanced::AdvancedInput {
+                start_date: chart.start_date,
+                end_date: chart.end_date,
+                min: chart.min,
+                max: chart.max,
+                thresholds: chart.thresholds,
+                days: chart.days,
+                cards: chart.cards,
+                items: chart.items,
+                columns: chart.columns,
+                sparkline_type: chart.sparkline_type,
+                nodes: chart.nodes,
+                links: chart.links,
+                link_gradient: chart.link_gradient,
+                link_opacity: chart.link_opacity,
+                start_angle: chart.start_angle,
+                orient: chart.orient,
+                layout: chart.layout,
+                edge_shape: chart.edge_shape,
+                category_axis: chart.category_axis,
+                round_cap: chart.round_cap,
+                words: chart.words,
+                seed: chart.seed,
+            },
+            categories,
+            &inputs,
+            ChartCommon {
+                kind,
+                title,
+                subtitle,
+                x_title,
+                y_title,
+                y_min: chart.y_min,
+                y_max: chart.y_max,
+                y_formatter,
+                width,
+                height,
+                legend_show,
+                legend_position,
+                show_values,
+                palette,
+                theme_primary,
+                theme_text,
+                theme_surface_subtle,
             },
         );
     }
@@ -846,5 +940,21 @@ fn from_csv(source: &str) -> Result<Chart, String> {
         tasks: Vec::new(),
         now: None,
         periods: Vec::new(),
+        start_date: None,
+        end_date: None,
+        days: Vec::new(),
+        cards: Vec::new(),
+        columns: None,
+        sparkline_type: None,
+        link_gradient: None,
+        link_opacity: None,
+        start_angle: None,
+        orient: None,
+        layout: None,
+        edge_shape: None,
+        category_axis: None,
+        round_cap: None,
+        words: Vec::new(),
+        seed: None,
     })
 }

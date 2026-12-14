@@ -15,8 +15,8 @@ pub(super) struct ExtendedInput {
     pub(super) sort: Option<String>,
     pub(super) totals: Vec<String>,
     pub(super) steps: Vec<StepItem>,
-    pub(super) nodes: Vec<SankeyNodeInput>,
-    pub(super) links: Vec<SankeyLinkInput>,
+    pub(super) nodes: Vec<NodeInput>,
+    pub(super) links: Vec<LinkInput>,
     pub(super) items: Vec<HierarchyItem>,
     pub(super) value: Option<f32>,
     pub(super) min: Option<f32>,
@@ -41,34 +41,49 @@ pub(super) struct StepItem {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum SankeyNodeInput {
+pub(super) enum NodeInput {
     Name(String),
     Detailed {
         name: String,
         #[serde(default)]
         color: Option<String>,
+        #[serde(default)]
+        value: Option<f32>,
+        #[serde(default)]
+        category: Option<usize>,
     },
 }
 
 #[derive(Deserialize)]
-pub(super) struct SankeyLinkInput {
+pub(super) struct LinkInput {
     #[serde(alias = "from")]
-    source: String,
+    pub(super) source: String,
     #[serde(alias = "to")]
-    target: String,
-    value: f32,
+    pub(super) target: String,
+    #[serde(default)]
+    pub(super) value: Option<f32>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct HierarchyItem {
-    #[serde(alias = "label")]
-    name: String,
+    #[serde(default, alias = "label")]
+    pub(super) name: String,
     #[serde(default)]
-    value: Option<f32>,
+    pub(super) value: Option<f32>,
     #[serde(default)]
-    children: Vec<HierarchyItem>,
+    pub(super) value_text: Option<String>,
     #[serde(default)]
-    color: Option<String>,
+    pub(super) unit: Option<String>,
+    #[serde(default)]
+    pub(super) delta: Option<f32>,
+    #[serde(default)]
+    pub(super) delta_label: Option<String>,
+    #[serde(default)]
+    pub(super) sparkline: Vec<Option<f32>>,
+    #[serde(default)]
+    pub(super) children: Vec<HierarchyItem>,
+    #[serde(default)]
+    pub(super) color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +187,7 @@ pub(super) fn render(
         legend_position,
         show_values,
         palette,
+        ..
     } = common;
 
     macro_rules! draw {
@@ -372,8 +388,8 @@ pub(super) fn render(
             let mut nodes = Vec::new();
             for node in std::mem::take(&mut chart.nodes) {
                 let (name, color) = match node {
-                    SankeyNodeInput::Name(name) => (name, None),
-                    SankeyNodeInput::Detailed { name, color } => (name, color),
+                    NodeInput::Name(name) => (name, None),
+                    NodeInput::Detailed { name, color, .. } => (name, color),
                 };
                 let name = name.trim().to_owned();
                 if name.is_empty() {
@@ -397,7 +413,10 @@ pub(super) fn render(
                 if source == target {
                     return Err(format!("sankey links cannot self-loop on {source}"));
                 }
-                let value = parse_finite(link.value, "sankey link value")?;
+                let raw_value = link
+                    .value
+                    .ok_or_else(|| "sankey links require a value".to_owned())?;
+                let value = parse_finite(raw_value, "sankey link value")?;
                 if value <= 0.0 {
                     return Err("sankey link values must be positive".into());
                 }
@@ -425,7 +444,8 @@ pub(super) fn render(
             let mut has_children = false;
             let tree_nodes = if !chart.items.is_empty() {
                 let mut count = 0usize;
-                let nodes = convert_hierarchy(&chart.items, 1, &mut count, &mut has_children)?;
+                let nodes =
+                    convert_hierarchy(&chart.items, 1, &mut count, &mut has_children, true)?;
                 if nodes.is_empty() {
                     return Err(format!("{kind} charts require at least one item"));
                 }
@@ -786,7 +806,7 @@ pub(super) fn render(
     }
 }
 
-fn parse_finite(value: f32, label: &str) -> Result<f32, String> {
+pub(super) fn parse_finite(value: f32, label: &str) -> Result<f32, String> {
     if value.is_finite() && value.abs() <= 1e15 {
         Ok(value)
     } else {
@@ -794,7 +814,7 @@ fn parse_finite(value: f32, label: &str) -> Result<f32, String> {
     }
 }
 
-fn parse_optional_color(raw: Option<&str>) -> Result<Option<Color>, String> {
+pub(super) fn parse_optional_color(raw: Option<&str>) -> Result<Option<Color>, String> {
     let Some(raw) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
         return Ok(None);
     };
@@ -853,7 +873,7 @@ fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
     }
 }
 
-fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
+pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
     let bytes = raw.as_bytes();
     if bytes.len() != 10
         || bytes[4] != b'-'
@@ -889,7 +909,7 @@ fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
     Ok((year, month, day))
 }
 
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(super) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = year - i64::from(month <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -930,11 +950,12 @@ fn has_cycle(node: usize, adj: &[Vec<usize>], state: &mut [u8]) -> bool {
     false
 }
 
-fn convert_hierarchy(
+pub(super) fn convert_hierarchy(
     items: &[HierarchyItem],
     depth: usize,
     count: &mut usize,
     has_children: &mut bool,
+    require_leaf_value: bool,
 ) -> Result<Vec<SunburstData>, String> {
     if depth > 8 {
         return Err("hierarchy chart nesting exceeds 8 levels".into());
@@ -950,16 +971,27 @@ fn convert_hierarchy(
             return Err("hierarchy items require non-empty names".into());
         }
         let color = parse_optional_color(item.color.as_deref())?;
-        let children = convert_hierarchy(&item.children, depth + 1, count, has_children)?;
+        let children = convert_hierarchy(
+            &item.children,
+            depth + 1,
+            count,
+            has_children,
+            require_leaf_value,
+        )?;
         let value = if children.is_empty() {
-            let value = item
-                .value
-                .ok_or_else(|| format!("leaf item {name} requires a value"))?;
-            parse_finite(value, "hierarchy item value")?;
-            if value <= 0.0 {
-                return Err(format!("leaf item {name} value must be positive"));
+            match item.value {
+                Some(value) => {
+                    parse_finite(value, "hierarchy item value")?;
+                    if value < 0.0 || (require_leaf_value && value == 0.0) {
+                        return Err(format!("leaf item {name} value must be positive"));
+                    }
+                    value
+                }
+                None if require_leaf_value => {
+                    return Err(format!("leaf item {name} requires a value"));
+                }
+                None => 0.0,
             }
-            value
         } else {
             *has_children = true;
             if let Some(value) = item.value {

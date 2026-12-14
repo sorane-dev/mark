@@ -129,12 +129,19 @@ impl FenceModule {
     }
 
     pub(crate) fn for_parts(language: &str, attrs: &str) -> Option<Self> {
-        let preview = attrs.split_whitespace().next() == Some("preview");
+        let first_attr = attrs.split_whitespace().next();
+        let preview = first_attr == Some("preview");
+        let diagram = first_attr == Some("diagram");
         Some(match language {
+            "graphql" if preview => Self::Specifications,
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
             | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
             | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree"
-            | "trace-waterfall" => Self::Diagrams,
+            | "trace-waterfall" | "cargo-metadata" | "go-mod-graph" | "package-lock"
+            | "markdown-outline" | "json-mindmap" | "packet" | "bitfield" => Self::Diagrams,
+            "sql-ddl" | "openapi" | "json-schema" | "json" | "markdown" | "md" if diagram => {
+                Self::Diagrams
+            }
             "otel-trace" if preview => Self::Diagrams,
             "plantuml" | "puml" => Self::Plantuml,
             "geojson" | "topojson" => Self::Maps,
@@ -146,6 +153,9 @@ impl FenceModule {
             "bibtex" | "csl-json" if preview => Self::References,
             "abnf" if preview => Self::Grammars,
             "table-schema" | "cyclonedx" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
+            | "jwt" | "jwks" | "cron" | "crontab" | "dotenv" | "env" | "ini" | "properties"
+            | "prometheus" | "openmetrics" | "json-patch" | "json-merge-patch"
+            | "github-actions" | "docker-compose" | "rss" | "atom"
                 if preview =>
             {
                 Self::Specifications
@@ -256,7 +266,18 @@ fn render_module(
         InputLimit::CycloneDx
     } else if matches!(
         language,
-        "sarif" | "spdx" | "har" | "otel-trace" | "trace-waterfall"
+        "sarif"
+            | "spdx"
+            | "har"
+            | "otel-trace"
+            | "trace-waterfall"
+            | "cargo-metadata"
+            | "go-mod-graph"
+            | "package-lock"
+            | "prometheus"
+            | "openmetrics"
+            | "rss"
+            | "atom"
     ) {
         InputLimit::LargeSpec
     } else {
@@ -450,6 +471,16 @@ pub(crate) fn render_image(
             "typst" => "Typst document fragment".into(),
             "abnf" => "ABNF grammar railroad diagram".into(),
             "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
+            "cargo-metadata" => "Cargo dependency graph".into(),
+            "go-mod-graph" => "Go module dependency graph".into(),
+            "package-lock" => "npm dependency graph".into(),
+            "markdown-outline" | "markdown" | "md" => "Markdown outline diagram".into(),
+            "json-mindmap" | "json" => "JSON mindmap diagram".into(),
+            "sql-ddl" => "SQL schema diagram".into(),
+            "openapi" => "OpenAPI schema diagram".into(),
+            "json-schema" => "JSON Schema diagram".into(),
+            "packet" => "Packet bitfield diagram".into(),
+            "bitfield" => "Register bitfield diagram".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);
