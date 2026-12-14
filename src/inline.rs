@@ -129,7 +129,11 @@ impl TextRun {
                 let touches_tilde = matches!(span, Span::Styled("sub", _))
                     && (text[..whole.start()].ends_with('~')
                         || text[whole.end()..].starts_with('~'));
-                if contains_literal_delimiter || touches_tilde {
+                let escaped_change = matches!(span, Span::Styled("u" | "mark", _))
+                    && text[..whole.start()].ends_with('{')
+                    && text[whole.end()..].starts_with('}')
+                    && self.literal.binary_search(&(whole.start() - 1)).is_ok();
+                if contains_literal_delimiter || touches_tilde || escaped_change {
                     continue;
                 }
                 let before = &text[cursor..whole.start()];

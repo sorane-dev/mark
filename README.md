@@ -100,6 +100,47 @@ result. Keep private data out of metadata and publish only the selected output.
 Hosts that separately index the original source or submit standalone fences
 must apply the same selection themselves.
 
+### Tracked changes and comments
+
+The default publication accepts CriticMarkup edits. Set `critic_markup` in
+the host's JSON options or `RenderOptions::critic_markup` in Rust. This is a
+host-only choice. Front matter such as `track_changes: true` cannot enable
+review output.
+
+| Source | `accept` (default) | `reject` | `review` |
+| --- | --- | --- | --- |
+| `{++担当: 追記++}` | 追記 | Omit | Insertion with author |
+| `{--旧文--}` | Omit | 旧文 | Deletion |
+| `{~~旧~>新~~}` | 新 | 旧 | Deletion followed by insertion |
+| `{>>担当: 要確認<<}` | Omit | Omit | Comment with author |
+| `{==注目==}` | 注目 | 注目 | Highlight |
+
+For insertions, deletions and comments, separate an optional author from the
+text with a colon and a space. Times like `10:30` and URLs keep their colons.
+Use a code span or a fenced code block for literal examples. Code and math
+are left alone. Changes may span lines and nest up to 32 levels. An unclosed
+change or a substitution without exactly one `~>` stops rendering and
+selection with the original UTF-8 byte position.
+
+```sh
+sorane-render tests/fixtures/compatibility/revisions.md
+sorane-render --options tests/fixtures/reject-options.json tests/fixtures/compatibility/revisions.md
+sorane-preview --options tests/fixtures/review-options.json --watch tests/fixtures/compatibility/revisions.md
+```
+
+Use `accept` or `reject` for publishing and indexing. Mark applies audience
+restrictions before selecting revisions and checks the resulting Markdown
+again for newly exposed restrictions. Only the selected text contributes to
+headings, citations, diagrams and search results.
+
+**Review output includes earlier text, authors and comments.** In this mode
+`select_body` returns the visible manuscript with its CriticMarkup intact.
+The HTML preview shows changed content as escaped text, including any Markdown
+syntax inside it. If a change occurs in a structural position such as a link
+destination, the preview shows the annotated Markdown source for the whole
+document, reports `review_source` and skips all fence renderers.
+
+
 ### Indexing the selected body
 
 Use `select_body(source, &options)` in Rust, `select_body_json` in Wasm, or

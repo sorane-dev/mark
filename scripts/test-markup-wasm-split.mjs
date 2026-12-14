@@ -31,7 +31,9 @@ const sample = [
 ].join("\r\n");
 const editions = read("compatibility/editions.md");
 const academic = read("compatibility/academic.md");
+const revisions = read("compatibility/revisions.md");
 const cases = [
+  ["Accepted revisions", revisions],
   ["Academic citations", academic],
   ["Author-year citations", academic.replace("ieee", "apa")],
   ["Public handout", editions],
@@ -57,8 +59,8 @@ const cases = [
   ].join("\n")],
 ];
 
-function nativeJson(source, extra = []) {
-  const result = spawnSync(binary, ["--json", "--options", optionsPath, ...extra, "-"], { input: source, encoding: "utf8" });
+function nativeJson(source, extra = [], config = optionsPath) {
+  const result = spawnSync(binary, ["--json", "--options", config, ...extra, "-"], { input: source, encoding: "utf8" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trimEnd();
@@ -116,6 +118,25 @@ for (const { start, end, source_start } of selectedBody.spans) {
   assert.deepEqual(Buffer.from(selectedBody.text).subarray(start, end),
     Buffer.from(editions).subarray(source_start, source_start + (end - start)));
 }
+for (const [mode, module] of [["accept", "diagrams"], ["reject", "plantuml"], ["review", null]]) {
+  const file = mode === "accept" ? "options.json" : mode + "-options.json";
+  const config = read(file);
+  const expected = nativeJson(revisions, [], fileURLToPath(new URL(file, fixtures)));
+  assertDocument(await loader.renderJson(revisions, config), expected, mode);
+  const requests = JSON.parse(core.fence_requests_json(revisions, config));
+  assert.deepEqual(requests.map(r => r.module), module ? [module] : []);
+  if (module) {
+    const marker = module === "diagrams" ? "```mermaid" : "```plantuml";
+    assert.equal(requests[0].offset, Buffer.byteLength(revisions.slice(0, revisions.indexOf(marker))));
+  }
+  assert.doesNotMatch(await loader.selectBodyJson(revisions, config), /社内限定/);
+}
+assert.throws(() => core.fence_requests_json(revisions + "\n{--PRIVATE", options), /unclosed CriticMarkup/);
+const structuralEdit = "[updated]({~~old.md~>new.md~~})\n\n" + revisions.split("...\n")[1];
+assert.deepEqual(JSON.parse(core.fence_requests_json(structuralEdit, read("review-options.json"))), []);
+const comparison = JSON.parse(await loader.renderJson(structuralEdit, read("review-options.json")));
+assert.equal(comparison.diagnostics[0].kind, "review_source");
+assert.match(comparison.html, /^<pre class="critic-source">/);
 const handoutRequests = JSON.parse(core.fence_requests_json(editions, options));
 assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
 assert.equal(handoutRequests[0].offset, Buffer.byteLength(editions.slice(0, editions.indexOf("```mermaid"))));
@@ -198,6 +219,10 @@ if (flags.includes("--browser")) {
     const visible = await render(page, hidden, JSON.stringify({ audience: "external" }));
     assert.doesNotMatch(visible, /PRIVATE/);
     assert.equal(requests.length, 3, "a private diagram must not load its module");
+    const review = JSON.parse(await render(page, revisions, read("review-options.json")));
+    assert.match(review.html, /<del class="critic">旧稿<\/del>/);
+    assert.doesNotMatch(review.html, /社内限定/);
+    assert.equal(requests.length, 3, "review text must not request either diagram renderer");
     const publicationJson = await render(page, publication, options);
     assert.equal(publicationJson, nativeJson(publication));
     assert.equal(requests.length, 3, "publication directives use only the core module");

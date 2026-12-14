@@ -3,6 +3,11 @@
 //! Select the document edition before collecting definitions, headings or fence requests.
 //! Never render a private subtree and try to remove it from the HTML afterwards.
 
+mod critic;
+
+pub use critic::CriticMarkup;
+pub(crate) use critic::Review;
+
 use std::{borrow::Cow, ops::Range};
 
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
@@ -35,7 +40,7 @@ pub struct SourceSpan {
     pub source_start: usize,
 }
 
-/// A handout body without front matter. Only verbatim text has a source span.
+/// A selected body without front matter. Only verbatim text has a source span.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SelectedBody<'a> {
     pub text: Cow<'a, str>,
@@ -83,10 +88,11 @@ pub fn select_body<'a>(
     source: &'a str,
     options: &RenderOptions,
 ) -> Result<SelectedBody<'a>, MetadataError> {
-    prepare(source, options).map(|(_, body)| body)
+    prepare(source, options, false).map(|(_, body, _)| body)
 }
 
-struct Edition {
+struct Edition<'a> {
+    parent: Option<&'a SelectedBody<'a>>,
     audience: Option<Audience>,
     profile: Option<ManualProfile>,
     slides: bool,
@@ -94,7 +100,7 @@ struct Edition {
     start: usize,
 }
 
-impl Edition {
+impl Edition<'_> {
     fn new(metadata: Option<&Metadata>, options: &RenderOptions, start: usize) -> Self {
         let field = |key: &str| metadata?.values.get(key);
         let label =
@@ -128,6 +134,7 @@ impl Edition {
             }
         };
         Self {
+            parent: None,
             audience,
             profile,
             slides,
@@ -137,9 +144,12 @@ impl Edition {
     }
 
     fn error(&self, at: usize, message: &str) -> MetadataError {
+        let byte = self
+            .parent
+            .map_or(self.start + at, |body| body.original(at));
         MetadataError {
             format: self.format,
-            message: format!("publication at byte {}: {message}", self.start + at),
+            message: format!("publication at byte {byte}: {message}"),
         }
     }
 
@@ -266,7 +276,7 @@ struct Container {
     action: Action,
 }
 
-impl Edition {
+impl Edition<'_> {
     fn action(&self, info: &str, at: usize, nested: bool) -> Result<Option<Action>, MetadataError> {
         use Action::*;
         let name = info
@@ -396,9 +406,11 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
 pub(crate) fn prepare<'a>(
     source: &'a str,
     options: &RenderOptions,
-) -> Result<(Option<Metadata>, SelectedBody<'a>), MetadataError> {
+    rendering: bool,
+) -> Result<(Option<Metadata>, SelectedBody<'a>, Review), MetadataError> {
     let (metadata, start) = metadata::front_matter(source)?;
     let edition = Edition::new(metadata.as_ref(), options, start);
     let body = select(&source[start..], &edition)?;
-    Ok((metadata, body))
+    let (body, review) = critic::apply(body, options.critic_markup, edition, rendering)?;
+    Ok((metadata, body, review))
 }

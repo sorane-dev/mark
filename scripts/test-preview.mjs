@@ -71,6 +71,24 @@ try {
     await expect(page.locator("main")).not.toContainText("PRIVATE");
     await expect(page.locator("main")).toContainText("配布資料");
   }, { audience: "external", manual_profile: "student" });
+  const revisions = await readFile("tests/fixtures/compatibility/revisions.md", "utf8");
+  await check("revisions.md", revisions, true, async (page, file) => {
+    await expect(page.locator("h1")).toHaveText("決定稿の手順");
+    await expect(page.locator("main")).not.toContainText(/旧稿|コメントを確認|削除部分|社内限定/);
+    await writeFile(file, "# 公開資料\n\n{>>未公開コメント");
+    await expect(page.locator("#notice")).toContainText("unclosed CriticMarkup");
+    await expect(page.locator("body")).not.toContainText("未公開コメント");
+    await expect(page.locator("h1")).toHaveText("決定稿の手順");
+  });
+  await check("review.md", revisions + '\n{>>担当: <img src=x> [hidden](https://example.org/)<<}', false, async page => {
+    await expect(page.locator("h1 ins")).toHaveText("決定稿");
+    await expect(page.locator("h1 del")).toHaveText("旧稿");
+    await expect(page.locator('ins[title="担当"]')).toHaveText("追記");
+    await expect(page.getByRole("note").first()).toContainText("編集者: コメントを確認");
+    await expect(page.getByRole("note").last()).toContainText("<img src=x>");
+    await expect(page.locator("main img, .critic-comment a")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("社内限定");
+  }, { critic_markup: "review" });
   const headings = await readFile("tests/fixtures/compatibility/docs-headings.md", "utf8");
   await check("headings.md", headings, false, async page => {
     for (const number of [2, 3]) {

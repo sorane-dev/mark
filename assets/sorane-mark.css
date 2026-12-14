@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 
 :where(
+  .critic,
+  .critic-comment,
   .patch-preview,
   .transcript,
   .prompt-preview,
@@ -31,6 +33,17 @@
 aside.callout, details.callout { border-inline-start: .25rem solid currentColor; padding-inline-start: 1rem; }
 .callout-title, .callout > summary { font-weight: bold; }
 .callout > summary { cursor: pointer; }
+
+ins.critic, del.critic, .critic-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+ins.critic { background: color-mix(in srgb, var(--sorane-added) 18%, transparent); }
+del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transparent); }
+.critic-comment {
+  margin-inline: .35em;
+  padding: .1em .4em;
+  border-inline-start: .2em solid var(--sm-accent, currentColor);
+  font-size: .9em;
+  background: var(--sorane-wash);
+}
 
 .patch-preview, .transcript, .prompt-preview, .terminal-preview, .calendar-preview, .rdf-preview {
   box-sizing: border-box;

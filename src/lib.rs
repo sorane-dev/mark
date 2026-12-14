@@ -65,7 +65,9 @@ use serde::{Deserialize, Serialize};
 pub use fence::{FenceError, render_fence, render_fence_with_theme};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
-pub use publication::{Audience, ManualProfile, SelectedBody, SourceSpan, select_body};
+pub use publication::{
+    Audience, CriticMarkup, ManualProfile, SelectedBody, SourceSpan, select_body,
+};
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
@@ -89,6 +91,8 @@ pub struct RenderOptions {
     pub audience: Option<Audience>,
     /// Force the training edition, overriding front matter.
     pub manual_profile: Option<ManualProfile>,
+    /// Apply edits before parsing. Only the host can opt in to old text and comments.
+    pub critic_markup: CriticMarkup,
     /// Host-supplied BibTeX or CSL-JSON text keyed by the bibliography path in front matter.
     pub bibliographies: BTreeMap<String, String>,
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
@@ -173,6 +177,7 @@ pub enum DiagnosticKind {
     InvalidFence,
     InvalidMath,
     InvalidStructuredPreview,
+    ReviewSource,
     UnsafeUrl,
     UnknownTerm,
 }

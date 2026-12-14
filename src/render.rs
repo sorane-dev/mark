@@ -13,6 +13,7 @@ use crate::citations::{Citations, Plan};
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+use crate::publication::Review;
 use crate::{
     Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
     MetadataError, RenderOptions,
@@ -43,8 +44,10 @@ pub(crate) fn document<'f>(
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
 ) -> Result<Document, MetadataError> {
-    let (metadata, body) = crate::publication::prepare(source, options)?;
-    Ok(document_at_depth(&body, metadata, options, fences, 0))
+    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
+    Ok(document_at_depth(
+        &body, metadata, options, fences, 0, review,
+    ))
 }
 
 fn document_at_depth<'f>(
@@ -53,10 +56,23 @@ fn document_at_depth<'f>(
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
     table_depth: usize,
+    review: Review,
 ) -> Document {
     let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
     let mut events: Vec<_> = parser(source).into_offset_iter().collect();
+    if let Err(offset) = review.mark_events(&mut events, &normalized) {
+        return Document {
+            html: review.source_html(&body.text),
+            metadata,
+            headings: Vec::new(),
+            fences: Vec::new(),
+            diagnostics: vec![Diagnostic {
+                kind: DiagnosticKind::ReviewSource,
+                offset,
+            }],
+        };
+    }
     let mut diagnostics = Vec::new();
     let citations = Plan::new(&events, source, metadata.as_ref(), options, |offset| {
         body.original(normalized.original(offset))
@@ -88,6 +104,7 @@ fn document_at_depth<'f>(
             diagnostics,
         },
         anchors,
+        review,
         crossrefs,
         heading_label: None,
         labels: HashMap::new(),
@@ -190,9 +207,12 @@ pub(crate) fn fence_requests(
     source: &str,
     options: &RenderOptions,
 ) -> Result<Vec<FenceRequest>, MetadataError> {
-    let (metadata, body) = crate::publication::prepare(source, options)?;
+    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
     let normalized = crate::myst::normalize(&body.text);
-    let events: Vec<_> = parser(&normalized.text).into_offset_iter().collect();
+    let mut events: Vec<_> = parser(&normalized.text).into_offset_iter().collect();
+    if review.mark_events(&mut events, &normalized).is_err() {
+        return Ok(Vec::new());
+    }
     let plan = Plan::new(
         &events,
         &normalized.text,
@@ -248,6 +268,7 @@ struct Renderer<'a, 'f> {
     output: Vec<Event<'a>>,
     document: Document,
     anchors: Anchors,
+    review: Review,
     crossrefs: CrossRefs,
     heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
@@ -595,6 +616,13 @@ impl<'a> Renderer<'a, '_> {
                 Event::End(TagEnd::Strikethrough) if !raw.starts_with("~~") => {
                     html("</sub>".into())
                 }
+                Event::Code(_)
+                    if self.images.is_empty()
+                        && let Some(markup) =
+                            self.review.html(self.normalized.original(range.start)) =>
+                {
+                    html(markup.to_owned())
+                }
                 Event::Code(code)
                     if self.images.is_empty()
                         && self.links.is_empty()
@@ -653,6 +681,7 @@ impl<'a> Renderer<'a, '_> {
             self.options,
             self.fences,
             self.table_depth + 1,
+            Review::default(),
         );
         for diagnostic in document.diagnostics {
             self.diagnostic(diagnostic.kind, offset);
@@ -718,6 +747,7 @@ impl<'a> Renderer<'a, '_> {
                     self.options,
                     self.fences,
                     self.table_depth,
+                    Review::default(),
                 );
                 for diagnostic in document.diagnostics {
                     self.diagnostic(diagnostic.kind, offset);

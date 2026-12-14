@@ -29,7 +29,9 @@ const nativeFences = readFixture("native-fences.md");
 const previewFence = '## データ\n\n```json preview\n{"id":9007199254740993,"value":"<img src=x>"}\n```';
 const withYaml = (source) => `---\n${source}${source.endsWith("\n") ? "" : "\n"}---\n\n## 本文\n`;
 const academic = readFixture("compatibility/academic.md");
+const revisions = readFixture("compatibility/revisions.md");
 const cases = new Map([
+  ["Accepted revisions", revisions],
   ["Academic citations", academic],
   ["Author-year citations", academic.replace("ieee", "apa")],
   ["Public handout", readFixture("compatibility/editions.md")],
@@ -67,6 +69,7 @@ const cases = new Map([
   ["empty document", ""],
 ]);
 const invalidMarkup = new Map([
+  ["Unclosed revision", "原稿 {>>PRIVATE"],
   ["Incomplete restricted block", ":::internal-only\nPRIVATE"],
   ["bad YAML", "---\na: [\n---\n## Hidden"],
   ["bad TOML", "+++\na = inf\n+++\n"],
@@ -75,6 +78,7 @@ const invalidMarkup = new Map([
   ["YAML metadata alias", withYaml("a: &shared [one]\nb: *shared\n")],
 ]);
 const invalidOptions = new Map([
+  ["Unknown revision mode", '{"critic_markup":"publish-all"}'],
   ["trailing JSON data", "{} {}"],
   ["invalid JSON escape", String.raw`{"glossary": "\q"}`],
   ["JSON options are null", "null"],
@@ -133,6 +137,16 @@ const selected = spawnSync(nativeBinary, ["--select-json", "-"], { input: editio
 assert.equal(selected.status, 0, selected.stderr);
 assert.equal(selectBodyJson(editionSource), selected.stdout.trimEnd());
 assert.doesNotMatch(selected.stdout, /PRIVATE/);
+for (const mode of ["review", "reject"]) {
+  const name = mode + "-options.json";
+  const path = fileURLToPath(new URL(name, fixtures));
+  const result = nativeRender(revisions, path);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(renderJson(revisions, readFixture(name)), result.stdout.trimEnd());
+  const selection = spawnSync(nativeBinary, ["--select-json", "--options", path, "-"], { input: revisions, encoding: "utf8" });
+  assert.equal(selection.status, 0, selection.stderr);
+  assert.equal(selectBodyJson(revisions, readFixture(name)), selection.stdout.trimEnd());
+}
 const docsHeadingSource = readFixture("compatibility/docs-headings.md");
 const docsHeadingOptions = fileURLToPath(new URL("docs-options.json", fixtures));
 assert.equal(renderJson(docsHeadingSource, readFixture("docs-options.json")),
