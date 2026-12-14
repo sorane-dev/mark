@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
+    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
+    render_source_only, source_label_for_lang,
 };
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries as obj_entries, items, nonempty_attr, repr, table,
-    text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, attribute, entries as obj_entries, items, nonempty_attr,
+    render_disclosure_view, repr, text, value_with_lang,
 };
 
 const MAX_DISPLAY_HEADERS: usize = 64;
@@ -166,44 +166,17 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
         String::new()
     };
 
-    if layout == Layout::Table {
-        let mut html = table(
-            &title,
-            &["Format", "Creator", "Exchanges", "Statuses", "Total time"],
-            [vec![
-                source_lang.to_ascii_uppercase(),
-                creator,
-                exchange_count,
-                statuses_summary,
-                total_time_str,
-            ]],
-        );
-        for section in &sections {
-            let cols: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
-            html.push_str(&table(&section.title, &cols, rows));
-        }
-        if include_source {
-            append_source_disclosure(&mut html, &config);
-        }
-        return Ok(html);
-    }
-
     let format_upper = source_lang.to_ascii_uppercase();
-    Ok(render_tree(
-        &config,
-        &[
-            ("Format", &format_upper),
-            ("Creator", &creator),
-            ("Exchanges", &exchange_count),
-            ("Statuses", &statuses_summary),
-            ("Total time", &total_time_str),
-        ],
-        &sections,
+    let overview = [
+        ("Format", format_upper.as_str()),
+        ("Creator", creator.as_str()),
+        ("Exchanges", exchange_count.as_str()),
+        ("Statuses", statuses_summary.as_str()),
+        ("Total time", total_time_str.as_str()),
+    ];
+
+    Ok(render_disclosure_view(
+        layout, &config, &overview, &sections,
     ))
 }
 

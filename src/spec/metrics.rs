@@ -19,6 +19,7 @@ struct FamilyMeta {
 
 struct MetricSample {
     name: String,
+    family: String,
     labels: String,
     value: String,
     timestamp: String,
@@ -59,6 +60,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                         | "stateset"
                         | "gaugehistogram"
                         | "unknown"
+                        | "untyped"
                 ) {
                     return Err(format!(
                         "unsupported metric TYPE '{ty}' on line {}",
@@ -77,33 +79,42 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         if samples.len() >= MAX_SPEC_ROWS {
             return Err("metrics preview exceeds 1024 samples".into());
         }
+        samples.push(sample);
+    }
+
+    for sample in &mut samples {
+        sample.family = resolve_sample_family(&sample.name, &families);
         families
-            .entry(sample.name.clone())
+            .entry(sample.family.clone())
             .or_default()
             .sample_count += 1;
-        samples.push(sample);
     }
 
     if samples.is_empty() && families.is_empty() {
         return Err("expected at least one metric family or sample".into());
     }
 
+    fn family_kind(meta: &FamilyMeta) -> &str {
+        if meta.kind.is_empty() {
+            "untyped"
+        } else {
+            meta.kind.as_str()
+        }
+    }
+
     let family_entries: Vec<Entry> = families
         .iter()
         .filter(|(name, meta)| {
-            filter_metric.as_deref().is_none_or(|m| m == name.as_str())
-                && filter_type
-                    .as_deref()
-                    .is_none_or(|t| meta.kind.eq_ignore_ascii_case(t))
+            filter_metric.as_deref().is_none_or(|m| {
+                m == name.as_str() || samples.iter().any(|s| s.family == **name && s.name == m)
+            }) && filter_type
+                .as_deref()
+                .is_none_or(|t| family_kind(meta).eq_ignore_ascii_case(t))
         })
         .map(|(name, meta)| Entry {
             name: name.clone(),
             cells: vec![
-                Cell::Text(if meta.kind.is_empty() {
-                    "untyped".into()
-                } else {
-                    meta.kind.clone()
-                }),
+                Cell::Text(family_kind(meta).to_owned()),
                 Cell::Text(meta.unit.clone()),
                 Cell::Text(meta.sample_count.to_string()),
                 Cell::Text(meta.help.clone()),
@@ -114,8 +125,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let sample_entries: Vec<Entry> = samples
         .iter()
         .filter(|s| {
-            let kind = families.get(&s.name).map_or("", |m| m.kind.as_str());
-            filter_metric.as_deref().is_none_or(|m| m == s.name)
+            let kind = families.get(&s.family).map_or("untyped", family_kind);
+            filter_metric
+                .as_deref()
+                .is_none_or(|m| m == s.name || m == s.family)
                 && filter_type
                     .as_deref()
                     .is_none_or(|t| kind.eq_ignore_ascii_case(t))
@@ -245,6 +258,7 @@ fn parse_sample_line(
 
     Ok(MetricSample {
         name: name.to_owned(),
+        family: String::new(),
         labels,
         value: val_tok.to_owned(),
         timestamp,
@@ -336,4 +350,20 @@ fn is_metric_name(name: &str) -> bool {
     };
     (first.is_ascii_alphabetic() || first == '_' || first == ':')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
+}
+
+fn resolve_sample_family(sample_name: &str, families: &BTreeMap<String, FamilyMeta>) -> String {
+    if families.contains_key(sample_name) {
+        return sample_name.to_owned();
+    }
+    for suffix in [
+        "_bucket", "_sum", "_count", "_total", "_created", "_info", "_gcount", "_gsum",
+    ] {
+        if let Some(stem) = sample_name.strip_suffix(suffix)
+            && families.contains_key(stem)
+        {
+            return stem.to_owned();
+        }
+    }
+    sample_name.to_owned()
 }

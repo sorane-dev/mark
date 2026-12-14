@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
+    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
+    render_source_only, source_label_for_lang,
 };
 
-use super::{Rendered, attribute, items, nonempty_attr, repr, table, text};
+use super::{Rendered, attribute, items, nonempty_attr, render_disclosure_view, repr, text};
 
 const MAX_SPDX_ITEMS: usize = 512;
 const MAX_SPDX_RELS: usize = 2_048;
@@ -223,52 +223,17 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let pkg_count = packages.len().to_string();
     let rel_count = relationships.len().to_string();
 
-    if layout == Layout::Table {
-        let mut html = table(
-            &title,
-            &[
-                "Document",
-                "SPDX version",
-                "Data license",
-                "Created",
-                "Packages",
-                "Relationships",
-            ],
-            [vec![
-                doc_name.to_owned(),
-                version.to_owned(),
-                data_license,
-                created,
-                pkg_count,
-                rel_count,
-            ]],
-        );
-        for section in &sections {
-            let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
-            html.push_str(&table(&section.title, &columns, rows));
-        }
-        if include_source {
-            append_source_disclosure(&mut html, &config);
-        }
-        return Ok(html);
-    }
+    let overview = [
+        ("Document", doc_name),
+        ("SPDX version", version),
+        ("Data license", data_license.as_str()),
+        ("Created", created.as_str()),
+        ("Creators", creators.as_str()),
+        ("Packages", pkg_count.as_str()),
+        ("Relationships", rel_count.as_str()),
+    ];
 
-    Ok(render_tree(
-        &config,
-        &[
-            ("Document", doc_name),
-            ("SPDX version", version),
-            ("Data license", &data_license),
-            ("Created", &created),
-            ("Creators", &creators),
-            ("Packages", &pkg_count),
-            ("Relationships", &rel_count),
-        ],
-        &sections,
+    Ok(render_disclosure_view(
+        layout, &config, &overview, &sections,
     ))
 }
