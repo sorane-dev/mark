@@ -44,6 +44,18 @@ pub(super) fn render(
                 source_diagram(source, charts_rs::SourceFormat::Protobuf, theme)
             }
             "graphql" => source_diagram(source, charts_rs::SourceFormat::GraphqlSdl, theme),
+            "cargo-metadata" => {
+                source_diagram(source, charts_rs::SourceFormat::CargoMetadata, theme)
+            }
+            "go-mod-graph" => source_diagram(source, charts_rs::SourceFormat::GoModGraph, theme),
+            "package-lock" => source_diagram(source, charts_rs::SourceFormat::PackageLock, theme),
+            "sql-ddl" => source_diagram(source, charts_rs::SourceFormat::SqlDdl, theme),
+            "openapi" => source_diagram(source, charts_rs::SourceFormat::OpenApi, theme),
+            "json-schema" => source_diagram(source, charts_rs::SourceFormat::JsonSchema, theme),
+            "markdown-outline" | "markdown" | "md" => {
+                source_diagram(source, charts_rs::SourceFormat::MarkdownOutline, theme)
+            }
+            "json-mindmap" | "json" => source_diagram(source, charts_rs::SourceFormat::Json, theme),
             _ => return Err(format!("unknown diagram {language}")),
         }
     }?;
@@ -86,8 +98,27 @@ fn source_diagram(
     format: charts_rs::SourceFormat,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
-    let diagram = charts_rs::convert_source(format, source).map_err(|error| error.to_string())?;
-    mermaid(&diagram.source, theme)
+    let normalized = if matches!(
+        format,
+        charts_rs::SourceFormat::OpenApi | charts_rs::SourceFormat::JsonSchema
+    ) && !source
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('{')
+    {
+        let value: serde_json::Value =
+            crate::metadata::parse_yaml(source).map_err(|error| error.to_string())?;
+        let json = serde_json::to_string(&value).map_err(|error| error.to_string())?;
+        std::borrow::Cow::Owned(json)
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    };
+    let diagram = charts_rs::convert_source(format, normalized.as_ref())
+        .map_err(|error| error.to_string())?;
+    match diagram.language {
+        DiagramLanguage::Mermaid => mermaid(&diagram.source, theme),
+        other => chart::render_diagram(other, &diagram.source, theme),
+    }
 }
 
 fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
