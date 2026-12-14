@@ -34,6 +34,20 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 .callout-title, .callout > summary { font-weight: bold; }
 .callout > summary { cursor: pointer; }
 :where(kbd) { font-family: var(--sm-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.sorane-link-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 1rem;
+  padding: .75rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  break-inside: avoid;
+}
+.sorane-link-card .sorane-link { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; margin: 0; }
+.sorane-link-card a { font-weight: bold; }
+.sorane-link-card .diagram--qr { margin: 0; inline-size: 7rem; max-inline-size: 100%; }
+.sorane-link-card img { display: block; inline-size: 100%; }
 
 ins.critic, del.critic, .critic-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
 ins.critic { background: color-mix(in srgb, var(--sorane-added) 18%, transparent); }

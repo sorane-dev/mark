@@ -598,7 +598,7 @@ Desk --> Applicant: 受付番号
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax (`caption=` and `source=full`; `svgbob` uses theme colors). |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport, plus `caption=`. |
-| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), or a link to the supplied URL. |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), a plain link, or a link card. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
@@ -606,6 +606,33 @@ Generated diagrams, charts, maps, and document previews use transparent SVG
 canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
 `page(fill: ...)` can paint the canvas. QR symbols include their light modules
 and quiet zone, and raw `svg` fences keep their supplied fills.
+
+#### Link cards and standards lists
+
+A single URL in a `link` or `url` fence renders as a plain link. To show a
+card, supply a YAML mapping with `url` and optional `title` and `description`.
+The fence attribute `title=` takes precedence. Mark shows the destination
+and generates a QR code locally for absolute HTTP and HTTPS URLs that fit
+in a QR symbol. It never fetches the page.
+
+~~~markdown
+```link
+url: https://example.org/guide
+title: Application guide
+description: How to apply and check the status of a request
+```
+
+```terms
+- id: T-1
+  term: Receipt
+  definition: Confirmation that the application was received
+```
+~~~
+
+`terms` / `glossary` and `references` / `normative-refs` also accept a
+nonempty YAML or JSON list of records. Each field becomes a column in order
+of first appearance. Missing fields leave empty cells. Use `layout=tree` for
+expandable entries or `source=full` to include the original data.
 
 #### Statistical, financial, hierarchy, and schedule charts
 

@@ -33,8 +33,10 @@ const editions = read("compatibility/editions.md");
 const academic = read("compatibility/academic.md");
 const revisions = read("compatibility/revisions.md");
 const dialects = read("compatibility/dialects.md");
+const cards = read("compatibility/manual-cards.md");
 const cases = [
   ["Docusaurus and Zenn manual", dialects],
+  ["Link card and standards lists", cards],
   ["Accepted revisions", revisions],
   ["Academic citations", academic],
   ["Author-year citations", academic.replace("ieee", "apa")],
@@ -218,6 +220,10 @@ assert.ok(citations.every(({ source }) => !source.includes("PRIVATE")));
 assert.deepEqual(JSON.parse(core.fence_requests_json("`[@a]`\n\n```bib\nexample\n```", options)), []);
 const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(publicationModules)], ["references", "rdf", "terminals"]);
+assert.deepEqual(JSON.parse(core.fence_requests_json(cards, options)).map(({ module, info }) => [module, info]), [
+  ["specifications", 'terms title="用語"'],
+  ["specifications", "references layout=tree source=full"],
+]);
 const semanticModules = JSON.parse(core.fence_requests_json(semantic, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(semanticModules)], ["grammars", "specifications", "rdf"]);
 assert.deepEqual(JSON.parse(core.fence_requests_json("# Other content\n\n" + csl, options)), []);
@@ -345,6 +351,7 @@ if (flags.includes("--browser")) {
     assert.equal(await render(page, academic, options), nativeJson(academic));
     const rendered = await render(page, allModules, options);
     assertDocument(rendered, nativeJson(allModules), "Chromium document");
+    assert.equal(await render(page, cards, options), nativeJson(cards));
     const browserThemed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {
       const loader = await import("/loader.mjs");
       return loader.renderThemedJson(source, themeYaml, themeTokens, options);

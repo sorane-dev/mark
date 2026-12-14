@@ -84,6 +84,18 @@ try {
     await expect(details.locator(".diagram--mermaid img")).toBeVisible();
     await expect(page.locator("body")).not.toContainText("PRIVATE");
   });
+  const cards = await readFile("tests/fixtures/compatibility/manual-cards.md", "utf8");
+  await check("cards.md", cards, false, async page => {
+    const card = page.locator(".sorane-link-card");
+    await expect(card.locator("a")).toHaveText("利用の手引");
+    await expect(card.locator("a")).toHaveAttribute("href", "https://example.org/guide?lang=ja&v=2");
+    await expect(card).toContainText("申請と照会の手順");
+    const image = card.locator("img");
+    await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml;base64,/);
+    await image.evaluate(img => img.decode());
+    await expect(page.locator("table.sorane-spec tbody tr")).toHaveCount(2);
+    await expect(page.locator(".spec-entry summary")).toHaveText(["DOC-01", "DOC-02"]);
+  });
   const revisions = await readFile("tests/fixtures/compatibility/revisions.md", "utf8");
   await check("revisions.md", revisions, true, async (page, file) => {
     await expect(page.locator("h1")).toHaveText("決定稿の手順");

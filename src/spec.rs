@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
-use crate::fence::{attribute, catalog_title, nonempty_attr, table};
+use crate::fence::{attribute, nonempty_attr, table};
 use crate::metadata::parse_yaml;
 
 mod asyncapi;
@@ -43,16 +43,12 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "vex" => vex::render(source, attrs),
         "har" => har::render(source, attrs, false),
         "http-exchange" => har::render(source, attrs, true),
-        _ => catalog::catalog(
-            source,
-            catalog_title(language).expect("supported specification"),
-            attrs,
-        ),
+        _ => catalog::catalog(source, language, attrs),
     }
 }
 
 pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), String> {
-    if source.trim_start().starts_with('{')
+    if source.trim_start().starts_with(['{', '['])
         && let Ok(parsed) = serde_json::from_str(source)
     {
         return Ok((parsed, "json"));
