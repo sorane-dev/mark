@@ -299,6 +299,10 @@ still renders as code.
 - XML displays elements, text, and attributes, with expanded namespace names
   and sibling positions. DTD processing is disabled. XML names and values are
   displayed as text.
+- Markdown structured preview fences also accept `title="…"`, `layout=table`
+  (default), `layout=tree` (collapsible disclosure view), `layout=source`
+  (source code view), and `source=full` (appending a collapsed copy of the
+  original input).
 
 The previews accept UTF-8 with an optional BOM. Each source is limited to
 1 MiB, the rendered HTML to 2 MiB, the tree to 32 levels, and the table to 1,000
@@ -377,7 +381,7 @@ Desk --> Applicant: 受付番号
 | `gpx preview` | Route and track maps with waypoints, plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
 | `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
 | `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
-| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
+| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
 | `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |
 | `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
@@ -389,8 +393,8 @@ Desk --> Applicant: 受付番号
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
-| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. For `openapi`, `json-schema`, `dmn` and `sql-ddl`, use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full`. |
-| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
+| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
 Generated diagrams, charts, maps, and document previews use transparent SVG
 canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
@@ -445,11 +449,14 @@ for complete examples. Failed previews keep their original fenced source.
 #### RDF, terminal screens, and references
 
 - Turtle and N-Triples accept up to 512 triples and 512 KiB of expanded
-  triples or table markup. Use `base=…` to supply a
-  base IRI for relative Turtle identifiers. With `view=skos lang=ja`, the
-  table shows preferred labels, definitions, and direct broader concepts.
-  Label selection tries an exact language tag, then the primary language,
-  then untagged text, then the first available text.
+  triples or table markup, plus `layout=tree | table | source`, `source=full`,
+  and `title=…`. Use `base=…` to supply a base IRI for relative Turtle
+  identifiers. With `view=skos lang=ja`, the table and disclosure views show
+  preferred and alternative labels, notations, definitions, broader and
+  narrower hierarchy links, symmetric `related` concepts, and concept
+  schemes (`inScheme`, `topConceptOf`, `hasTopConcept`). Label selection tries
+  an exact language tag, then the primary language, then untagged text, then
+  the first available text.
 - ANSI accepts real ESC bytes and the written forms `\x1b` and `\u001b`.
   Use `cols=… rows=…` to set the screen size. Asciicast accepts v2 and v3
   recordings, honors resize events, and shows the visible screen after the
@@ -499,13 +506,16 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   select names and descriptions as in the SKOS table. Paths can include
   sequences, alternatives, inverse links, and repetition. The tables
   document the constraints in the fence for readers.
-- `openapi`, `json-schema`, `dmn`, `sql-ddl`, `asyncapi preview`,
-  `table-schema preview`, and `turtle preview view=shacl` default to
-  `layout=table` and also accept `layout=tree` (responsive disclosure view),
-  `layout=source` (source code preview), and `source=full` (appending a
-  collapsed original source disclosure). `openapi` and `json-schema` also
-  expand formats, nullable/array types, `oneOf`/`anyOf`/`allOf` combinators,
-  nested objects, and schema constraints.
+- `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`,
+  `sql-ddl`, `asyncapi preview`, `table-schema preview`,
+  `turtle preview view=shacl`, and structured YAML/JSON specification blocks
+  default to `layout=table` and also accept `layout=tree` (responsive
+  disclosure view), `layout=source` (source code preview), and `source=full`
+  (appending a collapsed original source disclosure). `decision-table` supports
+  rule `annotation` / `note` and `description`; `traceability` supports
+  `status`, `owner`, `notes`, and `status=` filtering; `openapi` and
+  `json-schema` also expand formats, nullable/array types,
+  `oneOf`/`anyOf`/`allOf` combinators, nested objects, and schema constraints.
 
 See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 

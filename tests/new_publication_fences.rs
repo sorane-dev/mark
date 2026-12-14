@@ -152,6 +152,127 @@ mod publication {
         assert!(html.contains("ERR"));
         assert!(!html.contains("<figcaption>"));
     }
+
+    #[test]
+    fn rdf_and_skos_support_extended_properties_and_disclosure_layouts() {
+        let triples = concat!(
+            "@prefix ex: <https://example.org/> .\n",
+            "ex:desk ex:label \"Front Desk\"@en ;\n",
+            "  ex:code \"D-01\" .\n",
+        );
+        let tree = render_fence(
+            triples,
+            "turtle preview base=https://example.org/ title=\"Dataset metadata\" layout=tree source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            tree.contains("<div class=\"rdf-preview\"><figure class=\"spec-preview\"><figcaption>Dataset metadata</figcaption>"),
+            "{tree}"
+        );
+        assert!(
+            tree.contains("<summary>Subjects <span class=\"spec-count\">(1)</span></summary>"),
+            "{tree}"
+        );
+        assert!(
+            tree.contains("<dt>Base</dt><dd>https://example.org/</dd>"),
+            "{tree}"
+        );
+        assert!(tree.contains("<code class=\"language-turtle\">"), "{tree}");
+
+        let ntriples = "<https://example.org/a> <https://example.org/p> \"v\" .\n";
+        let nt_src = render_fence(ntriples, "ntriples preview layout=source")
+            .unwrap()
+            .unwrap();
+        assert!(
+            nt_src.contains("<code class=\"language-ntriples\">"),
+            "{nt_src}"
+        );
+        assert!(!nt_src.contains("<table"), "{nt_src}");
+
+        let skos = concat!(
+            "@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n",
+            "@prefix ex: <https://example.org/> .\n",
+            "ex:Tax a skos:ConceptScheme ; skos:prefLabel \"Public Services\"@en .\n",
+            "ex:Desk a skos:Concept ;\n",
+            "  skos:inScheme ex:Tax ;\n",
+            "  skos:topConceptOf ex:Tax ;\n",
+            "  skos:prefLabel \"Desk\"@en ;\n",
+            "  skos:altLabel \"Counter\"@en, \"Window\"@en ;\n",
+            "  skos:notation \"S-01\" ;\n",
+            "  skos:definition \"Service desk\"@en ;\n",
+            "  skos:narrower ex:Permit ;\n",
+            "  skos:related ex:Form .\n",
+            "ex:Permit a skos:Concept ; skos:prefLabel \"Permit\"@en .\n",
+            "ex:Form a skos:Concept ; skos:prefLabel \"Form\"@en .\n",
+        );
+        let skos_table = render_fence(skos, "ttl preview view=skos lang=en")
+            .unwrap()
+            .unwrap();
+        for expected in [
+            "<th scope=\"col\">Alternative labels</th>",
+            "<th scope=\"col\">Notation</th>",
+            "<th scope=\"col\">Related concepts</th>",
+            "<th scope=\"col\">Scheme</th>",
+            "Counter, Window",
+            "<td>S-01</td>",
+            "<td>Public Services</td>",
+            "<td>Form</td><td>https://example.org/Form</td><td></td><td></td><td></td><td></td><td>Desk</td>",
+        ] {
+            assert!(
+                skos_table.contains(expected),
+                "missing {expected} in {skos_table}"
+            );
+        }
+        assert!(
+            !skos_table.contains("https://example.org/Tax</td>"),
+            "ConceptScheme must not be rendered as a concept row: {skos_table}"
+        );
+
+        let skos_tree = render_fence(
+            skos,
+            "ttl preview view=skos lang=en layout=tree source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            skos_tree.contains("<summary>Desk (S-01)</summary>"),
+            "{skos_tree}"
+        );
+        assert!(
+            skos_tree.contains("<dt>Narrower concepts</dt><dd>Permit</dd>"),
+            "{skos_tree}"
+        );
+        assert!(
+            skos_tree.contains("<dt>Top concept</dt><dd>yes</dd>"),
+            "{skos_tree}"
+        );
+        assert!(
+            skos_tree.contains("<dt>Schemes</dt><dd>Public Services</dd>"),
+            "{skos_tree}"
+        );
+        assert!(
+            skos_tree.contains("<code class=\"language-turtle\">"),
+            "{skos_tree}"
+        );
+
+        assert!(
+            render_fence(
+                "@prefix skos: <http://www.w3.org/2004/02/skos/core#> . <urn:a> skos:related \"lit\" .",
+                "ttl preview view=skos",
+            )
+            .unwrap()
+            .is_err()
+        );
+        assert!(
+            render_fence(
+                "@prefix skos: <http://www.w3.org/2004/02/skos/core#> . <urn:a> skos:inScheme \"lit\" .",
+                "ttl preview view=skos",
+            )
+            .unwrap()
+            .is_err()
+        );
+    }
 }
 
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]

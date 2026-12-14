@@ -5,8 +5,8 @@ use std::{error::Error, fmt, sync::LazyLock};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use regex::Regex;
 
+use crate::PreviewFormat;
 use crate::inline::{escape, safe_url};
-use crate::{PreviewFormat, preview};
 
 #[cfg(feature = "diagrams")]
 mod diagrams;
@@ -178,7 +178,7 @@ pub fn render_fence_with_theme(
 
 pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
     let (language, attrs) = fence_info(info)?;
-    (attrs == "preview")
+    (attrs.split_whitespace().next() == Some("preview"))
         .then(|| PreviewFormat::from_name(language))
         .flatten()
 }
@@ -193,7 +193,8 @@ fn render_fence_with_options(
         return Some(render_module(module, source, language, attrs, theme));
     }
     let data_format = PreviewFormat::from_name(language).filter(|format| {
-        attrs == "preview" || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
+        attrs.split_whitespace().next() == Some("preview")
+            || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
     });
     let publication_preview = matches!(
         language,
@@ -345,8 +346,7 @@ fn render_core(
     format: Option<PreviewFormat>,
 ) -> Result<String, String> {
     if let Some(format) = format {
-        return preview(source, format)
-            .map(|preview| preview.html)
+        return crate::preview::preview_fence(source, format, attrs)
             .map_err(|error| error.to_string());
     }
     match language {

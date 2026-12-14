@@ -24,10 +24,10 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     match language {
         "openapi" => openapi(source, attrs),
         "json-schema" => json_schema(source, attrs),
-        "gherkin" => gherkin(source, attribute(attrs, "tag").as_deref()),
-        "decision-table" => decision_table(source),
+        "gherkin" => gherkin(source, attrs),
+        "decision-table" => decision_table(source, attrs),
         "dmn" => dmn(source, attrs),
-        "traceability" => traceability(source),
+        "traceability" => traceability(source, attrs),
         "sql-ddl" => sql_ddl(source, attrs),
         "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
             asyncapi::render(source, attrs)
@@ -37,6 +37,7 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         _ => catalog(
             source,
             catalog_title(language).expect("supported specification"),
+            attrs,
         ),
     }
 }
@@ -52,8 +53,12 @@ pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), Str
         .map_err(|error| error.to_string())
 }
 
-fn value(source: &str) -> Result<Value, String> {
-    value_with_lang(source).map(|(parsed, _)| parsed)
+fn detect_source_lang(source: &str) -> &'static str {
+    if source.trim_start().starts_with('{') && serde_json::from_str::<Value>(source).is_ok() {
+        "json"
+    } else {
+        "yaml"
+    }
 }
 
 fn text(value: &Value) -> &str {
@@ -995,6 +1000,8 @@ struct Decisions {
     title: String,
     #[serde(default)]
     hit_policy: String,
+    #[serde(default)]
+    description: String,
     inputs: Vec<String>,
     outputs: Vec<String>,
     rules: Vec<DecisionRule>,
@@ -1004,16 +1011,28 @@ struct Decisions {
 struct DecisionRule {
     when: Vec<Value>,
     then: Vec<Value>,
+    #[serde(default, alias = "note", alias = "description")]
+    annotation: String,
 }
 
-fn decision_table(source: &str) -> Rendered {
+fn decision_table(source: &str, attrs: &str) -> Rendered {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title_attr = nonempty_attr(attrs, "title");
     let decision: Decisions = parse_yaml(source).map_err(|error| error.to_string())?;
-    let headers = decision
+    let has_annotations = decision
+        .rules
+        .iter()
+        .any(|rule| !rule.annotation.trim().is_empty());
+    let mut headers = decision
         .inputs
         .iter()
         .chain(&decision.outputs)
         .map(String::as_str)
         .collect::<Vec<_>>();
+    if has_annotations {
+        headers.push("Annotation");
+    }
     if decision.rules.len() > MAX_SPEC_ROWS
         || headers.len().saturating_mul(decision.rules.len()) > 4_096
     {
@@ -1027,19 +1046,72 @@ fn decision_table(source: &str) -> Rendered {
             {
                 return Err("a rule width does not match its input and output columns");
             }
-            Ok(rule.when.iter().chain(&rule.then).map(repr).collect())
+            let mut row: Vec<String> = rule.when.iter().chain(&rule.then).map(repr).collect();
+            if has_annotations {
+                row.push(rule.annotation.clone());
+            }
+            Ok(row)
         })
         .collect::<Result<Vec<_>, _>>()?;
     if decision.inputs.is_empty() || decision.outputs.is_empty() || rows.is_empty() {
         return Err("expected inputs, outputs and at least one rule".into());
     }
-    let title = if decision.title.is_empty() {
-        "Decision table"
-    } else {
-        &decision.title
+    let base_title = title_attr.as_deref().unwrap_or_else(|| {
+        if decision.title.is_empty() {
+            "Decision table"
+        } else {
+            &decision.title
+        }
+    });
+    let full_title = caption(base_title, &decision.hit_policy);
+    let src_lang = detect_source_lang(source);
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &full_title,
+        source,
+        source_lang: src_lang,
+        source_label: source_label_for_lang(src_lang),
+        include_source,
     };
-    let title = caption(title, &decision.hit_policy);
-    Ok(table(&title, &headers, rows))
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = table(&full_title, &headers, rows);
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let inputs_joined = decision.inputs.join(", ");
+            let outputs_joined = decision.outputs.join(", ");
+            let rule_count = rows.len().to_string();
+            let overview = [
+                ("Hit policy", decision.hit_policy.as_str()),
+                ("Description", decision.description.trim()),
+                ("Inputs", inputs_joined.as_str()),
+                ("Outputs", outputs_joined.as_str()),
+                ("Rules", rule_count.as_str()),
+            ];
+            let mut columns = Vec::with_capacity(headers.len() + 1);
+            columns.push("Rule".into());
+            columns.extend(headers.into_iter().map(str::to_owned));
+            let entries = rows
+                .into_iter()
+                .enumerate()
+                .map(|(index, row)| Entry {
+                    name: format!("Rule {}", index + 1),
+                    cells: row.into_iter().map(Cell::Text).collect(),
+                })
+                .collect();
+            let sections = [Section {
+                title: "Rules".into(),
+                columns,
+                entries,
+            }];
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
 }
 
 fn caption(title: &str, policy: &str) -> String {
@@ -1220,9 +1292,19 @@ struct Requirement {
     decisions: Vec<String>,
     #[serde(default)]
     tests: Vec<String>,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    notes: String,
 }
 
-fn traceability(source: &str) -> Rendered {
+fn traceability(source: &str, attrs: &str) -> Rendered {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title_attr = nonempty_attr(attrs, "title");
+    let status_filter = nonempty_attr(attrs, "status");
     let trace: Traceability = parse_yaml(source).map_err(|error| error.to_string())?;
     if trace.requirements.is_empty() {
         return Err("expected at least one requirement".into());
@@ -1230,47 +1312,160 @@ fn traceability(source: &str) -> Rendered {
     if trace.requirements.len() > MAX_SPEC_ROWS {
         return Err("traceability matrix exceeds 1024 requirements".into());
     }
-    let rows = trace.requirements.into_iter().map(|requirement| {
-        vec![
-            requirement.id,
-            requirement.title,
-            requirement.decisions.join(", "),
-            requirement.tests.join(", "),
-        ]
+    let filtered: Vec<Requirement> = trace
+        .requirements
+        .into_iter()
+        .filter(|req| {
+            status_filter
+                .as_deref()
+                .is_none_or(|wanted| req.status.trim().eq_ignore_ascii_case(wanted.trim()))
+        })
+        .collect();
+    if filtered.is_empty() {
+        return Err("no matching requirements".into());
+    }
+    let title = title_attr.as_deref().unwrap_or_else(|| {
+        if trace.title.is_empty() {
+            "Traceability"
+        } else {
+            &trace.title
+        }
     });
-    let title = if trace.title.is_empty() {
-        "Traceability"
-    } else {
-        &trace.title
-    };
-    Ok(table(
+    let src_lang = detect_source_lang(source);
+    let config = RenderConfig {
+        prefix: "spec",
         title,
-        &["ID", "Requirement", "Decisions", "Tests"],
-        rows,
-    ))
+        source,
+        source_lang: src_lang,
+        source_label: source_label_for_lang(src_lang),
+        include_source,
+    };
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let has_status = filtered.iter().any(|req| !req.status.trim().is_empty());
+            let has_owner = filtered.iter().any(|req| !req.owner.trim().is_empty());
+            let has_notes = filtered.iter().any(|req| !req.notes.trim().is_empty());
+            let mut headers = vec!["ID", "Requirement", "Decisions", "Tests"];
+            if has_status {
+                headers.push("Status");
+            }
+            if has_owner {
+                headers.push("Owner");
+            }
+            if has_notes {
+                headers.push("Notes");
+            }
+            let rows = filtered.into_iter().map(|requirement| {
+                let mut row = vec![
+                    requirement.id,
+                    requirement.title,
+                    requirement.decisions.join(", "),
+                    requirement.tests.join(", "),
+                ];
+                if has_status {
+                    row.push(requirement.status);
+                }
+                if has_owner {
+                    row.push(requirement.owner);
+                }
+                if has_notes {
+                    row.push(requirement.notes);
+                }
+                row
+            });
+            let mut html = table(title, &headers, rows);
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let total = filtered.len();
+            let with_decisions = filtered
+                .iter()
+                .filter(|req| !req.decisions.is_empty())
+                .count();
+            let with_tests = filtered.iter().filter(|req| !req.tests.is_empty()).count();
+            let total_str = total.to_string();
+            let dec_cov = format!("{with_decisions}/{total}");
+            let test_cov = format!("{with_tests}/{total}");
+            let filter_str = status_filter.unwrap_or_default();
+            let overview = [
+                ("Requirements", total_str.as_str()),
+                ("With decisions", dec_cov.as_str()),
+                ("With tests", test_cov.as_str()),
+                ("Filter", filter_str.as_str()),
+            ];
+            let entries = filtered
+                .into_iter()
+                .map(|req| {
+                    let name = if req.title.trim().is_empty() {
+                        req.id.clone()
+                    } else {
+                        format!("{} — {}", req.id, req.title)
+                    };
+                    Entry {
+                        name,
+                        cells: vec![
+                            Cell::Text(req.title),
+                            Cell::Text(req.status),
+                            Cell::Text(req.owner),
+                            Cell::Text(req.decisions.join(", ")),
+                            Cell::Text(req.tests.join(", ")),
+                            Cell::Text(req.notes),
+                        ],
+                    }
+                })
+                .collect();
+            let sections = [Section {
+                title: "Requirements".into(),
+                columns: vec![
+                    "Requirement".into(),
+                    "Title".into(),
+                    "Status".into(),
+                    "Owner".into(),
+                    "Decisions".into(),
+                    "Tests".into(),
+                    "Notes".into(),
+                ],
+                entries,
+            }];
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
 }
 
-fn gherkin(source: &str, tag: Option<&str>) -> Rendered {
+fn gherkin(source: &str, attrs: &str) -> Rendered {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let tag = attribute(attrs, "tag");
+    let title_attr = nonempty_attr(attrs, "title");
     let feature =
         gherkin::Feature::parse(source, Default::default()).map_err(|error| error.to_string())?;
-    let tag = tag.map(|tag| tag.trim_start_matches('@'));
-    let select = |tags: &[String]| tag.is_none_or(|tag| tags.iter().any(|value| value == tag));
+    let tag_filter = tag.as_deref().map(|tag| tag.trim_start_matches('@'));
+    let select = |tags: &[String]| tag_filter.is_none_or(|t| tags.iter().any(|value| value == t));
+
     let mut rows = Vec::new();
+    let mut section_groups: Vec<(Option<&gherkin::Rule>, Vec<Entry>)> = Vec::new();
+    let mut total_scenarios = 0usize;
+
     for (rule, scenarios) in std::iter::once((None, &feature.scenarios)).chain(
         feature
             .rules
             .iter()
             .map(|rule| (Some(rule), &rule.scenarios)),
     ) {
+        let inherited_match = select(&feature.tags) || rule.is_some_and(|rule| select(&rule.tags));
+        let mut group_entries = Vec::new();
         for scenario in scenarios {
-            if !select(&feature.tags)
-                && !rule.is_some_and(|rule| select(&rule.tags))
-                && !select(&scenario.tags)
-                && !scenario
-                    .examples
-                    .iter()
-                    .any(|examples| select(&examples.tags))
-            {
+            let scenario_matched = inherited_match || select(&scenario.tags);
+            let matched_examples: Vec<&gherkin::Examples> = scenario
+                .examples
+                .iter()
+                .filter(|examples| scenario_matched || select(&examples.tags))
+                .collect();
+            if !scenario_matched && matched_examples.is_empty() {
                 continue;
             }
             let label = rule.map_or("", |rule| rule.name.as_str());
@@ -1281,7 +1476,8 @@ fn gherkin(source: &str, tag: Option<&str>) -> Rendered {
             let steps = backgrounds
                 .flat_map(|body| body.steps.iter())
                 .chain(&scenario.steps);
-            for step in steps {
+            let mut step_fields = Vec::new();
+            for (index, step) in steps.enumerate() {
                 if rows.len() >= MAX_SPEC_ROWS {
                     return Err("Gherkin preview exceeds 1024 rows".into());
                 }
@@ -1293,31 +1489,161 @@ fn gherkin(source: &str, tag: Option<&str>) -> Rendered {
                     append_gherkin_table(&mut content, data);
                 }
                 rows.push(vec![label.into(), scenario.name.clone(), content]);
+
+                if layout == Layout::Tree {
+                    let mut detail = step.value.clone();
+                    if let Some(docstring) = &step.docstring {
+                        detail.push_str(&format!(" · {docstring}"));
+                    }
+                    if let Some(data) = &step.table {
+                        append_gherkin_table(&mut detail, data);
+                    }
+                    step_fields.push((format!("{}. {}", index + 1, step.keyword.trim()), detail));
+                }
             }
-            for example in &scenario.examples {
-                if let Some(table) = &example.table {
+            let mut example_fields = Vec::new();
+            for example in matched_examples {
+                if let Some(example_table) = &example.table {
                     if rows.len() >= MAX_SPEC_ROWS {
                         return Err("Gherkin preview exceeds 1024 rows".into());
                     }
+                    let example_label = example
+                        .name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(example.keyword.trim());
                     let mut content = example
                         .name
                         .as_deref()
                         .unwrap_or(&example.keyword)
                         .to_owned();
-                    append_gherkin_table(&mut content, table);
+                    append_gherkin_table(&mut content, example_table);
                     rows.push(vec![label.into(), scenario.name.clone(), content]);
+
+                    if layout == Layout::Tree {
+                        let example_rows = example_table
+                            .rows
+                            .iter()
+                            .map(|row| row.join(" | "))
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        example_fields.push((example_label.to_owned(), example_rows));
+                    }
                 }
             }
+            total_scenarios += 1;
+            if layout == Layout::Tree {
+                let scenario_tags = scenario
+                    .tags
+                    .iter()
+                    .map(|tag| format!("@{tag}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let scenario_desc = scenario
+                    .description
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                let name = if scenario.name.trim().is_empty() {
+                    "Scenario".into()
+                } else {
+                    scenario.name.clone()
+                };
+                group_entries.push(Entry {
+                    name,
+                    cells: vec![
+                        Cell::Text(scenario_tags),
+                        Cell::Text(scenario_desc),
+                        Cell::Fields {
+                            values: step_fields,
+                            table_labels: false,
+                        },
+                        Cell::Fields {
+                            values: example_fields,
+                            table_labels: false,
+                        },
+                    ],
+                });
+            }
+        }
+        if layout == Layout::Tree && !group_entries.is_empty() {
+            section_groups.push((rule, group_entries));
         }
     }
     if rows.is_empty() {
         return Err("no scenarios matched".into());
     }
-    Ok(table(
-        &feature.name,
-        &["Rule", "Scenario", "Step or example"],
-        rows,
-    ))
+    let title = title_attr.as_deref().unwrap_or_else(|| {
+        if feature.name.trim().is_empty() {
+            "Gherkin"
+        } else {
+            &feature.name
+        }
+    });
+    let config = RenderConfig {
+        prefix: "spec",
+        title,
+        source,
+        source_lang: "gherkin",
+        source_label: source_label_for_lang("gherkin"),
+        include_source,
+    };
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = table(
+                title_attr.as_deref().unwrap_or(&feature.name),
+                &["Rule", "Scenario", "Step or example"],
+                rows,
+            );
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let feature_desc = feature.description.as_deref().unwrap_or("").trim();
+            let feature_tags = feature
+                .tags
+                .iter()
+                .map(|tag| format!("@{tag}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let scenarios_count = total_scenarios.to_string();
+            let filter_str = tag_filter.map(|tag| format!("@{tag}")).unwrap_or_default();
+            let overview = [
+                ("Feature", feature.name.as_str()),
+                ("Description", feature_desc),
+                ("Tags", feature_tags.as_str()),
+                ("Scenarios", scenarios_count.as_str()),
+                ("Filter", filter_str.as_str()),
+            ];
+            let sections = section_groups
+                .into_iter()
+                .map(|(rule, entries)| {
+                    let section_title = match rule {
+                        Some(rule) if !rule.name.trim().is_empty() => rule.name.clone(),
+                        Some(_) => "Rule".into(),
+                        None => "Scenarios".into(),
+                    };
+                    Section {
+                        title: section_title,
+                        columns: vec![
+                            "Scenario".into(),
+                            "Tags".into(),
+                            "Description".into(),
+                            "Steps".into(),
+                            "Examples".into(),
+                        ],
+                        entries,
+                    }
+                })
+                .collect::<Vec<_>>();
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
 }
 
 fn append_gherkin_table(output: &mut String, table: &gherkin::Table) {
@@ -1515,15 +1841,40 @@ fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     }
 }
 
-fn catalog(source: &str, caption: &str) -> Rendered {
-    let data = value(source)?;
+fn catalog(source: &str, caption: &str, attrs: &str) -> Rendered {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title_attr = nonempty_attr(attrs, "title");
+    let (data, source_lang) = value_with_lang(source)?;
     let object = data.as_object().ok_or("expected a specification mapping")?;
     if object.is_empty() {
         return Err("expected at least one specification field".into());
     }
-    let caption = data["title"].as_str().unwrap_or(caption);
+    let title = title_attr
+        .as_deref()
+        .or_else(|| {
+            data["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or(caption);
+    let config = RenderConfig {
+        prefix: "spec",
+        title,
+        source,
+        source_lang,
+        source_label: source_label_for_lang(source_lang),
+        include_source,
+    };
+
     let mut summaries = Vec::new();
     let mut tables = String::new();
+    let mut scalars = Vec::new();
+    let mut sections = Vec::new();
+    let mut summary_count = 0usize;
+    let mut total_cells = 0usize;
+
     for (name, field) in object {
         if name == "title" {
             continue;
@@ -1543,25 +1894,196 @@ fn catalog(source: &str, caption: &str) -> Rendered {
             if headers.is_empty() {
                 continue;
             }
-            if headers.len().saturating_mul(rows.len()) > 1_000 {
+            let cell_count = headers.len().saturating_mul(rows.len());
+            if cell_count > 1_000 {
                 return Err(format!("too many table cells in {name}"));
             }
-            let caption = format!("{caption} · {name}");
-            tables.push_str(&table(
-                &caption,
-                &headers,
-                rows.iter()
-                    .map(|row| headers.iter().map(|key| repr(&row[key])).collect()),
-            ));
+            total_cells = total_cells.saturating_add(cell_count);
+            if total_cells > 4_096 {
+                return Err("catalog tables exceed 4096 cells".into());
+            }
+            match layout {
+                Layout::Source => {}
+                Layout::Table => {
+                    let table_caption = format!("{title} · {name}");
+                    tables.push_str(&table(
+                        &table_caption,
+                        &headers,
+                        rows.iter()
+                            .map(|row| headers.iter().map(|key| catalog_cell(&row[key])).collect()),
+                    ));
+                }
+                Layout::Tree => {
+                    let summary_idx = headers
+                        .iter()
+                        .position(|header| {
+                            matches!(
+                                header.to_ascii_lowercase().as_str(),
+                                "id" | "name"
+                                    | "title"
+                                    | "term"
+                                    | "task"
+                                    | "rule"
+                                    | "endpoint"
+                                    | "path"
+                                    | "state"
+                                    | "role"
+                                    | "field"
+                                    | "action"
+                                    | "metric"
+                                    | "component"
+                                    | "service"
+                                    | "item"
+                            )
+                        })
+                        .unwrap_or(0);
+                    let summary_col = headers[summary_idx];
+                    let other_cols: Vec<&str> = headers
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, header)| (index != summary_idx).then_some(*header))
+                        .collect();
+                    let mut columns = Vec::with_capacity(headers.len());
+                    columns.push(summary_col.to_owned());
+                    columns.extend(other_cols.iter().map(|header| (*header).to_owned()));
+                    let entries = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(index, row)| {
+                            let label = catalog_cell(&row[summary_col]);
+                            let entry_name = if label.trim().is_empty() {
+                                format!("Item {}", index + 1)
+                            } else {
+                                label
+                            };
+                            let cells = other_cols
+                                .iter()
+                                .map(|header| Cell::Text(catalog_cell(&row[*header])))
+                                .collect();
+                            Entry {
+                                name: entry_name,
+                                cells,
+                            }
+                        })
+                        .collect();
+                    sections.push(Section {
+                        title: name.clone(),
+                        columns,
+                        entries,
+                    });
+                }
+            }
+        } else if layout == Layout::Tree
+            && let Some(map) = field.as_object().filter(|map| !map.is_empty())
+        {
+            total_cells = total_cells.saturating_add(map.len());
+            if total_cells > 4_096 {
+                return Err("catalog tables exceed 4096 cells".into());
+            }
+            let values = map
+                .iter()
+                .map(|(key, value)| (key.clone(), catalog_cell(value)))
+                .collect();
+            sections.push(Section {
+                title: name.clone(),
+                columns: vec!["Section".into(), "Fields".into()],
+                entries: vec![Entry {
+                    name: name.clone(),
+                    cells: vec![Cell::Fields {
+                        values,
+                        table_labels: false,
+                    }],
+                }],
+            });
         } else {
-            summaries.push(vec![name.clone(), repr(field)]);
+            summary_count += 1;
+            if summary_count > MAX_SPEC_ROWS {
+                return Err("catalog exceeds 1024 summary fields".into());
+            }
+            let rendered = catalog_cell(field);
+            match layout {
+                Layout::Source => {}
+                Layout::Table => summaries.push(vec![name.clone(), rendered]),
+                Layout::Tree => scalars.push((name.clone(), rendered)),
+            }
         }
     }
-    let mut html = if summaries.is_empty() && !tables.is_empty() {
-        String::new()
-    } else {
-        table(caption, &["Field", "Value"], summaries)
-    };
-    html.push_str(&tables);
-    Ok(html)
+
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = if summaries.is_empty() && !tables.is_empty() {
+                String::new()
+            } else {
+                table(title, &["Field", "Value"], summaries)
+            };
+            html.push_str(&tables);
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            if sections.is_empty() && !scalars.is_empty() {
+                let count = scalars.len().to_string();
+                let overview = [("Fields", count.as_str())];
+                let entries = vec![Entry {
+                    name: title.to_owned(),
+                    cells: vec![Cell::Fields {
+                        values: scalars,
+                        table_labels: false,
+                    }],
+                }];
+                let sections = [Section {
+                    title: "Fields".into(),
+                    columns: vec!["Section".into(), "Fields".into()],
+                    entries,
+                }];
+                Ok(render_tree(&config, &overview, &sections))
+            } else {
+                let overview: Vec<(&str, &str)> = scalars
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
+                Ok(render_tree(&config, &overview, &sections))
+            }
+        }
+    }
+}
+
+fn catalog_cell(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(num) => num.to_string(),
+        Value::Array(items) if items.iter().all(is_primitive) => items
+            .iter()
+            .map(catalog_cell)
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(map) if !map.is_empty() && map.values().all(is_primitive) => {
+            let parts: Vec<String> = map
+                .iter()
+                .filter_map(|(key, val)| {
+                    let rendered = catalog_cell(val);
+                    (!rendered.trim().is_empty()).then(|| format!("{key}: {rendered}"))
+                })
+                .collect();
+            if parts.is_empty() {
+                value.to_string()
+            } else {
+                parts.join(" · ")
+            }
+        }
+        _ => value.to_string(),
+    }
+}
+
+fn is_primitive(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)
+    )
 }

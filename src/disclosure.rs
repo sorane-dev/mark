@@ -46,7 +46,6 @@ pub(crate) struct Entry {
 
 pub(crate) enum Cell {
     Text(String),
-    #[cfg_attr(not(feature = "specifications"), allow(dead_code))]
     Fields {
         values: Vec<(String, String)>,
         #[allow(dead_code)]
@@ -95,12 +94,17 @@ pub(crate) struct RenderConfig<'a> {
 pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
     match lang {
         "json" => "Original JSON",
+        "jsonl" => "Original JSONL",
         "yaml" => "Original YAML",
+        "toml" => "Original TOML",
+        "csv" => "Original CSV",
+        "tsv" => "Original TSV",
         "sql" => "Original SQL",
         "xml" => "Original XML",
         "turtle" => "Original Turtle",
         "ntriples" => "Original N-Triples",
         "ics" | "icalendar" => "Original iCalendar",
+        "gherkin" => "Original Gherkin",
         _ => "Original source",
     }
 }

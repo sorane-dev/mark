@@ -24,7 +24,6 @@ mod calendar;
 mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
-#[cfg(any(feature = "specifications", feature = "rdf", feature = "calendars"))]
 mod disclosure;
 mod fence;
 #[cfg(feature = "grammars")]

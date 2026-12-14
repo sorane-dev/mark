@@ -1169,3 +1169,208 @@ fn structurizr_renders_boundaries_technology_deployment_dynamic_and_dsl() {
 
     assert!(render_fence(dsl, "structurizr view=Sys").unwrap().is_err());
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn gherkin_decision_traceability_and_catalog_disclosure_layouts() {
+    let feature = concat!(
+        "@intake\n",
+        "Feature: Application Intake\n",
+        "  Verify submitted forms before persistence.\n\n",
+        "  Rule: Validation rules\n",
+        "    @form\n",
+        "    Scenario Outline: Required fields check\n",
+        "      Given form \"<kind>\" is submitted\n",
+        "      Then status is \"<status>\"\n\n",
+        "      @smoke\n",
+        "      Examples: Fast check\n",
+        "        | kind | status |\n",
+        "        | fast | ok     |\n\n",
+        "      @slow\n",
+        "      Examples: Full audit\n",
+        "        | kind | status |\n",
+        "        | deep | audit  |\n",
+    );
+    let gherkin_table = render_fence(feature, "gherkin tag=@smoke")
+        .unwrap()
+        .unwrap();
+    assert!(gherkin_table.contains("fast | ok"), "{gherkin_table}");
+    assert!(!gherkin_table.contains("deep | audit"), "{gherkin_table}");
+
+    let gherkin_tree = render_fence(feature, "gherkin layout=tree source=full tag=@smoke")
+        .unwrap()
+        .unwrap();
+    assert!(
+        gherkin_tree
+            .contains("<dt>Description</dt><dd>Verify submitted forms before persistence.</dd>"),
+        "{gherkin_tree}"
+    );
+    assert!(
+        gherkin_tree
+            .contains("<summary>Validation rules <span class=\"spec-count\">(1)</span></summary>"),
+        "{gherkin_tree}"
+    );
+    assert!(
+        gherkin_tree.contains("<dt>Tags</dt><dd>@form</dd>"),
+        "{gherkin_tree}"
+    );
+    assert!(gherkin_tree.contains("<dt>1. Given</dt>"), "{gherkin_tree}");
+    assert!(
+        gherkin_tree.contains("<dt>Fast check</dt>"),
+        "{gherkin_tree}"
+    );
+    let tree_body = gherkin_tree
+        .split("<details class=\"spec-source\">")
+        .next()
+        .unwrap();
+    assert!(!tree_body.contains("Full audit"), "{gherkin_tree}");
+    assert!(
+        gherkin_tree.contains("<code class=\"language-gherkin\">"),
+        "{gherkin_tree}"
+    );
+
+    let decision = concat!(
+        "title: Fee Waiver\n",
+        "hit_policy: FIRST\n",
+        "description: Determine fee exemption\n",
+        "inputs: [Applicant, Income]\n",
+        "outputs: [Waived]\n",
+        "rules:\n",
+        "  - when: [resident, low]\n",
+        "    then: [true]\n",
+        "    note: Exempt under ordinance\n",
+    );
+    let dec_table = render_fence(decision, "decision-table").unwrap().unwrap();
+    assert!(
+        dec_table.contains("<th scope=\"col\">Annotation</th>"),
+        "{dec_table}"
+    );
+    assert!(
+        dec_table.contains("<td>Exempt under ordinance</td>"),
+        "{dec_table}"
+    );
+
+    let dec_tree = render_fence(decision, "decision-table layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        dec_tree.contains("<dt>Hit policy</dt><dd>FIRST</dd>"),
+        "{dec_tree}"
+    );
+    assert!(
+        dec_tree.contains("<dt>Description</dt><dd>Determine fee exemption</dd>"),
+        "{dec_tree}"
+    );
+    assert!(
+        dec_tree.contains("<dt>Annotation</dt><dd>Exempt under ordinance</dd>"),
+        "{dec_tree}"
+    );
+    let dec_src = render_fence(decision, "decision-table layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        dec_src.contains("<code class=\"language-yaml\">"),
+        "{dec_src}"
+    );
+    assert!(!dec_src.contains("<table"), "{dec_src}");
+
+    let trace = concat!(
+        "title: Core Controls\n",
+        "requirements:\n",
+        "  - id: REQ-1\n",
+        "    title: Validate input\n",
+        "    status: verified\n",
+        "    owner: Security\n",
+        "    decisions: [ADR-1]\n",
+        "    tests: [test_input]\n",
+        "    notes: Checked at boundary\n",
+        "  - id: REQ-2\n",
+        "    title: Audit log\n",
+        "    status: draft\n",
+    );
+    let trace_table = render_fence(trace, "traceability status=verified")
+        .unwrap()
+        .unwrap();
+    assert!(trace_table.contains("REQ-1"), "{trace_table}");
+    assert!(!trace_table.contains("REQ-2"), "{trace_table}");
+    assert!(
+        trace_table.contains("<th scope=\"col\">Status</th>"),
+        "{trace_table}"
+    );
+    assert!(
+        trace_table.contains("<td>Checked at boundary</td>"),
+        "{trace_table}"
+    );
+
+    let trace_tree = render_fence(trace, "traceability layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        trace_tree.contains("<dt>With decisions</dt><dd>1/2</dd>"),
+        "{trace_tree}"
+    );
+    assert!(
+        trace_tree.contains("<dt>With tests</dt><dd>1/2</dd>"),
+        "{trace_tree}"
+    );
+    assert!(
+        trace_tree.contains("<summary>REQ-1 — Validate input</summary>"),
+        "{trace_tree}"
+    );
+    assert!(
+        render_fence(trace, "traceability status=missing")
+            .unwrap()
+            .is_err()
+    );
+
+    let adr = concat!(
+        "title: Use PostgreSQL\n",
+        "status: Accepted\n",
+        "deciders: [Core, Ops]\n",
+    );
+    let adr_tree = render_fence(adr, "adr layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        adr_tree.contains("<summary>Fields <span class=\"spec-count\">(1)</span></summary>"),
+        "{adr_tree}"
+    );
+    assert!(
+        adr_tree.contains("<dt>deciders</dt><dd>Core, Ops</dd>"),
+        "{adr_tree}"
+    );
+    assert!(!adr_tree.contains("No entries in this view."), "{adr_tree}");
+
+    let net = concat!(
+        "title: Firewall Matrix\n",
+        "rules:\n",
+        "  - id: FW-1\n",
+        "    ports: [80, 443]\n",
+        "    action: allow\n",
+    );
+    let net_table = render_fence(net, "network-matrix").unwrap().unwrap();
+    assert!(net_table.contains("<td>80, 443</td>"), "{net_table}");
+
+    let net_tree = render_fence(net, "network-matrix layout=tree")
+        .unwrap()
+        .unwrap();
+    assert!(net_tree.contains("<summary>FW-1</summary>"), "{net_tree}");
+    assert!(
+        net_tree.contains("<dt>ports</dt><dd>80, 443</dd>"),
+        "{net_tree}"
+    );
+
+    let row_obj: String = (0..10)
+        .map(|i| format!("c{i}: v"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let table_rows: String = (0..95)
+        .map(|_| format!("  - {{{row_obj}}}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let huge_catalog = (0..5)
+        .map(|s| format!("s{s}:\n{table_rows}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(render_fence(&huge_catalog, "slo").unwrap().is_err());
+}
