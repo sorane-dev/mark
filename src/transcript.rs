@@ -4,17 +4,41 @@ use std::{fmt::Write as _, sync::LazyLock};
 
 use regex::Regex;
 
-use crate::inline::escape;
+use crate::{
+    disclosure::{
+        Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+        parse_layout, render_source_only, render_tree, source_label_for_lang,
+    },
+    fence::{attribute, nonempty_attr},
+    inline::escape,
+};
 
 static CUE_TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<[^<>\n]+>|&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);|\n")
         .expect("cue text pattern")
 });
 
-pub(crate) fn render(source: &str, webvtt: bool, title: Option<&str>) -> Result<String, String> {
+struct Cue {
+    id: Option<String>,
+    start: u64,
+    end: u64,
+    html: String,
+    plain: String,
+    speakers: Vec<String>,
+}
+
+pub(crate) fn render(source: &str, webvtt: bool, attrs: &str) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title_attr = nonempty_attr(attrs, "title");
+    let speaker_filter = nonempty_attr(attrs, "speaker");
+    let show_ids = attribute(attrs, "ids").as_deref() == Some("true")
+        || attribute(attrs, "chapters").as_deref() == Some("true");
+
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<_> = normalized.lines().collect();
     let mut index = 0;
+    let mut header_title = None;
     if webvtt {
         if !lines.first().is_some_and(|line| {
             line.strip_prefix("WEBVTT")
@@ -23,14 +47,16 @@ pub(crate) fn render(source: &str, webvtt: bool, title: Option<&str>) -> Result<
         {
             return Err("expected a WEBVTT header and blank line".into());
         }
+        header_title = lines[0]
+            .strip_prefix("WEBVTT")
+            .map(str::trim)
+            .map(|tail| tail.strip_prefix('-').map(str::trim).unwrap_or(tail))
+            .filter(|tail| !tail.is_empty())
+            .map(str::to_owned);
         index = 2;
     }
 
-    let mut html = String::from("<figure class=\"transcript\">");
-    if let Some(title) = title {
-        write!(html, "<figcaption>{}</figcaption>", escape(title)).unwrap();
-    }
-    html.push_str("<dl>");
+    let mut cues = Vec::new();
     let mut last_start = None;
     let mut ids = std::collections::HashSet::new();
     while index < lines.len() {
@@ -72,19 +98,142 @@ pub(crate) fn render(source: &str, webvtt: bool, title: Option<&str>) -> Result<
             return Err(format!("line {start_line}: expected cue text"));
         }
         last_start = Some(start);
-        html.push_str("<dt>");
-        render_time(&mut html, start);
-        html.push_str(" – ");
-        render_time(&mut html, end);
-        html.push_str("</dt><dd>");
-        cue_html(&body.join("\n"), webvtt, &mut html);
-        html.push_str("</dd>");
+        let mut cue_markup = String::new();
+        let mut plain = String::new();
+        let mut speakers = Vec::new();
+        cue_html(
+            &body.join("\n"),
+            webvtt,
+            &mut cue_markup,
+            &mut plain,
+            &mut speakers,
+        );
+        cues.push(Cue {
+            id: id.map(|value| value.trim().to_owned()),
+            start,
+            end,
+            html: cue_markup,
+            plain: plain.trim().to_owned(),
+            speakers,
+        });
     }
-    if last_start.is_none() {
+    if cues.is_empty() {
         return Err("no subtitle cues found".into());
     }
-    html.push_str("</dl></figure>\n");
-    Ok(html)
+
+    let filtered: Vec<Cue> = if let Some(wanted) = speaker_filter.as_deref() {
+        let wanted = wanted.trim();
+        let kept: Vec<Cue> = cues
+            .into_iter()
+            .filter(|cue| {
+                cue.speakers
+                    .iter()
+                    .any(|speaker| speaker.eq_ignore_ascii_case(wanted))
+            })
+            .collect();
+        if kept.is_empty() {
+            return Err("no matching speaker cues".into());
+        }
+        kept
+    } else {
+        cues
+    };
+
+    let title = title_attr.or(header_title);
+    let src_lang = if webvtt { "vtt" } else { "srt" };
+    let default_title = if webvtt {
+        "WebVTT transcript"
+    } else {
+        "SRT transcript"
+    };
+    let config = RenderConfig {
+        prefix: "spec",
+        title: title.as_deref().unwrap_or(default_title),
+        source,
+        source_lang: src_lang,
+        source_label: source_label_for_lang(src_lang),
+        include_source,
+    };
+
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = String::from("<figure class=\"transcript\">");
+            if let Some(title) = title.as_deref() {
+                write!(html, "<figcaption>{}</figcaption>", escape(title)).unwrap();
+            }
+            html.push_str("<dl>");
+            for cue in filtered {
+                html.push_str("<dt>");
+                if show_ids && let Some(id) = cue.id.as_deref().filter(|id| !id.is_empty()) {
+                    write!(
+                        html,
+                        "<span class=\"transcript-cue-id\">{}</span> ",
+                        escape(id)
+                    )
+                    .unwrap();
+                }
+                render_time(&mut html, cue.start);
+                html.push_str(" – ");
+                render_time(&mut html, cue.end);
+                write!(html, "</dt><dd>{}</dd>", cue.html).unwrap();
+            }
+            html.push_str("</dl>");
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            html.push_str("</figure>\n");
+            Ok(html)
+        }
+        Layout::Tree => {
+            let cue_count = filtered.len().to_string();
+            let max_end = filtered.iter().map(|cue| cue.end).max().unwrap_or(0);
+            let duration = format_clock(max_end);
+            let mut all_speakers = Vec::new();
+            for cue in &filtered {
+                for speaker in &cue.speakers {
+                    if !all_speakers.iter().any(|existing| existing == speaker) {
+                        all_speakers.push(speaker.clone());
+                    }
+                }
+            }
+            let speakers_joined = all_speakers.join(", ");
+            let filter_str = speaker_filter.unwrap_or_default();
+            let overview = [
+                ("Format", if webvtt { "WebVTT" } else { "SRT" }),
+                ("Cues", cue_count.as_str()),
+                ("Duration", duration.as_str()),
+                ("Speakers", speakers_joined.as_str()),
+                ("Filter", filter_str.as_str()),
+            ];
+            let entries = filtered
+                .into_iter()
+                .map(|cue| {
+                    let span = format!("{} – {}", format_clock(cue.start), format_clock(cue.end));
+                    let id = cue.id.unwrap_or_default();
+                    let name = if !id.is_empty() && !id.bytes().all(|b| b.is_ascii_digit()) {
+                        format!("{id} ({span})")
+                    } else {
+                        span
+                    };
+                    Entry {
+                        name,
+                        cells: vec![
+                            Cell::Text(id),
+                            Cell::Text(cue.speakers.join(", ")),
+                            Cell::Text(cue.plain),
+                        ],
+                    }
+                })
+                .collect();
+            let sections = [Section {
+                title: "Cues".into(),
+                columns: vec!["Cue".into(), "ID".into(), "Speakers".into(), "Text".into()],
+                entries,
+            }];
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
 }
 
 fn vtt_annotation(line: &str, before_cues: bool) -> bool {
@@ -126,6 +275,17 @@ fn digits(value: &str, minimum: usize, maximum: usize) -> Option<u64> {
     }
 }
 
+fn format_clock(milliseconds: u64) -> String {
+    let seconds = milliseconds / 1000;
+    let fraction = milliseconds % 1000;
+    format!(
+        "{:02}:{:02}:{:02}.{fraction:03}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
+    )
+}
+
 fn render_time(html: &mut String, milliseconds: u64) {
     let seconds = milliseconds / 1000;
     let fraction = milliseconds % 1000;
@@ -152,20 +312,33 @@ fn cue_element(name: &str, webvtt: bool) -> Option<&'static str> {
     }
 }
 
-fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
+fn cue_html(
+    cue: &str,
+    webvtt: bool,
+    html: &mut String,
+    plain: &mut String,
+    speakers: &mut Vec<String>,
+) {
     let mut cursor = 0;
     let mut stack: Vec<(&str, &str)> = Vec::new();
     for token in CUE_TOKENS.find_iter(cue) {
-        html.push_str(&escape(&cue[cursor..token.start()]));
+        let segment = &cue[cursor..token.start()];
+        html.push_str(&escape(segment));
+        plain.push_str(segment);
         cursor = token.end();
         let value = token.as_str();
         if value == "\n" {
             html.push_str("<br>");
+            plain.push(' ');
         } else if value.starts_with('&') {
             if let Some(character) = entity(value) {
-                html.push_str(&escape(character.encode_utf8(&mut [0; 4])));
+                let mut buf = [0; 4];
+                let ch_str = character.encode_utf8(&mut buf);
+                html.push_str(&escape(ch_str));
+                plain.push_str(ch_str);
             } else {
                 html.push_str(&escape(value));
+                plain.push_str(value);
             }
         } else {
             let tag = &value[1..value.len() - 1];
@@ -184,10 +357,11 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
                     continue;
                 }
                 html.push_str(&escape(value));
+                plain.push_str(value);
                 continue;
             }
-            let end_name = tag.find(['.', ' ', '\t']).unwrap_or(tag.len());
-            let name = &tag[..end_name];
+            let tag_head = tag.split([' ', '\t']).next().unwrap_or(tag);
+            let (name, class_tail) = tag_head.split_once('.').unwrap_or((tag_head, ""));
             let lower = name.to_ascii_lowercase();
             let annotation = tag
                 .split_once([' ', '\t'])
@@ -197,6 +371,7 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
                     continue;
                 }
                 html.push_str(&escape(value));
+                plain.push_str(value);
                 continue;
             };
             if lower == "v" && !annotation.is_empty() {
@@ -206,6 +381,9 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
                     escape(annotation)
                 )
                 .unwrap();
+                if !speakers.iter().any(|existing| existing == annotation) {
+                    speakers.push(annotation.to_owned());
+                }
             }
             if lower == "lang"
                 && !annotation.is_empty()
@@ -214,13 +392,31 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
                     .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
             {
                 write!(html, "<span lang=\"{annotation}\">").unwrap();
+            } else if lower == "c" && webvtt && !class_tail.is_empty() {
+                let classes: Vec<String> = class_tail
+                    .split('.')
+                    .filter(|cls| {
+                        !cls.is_empty()
+                            && cls
+                                .bytes()
+                                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_')
+                    })
+                    .map(|cls| format!("transcript-cue-{cls}"))
+                    .collect();
+                if classes.is_empty() {
+                    write!(html, "<{element}>").unwrap();
+                } else {
+                    write!(html, "<span class=\"{}\">", classes.join(" ")).unwrap();
+                }
             } else {
                 write!(html, "<{element}>").unwrap();
             }
             stack.push((name, element));
         }
     }
-    html.push_str(&escape(&cue[cursor..]));
+    let tail = &cue[cursor..];
+    html.push_str(&escape(tail));
+    plain.push_str(tail);
     for (_, element) in stack.into_iter().rev() {
         write!(html, "</{element}>").unwrap();
     }

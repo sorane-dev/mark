@@ -273,6 +273,37 @@ mod publication {
             .is_err()
         );
     }
+
+    #[test]
+    fn terminal_supports_dim_metadata_and_source_disclosure() {
+        let ansi = r"\x1b[2mfaint\x1b[0m";
+        let html = render_fence(ansi, "ansi preview cols=40 rows=5 meta=true source=full")
+            .unwrap()
+            .unwrap();
+        assert!(
+            html.contains("<span class=\"term-fg-16 term-bg-17 term-dim\">faint</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<p class=\"terminal-meta\">ANSI · 40×5</p>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<details class=\"spec-source\"><summary>Original ANSI</summary>"),
+            "{html}"
+        );
+        assert!(html.contains("<code class=\"language-ansi\">"), "{html}");
+        assert!(!html.contains("style="), "{html}");
+
+        let cast = "{\"version\":3,\"term\":{\"cols\":50,\"rows\":10},\"env\":{\"SHELL\":\"/bin/bash\",\"TERM\":\"xterm-256color\"}}\n[0.5,\"o\",\"hi\"]\n[1.0,\"o\",\"!\"]\n";
+        let cast_html = render_fence(cast, "asciicast preview meta=true")
+            .unwrap()
+            .unwrap();
+        assert!(
+            cast_html.contains("<p class=\"terminal-meta\">asciicast v3 · 50×10 · duration 1.5s · SHELL=/bin/bash · TERM=xterm-256color</p>"),
+            "{cast_html}"
+        );
+    }
 }
 
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]

@@ -354,3 +354,46 @@ fn asyncapi_table_schema_and_shacl_support_disclosure_layouts_and_nested_fields(
     );
     assert!(!shacl_source.contains("<table"), "{shacl_source}");
 }
+
+#[test]
+fn abnf_supports_multiple_rules_layouts_and_theme_styles() {
+    use sorane_mark::{Theme, render_fence_with_theme};
+
+    let grammar = "alpha = %x61-7A\ndigit = %x30-39\nextra = %x5F\n";
+    let subset = render_fence(grammar, "abnf preview rule=alpha,digit source=none")
+        .unwrap()
+        .unwrap();
+    let svg = support::decode_svg(&subset);
+    assert!(svg.contains("alpha") && svg.contains("digit"), "{svg}");
+    assert!(!svg.contains("extra"), "{svg}");
+    assert!(!subset.contains("grammar-source"), "{subset}");
+
+    let source_view = render_fence(grammar, "abnf preview rule=digit layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        source_view.contains("<figure class=\"spec-preview\">"),
+        "{source_view}"
+    );
+    assert!(
+        source_view.contains("<code class=\"language-abnf\">"),
+        "{source_view}"
+    );
+    assert!(!source_view.contains("<img"), "{source_view}");
+
+    let theme = Theme::from_yaml(
+        "colors:\n  primary: '#1d4ed8'\n  text: '#0f172a'\n  surface_subtle: '#f1f5f9'\n",
+    )
+    .unwrap();
+    let themed = render_fence_with_theme(grammar, "abnf preview rule=alpha", &theme)
+        .unwrap()
+        .unwrap();
+    let themed_svg = support::decode_svg(&themed);
+    assert!(
+        themed_svg.contains("background: transparent"),
+        "{themed_svg}"
+    );
+    assert!(themed_svg.contains("stroke: #1d4ed8"), "{themed_svg}");
+    assert!(themed_svg.contains("fill: #0f172a"), "{themed_svg}");
+    assert!(themed_svg.contains("fill: #f1f5f9"), "{themed_svg}");
+}

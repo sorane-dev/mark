@@ -377,17 +377,17 @@ Desk --> Applicant: 受付番号
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
 | `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
-| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
-| `gpx preview` | Route and track maps with waypoints, plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, and attribution. |
+| `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
 | `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
 | `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
-| `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |
+| `abnf preview` | Theme-styled railroad SVG with `rule=RuleA,RuleB`, `layout=diagram \| source`, and `source=full \| none`. |
 | `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
 | `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
-| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot. |
+| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
@@ -461,8 +461,16 @@ for complete examples. Failed previews keep their original fenced source.
   Use `cols=… rows=…` to set the screen size. Asciicast accepts v2 and v3
   recordings, honors resize events, and shows the visible screen after the
   final event or at `at=SECONDS`. It displays up to 160 columns by 80 rows.
-  The stylesheet renders a fixed 16-color palette, with 256-color and RGB
-  values mapped to the nearest palette color.
+  The stylesheet renders a fixed 16-color palette (plus `term-dim` styling),
+  with 256-color and RGB values mapped to the nearest palette color. Add
+  `meta=true` for a format/dimensions/duration/shell metadata summary and
+  `source=full` for a collapsed source copy.
+- `diff preview` / `patch preview` display a file/addition/deletion stats
+  summary (`stats=false` to hide) and support `layout=table | tree | source`
+  plus `source=full`. `vtt preview` / `webvtt preview` / `srt preview` fall back
+  to the WebVTT header title and support `speaker=…`, `ids=true` /
+  `chapters=true`, `<c.class>` highlight spans, `layout=table | tree | source`,
+  and `source=full`.
 - Put one BibTeX bibliography or CSL-JSON array in the first block after
   front matter. The Sorane numeric style shows up to 128 entries in input
   order. Use `{{cite:Guide#12; Survey}}` for citation links and
@@ -476,11 +484,12 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
 #### Grammars and machine-readable specifications
 
 - `abnf preview` renders RFC 5234 rules and RFC 7405 string literals as
-  a railroad diagram. It joins incremental `=/` alternatives using
+  a theme-styled railroad diagram. It joins incremental `=/` alternatives using
   case-insensitive rule names and labels the repetition bounds. Use
-  `rule=Name` to select a rule and `alt=…` to name the diagram. The original
-  fence text is available beneath the diagram. Groups and options are
-  limited to 32 levels, and the diagram to 1,024 grammar nodes.
+  `rule=RuleA,RuleB` to select one or more rules, `alt=…` to name the
+  diagram, `layout=diagram | source`, and `source=full | none` (the original
+  fence disclosure is shown by default). Groups and options are limited to
+  32 levels, and the diagram to 1,024 grammar nodes.
 - `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
   operation direction, channel address, message content type, payload and header
   fields (including nested objects, arrays of objects, `allOf` composition,
@@ -556,10 +565,14 @@ The viewport fits the supplied geometry. Web Mercator clamps latitudes to
 ±85.05112878°, and the largest gap between longitudes determines the map
 seam. Include a feature with `"properties":{"role":"basemap"}` to draw
 muted background geometry from the same fence. `properties.name` or
-`properties.title` supplies labels. `labels=false` hides the visible
-labels, `legend=true` adds a geometry legend, and `attribution="…"` adds
-a caption below the image. Map sources are limited to 2 MiB and 20,000
-positions, counting both decoded and expanded TopoJSON arcs.
+`properties.title` supplies labels, and `simplestyle-spec` properties
+(`fill`, `fill-opacity`, `stroke`, `stroke-width`, `stroke-opacity`,
+`marker-color`, `marker-size`) style individual features on top of theme
+palettes. `labels=false` hides the visible labels, `legend=true` adds a
+geometry legend, `scale=true` draws a geodesic scale bar, `north=true` adds a
+north arrow, and `attribution="…"` adds a caption below the image. Map sources
+are limited to 2 MiB and 20,000 positions, counting both decoded and expanded
+TopoJSON arcs.
 
 With `operation=…`, OpenAPI shows the selected operation's parameters,
 request content and response content. OpenAPI and JSON Schema follow

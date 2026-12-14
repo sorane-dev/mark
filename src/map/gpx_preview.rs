@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use gpx::Waypoint;
 
-use super::{Feature, Map, Point, Shape};
+use super::{Feature, Map, MapOptions, Point, Shape};
 use crate::{
     fence::{DiagramImage, attribute, render_image},
     inline::escape,
@@ -48,7 +48,7 @@ pub(crate) fn render(
             .collect::<Result<Vec<_>, _>>()?;
         let feature = Feature {
             name: name.unwrap_or_default(),
-            background: false,
+            ..Feature::default()
         };
         profile.segment(&positions, points)?;
         match positions.as_slice() {
@@ -61,7 +61,7 @@ pub(crate) fn render(
         let point = position(&mut map, waypoint)?;
         let feature = Feature {
             name: waypoint.name.as_deref().unwrap_or_default(),
-            background: false,
+            ..Feature::default()
         };
         map.shapes.push(Shape::Point(point, feature));
     }
@@ -70,11 +70,20 @@ pub(crate) fn render(
     if view.as_deref() != Some("profile") {
         let labels = attribute(attrs, "labels").as_deref() != Some("false");
         let legend = attribute(attrs, "legend").as_deref() == Some("true");
+        let scale = attribute(attrs, "scale").as_deref() == Some("true");
+        let north = attribute(attrs, "north").as_deref() == Some("true");
+        let options = MapOptions {
+            labels,
+            legend,
+            scale,
+            north,
+            theme,
+        };
         html.push_str(&render_image(
             source,
             "gpx",
             attrs,
-            DiagramImage::Svg(map.svg(labels, legend)?),
+            DiagramImage::Svg(map.svg(&options)?),
         )?);
     }
     if view.as_deref() != Some("map") {

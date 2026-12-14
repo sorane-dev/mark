@@ -105,6 +105,12 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "ntriples" => "Original N-Triples",
         "ics" | "icalendar" => "Original iCalendar",
         "gherkin" => "Original Gherkin",
+        "diff" | "patch" => "Original diff",
+        "vtt" | "webvtt" => "Original WebVTT",
+        "srt" => "Original SRT",
+        "ansi" => "Original ANSI",
+        "asciicast" => "Original asciicast",
+        "abnf" => "Original ABNF",
         _ => "Original source",
     }
 }

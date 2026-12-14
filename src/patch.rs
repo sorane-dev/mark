@@ -2,35 +2,99 @@
 
 use std::fmt::Write as _;
 
-use crate::inline::escape;
+use crate::{
+    disclosure::{
+        Layout, RenderConfig, append_source_disclosure, parse_include_source, parse_layout,
+        render_source_only, source_label_for_lang,
+    },
+    fence::{attribute, nonempty_attr},
+    inline::escape,
+};
 
 const NO_NEWLINE: &str = "\\ No newline at end of file";
 
-pub(crate) fn render(source: &str, title: Option<&str>) -> Result<String, String> {
+struct ParsedFile {
+    label: String,
+    inner_html: String,
+    added: usize,
+    removed: usize,
+}
+
+pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title = nonempty_attr(attrs, "title");
+    let show_stats = attribute(attrs, "stats").as_deref() != Some("false");
+
     let lines: Vec<_> = source.lines().collect();
     let mut remaining = lines.as_slice();
-    let mut html = String::from("<figure class=\"patch-preview\">");
-    if let Some(title) = title {
-        write!(html, "<figcaption>{}</figcaption>", escape(title)).unwrap();
-    }
-    let mut files = 0;
+    let mut parsed_files = Vec::new();
     while let Some(line) = remaining.first() {
         if line.is_empty() {
             remaining = &remaining[1..];
             continue;
         }
-        file(&mut remaining, &mut html)
+        let parsed = file(&mut remaining)
             .map_err(|message| format!("line {}: {message}", lines.len() - remaining.len() + 1))?;
-        files += 1;
+        parsed_files.push(parsed);
     }
-    if files == 0 {
+    if parsed_files.is_empty() {
         return Err("expected a unified diff".into());
+    }
+
+    let config = RenderConfig {
+        prefix: "spec",
+        title: title.as_deref().unwrap_or("Unified diff"),
+        source,
+        source_lang: "diff",
+        source_label: source_label_for_lang("diff"),
+        include_source,
+    };
+    if layout == Layout::Source {
+        return Ok(render_source_only(&config));
+    }
+
+    let mut html = String::from("<figure class=\"patch-preview\">");
+    if let Some(title) = title.as_deref() {
+        write!(html, "<figcaption>{}</figcaption>", escape(title)).unwrap();
+    }
+    if show_stats {
+        let total_added: usize = parsed_files.iter().map(|item| item.added).sum();
+        let total_removed: usize = parsed_files.iter().map(|item| item.removed).sum();
+        let file_count = parsed_files.len();
+        let file_word = if file_count == 1 { "file" } else { "files" };
+        write!(
+            html,
+            "<p class=\"patch-stats\"><span class=\"patch-stat-files\">{file_count} {file_word}</span> <span class=\"patch-stat-added\">+{total_added}</span> <span class=\"patch-stat-removed\">-{total_removed}</span></p>"
+        )
+        .unwrap();
+    }
+    let open = if parsed_files.len() == 1 { " open" } else { "" };
+    for parsed in parsed_files {
+        if layout == Layout::Tree {
+            write!(
+                html,
+                "<details class=\"patch-file-disclosure\"{open}><summary>{} <span class=\"patch-file-stats\"><span class=\"patch-stat-added\">+{}</span> <span class=\"patch-stat-removed\">-{}</span></span></summary><div class=\"patch-file\">{}</div></details>",
+                parsed.label, parsed.added, parsed.removed, parsed.inner_html
+            )
+            .unwrap();
+        } else {
+            write!(
+                html,
+                "<div class=\"patch-file\">{}</div>",
+                parsed.inner_html
+            )
+            .unwrap();
+        }
+    }
+    if include_source {
+        append_source_disclosure(&mut html, &config);
     }
     html.push_str("</figure>\n");
     Ok(html)
 }
 
-fn file(lines: &mut &[&str], html: &mut String) -> Result<(), &'static str> {
+fn file(lines: &mut &[&str]) -> Result<ParsedFile, &'static str> {
     let git_header = take_prefix(lines, "diff --git ");
     let mut metadata = Vec::new();
     if git_header.is_some() {
@@ -73,32 +137,39 @@ fn file(lines: &mut &[&str], html: &mut String) -> Result<(), &'static str> {
     {
         return Err("expected a text hunk or the next Git file header");
     }
-    html.push_str("<div class=\"patch-file\">");
+    let mut inner_html = String::new();
     let label = match paths {
         Some((old, new)) => format!("{} → {}", escape(old), escape(new)),
         None => git_header.map_or_else(|| "Unified diff".into(), escape),
     };
+    let mut added = 0;
+    let mut removed = 0;
     if has_changes {
         write!(
-            html,
+            inner_html,
             "<table><caption>{label}</caption><thead><tr><th scope=\"col\">Old</th><th scope=\"col\">New</th><th scope=\"col\">Change</th></tr></thead>"
-        ).unwrap();
+        )
+        .unwrap();
         while let Some(header) = take_prefix(lines, "@@ ") {
-            hunk(header, lines, html)?;
+            hunk(header, lines, &mut inner_html, &mut added, &mut removed)?;
         }
-        html.push_str("</table>");
+        inner_html.push_str("</table>");
     } else {
-        write!(html, "<p class=\"patch-file-label\">{label}</p>").unwrap();
+        write!(inner_html, "<p class=\"patch-file-label\">{label}</p>").unwrap();
     }
     if !metadata.is_empty() {
-        html.push_str("<ul class=\"patch-metadata\">");
+        inner_html.push_str("<ul class=\"patch-metadata\">");
         for line in metadata {
-            write!(html, "<li><code>{}</code></li>", escape(line)).unwrap();
+            write!(inner_html, "<li><code>{}</code></li>", escape(line)).unwrap();
         }
-        html.push_str("</ul>");
+        inner_html.push_str("</ul>");
     }
-    html.push_str("</div>");
-    Ok(())
+    Ok(ParsedFile {
+        label,
+        inner_html,
+        added,
+        removed,
+    })
 }
 
 fn path_label(path: &str) -> &str {
@@ -132,7 +203,13 @@ fn range(field: &str, sign: char) -> Option<(u64, u64)> {
     Some((start, start.checked_add(count)?))
 }
 
-fn hunk(header: &str, lines: &mut &[&str], html: &mut String) -> Result<(), &'static str> {
+fn hunk(
+    header: &str,
+    lines: &mut &[&str],
+    html: &mut String,
+    added: &mut usize,
+    removed: &mut usize,
+) -> Result<(), &'static str> {
     let (ranges, section) = header.split_once(" @@").ok_or("invalid hunk header")?;
     if !section.is_empty() && !section.starts_with([' ', '\t']) {
         return Err("invalid hunk header");
@@ -149,15 +226,22 @@ fn hunk(header: &str, lines: &mut &[&str], html: &mut String) -> Result<(), &'st
         html,
         "<tbody><tr class=\"patch-hunk\"><th colspan=\"3\" scope=\"rowgroup\"><code>@@ {}</code></th></tr>",
         escape(header)
-    ).unwrap();
+    )
+    .unwrap();
     while old < end_old || new < end_new {
         let [line, rest @ ..] = *lines else {
             return Err("truncated hunk");
         };
         let (class, old_line, new_line) = match line.as_bytes().first() {
             Some(b' ') if old < end_old && new < end_new => ("context", true, true),
-            Some(b'-') if old < end_old => ("removed", true, false),
-            Some(b'+') if new < end_new => ("added", false, true),
+            Some(b'-') if old < end_old => {
+                *removed += 1;
+                ("removed", true, false)
+            }
+            Some(b'+') if new < end_new => {
+                *added += 1;
+                ("added", false, true)
+            }
             _ => return Err("line does not match the hunk ranges"),
         };
         write!(html, "<tr class=\"patch-{class}\">").unwrap();

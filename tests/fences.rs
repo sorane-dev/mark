@@ -374,6 +374,82 @@ fn static_map_paints_context_first_and_renders_readable_labels_attribution_and_l
     assert!(plain.contains("<title>東避難所</title>"));
 }
 
+#[cfg(feature = "maps")]
+#[test]
+fn geojson_supports_simplestyle_scale_north_and_theme_palettes() {
+    use sorane_mark::{Theme, render_fence_with_theme};
+
+    let geo = r##"{
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "properties": {
+            "name": "Zone A",
+            "fill": "#10b981",
+            "fill-opacity": 0.4,
+            "stroke": "#047857",
+            "stroke-width": 2.5,
+            "stroke-opacity": 0.8
+          },
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[139.70, 35.65], [139.80, 35.65], [139.80, 35.72], [139.70, 35.72], [139.70, 35.65]]]
+          }
+        },
+        {
+          "type": "Feature",
+          "properties": {
+            "name": "Point B",
+            "marker-color": "#f59e0b",
+            "marker-size": "large"
+          },
+          "geometry": { "type": "Point", "coordinates": [139.75, 35.68] }
+        },
+        {
+          "type": "Feature",
+          "properties": {
+            "name": "Unsafe Color Ignored",
+            "fill": "url(https://evil.invalid)",
+            "marker-color": "not-a-color"
+          },
+          "geometry": { "type": "Point", "coordinates": [139.72, 35.66] }
+        }
+      ]
+    }"##;
+    let svg = support::decode_svg(
+        &render_fence(geo, "geojson scale=true north=true legend=true")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(svg.contains(r##"fill="#10b981""##), "{svg}");
+    assert!(svg.contains(r#"fill-opacity="0.40""#), "{svg}");
+    assert!(svg.contains(r##"stroke="#047857""##), "{svg}");
+    assert!(svg.contains(r#"stroke-width="2.50""#), "{svg}");
+    assert!(svg.contains(r##"r="7.5" fill="#f59e0b""##), "{svg}");
+    assert!(!svg.contains("evil.invalid"), "{svg}");
+    assert!(svg.contains(r#"class="map-scale""#), "{svg}");
+    assert!(svg.contains(r#"class="map-north""#), "{svg}");
+    assert!(
+        svg.contains(" km</text>") || svg.contains(" m</text>"),
+        "{svg}"
+    );
+
+    let theme =
+        Theme::from_yaml("colors:\n  chart: [\"#135b90\", \"#7c3aed\", \"#0f766e\"]\n").unwrap();
+    let unstyled = r#"{"type":"FeatureCollection","features":[
+      {"type":"Feature","geometry":{"type":"Point","coordinates":[139.7,35.6]}},
+      {"type":"Feature","geometry":{"type":"LineString","coordinates":[[139.7,35.6],[139.8,35.7]]}}
+    ]}"#;
+    let themed_svg = support::decode_svg(
+        &render_fence_with_theme(unstyled, "geojson legend=true", &theme)
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(themed_svg.contains(r##"fill="#135b90""##), "{themed_svg}");
+    assert!(themed_svg.contains(r##"stroke="#7c3aed""##), "{themed_svg}");
+}
+
 #[cfg(not(any(
     feature = "diagrams",
     feature = "maps",

@@ -260,13 +260,8 @@ fn render_module(
             crate::map::gpx_preview::render(_source, attrs, _theme)
         }
         #[cfg(feature = "maps")]
-        FenceModule::Maps => crate::map::render(
-            _source,
-            language == "topojson",
-            attribute(attrs, "labels").as_deref() != Some("false"),
-            attribute(attrs, "legend").as_deref() == Some("true"),
-        )
-        .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
+        FenceModule::Maps => crate::map::render(_source, language == "topojson", attrs, _theme)
+            .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
         #[cfg(feature = "browser-mockups")]
         FenceModule::BrowserMockups => crate::browser::render(_source, attrs)
             .and_then(|image| render_image(_source, language, attrs, image)),
@@ -284,7 +279,7 @@ fn render_module(
         #[cfg(feature = "references")]
         FenceModule::References => crate::academic::render(_source, language),
         #[cfg(feature = "grammars")]
-        FenceModule::Grammars => crate::grammar::render(_source, attrs),
+        FenceModule::Grammars => crate::grammar::render(_source, attrs, _theme),
         #[allow(unreachable_patterns)]
         module => Err(module.unavailable()),
     })
@@ -374,12 +369,8 @@ fn render_core(
                 DiagramImage::Svg(source.to_owned()),
             )
         }
-        "diff" | "patch" => crate::patch::render(source, nonempty_attr(attrs, "title").as_deref()),
-        "vtt" | "webvtt" | "srt" => crate::transcript::render(
-            source,
-            language != "srt",
-            nonempty_attr(attrs, "title").as_deref(),
-        ),
+        "diff" | "patch" => crate::patch::render(source, attrs),
+        "vtt" | "webvtt" | "srt" => crate::transcript::render(source, language != "srt", attrs),
         #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
         "typst" => crate::typst_preview::render(source, attrs),
         #[cfg(not(all(feature = "typst-preview", not(target_arch = "wasm32"))))]
