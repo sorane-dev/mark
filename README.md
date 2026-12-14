@@ -371,12 +371,12 @@ Desk --> Applicant: 受付番号
 | Fences | Output |
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
-| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN XML uses the first DI view. YAML workflows and Structurizr JSON views are arranged automatically. Conditions and default BPMN routes appear in edge labels. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots. A CSV chart uses column bars. |
+| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
 | `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
-| `gpx preview` | Route and track maps with waypoints, plus an elevation profile when heights are available. |
-| `icalendar preview` | A static event table for an explicit date range and display timezone. |
-| `jsoncanvas` | Static SVG with text, groups, labeled references, and edges at the submitted coordinates. |
+| `gpx preview` | Route and track maps with waypoints, plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
+| `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
 | `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |
@@ -389,7 +389,7 @@ Desk --> Applicant: 受付番号
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
-| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. For `openapi`, `json-schema`, `dmn` and `sql-ddl`, use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
 
 Generated diagrams, charts, maps, and document previews use transparent SVG
@@ -475,8 +475,9 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   fence text is available beneath the diagram. Groups and options are
   limited to 32 levels, and the diagram to 1,024 grammar nodes.
 - `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
-  operation direction, channel address, message content type, top-level
-  payload and header fields, and examples. Select by `operation=…` or
+  operation direction, channel address, message content type, payload and header
+  fields (including nested objects, arrays of objects, `allOf` composition,
+  constraints, and `format`), and examples. Select by `operation=…` or
   `channel=…`, using the channel identifier or address. Local JSON Pointers
   are expanded and unresolved references appear as text. The plain
   `asyncapi` fence continues to render a generic specification table.
@@ -498,6 +499,13 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   select names and descriptions as in the SKOS table. Paths can include
   sequences, alternatives, inverse links, and repetition. The tables
   document the constraints in the fence for readers.
+- `openapi`, `json-schema`, `dmn`, `sql-ddl`, `asyncapi preview`,
+  `table-schema preview`, and `turtle preview view=shacl` default to
+  `layout=table` and also accept `layout=tree` (responsive disclosure view),
+  `layout=source` (source code preview), and `source=full` (appending a
+  collapsed original source disclosure). `openapi` and `json-schema` also
+  expand formats, nullable/array types, `oneOf`/`anyOf`/`allOf` combinators,
+  nested objects, and schema constraints.
 
 See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 

@@ -4,12 +4,15 @@ use std::sync::Once;
 
 use charts_rs::{
     BarChart, BoxPlotChart, BoxPlotSeries, Color, DiagramLanguage, DiagramRenderOptions,
-    HeatmapChart, HistogramChart, HorizontalBarChart, LineChart, PieChart, RadarChart,
-    RadarIndicator, ScatterChart, Series,
+    HeatmapChart, HistogramChart, HorizontalBarChart, LineChart, PieChart, Position, RadarChart,
+    RadarIndicator, ScatterChart, Series, YAxisConfig,
 };
 use serde::Deserialize;
 
-use crate::metadata::parse_yaml;
+use crate::{
+    fence::{attribute, nonempty_attr},
+    metadata::parse_yaml,
+};
 
 pub(crate) fn quote(label: &str) -> String {
     serde_json::to_string(label).expect("strings can be encoded")
@@ -32,14 +35,32 @@ pub(crate) fn render_diagram(language: DiagramLanguage, source: &str) -> Result<
 
 #[derive(Deserialize)]
 struct Chart {
-    #[serde(rename = "type", alias = "kind", alias = "chart", default = "column")]
-    kind: String,
+    #[serde(rename = "type", alias = "kind", alias = "chart", default)]
+    kind: Option<String>,
     #[serde(default)]
     title: String,
+    #[serde(default, alias = "sub_title")]
+    subtitle: String,
+    #[serde(default, alias = "x_label")]
+    x_title: String,
+    #[serde(default, alias = "y_label")]
+    y_title: String,
+    #[serde(default)]
+    unit: String,
+    #[serde(default)]
+    y_min: Option<f32>,
+    #[serde(default)]
+    y_max: Option<f32>,
     #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+    #[serde(default)]
+    legend: Option<LegendOption>,
+    #[serde(default)]
+    smooth: bool,
+    #[serde(default, alias = "data_labels", alias = "labels_show")]
+    show_values: bool,
     #[serde(default, alias = "labels", alias = "x")]
     categories: Vec<Label>,
     #[serde(default)]
@@ -48,8 +69,11 @@ struct Chart {
     series: Vec<InputSeries>,
 }
 
-fn column() -> String {
-    "column".into()
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LegendOption {
+    Show(bool),
+    Position(String),
 }
 
 #[derive(Deserialize)]
@@ -62,8 +86,11 @@ enum Label {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum InputSeries {
-    Named { name: String, values: Vec<Sample> },
-    Mapping(std::collections::BTreeMap<String, Vec<Sample>>),
+    Named {
+        name: String,
+        values: Vec<Option<Sample>>,
+    },
+    Mapping(std::collections::BTreeMap<String, Vec<Option<Sample>>>),
 }
 
 #[derive(Deserialize)]
@@ -82,17 +109,86 @@ impl Sample {
     }
 }
 
-fn scalars(samples: &[Sample]) -> Result<Vec<f32>, String> {
+fn scalars(samples: &[Option<Sample>]) -> Result<Vec<f32>, String> {
     samples
         .iter()
         .map(|sample| match sample {
-            Sample::Scalar(value) => Ok(*value),
-            Sample::Tuple(_) => Err("expected scalar series values".into()),
+            Some(Sample::Scalar(value)) => Ok(*value),
+            Some(Sample::Tuple(_)) => Err("expected scalar series values".into()),
+            None => Err("expected finite numeric values without gaps for this chart type".into()),
         })
         .collect()
 }
 
-pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
+fn nullable_scalars(samples: &[Option<Sample>]) -> Result<Vec<Option<f32>>, String> {
+    samples
+        .iter()
+        .map(|sample| match sample {
+            Some(Sample::Scalar(value)) => Ok(Some(*value)),
+            Some(Sample::Tuple(_)) => Err("expected scalar series values".into()),
+            None => Ok(None),
+        })
+        .collect()
+}
+
+fn optional_u32_attr(attrs: &str, name: &str) -> Result<Option<u32>, String> {
+    let Some(value) = attribute(attrs, name) else {
+        return Ok(None);
+    };
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| value.parse::<u32>().ok())
+        .flatten()
+        .map(Some)
+        .ok_or_else(|| format!("expected integer {name} attribute"))
+}
+
+fn parse_legend_str(raw: &str) -> Result<(Option<bool>, Option<Position>), String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "show" => Ok((Some(true), None)),
+        "false" | "none" | "hide" => Ok((Some(false), None)),
+        "top" => Ok((Some(true), Some(Position::Top))),
+        "bottom" => Ok((Some(true), Some(Position::Bottom))),
+        "left" => Ok((Some(true), Some(Position::Left))),
+        "right" => Ok((Some(true), Some(Position::Right))),
+        _ => Err(format!("unsupported legend setting {raw}")),
+    }
+}
+
+fn apply_y_axis(
+    y_axes: &mut Vec<YAxisConfig>,
+    y_title: &str,
+    y_min: Option<f32>,
+    y_max: Option<f32>,
+    y_formatter: Option<&str>,
+) {
+    if y_title.is_empty() && y_min.is_none() && y_max.is_none() && y_formatter.is_none() {
+        return;
+    }
+    if y_axes.is_empty() {
+        y_axes.push(YAxisConfig::default());
+    }
+    let axis = &mut y_axes[0];
+    if !y_title.is_empty() {
+        axis.title = Some(y_title.to_owned());
+    }
+    if y_min.is_some() {
+        axis.min = y_min;
+    }
+    if y_max.is_some() {
+        axis.max = y_max;
+    }
+    if let Some(formatter) = y_formatter {
+        axis.formatter = Some(formatter.to_owned());
+    }
+}
+
+pub(crate) fn render(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
     let chart: Chart = match parse_yaml(source) {
         Ok(chart) => chart,
         Err(yaml_error) => match from_csv(source) {
@@ -110,6 +206,76 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
             }
         },
     };
+    let kind = chart
+        .kind
+        .or_else(|| attribute(attrs, "type"))
+        .unwrap_or_else(|| "column".into());
+    let title = if chart.title.is_empty() {
+        nonempty_attr(attrs, "title").unwrap_or_default()
+    } else {
+        chart.title
+    };
+    let subtitle = if chart.subtitle.is_empty() {
+        nonempty_attr(attrs, "subtitle").unwrap_or_default()
+    } else {
+        chart.subtitle
+    };
+    let x_title = if chart.x_title.is_empty() {
+        nonempty_attr(attrs, "x_title").unwrap_or_default()
+    } else {
+        chart.x_title
+    };
+    let y_title = if chart.y_title.is_empty() {
+        nonempty_attr(attrs, "y_title").unwrap_or_default()
+    } else {
+        chart.y_title
+    };
+    let unit = if chart.unit.is_empty() {
+        nonempty_attr(attrs, "unit").unwrap_or_default()
+    } else {
+        chart.unit
+    };
+    let attr_width = optional_u32_attr(attrs, "width")?;
+    let attr_height = optional_u32_attr(attrs, "height")?;
+    let width = chart.width.or(attr_width);
+    let height = chart.height.or(attr_height);
+    let (legend_show, legend_position) = match chart.legend {
+        Some(LegendOption::Show(show)) => (Some(show), None),
+        Some(LegendOption::Position(raw)) => parse_legend_str(&raw)?,
+        None => match attribute(attrs, "legend") {
+            Some(raw) => parse_legend_str(&raw)?,
+            None => (None, None),
+        },
+    };
+    let smooth = chart.smooth || attribute(attrs, "smooth").as_deref() == Some("true");
+    let show_values = chart.show_values || attribute(attrs, "values").as_deref() == Some("true");
+
+    for (name, val) in [("y_min", chart.y_min), ("y_max", chart.y_max)] {
+        if let Some(v) = val
+            && (!v.is_finite() || v.abs() > 1e15)
+        {
+            return Err(format!("{name} must be finite"));
+        }
+    }
+    if let (Some(min), Some(max)) = (chart.y_min, chart.y_max)
+        && min >= max
+    {
+        return Err("expected y_min < y_max".into());
+    }
+    let y_formatter = (!unit.is_empty()).then(|| {
+        if unit == "%"
+            || unit.starts_with('°')
+            || !unit
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric())
+        {
+            format!("{{c}}{unit}")
+        } else {
+            format!("{{c}} {unit}")
+        }
+    });
+
     let categories: Vec<String> = chart
         .categories
         .into_iter()
@@ -127,9 +293,14 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
         };
         if values.is_empty()
             || values.len() > 1_000
-            || values.iter().any(|sample| sample.numbers().len() > 5)
+            || values.iter().all(Option::is_none)
             || values
                 .iter()
+                .flatten()
+                .any(|sample| sample.numbers().len() > 5)
+            || values
+                .iter()
+                .flatten()
                 .flat_map(Sample::numbers)
                 .any(|value| !value.is_finite() || value.abs() > 1e15)
         {
@@ -149,43 +320,73 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
     macro_rules! draw {
         ($chart:expr) => {{
             let mut plot = $chart;
-            plot.title.text = chart.title;
+            plot.title.text = title;
+            if !subtitle.is_empty() {
+                plot.sub_title.text = subtitle;
+            }
+            if !x_title.is_empty() {
+                plot.x_axis.title = x_title;
+            }
+            if legend_show.is_some() {
+                plot.legend.show = legend_show;
+            }
+            if let Some(pos) = legend_position {
+                plot.legend.position = Some(pos);
+            }
+            if show_values {
+                plot.series.label.hide_overlap = true;
+            }
             plot.background_color.a = 0;
             if !palette.is_empty() {
                 plot.series.colors.clone_from(&palette);
             }
-            if let Some(width) = chart.width {
+            if let Some(width) = width {
                 plot.width = width.clamp(160, 1600) as f32;
             }
-            if let Some(height) = chart.height {
+            if let Some(height) = height {
                 plot.height = height.clamp(120, 1200) as f32;
             }
             plot.svg().map_err(|error| error.to_string())
         }};
     }
 
-    match chart.kind.as_str() {
+    match kind.as_str() {
         "scatter" => {
             let series = inputs
                 .iter()
                 .map(|(name, samples)| {
                     let mut points = Vec::with_capacity(samples.len() * 2);
                     for sample in samples {
+                        let Some(sample) = sample else {
+                            return Err("scatter points must be [x, y] pairs");
+                        };
                         let [x, y] = sample.numbers() else {
                             return Err("scatter points must be [x, y] pairs");
                         };
                         points.extend([*x, *y]);
                     }
-                    Ok(Series::from((name.as_str(), points)))
+                    let mut s = Series::from((name.as_str(), points));
+                    s.label_show = show_values;
+                    Ok(s)
                 })
                 .collect::<Result<_, _>>()?;
-            return draw!(ScatterChart::new(series));
+            let mut plot = ScatterChart::new(series);
+            apply_y_axis(
+                &mut plot.y_axis_configs,
+                &y_title,
+                chart.y_min,
+                chart.y_max,
+                y_formatter.as_deref(),
+            );
+            return draw!(plot);
         }
         "histogram" => {
             let series = inputs
                 .iter()
                 .map(|(name, samples)| {
-                    Ok::<_, String>(Series::from((name.as_str(), scalars(samples)?)))
+                    let mut s = Series::from((name.as_str(), scalars(samples)?));
+                    s.label_show = show_values;
+                    Ok::<_, String>(s)
                 })
                 .collect::<Result<_, _>>()?;
             let mut plot = HistogramChart::new(series);
@@ -195,6 +396,13 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
                 }
                 plot.bin_count = bins;
             }
+            apply_y_axis(
+                &mut plot.y_axis_configs,
+                &y_title,
+                chart.y_min,
+                chart.y_max,
+                y_formatter.as_deref(),
+            );
             return draw!(plot);
         }
         _ => {}
@@ -207,13 +415,16 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
     {
         return Err("series values must match the chart categories".into());
     }
-    if chart.kind == "boxplot" || chart.kind == "box-plot" {
+    if kind == "boxplot" || kind == "box-plot" {
         let series = inputs
             .into_iter()
             .map(|(name, samples)| {
                 let data = samples
                     .iter()
                     .map(|sample| {
+                        let Some(sample) = sample else {
+                            return Err("box plots require [min, q1, median, q3, max]");
+                        };
                         let values: [f32; 5] = sample
                             .numbers()
                             .try_into()
@@ -231,9 +442,17 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
                 })
             })
             .collect::<Result<_, _>>()?;
-        return draw!(BoxPlotChart::new(series, categories));
+        let mut plot = BoxPlotChart::new(series, categories);
+        apply_y_axis(
+            &mut plot.y_axis_configs,
+            &y_title,
+            chart.y_min,
+            chart.y_max,
+            y_formatter.as_deref(),
+        );
+        return draw!(plot);
     }
-    if chart.kind == "heatmap" {
+    if kind == "heatmap" {
         let mut rows = Vec::with_capacity(inputs.len());
         let mut cells = Vec::with_capacity(inputs.len() * categories.len());
         for (name, samples) in inputs {
@@ -262,18 +481,29 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
         };
         return draw!(plot);
     }
-    let mut series = inputs
-        .iter()
-        .map(|(name, samples)| Ok::<_, String>(Series::from((name.as_str(), scalars(samples)?))))
-        .collect::<Result<Vec<_>, _>>()?;
 
     let percent = matches!(
-        chart.kind.as_str(),
+        kind.as_str(),
         "percent-stacked-column"
             | "100%-stacked-column"
             | "percent-stacked-bar"
             | "100%-stacked-bar"
     );
+    let require_complete =
+        percent || matches!(kind.as_str(), "pie" | "doughnut" | "donut" | "radar");
+    let mut series = inputs
+        .iter()
+        .map(|(name, samples)| {
+            let mut s = if require_complete {
+                Series::from((name.as_str(), scalars(samples)?))
+            } else {
+                Series::from((name.as_str(), nullable_scalars(samples)?))
+            };
+            s.label_show = show_values;
+            Ok::<_, String>(s)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
     if percent {
         for index in 0..categories.len() {
             let total: f32 = series.iter().filter_map(|series| series.data[index]).sum();
@@ -292,24 +522,50 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
             }
         }
     }
-    if chart.kind.contains("stacked") {
+    if kind.contains("stacked") {
         for series in &mut series {
             series.stack = Some("total".into());
         }
     }
 
-    match chart.kind.as_str() {
+    match kind.as_str() {
         "column"
         | "clustered-column"
         | "stacked-column"
         | "percent-stacked-column"
-        | "100%-stacked-column" => draw!(BarChart::new(series, categories)),
+        | "100%-stacked-column" => {
+            let mut plot = BarChart::new(series, categories);
+            apply_y_axis(
+                &mut plot.y_axis_configs,
+                &y_title,
+                chart.y_min,
+                chart.y_max,
+                y_formatter.as_deref(),
+            );
+            draw!(plot)
+        }
         "bar" | "clustered-bar" | "stacked-bar" | "percent-stacked-bar" | "100%-stacked-bar" => {
-            draw!(HorizontalBarChart::new(series, categories))
+            let mut plot = HorizontalBarChart::new(series, categories);
+            apply_y_axis(
+                &mut plot.y_axis_configs,
+                &y_title,
+                chart.y_min,
+                chart.y_max,
+                y_formatter.as_deref(),
+            );
+            draw!(plot)
         }
         "line" | "stacked-line" | "area" | "stacked-area" => {
             let mut plot = LineChart::new(series, categories);
-            plot.series.fill = chart.kind.ends_with("area");
+            plot.series.fill = kind.ends_with("area");
+            plot.series.smooth = smooth;
+            apply_y_axis(
+                &mut plot.y_axis_configs,
+                &y_title,
+                chart.y_min,
+                chart.y_max,
+                y_formatter.as_deref(),
+            );
             draw!(plot)
         }
         "pie" | "doughnut" | "donut" => {
@@ -325,11 +581,15 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
             let slices = categories
                 .into_iter()
                 .zip(&series[0].data)
-                .map(|(name, value)| Series::from((name.as_str(), vec![*value])))
+                .map(|(name, value)| {
+                    let mut s = Series::from((name.as_str(), vec![*value]));
+                    s.label_show = show_values;
+                    s
+                })
                 .collect();
             let mut plot = PieChart::new(slices);
             plot.rose_type = Some(false);
-            plot.inner_radius = if chart.kind == "pie" { 0.0 } else { 30.0 };
+            plot.inner_radius = if kind == "pie" { 0.0 } else { 30.0 };
             draw!(plot)
         }
         "radar" => {
@@ -354,7 +614,7 @@ pub(crate) fn render(source: &str, theme: Option<&crate::Theme>) -> Result<Strin
                 .collect();
             draw!(RadarChart::new(series, indicators))
         }
-        _ => Err(format!("unsupported chart type {}", chart.kind)),
+        _ => Err(format!("unsupported chart type {kind}")),
     }
 }
 
@@ -375,17 +635,35 @@ fn from_csv(source: &str) -> Result<Chart, String> {
             let values = row
                 .iter()
                 .skip(1)
-                .map(|value| value.trim().parse::<f32>().map(Sample::Scalar))
-                .collect::<Result<_, _>>()
-                .map_err(|error| error.to_string())?;
+                .map(|value| {
+                    let trimmed = value.trim();
+                    if trimmed.is_empty() {
+                        Ok(None)
+                    } else {
+                        trimmed
+                            .parse::<f32>()
+                            .map(|v| Some(Sample::Scalar(v)))
+                            .map_err(|error| error.to_string())
+                    }
+                })
+                .collect::<Result<_, _>>()?;
             Ok::<_, String>(InputSeries::Named { name, values })
         })
         .collect::<Result<_, _>>()?;
     Ok(Chart {
-        kind: column(),
+        kind: None,
         title: String::new(),
+        subtitle: String::new(),
+        x_title: String::new(),
+        y_title: String::new(),
+        unit: String::new(),
+        y_min: None,
+        y_max: None,
         width: None,
         height: None,
+        legend: None,
+        smooth: false,
+        show_values: false,
         bins: None,
         categories,
         series,

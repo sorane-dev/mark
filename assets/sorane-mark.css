@@ -101,6 +101,7 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 .grammar-source { margin-block: .5rem 1rem; }
 .grammar-source > summary { cursor: pointer; }
 .sorane-spec, .sorane-data-preview { max-inline-size: 100%; }
+.sorane-spec { overflow-wrap: anywhere; }
 
 .sorane-tcy {
   text-combine-upright: all;
@@ -111,45 +112,81 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
   text-emphasis: filled dot;
 }
 
-.cyclonedx-preview {
-  --cyclonedx-rule: color-mix(in srgb, currentColor 24%, transparent);
-  --cyclonedx-wash: color-mix(in srgb, currentColor 5%, transparent);
+.cyclonedx-preview,
+.spec-preview {
+  --spec-rule: color-mix(in srgb, currentColor 24%, transparent);
+  --spec-wash: color-mix(in srgb, currentColor 5%, transparent);
   box-sizing: border-box;
   margin: 1rem 0;
   max-inline-size: 100%;
   padding: .8rem;
-  border: 1px solid var(--cyclonedx-rule);
+  border: 1px solid var(--spec-rule);
   border-radius: .4rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.cyclonedx-preview figcaption { font-weight: bold; }
-.cyclonedx-preview summary { cursor: pointer; }
-.cyclonedx-preview summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.cyclonedx-section, .cyclonedx-source { margin-block-start: .75rem; }
-.cyclonedx-section > summary, .cyclonedx-source > summary {
-  border-block-start: 1px solid var(--cyclonedx-rule);
+.cyclonedx-preview figcaption,
+.spec-preview figcaption { font-weight: bold; }
+.cyclonedx-source,
+.spec-source {
+  --spec-rule: color-mix(in srgb, currentColor 24%, transparent);
+  --spec-wash: color-mix(in srgb, currentColor 5%, transparent);
+  box-sizing: border-box;
+  margin-block: .75rem 1rem;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.cyclonedx-preview summary,
+.spec-preview summary,
+.cyclonedx-source > summary,
+.spec-source > summary { cursor: pointer; }
+.cyclonedx-preview summary:focus-visible,
+.spec-preview summary:focus-visible,
+.cyclonedx-source > summary:focus-visible,
+.spec-source > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cyclonedx-section,
+.spec-section,
+.cyclonedx-preview > .cyclonedx-source,
+.spec-preview > .spec-source { margin-block: .75rem 0; }
+.cyclonedx-section > summary,
+.cyclonedx-source > summary,
+.spec-section > summary,
+.spec-source > summary {
+  border-block-start: 1px solid var(--spec-rule);
   padding-block-start: .45rem;
   font-weight: 650;
 }
-.cyclonedx-count { font-weight: normal; }
-.cyclonedx-entry { margin: .55rem 0 0 .25rem; padding-inline-start: .55rem; border-inline-start: 2px solid var(--cyclonedx-rule); }
-.cyclonedx-entry > summary { padding-block: .15rem; font-weight: 600; }
-.cyclonedx-fields {
+.cyclonedx-count,
+.spec-count { font-weight: normal; }
+.cyclonedx-entry,
+.spec-entry { margin: .55rem 0 0 .25rem; padding-inline-start: .55rem; border-inline-start: 2px solid var(--spec-rule); }
+.cyclonedx-entry > summary,
+.spec-entry > summary { padding-block: .15rem; font-weight: 600; }
+.cyclonedx-fields,
+.spec-fields {
   margin: .35rem 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: .4rem .8rem;
 }
-.cyclonedx-fields > div { min-inline-size: 0; }
-.cyclonedx-fields dt { font-size: .875em; font-weight: 600; }
-.cyclonedx-fields dd { margin-inline-start: 0; overflow-wrap: anywhere; }
-.cyclonedx-preview pre {
+.cyclonedx-fields > div,
+.spec-fields > div { min-inline-size: 0; }
+.cyclonedx-fields dt,
+.spec-fields dt { font-size: .875em; font-weight: 600; }
+.cyclonedx-fields dd,
+.spec-fields dd { margin-inline-start: 0; overflow-wrap: anywhere; }
+.cyclonedx-preview pre,
+.spec-preview pre,
+.cyclonedx-source pre,
+.spec-source pre {
   max-block-size: 24rem;
   overflow: auto;
   padding: .6rem;
-  background: var(--cyclonedx-wash);
+  background: var(--spec-wash);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.cyclonedx-preview pre code { white-space: inherit; overflow-wrap: inherit; }
+.cyclonedx-preview pre code,
+.spec-preview pre code,
+.cyclonedx-source pre code,
+.spec-source pre code { white-space: inherit; overflow-wrap: inherit; }

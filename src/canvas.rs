@@ -63,7 +63,7 @@ struct Edge {
     label: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Side {
     Top,
@@ -85,7 +85,10 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         return Err("expected 1–256 Canvas nodes and at most 512 edges".into());
     }
     let mut nodes = HashMap::new();
-    let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    let mut left = i32::MAX;
+    let mut top = i32::MAX;
+    let mut right = i32::MIN;
+    let mut bottom = i32::MIN;
     for node in &canvas.nodes {
         if node.id.is_empty() || nodes.insert(node.id.as_str(), node).is_some() {
             return Err("Canvas node IDs must be unique and nonempty".into());
@@ -102,28 +105,12 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         right = right.max(node.x + node.width as i32);
         bottom = bottom.max(node.y + node.height as i32);
     }
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Canvas".into());
-    let width = right - left + 96;
-    let height = bottom - top + 96;
-    let scale = 1.0_f64
-        .min(960.0 / f64::from(width))
-        .min(1600.0 / f64::from(height));
-    let mut svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{:.2}" height="{:.2}" viewBox="{} {} {width} {height}" role="img"><title>{}</title>"#,
-        f64::from(width) * scale,
-        f64::from(height) * scale,
-        left - 48,
-        top - 48,
-        escape(&title)
-    );
-    svg.push_str(r##"<defs><marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#46596d"/></marker></defs>"##);
-    // JSON Canvas explicitly stores node stacking order in the array; draw edges above nodes/groups.
-    for (index, node) in canvas.nodes.iter().enumerate() {
-        node.render(&mut svg, index)?;
-    }
-    let mut edges = HashSet::new();
+
+    let mut edge_ids = HashSet::new();
+    let mut marker_colors = vec!["#46596d"];
+    let mut prepared_edges = Vec::with_capacity(canvas.edges.len());
     for edge in &canvas.edges {
-        if edge.id.is_empty() || !edges.insert(edge.id.as_str()) {
+        if edge.id.is_empty() || !edge_ids.insert(edge.id.as_str()) {
             return Err("Canvas edge IDs must be unique and nonempty".into());
         }
         let from = nodes
@@ -132,10 +119,142 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         let to = nodes
             .get(edge.to_node.as_str())
             .ok_or("edge references a missing destination node")?;
-        render_edge(&mut svg, edge, from, to)?;
+        let stroke = color(edge.color.as_deref(), "#46596d")?;
+        let marker_id = if stroke == "#46596d" {
+            "arrow".to_owned()
+        } else {
+            let pos = marker_colors[1..]
+                .iter()
+                .position(|&existing| existing == stroke)
+                .map(|idx| idx + 1)
+                .unwrap_or_else(|| {
+                    marker_colors.push(stroke);
+                    marker_colors.len() - 1
+                });
+            format!("arrow-{pos}")
+        };
+        let same = from.id == to.id;
+        let start_side = edge.from_side.unwrap_or_else(|| facing(from, to));
+        let end_side = edge
+            .to_side
+            .unwrap_or_else(|| if same { Side::Top } else { facing(to, from) });
+        let ((mut x0, mut y0), (dx0, dy0)) = from.anchor(start_side);
+        let ((mut x1, mut y1), (dx1, dy1)) = to.anchor(end_side);
+        let handle = if same {
+            if start_side == end_side { 56.0 } else { 48.0 }
+        } else {
+            32.0
+        };
+        let (mut cx0, mut cy0) = (x0 + handle * dx0, y0 + handle * dy0);
+        let (mut cx1, mut cy1) = (x1 + handle * dx1, y1 + handle * dy1);
+        if same && start_side == end_side {
+            let (tx, ty, side_len) = if dx0 == 0.0 {
+                (1.0, 0.0, f64::from(from.width))
+            } else {
+                (0.0, 1.0, f64::from(from.height))
+            };
+            let offset = (side_len * 0.2).min(14.0);
+            x0 -= offset * tx;
+            y0 -= offset * ty;
+            x1 += offset * tx;
+            y1 += offset * ty;
+            cx0 = x0 + handle * dx0 - 36.0 * tx;
+            cy0 = y0 + handle * dy0 - 36.0 * ty;
+            cx1 = x1 + handle * dx1 + 36.0 * tx;
+            cy1 = y1 + handle * dy1 + 36.0 * ty;
+        }
+        let mx = (x0 + 3.0 * cx0 + 3.0 * cx1 + x1) / 8.0;
+        let my = (y0 + 3.0 * cy0 + 3.0 * cy1 + y1) / 8.0;
+
+        left = left.min(mx.floor() as i32);
+        top = top.min(my.floor() as i32);
+        right = right.max(mx.ceil() as i32);
+        bottom = bottom.max(my.ceil() as i32);
+        if same {
+            for (px, py) in [(cx0, cy0), (cx1, cy1)] {
+                left = left.min(px.floor() as i32);
+                top = top.min(py.floor() as i32);
+                right = right.max(px.ceil() as i32);
+                bottom = bottom.max(py.ceil() as i32);
+            }
+        }
+        if let Some(label) = edge.label.as_deref() {
+            let half_w = label.width() as f64 * 7.5 / 2.0;
+            left = left.min((mx - half_w).floor() as i32);
+            right = right.max((mx + half_w).ceil() as i32);
+            top = top.min((my - 14.0).floor() as i32);
+            bottom = bottom.max((my + 6.0).ceil() as i32);
+        }
+
+        prepared_edges.push(PreparedEdge {
+            x0,
+            y0,
+            cx0,
+            cy0,
+            cx1,
+            cy1,
+            x1,
+            y1,
+            mx,
+            my,
+            color: stroke,
+            marker_id,
+            from_arrow: edge.from_end.as_ref() == Some(&End::Arrow),
+            to_arrow: edge.to_end.as_ref() != Some(&End::None),
+            label: edge.label.as_deref(),
+        });
+    }
+
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Canvas".into());
+    let width = right - left + 96;
+    let height = bottom - top + 96;
+    let scale = 1.0_f64
+        .min(960.0 / f64::from(width))
+        .min(1600.0 / f64::from(height));
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{:.2}" height="{:.2}" viewBox="{} {} {width} {height}" role="img"><title>{}</title><defs>"#,
+        f64::from(width) * scale,
+        f64::from(height) * scale,
+        left - 48,
+        top - 48,
+        escape(&title)
+    );
+    svg.push_str(r##"<marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#46596d"/></marker>"##);
+    for (idx, fill) in marker_colors.iter().enumerate().skip(1) {
+        write!(
+            svg,
+            r#"<marker id="arrow-{idx}" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="{fill}"/></marker>"#
+        )
+        .unwrap();
+    }
+    svg.push_str("</defs>");
+    // JSON Canvas explicitly stores node stacking order in the array; draw edges above nodes/groups.
+    for (index, node) in canvas.nodes.iter().enumerate() {
+        node.render(&mut svg, index)?;
+    }
+    for edge in &prepared_edges {
+        render_prepared_edge(&mut svg, edge);
     }
     svg.push_str("</svg>");
     Ok(svg)
+}
+
+struct PreparedEdge<'a> {
+    x0: f64,
+    y0: f64,
+    cx0: f64,
+    cy0: f64,
+    cx1: f64,
+    cy1: f64,
+    x1: f64,
+    y1: f64,
+    mx: f64,
+    my: f64,
+    color: &'a str,
+    marker_id: String,
+    from_arrow: bool,
+    to_arrow: bool,
+    label: Option<&'a str>,
 }
 
 impl Node {
@@ -210,35 +329,33 @@ fn facing(from: &Node, to: &Node) -> Side {
     }
 }
 
-fn render_edge(svg: &mut String, edge: &Edge, from: &Node, to: &Node) -> Result<(), String> {
-    let same = from.id == to.id;
-    let start_side = edge.from_side.unwrap_or_else(|| facing(from, to));
-    let end_side = edge
-        .to_side
-        .unwrap_or_else(|| if same { Side::Top } else { facing(to, from) });
-    let ((x0, y0), (dx0, dy0)) = from.anchor(start_side);
-    let ((x1, y1), (dx1, dy1)) = to.anchor(end_side);
-    let handle = 32.0;
-    let (cx0, cy0) = (x0 + handle * dx0, y0 + handle * dy0);
-    let (cx1, cy1) = (x1 + handle * dx1, y1 + handle * dy1);
-    let start_marker = if edge.from_end.as_ref() == Some(&End::Arrow) {
-        " marker-start=\"url(#arrow)\""
+fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>) {
+    let start_marker = if edge.from_arrow {
+        format!(" marker-start=\"url(#{})\"", edge.marker_id)
     } else {
-        ""
+        String::new()
     };
-    let end_marker = if edge.to_end.as_ref() == Some(&End::None) {
-        ""
+    let end_marker = if edge.to_arrow {
+        format!(" marker-end=\"url(#{})\"", edge.marker_id)
     } else {
-        " marker-end=\"url(#arrow)\""
+        String::new()
     };
-    let color = color(edge.color.as_deref(), "#46596d")?;
-    write!(svg, r#"<path class="canvas-edge" d="M{x0:.1} {y0:.1} C{cx0:.1} {cy0:.1} {cx1:.1} {cy1:.1} {x1:.1} {y1:.1}" fill="none" stroke="{color}" stroke-width="2"{start_marker}{end_marker}/>"#).unwrap();
-    if let Some(label) = &edge.label {
-        let x = (x0 + 3.0 * cx0 + 3.0 * cx1 + x1) / 8.0;
-        let y = (y0 + 3.0 * cy0 + 3.0 * cy1 + y1) / 8.0;
-        write!(svg, r##"<text x="{x:.1}" y="{y:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#182435" stroke="#fff" stroke-width="3" paint-order="stroke">{}</text>"##, escape(label)).unwrap();
+    write!(
+        svg,
+        r#"<path class="canvas-edge" d="M{:.1} {:.1} C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}" fill="none" stroke="{}" stroke-width="2"{start_marker}{end_marker}/>"#,
+        edge.x0, edge.y0, edge.cx0, edge.cy0, edge.cx1, edge.cy1, edge.x1, edge.y1, edge.color
+    )
+    .unwrap();
+    if let Some(label) = edge.label {
+        write!(
+            svg,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#182435" stroke="#fff" stroke-width="3" paint-order="stroke">{}</text>"##,
+            edge.mx,
+            edge.my,
+            escape(label)
+        )
+        .unwrap();
     }
-    Ok(())
 }
 
 fn color<'a>(value: Option<&'a str>, fallback: &'a str) -> Result<&'a str, String> {

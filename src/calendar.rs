@@ -18,6 +18,10 @@ use ical::{
 };
 
 use crate::{
+    disclosure::{
+        Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+        parse_layout, render_source_only, render_tree, source_label_for_lang,
+    },
     fence::{attribute, nonempty_attr},
     inline::escape,
 };
@@ -25,6 +29,8 @@ use crate::{
 const DAY: i64 = 86_400;
 
 pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
     let from = date_arg(attrs, "from")?;
     let to = date_arg(attrs, "to")?;
     let days = (to.seconds() - from.seconds()) / DAY;
@@ -160,52 +166,151 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
                 occurrence,
                 detail(IcalPropKind::Summary).unwrap_or("Untitled event"),
                 detail(IcalPropKind::Location).unwrap_or(""),
+                detail(IcalPropKind::Status).unwrap_or(""),
+                detail(IcalPropKind::Description).unwrap_or(""),
             ));
         }
     }
-    rows.sort_by_key(|(event, title, _)| {
+    rows.sort_by_key(|(event, title, _, _, _)| {
         (
             local(event.start, event.date || event.floating, zone.as_ref()),
             *title,
         )
     });
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Calendar".into());
-    let mut html = format!(
-        "<table class=\"calendar-preview\"><caption>{} ({}–{}, {})</caption><thead><tr><th scope=\"col\">When</th><th scope=\"col\">Event</th><th scope=\"col\">Location</th></tr></thead><tbody>",
-        escape(&title),
+    let period = format!(
+        "{}–{}",
         day(from),
-        day(IcalRecurDateTime::from_seconds(to.seconds() - DAY)),
-        escape(&timezone)
+        day(IcalRecurDateTime::from_seconds(to.seconds() - DAY))
     );
-    if rows.is_empty() {
-        html.push_str("<tr><td colspan=\"3\">No events in this period.</td></tr>");
-    }
-    for (occurrence, title, location) in rows {
-        html.push_str("<tr><td>");
-        render_time(&mut html, &occurrence, occurrence.start, zone.as_ref());
-        let end = occurrence.end
-            - if occurrence.date && occurrence.end > occurrence.start {
-                DAY
+    let caption_title = format!("{title} ({period}, {timezone})");
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &caption_title,
+        source,
+        source_lang: "ics",
+        source_label: source_label_for_lang("ics"),
+        include_source,
+    };
+
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = format!(
+                "<table class=\"calendar-preview\"><caption>{}</caption><thead><tr><th scope=\"col\">When</th><th scope=\"col\">Event</th><th scope=\"col\">Location</th></tr></thead><tbody>",
+                escape(&caption_title),
+            );
+            if rows.is_empty() {
+                html.push_str("<tr><td colspan=\"3\">No events in this period.</td></tr>");
+            }
+            for (occurrence, summary, location, _, _) in rows {
+                html.push_str("<tr><td>");
+                render_time(&mut html, &occurrence, occurrence.start, zone.as_ref());
+                let end = occurrence.end
+                    - if occurrence.date && occurrence.end > occurrence.start {
+                        DAY
+                    } else {
+                        0
+                    };
+                if end > occurrence.start {
+                    html.push_str(" – ");
+                    render_time(&mut html, &occurrence, end, zone.as_ref());
+                }
+                if occurrence.floating && !occurrence.date {
+                    html.push_str(" (local time)");
+                }
+                write!(
+                    html,
+                    "</td><td>{}</td><td>{}</td></tr>",
+                    escape(summary),
+                    escape(location)
+                )
+                .unwrap();
+            }
+            html.push_str("</tbody></table>\n");
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let events_count = rows.len().to_string();
+            let overview = [
+                ("Period", period.as_str()),
+                ("Timezone", timezone.as_str()),
+                ("Events", events_count.as_str()),
+            ];
+            let entries = rows
+                .into_iter()
+                .map(|(occurrence, summary, location, status, description)| {
+                    let mut when = format_plain_time(
+                        occurrence.start,
+                        occurrence.date || occurrence.floating,
+                        occurrence.date,
+                        zone.as_ref(),
+                    );
+                    let end = occurrence.end
+                        - if occurrence.date && occurrence.end > occurrence.start {
+                            DAY
+                        } else {
+                            0
+                        };
+                    if end > occurrence.start {
+                        when.push_str(" – ");
+                        when.push_str(&format_plain_time(
+                            end,
+                            occurrence.date || occurrence.floating,
+                            occurrence.date,
+                            zone.as_ref(),
+                        ));
+                    }
+                    if occurrence.floating && !occurrence.date {
+                        when.push_str(" (local time)");
+                    }
+                    Entry {
+                        name: summary.to_owned(),
+                        cells: vec![
+                            Cell::Text(when),
+                            Cell::Text(location.to_owned()),
+                            Cell::Text(status.to_owned()),
+                            Cell::Text(description.to_owned()),
+                        ],
+                    }
+                })
+                .collect::<Vec<_>>();
+            let sections = if entries.is_empty() {
+                Vec::new()
             } else {
-                0
+                vec![Section {
+                    title: "Events".into(),
+                    columns: vec![
+                        "Event".into(),
+                        "When".into(),
+                        "Location".into(),
+                        "Status".into(),
+                        "Description".into(),
+                    ],
+                    entries,
+                }]
             };
-        if end > occurrence.start {
-            html.push_str(" – ");
-            render_time(&mut html, &occurrence, end, zone.as_ref());
+            Ok(render_tree(&config, &overview, &sections))
         }
-        if occurrence.floating && !occurrence.date {
-            html.push_str(" (local time)");
-        }
-        write!(
-            html,
-            "</td><td>{}</td><td>{}</td></tr>",
-            escape(title),
-            escape(location)
-        )
-        .unwrap();
     }
-    html.push_str("</tbody></table>\n");
-    Ok(html)
+}
+
+fn format_plain_time(
+    seconds: i64,
+    floating_or_date: bool,
+    date_only: bool,
+    zone: Option<&IcalTz>,
+) -> String {
+    let shown = local(seconds, floating_or_date, zone);
+    let day_str = day(shown);
+    if date_only {
+        day_str
+    } else {
+        format!("{day_str} {:02}:{:02}", shown.hour, shown.minute)
+    }
 }
 
 fn field<'a, 'input>(

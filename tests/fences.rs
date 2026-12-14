@@ -591,3 +591,581 @@ fn specifications_bound_row_expansion_and_xml_dtd_and_support_flow_yaml() {
     assert!(!openapi_html.contains("<caption>Request</caption>"));
     assert!(openapi_html.contains("<caption>Responses</caption>"));
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn openapi_disclosure_layout_and_rich_schema_types() {
+    let spec = concat!(
+        "openapi: 3.1.0\n",
+        "info:\n",
+        "  title: Orders API\n",
+        "  version: 2.0.0\n",
+        "paths:\n",
+        "  /orders:\n",
+        "    get:\n",
+        "      operationId: listOrders\n",
+        "      summary: List orders\n",
+        "      deprecated: true\n",
+        "      parameters:\n",
+        "        - name: cursor\n",
+        "          in: query\n",
+        "          required: false\n",
+        "          schema: {type: [\"string\", \"null\"], format: uuid}\n",
+        "      responses:\n",
+        "        \"200\":\n",
+        "          description: Order page\n",
+        "          content:\n",
+        "            application/json:\n",
+        "              schema:\n",
+        "                type: array\n",
+        "                items:\n",
+        "                  $ref: '#/components/schemas/Order'\n",
+        "    post:\n",
+        "      operationId: createOrder\n",
+        "      summary: Create order\n",
+        "      requestBody:\n",
+        "        required: true\n",
+        "        content:\n",
+        "          application/json:\n",
+        "            schema:\n",
+        "              oneOf:\n",
+        "                - $ref: '#/components/schemas/Order'\n",
+        "                - type: string\n",
+        "                  format: uri\n",
+        "      responses:\n",
+        "        \"201\":\n",
+        "          description: Created\n",
+        "components:\n",
+        "  schemas:\n",
+        "    Order:\n",
+        "      type: object\n",
+        "      description: Purchase order\n",
+        "      required: [id]\n",
+        "      properties:\n",
+        "        id:\n",
+        "          type: string\n",
+        "          format: uuid\n",
+        "        meta:\n",
+        "          type: object\n",
+        "          properties:\n",
+        "            source:\n",
+        "              type: string\n",
+        "              enum: [web, api]\n",
+    );
+
+    let table_html = render_fence(spec, "openapi operation=listOrders source=full")
+        .unwrap()
+        .unwrap();
+    assert!(table_html.contains("[deprecated]"), "{table_html}");
+    assert!(table_html.contains("string (uuid) | null"), "{table_html}");
+    assert!(
+        table_html.contains("array&lt;object (#/components/schemas/Order)&gt;"),
+        "{table_html}"
+    );
+    assert!(
+        table_html.contains("<details class=\"spec-source\">"),
+        "{table_html}"
+    );
+    assert!(table_html.contains("language-yaml"), "{table_html}");
+
+    let tree_html = render_fence(spec, "openapi layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tree_html.contains("<figure class=\"spec-preview\">"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("Operations <span class=\"spec-count\">(2)</span>"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("Schemas <span class=\"spec-count\">(1)</span>"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("GET /orders [deprecated]"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("object (#/components/schemas/Order) | string (uri)"),
+        "{tree_html}"
+    );
+    assert!(tree_html.contains("meta.source"), "{tree_html}");
+    assert!(tree_html.contains("enum: web, api"), "{tree_html}");
+    assert!(
+        tree_html.contains("<details class=\"spec-source\">"),
+        "{tree_html}"
+    );
+
+    let source_html = render_fence(spec, "openapi layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        source_html.contains("<figure class=\"spec-preview\">"),
+        "{source_html}"
+    );
+    assert!(
+        source_html.contains("<code class=\"language-yaml\">"),
+        "{source_html}"
+    );
+    assert!(!source_html.contains("<table"), "{source_html}");
+    assert!(
+        !source_html.contains("<details class=\"spec-section\""),
+        "{source_html}"
+    );
+
+    assert!(render_fence(spec, "openapi layout=bogus").unwrap().is_err());
+    assert!(
+        render_fence(spec, "openapi source=partial")
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn json_schema_expands_nested_objects_allof_combinators_and_constraints() {
+    let nested = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrderPayload",
+  "allOf": [
+    { "$ref": "#/$defs/BaseRecord" },
+    {
+      "type": "object",
+      "required": ["id", "customer", "items"],
+      "properties": {
+        "customer": {
+          "type": "object",
+          "required": ["address"],
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["sku"],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "pattern": "^[A-Z0-9-]+$",
+                "minLength": 3,
+                "maxLength": 24
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "BaseRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        }
+      }
+    },
+    "Address": {
+      "type": "object",
+      "required": ["postalCode"],
+      "properties": {
+        "postalCode": {
+          "type": "string",
+          "default": "100-0001"
+        }
+      }
+    }
+  }
+}"##;
+
+    let table_html = render_fence(nested, "json-schema source=full")
+        .unwrap()
+        .unwrap();
+    assert!(table_html.contains(">Constraints</th>"), "{table_html}");
+    assert!(
+        table_html.contains("<td>id</td><td>string (uuid)</td><td>yes</td><td>readOnly</td>"),
+        "{table_html}"
+    );
+    assert!(table_html.contains("<td>customer.address.postalCode</td><td>string</td><td>yes</td><td>default: 100-0001</td>"), "{table_html}");
+    assert!(table_html.contains("<td>items[].sku</td><td>string</td><td>yes</td><td>pattern: ^[A-Z0-9-]+$; len: 3..24</td>"), "{table_html}");
+    assert!(
+        table_html.contains("items: 1..50; uniqueItems"),
+        "{table_html}"
+    );
+    assert!(
+        table_html.contains("<code class=\"language-json\">"),
+        "{table_html}"
+    );
+
+    let tree_html = render_fence(nested, "json-schema layout=tree")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tree_html.contains("<figure class=\"spec-preview\">"),
+        "{tree_html}"
+    );
+    assert!(tree_html.contains("<dt>Dialect</dt>"), "{tree_html}");
+    assert!(
+        tree_html.contains("object (#/$defs/BaseRecord) &amp; object"),
+        "{tree_html}"
+    );
+
+    // Cyclic schema expansion must terminate safely and combinator-only schemas must still expand.
+    let cyclic_and_union = r##"{
+  "title": "Choice",
+  "oneOf": [
+    {
+      "title": "TreeNode",
+      "$ref": "#/$defs/Node"
+    },
+    {
+      "title": "ScalarId",
+      "const": "anonymous"
+    }
+  ],
+  "$defs": {
+    "Node": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "next": { "$ref": "#/$defs/Node" }
+      }
+    }
+  }
+}"##;
+    let union_html = render_fence(cyclic_and_union, "json-schema")
+        .unwrap()
+        .unwrap();
+    assert!(union_html.contains("<td>TreeNode</td>"), "{union_html}");
+    assert!(
+        union_html.contains("<td>TreeNode.name</td>"),
+        "{union_html}"
+    );
+    assert!(
+        union_html.contains("<td>TreeNode.next</td><td>object (#/$defs/Node)</td>"),
+        "{union_html}"
+    );
+    assert!(
+        union_html.contains("<td>ScalarId</td><td>const anonymous</td>"),
+        "{union_html}"
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn sql_ddl_and_dmn_support_disclosure_and_source_layouts() {
+    let sql = "\
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY,
+  customer_id BIGINT NOT NULL,
+  CONSTRAINT fk_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
+);
+CREATE INDEX ix_orders_customer ON orders (customer_id);
+";
+    let sql_tree = render_fence(sql, "sql-ddl layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        sql_tree.contains("<figure class=\"spec-preview\">"),
+        "{sql_tree}"
+    );
+    assert!(
+        sql_tree.contains("Tables <span class=\"spec-count\">(1)</span>"),
+        "{sql_tree}"
+    );
+    assert!(
+        sql_tree.contains("Indexes <span class=\"spec-count\">(1)</span>"),
+        "{sql_tree}"
+    );
+    assert!(sql_tree.contains("<dt>Constraint 1</dt>"), "{sql_tree}");
+    assert!(
+        sql_tree.contains("<code class=\"language-sql\">"),
+        "{sql_tree}"
+    );
+
+    let sql_source = render_fence(sql, "sql-ddl table=orders layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        sql_source.contains("<figcaption>SQL DDL</figcaption>"),
+        "{sql_source}"
+    );
+    assert!(
+        sql_source.contains("<code class=\"language-sql\">"),
+        "{sql_source}"
+    );
+
+    let sql_only_table_source = render_fence(
+        "CREATE TABLE items (id INT);",
+        "sql-ddl table=items layout=source",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        sql_only_table_source.contains("<figcaption>items</figcaption>"),
+        "{sql_only_table_source}"
+    );
+
+    let dmn = concat!(
+        r#"<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/">"#,
+        r#"<decision id="d1" name="Eligibility">"#,
+        r#"<decisionTable hitPolicy="FIRST">"#,
+        r#"<input label="Age"/><output label="Result"/>"#,
+        r#"<rule><inputEntry><text>&gt;= 20</text></inputEntry><outputEntry><text>"allow"</text></outputEntry></rule>"#,
+        r#"</decisionTable></decision></definitions>"#,
+    );
+    let dmn_tree = render_fence(dmn, "dmn layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        dmn_tree.contains("<figure class=\"spec-preview\">"),
+        "{dmn_tree}"
+    );
+    assert!(
+        dmn_tree.contains("Eligibility · FIRST <span class=\"spec-count\">(1)</span>"),
+        "{dmn_tree}"
+    );
+    assert!(dmn_tree.contains("Rule 1"), "{dmn_tree}");
+    assert!(
+        dmn_tree.contains("<code class=\"language-xml\">"),
+        "{dmn_tree}"
+    );
+
+    let dmn_source = render_fence(dmn, "dmn layout=source").unwrap().unwrap();
+    assert!(
+        dmn_source.contains("<code class=\"language-xml\">"),
+        "{dmn_source}"
+    );
+    assert!(!dmn_source.contains("<table"), "{dmn_source}");
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn bpmn_xml_renders_gateways_events_flows_subprocesses_and_wrapped_labels() {
+    let xml = concat!(
+        r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" "#,
+        r#"xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" "#,
+        r#"xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" "#,
+        r#"xmlns:di="http://www.omg.org/spec/DD/20100524/DI">"#,
+        r#"<process id="p" name="Intake Process">"#,
+        r#"<laneSet><lane id="l1" name="Front Desk Lane With Long Label"/></laneSet>"#,
+        r#"<intermediateCatchEvent id="catch1" name="Wait"><timerEventDefinition/></intermediateCatchEvent>"#,
+        r#"<userTask id="t1" name="Verify Long Intake Application Documents Quickly" default="seq_def"/>"#,
+        r#"<boundaryEvent id="bnd1" attachedToRef="t1" cancelActivity="false"><timerEventDefinition/></boundaryEvent>"#,
+        r#"<inclusiveGateway id="gw1" name="Route"/>"#,
+        r#"<subProcess id="sub1" name="Subprocess Details"><serviceTask id="sub_inner" name="Check"/></subProcess>"#,
+        r#"<callActivity id="call1" name="External Audit"/>"#,
+        r#"<dataObjectReference id="data1" name="Dossier"/>"#,
+        r#"<textAnnotation id="note1" name="Must complete within 2 days"/>"#,
+        r#"<sequenceFlow id="seq_def" sourceRef="t1" targetRef="gw1"/>"#,
+        r#"<sequenceFlow id="seq_cond" sourceRef="t1" targetRef="call1"><conditionExpression>urgent == true</conditionExpression></sequenceFlow>"#,
+        r#"<messageFlow id="msg1" sourceRef="t1" targetRef="call1" name="Notify"/>"#,
+        r#"<association id="assoc1" sourceRef="t1" targetRef="note1"/>"#,
+        r#"</process>"#,
+        r#"<bpmndi:BPMNDiagram><bpmndi:BPMNPlane bpmnElement="p">"#,
+        r#"<bpmndi:BPMNShape bpmnElement="l1"><dc:Bounds x="0" y="0" width="760" height="240"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="catch1"><dc:Bounds x="20" y="80" width="36" height="36"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="t1"><dc:Bounds x="90" y="70" width="110" height="60"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="bnd1"><dc:Bounds x="160" y="112" width="32" height="32"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="gw1"><dc:Bounds x="240" y="75" width="44" height="44"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="sub1" isExpanded="true"><dc:Bounds x="310" y="30" width="200" height="140"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="sub_inner"><dc:Bounds x="350" y="70" width="90" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="call1"><dc:Bounds x="540" y="70" width="90" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="data1"><dc:Bounds x="240" y="150" width="36" height="46"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="note1"><dc:Bounds x="90" y="160" width="120" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="seq_def"><di:waypoint x="200" y="97"/><di:waypoint x="240" y="97"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="seq_cond"><di:waypoint x="200" y="100"/><di:waypoint x="540" y="95"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="msg1"><di:waypoint x="145" y="70"/><di:waypoint x="585" y="70"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="assoc1"><di:waypoint x="145" y="130"/><di:waypoint x="145" y="160"/></bpmndi:BPMNEdge>"#,
+        r#"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>"#,
+    );
+    let html = render_fence(xml, "bpmn").unwrap().unwrap();
+    let svg = support::decode_svg(&html);
+    assert!(svg.contains(r#"role="img""#), "{svg}");
+    assert!(svg.contains("<title>Intake Process</title>"), "{svg}");
+    assert!(svg.contains(r#"text-anchor="start""#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="4 3""#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="6 4""#), "{svg}");
+    assert!(svg.contains(r#"url(#circle-start)"#), "{svg}");
+    assert!(svg.contains(r#"url(#arrow-open)"#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="2 4""#), "{svg}");
+    assert!(svg.contains(r#"url(#default-slash)"#), "{svg}");
+    assert!(svg.contains(r#"url(#cond-diamond)"#), "{svg}");
+    assert!(svg.contains(r#"stroke-width="3""#), "{svg}");
+    assert!(svg.contains("<tspan "), "{svg}");
+    assert!(svg.contains("Front Desk Lane With Long Label"), "{svg}");
+    let sub_pos = svg.find("Subprocess Details").unwrap();
+    let inner_pos = svg.find(">Check</text>").unwrap();
+    assert!(sub_pos < inner_pos, "{svg}");
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn bpmn_yaml_supports_extended_nodes_inclusive_gateways_and_message_flows() {
+    let source = concat!(
+        "process: { id: review, name: Review }\n",
+        "lanes:\n",
+        "  - { id: desk, name: Desk }\n",
+        "nodes:\n",
+        "  - { id: start, type: startEvent, lane: desk }\n",
+        "  - { id: wait, type: intermediateCatchEvent, name: Wait SLA, lane: desk }\n",
+        "  - { id: gw, type: inclusiveGateway, lane: desk, default: fallback }\n",
+        "  - { id: sub, type: subProcess, name: Verify Docs, lane: desk }\n",
+        "  - { id: ext, type: callActivity, name: External Check }\n",
+        "  - { id: done, type: endEvent }\n",
+        "flows:\n",
+        "  - { from: start, to: wait }\n",
+        "  - { from: wait, to: gw }\n",
+        "  - { from: gw, to: sub, condition: 'score > 0' }\n",
+        "  - { id: fallback, from: gw, to: done, name: Skip }\n",
+        "  - { type: messageFlow, from: sub, to: ext, name: Send request }\n",
+        "  - { type: association, from: ext, to: done, name: Record }\n",
+    );
+    let html = render_fence(source, "bpmn-yaml").unwrap().unwrap();
+    let svg = support::decode_svg(&html);
+    assert!(svg.contains("Wait SLA"), "{svg}");
+    assert!(svg.contains("Verify Docs"), "{svg}");
+    assert!(svg.contains("External Check"), "{svg}");
+    assert!(svg.contains("Skip (default)"), "{svg}");
+    assert!(svg.contains("Send request"), "{svg}");
+
+    let bad_kind = format!("{source}  - {{ type: unknownFlow, from: start, to: done }}\n");
+    assert!(render_fence(&bad_kind, "bpmn-yaml").unwrap().is_err());
+
+    let bad_cond =
+        format!("{source}  - {{ type: messageFlow, from: sub, to: ext, condition: 'x' }}\n");
+    assert!(render_fence(&bad_cond, "bpmn-yaml").unwrap().is_err());
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn structurizr_renders_boundaries_technology_deployment_dynamic_and_dsl() {
+    let workspace = r#"{
+  "model": {
+    "people": [
+      {
+        "id": "u1",
+        "name": "Citizen",
+        "relationships": [
+          { "id": "r1", "sourceId": "u1", "destinationId": "c1", "description": "Submits form", "technology": "HTTPS/JSON" }
+        ]
+      }
+    ],
+    "softwareSystems": [
+      {
+        "id": "sys1",
+        "name": "Intake Platform",
+        "containers": [
+          {
+            "id": "c1",
+            "name": "Web Portal",
+            "technology": "Rust",
+            "description": "Accepts requests",
+            "relationships": [
+              { "id": "r2", "sourceId": "c1", "destinationId": "c2", "description": "Stores", "technology": "SQL" }
+            ]
+          },
+          {
+            "id": "c2",
+            "name": "Records Store",
+            "technology": "PostgreSQL 16",
+            "description": "Primary ledger"
+          }
+        ]
+      }
+    ],
+    "deploymentNodes": [
+      {
+        "id": "dn1",
+        "name": "Production Region",
+        "technology": "Cloud",
+        "children": [
+          {
+            "id": "dn2",
+            "name": "App Host",
+            "technology": "Ubuntu Linux",
+            "containerInstances": [
+              { "id": "ci1", "containerId": "c1" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "views": {
+    "containerViews": [
+      {
+        "key": "Containers",
+        "softwareSystemId": "sys1",
+        "title": "Container Architecture",
+        "description": "Runtime services",
+        "elements": [{ "id": "u1" }, { "id": "c1" }, { "id": "c2" }]
+      }
+    ],
+    "deploymentViews": [
+      {
+        "key": "Prod",
+        "title": "Production Topology",
+        "elements": [{ "id": "dn1" }, { "id": "dn2" }, { "id": "ci1" }]
+      }
+    ],
+    "dynamicViews": [
+      {
+        "key": "Flow",
+        "softwareSystemId": "sys1",
+        "title": "Submission Flow",
+        "elements": [{ "id": "u1" }, { "id": "c1" }, { "id": "c2" }],
+        "relationships": [
+          { "id": "r1", "order": "1" },
+          { "id": "r2", "order": "2", "description": "Writes row" }
+        ]
+      }
+    ]
+  }
+}"#;
+
+    let cont_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Containers")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(cont_svg.contains("Intake Platform"), "{cont_svg}");
+    assert!(cont_svg.contains("Container: Rust"), "{cont_svg}");
+    assert!(cont_svg.contains("HTTPS/JSON"), "{cont_svg}");
+    assert!(cont_svg.contains("Records Store"), "{cont_svg}");
+
+    let dep_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Prod")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(dep_svg.contains("Production Region"), "{dep_svg}");
+    assert!(dep_svg.contains("App Host"), "{dep_svg}");
+    assert!(dep_svg.contains("Web Portal"), "{dep_svg}");
+    assert!(dep_svg.contains("Container: Rust"), "{dep_svg}");
+
+    let dyn_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Flow")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(dyn_svg.contains("1. Submits form"), "{dyn_svg}");
+    assert!(dyn_svg.contains("2. Writes row"), "{dyn_svg}");
+
+    let dsl = "workspace {\n  model {\n    u = person \"Citizen\"\n    s = softwareSystem \"Intake\"\n    u -> s \"Uses\"\n  }\n  views {\n    systemContext s {\n      include *\n    }\n  }\n}\n";
+    let dsl_svg = support::decode_svg(&render_fence(dsl, "structurizr").unwrap().unwrap());
+    assert!(dsl_svg.contains("Intake"), "{dsl_svg}");
+
+    assert!(render_fence(dsl, "structurizr view=Sys").unwrap().is_err());
+}

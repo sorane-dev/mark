@@ -29,7 +29,7 @@ pub(super) fn render(
     } else {
         match language {
             "mermaid" => mermaid(source),
-            "chart" => chart::render(source, theme),
+            "chart" => chart::render(source, attrs, theme),
             "bpmn" => bpmn::xml(source),
             "bpmn-yaml" => bpmn::yaml(source),
             "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),

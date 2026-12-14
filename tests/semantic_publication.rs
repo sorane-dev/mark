@@ -207,3 +207,150 @@ fn asyncapi_enforces_message_and_row_limits_incrementally() {
         .unwrap_err();
     assert!(error.message.contains("512"));
 }
+
+#[test]
+fn asyncapi_table_schema_and_shacl_support_disclosure_layouts_and_nested_fields() {
+    let asyncapi = concat!(
+        "asyncapi: 3.1.0\n",
+        "info:\n",
+        "  title: Intake Events\n",
+        "  version: 1.2.0\n",
+        "channels:\n",
+        "  notices:\n",
+        "    address: intake/notices\n",
+        "    messages:\n",
+        "      notice:\n",
+        "        contentType: application/json\n",
+        "        payload:\n",
+        "          type: object\n",
+        "          required: [id, items]\n",
+        "          properties:\n",
+        "            id:\n",
+        "              type: string\n",
+        "              format: uuid\n",
+        "            items:\n",
+        "              type: array\n",
+        "              items:\n",
+        "                type: object\n",
+        "                required: [code]\n",
+        "                properties:\n",
+        "                  code:\n",
+        "                    type: string\n",
+        "                    pattern: '^[A-Z]+$'\n",
+    );
+    let async_tree = render_fence(asyncapi, "asyncapi preview layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        async_tree.contains("<figure class=\"spec-preview\">"),
+        "{async_tree}"
+    );
+    assert!(
+        async_tree.contains("Messages <span class=\"spec-count\">(1)</span>"),
+        "{async_tree}"
+    );
+    assert!(async_tree.contains("Payload: items[].code"), "{async_tree}");
+    assert!(async_tree.contains("pattern: ^[A-Z]+$"), "{async_tree}");
+    assert!(
+        async_tree.contains("<code class=\"language-yaml\">"),
+        "{async_tree}"
+    );
+
+    let async_table_source = render_fence(asyncapi, "asyncapi preview source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        async_table_source.contains("<td>items[].code</td>"),
+        "{async_table_source}"
+    );
+    assert!(
+        async_table_source.contains("<details class=\"spec-source\">"),
+        "{async_table_source}"
+    );
+
+    let table_schema = r#"{
+  "title": "Applications",
+  "missingValues": [""],
+  "fields": [
+    {
+      "name": "app_id",
+      "type": "string",
+      "constraints": { "required": true, "minLength": 4 }
+    }
+  ],
+  "primaryKey": "app_id"
+}"#;
+    let ts_tree = render_fence(table_schema, "table-schema preview layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        ts_tree.contains("<figure class=\"spec-preview\">"),
+        "{ts_tree}"
+    );
+    assert!(
+        ts_tree.contains("Fields <span class=\"spec-count\">(1)</span>"),
+        "{ts_tree}"
+    );
+    assert!(
+        ts_tree.contains("Keys <span class=\"spec-count\">(1)</span>"),
+        "{ts_tree}"
+    );
+    assert!(
+        ts_tree.contains("<code class=\"language-json\">"),
+        "{ts_tree}"
+    );
+
+    let ts_source = render_fence(table_schema, "table-schema preview layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        ts_source.contains("<code class=\"language-json\">"),
+        "{ts_source}"
+    );
+    assert!(!ts_source.contains("<table"), "{ts_source}");
+
+    let shacl = concat!(
+        "@prefix sh: <http://www.w3.org/ns/shacl#> .\n",
+        "@prefix ex: <https://example.org/> .\n",
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n",
+        "ex:DeskShape a sh:NodeShape ;\n",
+        "  rdfs:label \"Desk shape\"@en ;\n",
+        "  sh:targetClass ex:Desk ;\n",
+        "  sh:property ex:NameProp .\n",
+        "ex:NameProp a sh:PropertyShape ;\n",
+        "  rdfs:label \"Desk name\"@en ;\n",
+        "  sh:path ex:name ;\n",
+        "  sh:minCount 1 .\n",
+    );
+    let shacl_tree = render_fence(
+        shacl,
+        "turtle preview view=shacl lang=en layout=tree source=full",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        shacl_tree.contains("<div class=\"rdf-preview\"><figure class=\"spec-preview\">"),
+        "{shacl_tree}"
+    );
+    assert!(
+        shacl_tree.contains("Node shapes <span class=\"spec-count\">(1)</span>"),
+        "{shacl_tree}"
+    );
+    assert!(
+        shacl_tree.contains("Property shapes <span class=\"spec-count\">(1)</span>"),
+        "{shacl_tree}"
+    );
+    assert!(
+        shacl_tree.contains("<code class=\"language-turtle\">"),
+        "{shacl_tree}"
+    );
+
+    let shacl_source = render_fence(shacl, "turtle preview view=shacl layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        shacl_source.contains("<code class=\"language-turtle\">"),
+        "{shacl_source}"
+    );
+    assert!(!shacl_source.contains("<table"), "{shacl_source}");
+}

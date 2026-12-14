@@ -1,59 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{collections::HashMap, fmt::Write as _};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
 use super::{Rendered, attribute, items, nonempty_attr, repr, table, text};
-use crate::inline::escape;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Layout {
-    Tree,
-    Table,
-    Json,
-}
-
-struct Entry {
-    name: String,
-    cells: Vec<Cell>,
-}
-
-enum Cell {
-    Text(String),
-    Fields {
-        values: Vec<(String, String)>,
-        table_labels: bool,
-    },
-}
-
-impl Cell {
-    fn table_text(&self) -> String {
-        match self {
-            Self::Text(text) => text.clone(),
-            Self::Fields {
-                values,
-                table_labels,
-            } => values
-                .iter()
-                .map(|(key, value)| {
-                    if *table_labels {
-                        format!("{key}: {value}")
-                    } else {
-                        value.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" · "),
-        }
-    }
-}
-
-struct Section {
-    title: &'static str,
-    columns: &'static [&'static str],
-    entries: Vec<Entry>,
-}
+use crate::disclosure::{
+    self, Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure,
+    parse_include_source, parse_layout, render_source_only, render_tree,
+};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let root: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -68,23 +23,19 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ) {
         return Err("expected view=all, components, crypto, or dependencies".into());
     }
-    let layout = match attribute(attrs, "layout").as_deref() {
-        None | Some("tree") => Layout::Tree,
-        Some("table") => Layout::Table,
-        Some("json") => Layout::Json,
-        Some(_) => return Err("expected layout=tree, table, or json".into()),
-    };
-    let include_source = match attribute(attrs, "source").as_deref() {
-        None => false,
-        Some("full") => true,
-        Some(_) => return Err("expected source=full".into()),
-    };
+    let layout = parse_layout(attrs, Layout::Tree, true)?;
+    let include_source = parse_include_source(attrs)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| format!("CycloneDX {version}"));
-    if layout == Layout::Json {
-        let mut html = preview(&title);
-        append_source(&mut html, source);
-        html.push_str("</figure>\n");
-        return Ok(html);
+    let config = RenderConfig {
+        prefix: "cyclonedx",
+        title: &title,
+        source,
+        source_lang: "json",
+        source_label: disclosure::source_label_for_lang("json"),
+        include_source,
+    };
+    if layout == Layout::Source {
+        return Ok(render_source_only(&config));
     }
 
     let subject = &root["metadata"]["component"];
@@ -113,11 +64,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let (crypto, software): (Vec<_>, Vec<_>) = components
         .into_iter()
         .partition(|entry| text(&entry["type"]) == "cryptographic-asset");
+    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
     if !software.is_empty() && matches!(view.as_str(), "all" | "components") {
         sections.push(Section {
-            title: "Software components",
-            columns: &[
+            title: "Software components".into(),
+            columns: cols(&[
                 "Name",
                 "Version",
                 "Type",
@@ -126,7 +78,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 "Licenses",
                 "Package URL",
                 "Reference",
-            ],
+            ]),
             entries: software
                 .iter()
                 .map(|component| software_entry(component))
@@ -135,15 +87,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
     if !crypto.is_empty() && matches!(view.as_str(), "all" | "crypto") {
         sections.push(Section {
-            title: "Cryptographic assets",
-            columns: &[
+            title: "Cryptographic assets".into(),
+            columns: cols(&[
                 "Name",
                 "Asset type",
                 "Details",
                 "OID",
                 "Description",
                 "Properties",
-            ],
+            ]),
             entries: crypto
                 .iter()
                 .map(|component| crypto_entry(component))
@@ -154,8 +106,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let entries = dependencies(&root["dependencies"], &names)?;
         if !entries.is_empty() {
             sections.push(Section {
-                title: "Dependencies",
-                columns: &["Component", "Relation", "Target"],
+                title: "Dependencies".into(),
+                columns: cols(&["Component", "Relation", "Target"]),
                 entries,
             });
         }
@@ -173,86 +125,33 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ]],
         );
         for section in &sections {
+            let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
             let rows = section.entries.iter().map(|entry| {
                 std::iter::once(entry.name.clone())
                     .chain(entry.cells.iter().map(Cell::table_text))
                     .collect()
             });
-            html.push_str(&table(section.title, section.columns, rows));
+            html.push_str(&table(&section.title, &columns, rows));
+        }
+        if include_source {
+            append_source_disclosure(&mut html, &config);
         }
         return Ok(html);
     }
 
-    let mut html = preview(&title);
-    html.push_str("<dl class=\"cyclonedx-fields\">");
-    field(&mut html, "Subject", text(&subject["name"]));
-    field(&mut html, "Subject version", &repr(&subject["version"]));
-    field(&mut html, "Specification", &format!("CycloneDX {version}"));
-    field(&mut html, "BOM revision", &repr(&root["version"]));
-    html.push_str("</dl>\n");
-    for section in &sections {
-        append_section(&mut html, section, sections.len() == 1);
-    }
-    if sections.is_empty() {
-        html.push_str("<p>No entries in this view.</p>\n");
-    }
-    if include_source {
-        html.push_str("<details class=\"cyclonedx-source\"><summary>Original JSON</summary>");
-        append_source(&mut html, source);
-        html.push_str("</details>\n");
-    }
-    html.push_str("</figure>\n");
-    Ok(html)
-}
-
-fn preview(title: &str) -> String {
-    format!(
-        "<figure class=\"cyclonedx-preview\"><figcaption>{}</figcaption>\n",
-        escape(title)
-    )
-}
-
-fn append_source(html: &mut String, source: &str) {
-    writeln!(
-        html,
-        "<pre tabindex=\"0\"><code class=\"language-json\">{}</code></pre>",
-        escape(source)
-    )
-    .unwrap();
-}
-
-fn append_section(html: &mut String, section: &Section, show_section: bool) {
-    let open = if show_section { " open" } else { "" };
-    let count = section.entries.len();
-    writeln!(html, "<details class=\"cyclonedx-section\"{open}><summary>{} <span class=\"cyclonedx-count\">({count})</span></summary>", section.title).unwrap();
-    let open_entry = if count == 1 { " open" } else { "" };
-    for entry in &section.entries {
-        writeln!(html, "<details class=\"cyclonedx-entry\"{open_entry}><summary>{}</summary><dl class=\"cyclonedx-fields\">", escape(&entry.name)).unwrap();
-        for (label, cell) in section.columns[1..].iter().zip(&entry.cells) {
-            match cell {
-                Cell::Text(value) => field(html, label, value),
-                Cell::Fields { values, .. } => {
-                    for (key, value) in values {
-                        field(html, key, value);
-                    }
-                }
-            }
-        }
-        html.push_str("</dl></details>\n");
-    }
-    html.push_str("</details>\n");
-}
-
-fn field(html: &mut String, label: &str, value: &str) {
-    if !value.trim().is_empty() {
-        write!(
-            html,
-            "<div><dt>{}</dt><dd>{}</dd></div>",
-            escape(label),
-            escape(value)
-        )
-        .unwrap();
-    }
+    let subject_version = repr(&subject["version"]);
+    let spec_version = format!("CycloneDX {version}");
+    let revision = repr(&root["version"]);
+    Ok(render_tree(
+        &config,
+        &[
+            ("Subject", text(&subject["name"])),
+            ("Subject version", &subject_version),
+            ("Specification", &spec_version),
+            ("BOM revision", &revision),
+        ],
+        &sections,
+    ))
 }
 
 fn software_entry(component: &Value) -> Entry {

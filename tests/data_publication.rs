@@ -253,3 +253,119 @@ fn jsoncanvas_draws_edges_above_nodes() {
     let edge = svg.find("marker-end=\"url(#arrow)\"").unwrap();
     assert!(rect < edge);
 }
+
+#[test]
+fn chart_supports_csv_fence_attrs_axis_titles_units_smooth_and_missing_values() {
+    let csv = "Series,Jan,Feb,Mar\nSales,10,,30\n";
+    let svg = support::decode_svg(
+        &render_fence(
+            csv,
+            r#"chart type=line title="Monthly" subtitle="2026" x_title="Month" y_title="Score" unit="%" legend=bottom smooth=true values=true"#,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert!(svg.contains("Monthly"), "{svg}");
+    assert!(svg.contains("2026"), "{svg}");
+    assert!(svg.contains("Month"), "{svg}");
+    assert!(svg.contains("Score"), "{svg}");
+    assert!(svg.contains("%"), "{svg}");
+
+    let yaml = concat!(
+        "type: column\n",
+        "y_min: 0\n",
+        "y_max: 100\n",
+        "unit: ms\n",
+        "categories: [A, B, C]\n",
+        "series:\n",
+        "  - Latency: [12, null, 45]\n",
+    );
+    let col_svg = support::decode_svg(&render_fence(yaml, "chart").unwrap().unwrap());
+    assert!(col_svg.contains("ms"), "{col_svg}");
+
+    assert!(render_fence(csv, "chart legend=bogus").unwrap().is_err());
+    let bad_bounds = "type: column\ny_min: 50\ny_max: 10\ncategories: [A]\nseries: [{S: [20]}]\n";
+    assert!(render_fence(bad_bounds, "chart").unwrap().is_err());
+}
+
+#[test]
+fn gpx_profile_shows_midline_gain_loss_area_and_theme_color() {
+    let gpx = concat!(
+        r#"<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>"#,
+        r#"<trkpt lat="35.0" lon="139.0"><ele>10</ele></trkpt>"#,
+        r#"<trkpt lat="35.01" lon="139.0"><ele>50</ele></trkpt>"#,
+        r#"<trkpt lat="35.02" lon="139.0"><ele>35</ele></trkpt>"#,
+        r#"</trkseg></trk></gpx>"#,
+    );
+    let theme = sorane_mark::Theme::from_yaml("colors:\n  chart: [\"#d97706\"]\n").unwrap();
+    let html = sorane_mark::render_fence_with_theme(gpx, "gpx preview view=profile", &theme)
+        .unwrap()
+        .unwrap();
+    let svg = support::decode_svg(&html);
+    assert!(svg.contains("stroke-dasharray=\"4 4\""), "{svg}");
+    assert!(svg.contains("30 m"), "{svg}");
+    assert!(svg.contains("↑ +40 m / ↓ -15 m"), "{svg}");
+    assert!(svg.contains("fill-opacity=\"0.12\""), "{svg}");
+    assert!(svg.contains("#d97706"), "{svg}");
+}
+
+#[test]
+fn jsoncanvas_colors_arrowheads_routes_self_loops_and_fits_edge_labels() {
+    let source = concat!(
+        r#"{"nodes":["#,
+        r#"{"id":"a","type":"text","x":0,"y":0,"width":100,"height":60,"text":"A"},"#,
+        r#"{"id":"b","type":"text","x":220,"y":0,"width":100,"height":60,"text":"B"}"#,
+        r#"],"edges":["#,
+        r#"{"id":"e1","fromNode":"a","toNode":"b","label":"VeryWideEdgeLabelThatMustNotBeClipped"},"#,
+        r#"{"id":"self","fromNode":"b","toNode":"b","fromSide":"right","toSide":"right","color":"1"}"#,
+        r#"]}"#,
+    );
+    let svg = support::decode_svg(&render_fence(source, "jsoncanvas").unwrap().unwrap());
+    assert!(svg.contains(r#"id="arrow""#), "{svg}");
+    assert!(svg.contains(r##"id="arrow-1""##), "{svg}");
+    assert!(svg.contains(r##"fill="#b94149""##), "{svg}");
+    assert!(svg.contains(r#"marker-end="url(#arrow)""#), "{svg}");
+    assert!(svg.contains(r#"marker-end="url(#arrow-1)""#), "{svg}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let vb: Vec<f64> = doc
+        .root_element()
+        .attribute("viewBox")
+        .unwrap()
+        .split_whitespace()
+        .map(|n| n.parse::<f64>().unwrap())
+        .collect();
+    assert!(vb[0] + vb[2] > 380.0, "{vb:?}");
+}
+
+#[test]
+fn calendar_supports_disclosure_tree_source_and_descriptions() {
+    let source = concat!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:Test\nBEGIN:VEVENT\n",
+        "UID:1\nDTSTAMP:20261201T000000Z\nDTSTART:20261203T090000Z\nDTEND:20261203T103000Z\n",
+        "SUMMARY:Design Review\nLOCATION:Room A\nSTATUS:TENTATIVE\nDESCRIPTION:Prepare slides\n",
+        "END:VEVENT\nEND:VCALENDAR\n",
+    );
+    let tree = render_fence(
+        source,
+        "icalendar preview from=2026-12-01 to=2026-12-10 layout=tree source=full",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(tree.contains("<figure class=\"spec-preview\">"), "{tree}");
+    assert!(tree.contains("Design Review"), "{tree}");
+    assert!(tree.contains("TENTATIVE"), "{tree}");
+    assert!(tree.contains("Prepare slides"), "{tree}");
+    assert!(tree.contains("<code class=\"language-ics\">"), "{tree}");
+
+    let source_only = render_fence(
+        source,
+        "icalendar preview from=2026-12-01 to=2026-12-10 layout=source",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        source_only.contains("<code class=\"language-ics\">"),
+        "{source_only}"
+    );
+    assert!(!source_only.contains("<table"), "{source_only}");
+}

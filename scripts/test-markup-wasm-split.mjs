@@ -279,6 +279,38 @@ if (flags.includes("--browser")) {
     assert.equal(await sourcePanel.locator("pre").isVisible(), true);
     assert.equal(await sourcePanel.locator("code").textContent(), `${bomSource}\n`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+
+    const longSummary = `OrderSummary-${"x".repeat(140)}`;
+    const openapiSource = [
+      "openapi: 3.1.0",
+      "info: { title: Mobile Orders, version: 1.0.0 }",
+      "paths:",
+      "  /orders:",
+      "    get:",
+      "      operationId: getOrder",
+      `      summary: ${longSummary}`,
+      "      responses:",
+      '        "200":',
+      "          description: OK",
+      "          content:",
+      "            application/json:",
+      "              schema: { type: string, format: uuid }",
+    ].join("\n");
+    const openapiMarkdown = `\`\`\`openapi layout=tree source=full\n${openapiSource}\n\`\`\`\n`;
+    const openapiRendered = await render(page, openapiMarkdown, options);
+    assertDocument(openapiRendered, nativeJson(openapiMarkdown), "Chromium OpenAPI disclosure");
+    await page.evaluate((html) => { document.body.innerHTML = html; }, JSON.parse(openapiRendered).html);
+    const opEntry = page.locator(".spec-entry").filter({ hasText: "GET /orders" });
+    assert.equal(await opEntry.locator("dl").isVisible(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await opEntry.locator("summary").press("Enter");
+    assert.equal(await opEntry.locator("dl").isVisible(), false);
+    const specSource = page.locator(".spec-source");
+    assert.equal(await specSource.locator("pre").isVisible(), false);
+    await specSource.locator("summary").press("Space");
+    assert.equal(await specSource.locator("pre").isVisible(), true);
+    assert.equal(await specSource.locator("code").textContent(), `${openapiSource}\n`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     console.log("Chromium loads only used modules, shares concurrent loads, preserves failed fences, and retries a failed module.");
   } finally {
     await browser.close();

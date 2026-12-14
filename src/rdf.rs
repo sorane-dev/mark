@@ -29,7 +29,7 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     let mut blank_ids = HashMap::new();
     let table = match attribute(attrs, "view").as_deref() {
         Some("skos") => concepts(triples, &mut blank_ids, attrs),
-        Some("shacl") => shacl::render(triples, attrs),
+        Some("shacl") => shacl::render(triples, source, language, attrs),
         Some("triples") | None => {
             let rows = triples.into_iter().map(|triple| {
                 vec![
