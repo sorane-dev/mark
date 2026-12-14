@@ -204,7 +204,7 @@ fn render_fence_with_options(
         && !publication_preview
         && !matches!(
             language,
-            "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg" | "prompt"
+            "link" | "url" | crate::bibliography::LEGACY | "qr" | "qrcode" | "svg" | "prompt"
         )
     {
         return None;
@@ -353,7 +353,12 @@ fn render_core(
                 escape(source),
             ))
         }
-        "word-bibliography" => crate::bibliography::read(source)
+        #[cfg(not(feature = "legacy-word-bibliography"))]
+        crate::bibliography::LEGACY => {
+            Err("Word bibliography import requires the legacy-word-bibliography feature".into())
+        }
+        #[cfg(feature = "legacy-word-bibliography")]
+        crate::bibliography::LEGACY => crate::bibliography::read_legacy(source)
             .map(|entries| crate::bibliography::list_html(&entries, false))
             .ok_or_else(|| "invalid Word bibliography".into()),
         "link" | "url" => render_link(source, attrs),

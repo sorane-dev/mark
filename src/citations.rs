@@ -66,7 +66,7 @@ impl Plan {
             };
             let mut words = info.split_whitespace();
             let lang = words.next().unwrap_or_default();
-            if lang == "word-bibliography" && source[..range.start].trim().is_empty() {
+            if lang == bibliography::LEGACY && source[..range.start].trim().is_empty() {
                 return Self::default();
             }
             if !bibliography::is_academic_fence(lang) {

@@ -477,11 +477,15 @@ impl<'a> Renderer<'a, '_> {
                         let generated_myst = self.normalized.is_generated_fence(range.start);
                         if academic && self.citations.consumed.contains(&original) {
                             rendered = Some(String::new());
-                        } else if language == "word-bibliography"
+                        } else if language == crate::bibliography::LEGACY
                             && self.source[..range.start].trim().is_empty()
-                            && let Some(entries) = crate::bibliography::read(&content)
                         {
-                            self.bibliography = Some(entries);
+                            // This leading block carries metadata. Never publish it
+                            // as a code example if the importer is absent or fails.
+                            self.bibliography = crate::bibliography::read_legacy(&content);
+                            if self.bibliography.is_none() {
+                                self.diagnostic(DiagnosticKind::InvalidBibliography, range.start);
+                            }
                             rendered = Some(String::new());
                         } else if generated_myst
                             && matches!(language, crate::myst::FIGURE | crate::myst::MATH)
@@ -490,7 +494,7 @@ impl<'a> Renderer<'a, '_> {
                         } else if matches!(language, "math" | "latex" | "tex") {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
-                        } else if language != "word-bibliography"
+                        } else if language != crate::bibliography::LEGACY
                             && !academic
                             && let Some(result) = (self.fences)(original, &content, info)
                         {

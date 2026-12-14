@@ -451,8 +451,13 @@ fields. CSV and TSV count each header and data cell toward that limit.
   and width within the same HTML row group.
 - A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
   linked to those heading IDs, including headings following the marker.
-- A leading `word-bibliography` fence can supply Word bibliography XML
-  as document metadata. Citations such as `{{cite:Tanaka:1041#12–15}}`
+- To read old manuscripts with a leading `word-bibliography` fence, build
+  with `--features legacy-word-bibliography`. This optional importer is
+  excluded from the default, compact and split builds. Without it, Mark
+  omits the leading metadata from HTML, reports `invalid_bibliography` and
+  retains the source in `Document.fences`. For migration, use a leading
+  `csl-json preview` block with the old tags as entry IDs.
+  Citations such as `{{cite:Tanaka:1041#12–15}}`
   link to numbered entries in `::: bibliography` or `::: bibliography 1041`.
   Without a marker, the list follows the document when a citation resolves.
   Numbers follow source order, and locale suffixes use the same numeric style.
