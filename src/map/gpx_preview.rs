@@ -10,11 +10,56 @@ use crate::{
     inline::escape,
 };
 
+struct GpxImages {
+    view: Option<String>,
+    map: Option<String>,
+    profile: Option<String>,
+}
+
 pub(crate) fn render(
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
+    let GpxImages { view, map, profile } = build_svgs(source, attrs, theme)?;
+    let mut html = String::new();
+    if let Some(svg) = map {
+        html.push_str(&render_image(source, "gpx", attrs, DiagramImage::Svg(svg))?);
+    }
+    if let Some(svg) = profile {
+        let profile_attrs = if view.as_deref() == Some("profile") {
+            attrs
+        } else {
+            ""
+        };
+        html.push_str(&render_image(
+            source,
+            "gpx-profile",
+            profile_attrs,
+            DiagramImage::Svg(svg),
+        )?);
+    }
+    crate::disclosure::maybe_append_source(&mut html, source, "gpx", attrs)?;
+    Ok(html)
+}
+
+pub(crate) fn render_svg_only(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let images = build_svgs(source, attrs, theme)?;
+    images
+        .map
+        .or(images.profile)
+        .ok_or_else(|| "no GPX geometry".into())
+}
+
+fn build_svgs(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<GpxImages, String> {
     let view = attribute(attrs, "view");
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
@@ -66,8 +111,7 @@ pub(crate) fn render(
         map.shapes.push(Shape::Point(point, feature));
     }
 
-    let mut html = String::new();
-    if view.as_deref() != Some("profile") {
+    let map_svg = if view.as_deref() != Some("profile") {
         let labels = attribute(attrs, "labels").as_deref() != Some("false");
         let legend = attribute(attrs, "legend").as_deref() == Some("true");
         let scale = attribute(attrs, "scale").as_deref() == Some("true");
@@ -79,36 +123,30 @@ pub(crate) fn render(
             north,
             theme,
         };
-        html.push_str(&render_image(
-            source,
-            "gpx",
-            attrs,
-            DiagramImage::Svg(map.svg(&options)?),
-        )?);
-    }
-    if view.as_deref() != Some("map") {
+        Some(map.svg(&options)?)
+    } else {
+        None
+    };
+    let profile_svg = if view.as_deref() != Some("map") {
         let stroke_color = theme
             .and_then(|t| t.chart_colors().first())
             .map(String::as_str)
             .unwrap_or("#12687c");
         if let Some(svg) = profile.svg(stroke_color) {
-            let profile_attrs = if view.as_deref() == Some("profile") {
-                attrs
-            } else {
-                ""
-            };
-            html.push_str(&render_image(
-                source,
-                "gpx-profile",
-                profile_attrs,
-                DiagramImage::Svg(svg),
-            )?);
+            Some(svg)
         } else if view.as_deref() == Some("profile") {
             return Err("no track or route elevations".into());
+        } else {
+            None
         }
-    }
-    crate::disclosure::maybe_append_source(&mut html, source, "gpx", attrs)?;
-    Ok(html)
+    } else {
+        None
+    };
+    Ok(GpxImages {
+        view,
+        map: map_svg,
+        profile: profile_svg,
+    })
 }
 
 fn position(map: &mut Map<'_>, waypoint: &Waypoint) -> Result<Point, String> {

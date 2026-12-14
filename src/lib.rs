@@ -62,7 +62,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub use fence::{FenceError, render_fence, render_fence_with_theme};
+pub use fence::{
+    FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
+    render_fence_with_theme,
+};
+
+/// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
+pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{

@@ -26,6 +26,26 @@ pub(crate) fn render(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
+    render_inner(source, attrs, theme, false)
+}
+
+pub(crate) fn render_svg_only(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<Option<String>, String> {
+    if attribute(attrs, "layout").as_deref() == Some("source") {
+        return Ok(None);
+    }
+    render_inner(source, attrs, theme, true).map(Some)
+}
+
+fn render_inner(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+    svg_only: bool,
+) -> Result<String, String> {
     let layout_source = match attribute(attrs, "layout").as_deref() {
         None | Some("diagram") => false,
         Some("source") => true,
@@ -160,6 +180,9 @@ pub(crate) fn render(
     }
     diagram.add_css(&css);
     let svg = diagram.to_string();
+    if svg_only {
+        return Ok(svg);
+    }
     let figure = render_image(source, "abnf", attrs, DiagramImage::Svg(svg))?;
     if show_source {
         Ok(format!(

@@ -27,7 +27,34 @@ pub(super) fn render(
         return crate::trace::render(source, language, attrs, theme);
     }
 
-    let svg = if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
+    let svg = render_diagram_svg(source, language, attrs, theme)?;
+    let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
+    crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+    Ok(html)
+}
+
+pub(super) fn render_svg(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Option<Result<String, String>> {
+    if language == "dbml" && attribute(attrs, "table").is_some() {
+        return None;
+    }
+    if matches!(language, "otel-trace" | "trace-waterfall") {
+        return crate::trace::render_svg_only(source, attrs, theme).transpose();
+    }
+    Some(render_diagram_svg(source, language, attrs, theme))
+}
+
+fn render_diagram_svg(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    if matches!(language, "ascii-art" | "aasvg" | "ditaa" | "rfc-diagram")
         && let Some(packet) = ascii::packet(source, theme)
     {
         packet
@@ -60,12 +87,9 @@ pub(super) fn render(
                 source_diagram(source, charts_rs::SourceFormat::MarkdownOutline, theme)
             }
             "json-mindmap" | "json" => source_diagram(source, charts_rs::SourceFormat::Json, theme),
-            _ => return Err(format!("unknown diagram {language}")),
+            _ => Err(format!("unknown diagram {language}")),
         }
-    }?;
-    let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
-    crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
-    Ok(html)
+    }
 }
 
 fn normalize_svg(svg: String) -> String {

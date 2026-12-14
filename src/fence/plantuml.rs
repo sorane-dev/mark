@@ -11,6 +11,10 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     Ok(html)
 }
 
+pub(super) fn render_svg(source: &str) -> Result<String, String> {
+    plantuml(source)
+}
+
 fn plantuml(source: &str) -> Result<String, String> {
     if source
         .lines()

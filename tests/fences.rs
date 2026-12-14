@@ -2,7 +2,10 @@
 
 mod support;
 
-use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
+use sorane_mark::{
+    DiagnosticKind, RenderOptions, Theme, render, render_fence, render_fence_svg,
+    render_fence_svg_with_theme,
+};
 
 #[cfg(feature = "standard-fences")]
 const FIXTURE: &str = include_str!("fixtures/native-fences.md");
@@ -1583,4 +1586,116 @@ fn label_retries_keep_invalid_mermaid_as_escaped_code() {
             "{invalid}"
         );
     }
+}
+
+#[cfg(feature = "standard-fences")]
+#[test]
+fn render_fence_svg_returns_raw_svg_for_svg_fences_and_none_for_others() {
+    let qr = render_fence_svg("https://docs.sorane.dev", "qr ec=H alt=\"Docs QR\"")
+        .unwrap()
+        .unwrap();
+    assert!(qr.svg.contains("<svg"));
+    assert_eq!(qr.alt, "Docs QR");
+
+    let packet = render_fence_svg(
+        "bits: 16\nfields:\n  - { name: Type, bits: 4 }\n  - { name: Flags, bits: 12 }\n",
+        "packet caption=\"Header\"",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(packet.svg.contains("<svg"));
+    assert_eq!(packet.caption.as_deref(), Some("Header"));
+
+    let bitfield = render_fence_svg("0-3: EN\n4-7: MODE\n", "bitfield bits=8")
+        .unwrap()
+        .unwrap();
+    assert!(bitfield.svg.contains("<svg"));
+
+    let dot = render_fence_svg("digraph G { A -> B; }", "dot")
+        .unwrap()
+        .unwrap();
+    assert!(dot.svg.contains("<svg"));
+
+    let d2 = render_fence_svg("a -> b: call", "d2").unwrap().unwrap();
+    assert!(d2.svg.contains("<svg"));
+
+    let svgbob = render_fence_svg("+---+\n| A |\n+---+", "svgbob")
+        .unwrap()
+        .unwrap();
+    assert!(svgbob.svg.contains("<svg"));
+
+    let geojson = render_fence_svg(
+        r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7,35.6]},"properties":{"name":"Tokyo"}}"#,
+        "geojson",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(geojson.svg.contains("<svg"));
+
+    let gpx = render_fence_svg(
+        r#"<gpx version="1.1"><trk><name>Route</name><trkseg><trkpt lat="35.6" lon="139.7"><ele>40</ele></trkpt><trkpt lat="35.7" lon="139.8"><ele>60</ele></trkpt></trkseg></trk></gpx>"#,
+        "gpx preview view=profile",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(gpx.svg.contains("<svg"));
+
+    let canvas = render_fence_svg(
+        r#"{"nodes":[{"id":"a","type":"text","text":"Node A","x":0,"y":0,"width":120,"height":60}],"edges":[]}"#,
+        "jsoncanvas",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(canvas.svg.contains("<svg"));
+
+    let abnf = render_fence_svg("rule = \"ok\" / \"err\"", "abnf preview")
+        .unwrap()
+        .unwrap();
+    assert!(abnf.svg.contains("<svg"));
+
+    let otel = render_fence_svg(
+        "spans:\n  - { id: s1, service: api, name: GET, start_ms: 0, duration_ms: 12, status: ok }\n",
+        "otel-trace preview",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(otel.svg.contains("<svg"));
+
+    let theme = Theme::from_yaml("colors:\n  primary: '#112233'\n").unwrap();
+    let themed = render_fence_svg_with_theme("a -> b", "d2", &theme)
+        .unwrap()
+        .unwrap();
+    assert!(themed.svg.contains("<svg"));
+
+    for non_svg in [
+        (
+            "openapi: '3.0.0'\ninfo:\n  title: API\n  version: '1.0'\npaths: {}",
+            "openapi",
+        ),
+        (
+            "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"}",
+            "sarif preview",
+        ),
+        ("BEGIN:VCALENDAR\nEND:VCALENDAR", "icalendar preview"),
+        ("hello", "ansi preview"),
+        ("--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y", "diff preview"),
+        ("WEBVTT\n\n00:00.000 --> 00:01.000\nhi", "vtt preview"),
+        ("<div>hi</div>", "browser html"),
+        ("fn main() {}", "rust"),
+    ] {
+        assert!(
+            render_fence_svg(non_svg.0, non_svg.1).is_none(),
+            "{}",
+            non_svg.1
+        );
+    }
+    assert!(render_fence_svg("{\"nodes\":[],\"edges\":[]}", "jsoncanvas layout=table").is_none());
+    assert!(render_fence_svg("rule = \"ok\"", "abnf preview layout=source").is_none());
+    assert!(
+        render_fence_svg(
+            "spans:\n  - { id: s1, service: api, name: GET, start_ms: 0, duration_ms: 12 }",
+            "otel-trace preview layout=table"
+        )
+        .is_none()
+    );
 }

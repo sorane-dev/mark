@@ -74,6 +74,88 @@ pub(crate) fn render(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
+    let prepared = prepare_trace(source, attrs)?;
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &prepared.title,
+        source,
+        source_lang: prepared.source_lang,
+        source_label: disclosure::source_label_for_lang(prepared.source_lang),
+        include_source: prepared.include_source,
+    };
+
+    match prepared.layout {
+        TraceLayout::Source => Ok(render_source_only(&config)),
+        TraceLayout::Svg => {
+            let filtered: Vec<(&TraceSpan, usize)> = prepared
+                .filtered
+                .iter()
+                .map(|&(idx, depth)| (&prepared.spans[idx], depth))
+                .collect();
+            let svg = render_svg(
+                &prepared.title,
+                prepared.trace_id.as_deref(),
+                &filtered,
+                prepared.width,
+                theme,
+            );
+            let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
+            if prepared.include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        TraceLayout::Tree | TraceLayout::Table => {
+            let filtered: Vec<(&TraceSpan, usize)> = prepared
+                .filtered
+                .iter()
+                .map(|&(idx, depth)| (&prepared.spans[idx], depth))
+                .collect();
+            render_structured(
+                &config,
+                prepared.trace_id.as_deref(),
+                &filtered,
+                prepared.layout,
+            )
+        }
+    }
+}
+
+pub(crate) fn render_svg_only(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<Option<String>, String> {
+    let prepared = prepare_trace(source, attrs)?;
+    if prepared.layout != TraceLayout::Svg {
+        return Ok(None);
+    }
+    let filtered: Vec<(&TraceSpan, usize)> = prepared
+        .filtered
+        .iter()
+        .map(|&(idx, depth)| (&prepared.spans[idx], depth))
+        .collect();
+    Ok(Some(render_svg(
+        &prepared.title,
+        prepared.trace_id.as_deref(),
+        &filtered,
+        prepared.width,
+        theme,
+    )))
+}
+
+struct PreparedTrace {
+    layout: TraceLayout,
+    include_source: bool,
+    width: u32,
+    title: String,
+    trace_id: Option<String>,
+    source_lang: &'static str,
+    spans: Vec<TraceSpan>,
+    filtered: Vec<(usize, usize)>,
+}
+
+fn prepare_trace(source: &str, attrs: &str) -> Result<PreparedTrace, String> {
     let layout = parse_trace_layout(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let service_filter = nonempty_attr(attrs, "service");
@@ -84,14 +166,13 @@ pub(crate) fn render(
     let trace = parse_trace(source)?;
     let ordered = validate_and_order(&trace.spans)?;
 
-    let filtered: Vec<(&TraceSpan, usize)> = ordered
+    let filtered: Vec<(usize, usize)> = ordered
         .into_iter()
         .filter(|&(idx, _)| {
             service_filter
                 .as_deref()
                 .is_none_or(|wanted| trace.spans[idx].service == wanted)
         })
-        .map(|(idx, depth)| (&trace.spans[idx], depth))
         .collect();
 
     if service_filter.is_some() && filtered.is_empty() {
@@ -103,35 +184,22 @@ pub(crate) fn render(
 
     let root_name = filtered
         .first()
-        .map(|(span, _)| span.name.clone())
+        .map(|&(idx, _)| trace.spans[idx].name.clone())
         .unwrap_or_else(|| "Trace waterfall".into());
     let title = nonempty_attr(attrs, "title")
         .or(trace.title)
         .unwrap_or(root_name);
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: trace.source_lang,
-        source_label: disclosure::source_label_for_lang(trace.source_lang),
+    Ok(PreparedTrace {
+        layout,
         include_source,
-    };
-
-    match layout {
-        TraceLayout::Source => Ok(render_source_only(&config)),
-        TraceLayout::Svg => {
-            let svg = render_svg(&title, trace.trace_id.as_deref(), &filtered, width, theme);
-            let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        TraceLayout::Tree | TraceLayout::Table => {
-            render_structured(&config, trace.trace_id.as_deref(), &filtered, layout)
-        }
-    }
+        width,
+        title,
+        trace_id: trace.trace_id,
+        source_lang: trace.source_lang,
+        spans: trace.spans,
+        filtered,
+    })
 }
 
 fn parse_trace_layout(attrs: &str) -> Result<TraceLayout, String> {
