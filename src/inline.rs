@@ -5,12 +5,13 @@ use std::{ops::Range, sync::LazyLock};
 use pulldown_cmark::{CowStr, Event};
 use regex::Regex;
 
-const DELIMITERS: [char; 11] = ['{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
+const DELIMITERS: [char; 12] = ['@', '{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
+        r"(?P<crossref>@(?:fig|tbl|eq|sec):[a-zA-Z0-9_-]+)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
@@ -21,6 +22,16 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
     )).expect("fixed inline syntax")
 });
+
+pub(crate) fn escaped(source: &str, offset: usize) -> bool {
+    source.as_bytes()[..offset]
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count()
+        % 2
+        == 1
+}
 
 pub(crate) struct TextRun {
     text: String,
@@ -39,13 +50,8 @@ impl TextRun {
         for (event, range) in events {
             let Event::Text(text) = event else { break };
             if text.starts_with(DELIMITERS) {
-                let preceding = source.as_bytes()[..range.start]
-                    .iter()
-                    .rev()
-                    .take_while(|&&c| c == b'\\')
-                    .count();
                 let raw = &source[range.clone()];
-                if preceding % 2 == 1 || (raw.starts_with('&') && raw != text.as_ref()) {
+                if escaped(source, range.start) || (raw.starts_with('&') && raw != text.as_ref()) {
                     run.literal.push(run.text.len());
                 }
             }
@@ -75,7 +81,16 @@ impl TextRun {
                     let (start, source_start) = self.offsets[part - 1];
                     source_start + whole.start() - start
                 };
-                let span = if let Some(term) = get("term") {
+                let span = if let Some(reference) = get("crossref") {
+                    if text[..whole.start()]
+                        .as_bytes()
+                        .last()
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                    {
+                        continue;
+                    }
+                    Span::CrossRef(reference, source_offset())
+                } else if let Some(term) = get("term") {
                     Span::Term(term, source_offset())
                 } else if let Some(wiki) = get("wiki") {
                     Span::Wiki(wiki, source_offset())
@@ -134,6 +149,7 @@ impl TextRun {
 pub(crate) enum Span<'a> {
     Text(&'a str),
     Ruby(&'a str, &'a str),
+    CrossRef(&'a str, usize),
     Term(&'a str, usize),
     Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
@@ -144,6 +160,7 @@ impl<'a> Span<'a> {
     pub(crate) fn text(&self) -> &'a str {
         match *self {
             Self::Text(text)
+            | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::Wiki(text, _)
             | Self::Ruby(text, _)
@@ -154,9 +171,10 @@ impl<'a> Span<'a> {
 
     pub(crate) fn event(self) -> Event<'static> {
         match self {
-            Self::Text(text) | Self::Term(text, _) | Self::Wiki(text, _) => {
-                Event::Text(text.to_owned().into())
-            }
+            Self::Text(text)
+            | Self::CrossRef(text, _)
+            | Self::Term(text, _)
+            | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
             Self::Ruby(base, reading) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),

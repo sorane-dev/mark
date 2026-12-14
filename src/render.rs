@@ -9,7 +9,6 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
-use crate::SelectedBody;
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
@@ -17,6 +16,7 @@ use crate::{
     Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
     MetadataError, RenderOptions,
 };
+use crate::{SelectedBody, crossrefs::CrossRefs};
 
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
@@ -55,7 +55,10 @@ fn document_at_depth<'f>(
 ) -> Document {
     let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
-    let events: Vec<_> = parser(source).into_offset_iter().collect();
+    let mut events: Vec<_> = parser(source).into_offset_iter().collect();
+    let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
+    let mut anchors = Anchors::new(&events, source, &normalized, options.heading_ids);
+    anchors.explicit.extend(crossrefs.ids().cloned());
     let mut renderer = Renderer {
         source,
         body,
@@ -69,7 +72,8 @@ fn document_at_depth<'f>(
             fences: Vec::new(),
             diagnostics: Vec::new(),
         },
-        anchors: Anchors::new(&events, source, &normalized, options.heading_ids),
+        anchors,
+        crossrefs,
         heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
@@ -86,6 +90,9 @@ fn document_at_depth<'f>(
         academic_bibliography: false,
         fences,
     };
+    for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
+        renderer.diagnostic(DiagnosticKind::DuplicateLabel, offset);
+    }
     renderer.emit(&events);
     let unsafe_links = local_links::resolve(
         &mut renderer.output,
@@ -193,6 +200,7 @@ struct Renderer<'a, 'f> {
     output: Vec<Event<'a>>,
     document: Document,
     anchors: Anchors,
+    crossrefs: CrossRefs,
     heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
@@ -222,6 +230,11 @@ impl<'a> Renderer<'a, '_> {
             let raw = &self.source[range.clone()];
             let output = match event {
                 Event::Start(Tag::Paragraph)
+                    if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
+                {
+                    html(open)
+                }
+                Event::Start(Tag::Paragraph)
                     if let Some(label) = local_links::heading_label(current, self.source) =>
                 {
                     self.heading_label = Some(label);
@@ -245,6 +258,15 @@ impl<'a> Renderer<'a, '_> {
                     let (run, count) = TextRun::read(current, self.source);
                     for span in run.spans() {
                         let event = match span {
+                            Span::CrossRef(raw, offset) if self.links.is_empty() => {
+                                let id = &raw[1..];
+                                if let Some(label) = self.crossrefs.label(id) {
+                                    html(format!("<a href=\"#{id}\">{label}</a>"))
+                                } else {
+                                    self.diagnostic(DiagnosticKind::UnresolvedReference, offset);
+                                    span.event()
+                                }
+                            }
                             Span::Term(raw, offset) if self.links.is_empty() => {
                                 match Term::read(raw, self.options) {
                                     Some(term) => self.term(term, offset),
@@ -306,11 +328,17 @@ impl<'a> Renderer<'a, '_> {
                 }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, id, .. }) => {
-                    let text = heading_text(tail, self.source, self.options);
+                    let mut text = heading_text(tail, self.source, self.options, &self.crossrefs);
                     let myst_label = self.heading_label.take();
                     let requested = id.as_deref().filter(|id| valid_id(id)).or(myst_label);
                     if let Some(label) = requested {
                         *self.labels.entry(label.to_owned()).or_default() += 1;
+                    }
+                    let prefix = requested
+                        .filter(|id| !id.starts_with("sec:"))
+                        .and_then(|id| self.crossrefs.label(id));
+                    if let Some(label) = prefix {
+                        text = format!("{label}: {text}");
                     }
                     let id = self.anchors.next(requested, &text);
                     self.document.headings.push(Heading {
@@ -318,12 +346,18 @@ impl<'a> Renderer<'a, '_> {
                         id: id.clone(),
                         text,
                     });
-                    Event::Start(Tag::Heading {
+                    let open = Event::Start(Tag::Heading {
                         level: *level,
                         id: Some(id.into()),
                         classes: Vec::new(),
                         attrs: Vec::new(),
-                    })
+                    });
+                    if let Some(label) = prefix {
+                        self.output.push(open);
+                        html(format!("<strong>{label}</strong>: "))
+                    } else {
+                        open
+                    }
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     let first_line = raw.lines().next().unwrap_or_default();
@@ -723,15 +757,26 @@ impl<'a> Term<'a> {
     }
 }
 
-fn heading_text(mut events: &[SpannedEvent<'_>], source: &str, options: &RenderOptions) -> String {
+fn heading_text(
+    mut events: &[SpannedEvent<'_>],
+    source: &str,
+    options: &RenderOptions,
+    crossrefs: &CrossRefs,
+) -> String {
     let mut text = String::new();
+    let mut literal = 0usize;
     while let Some(((event, _), tail)) = events.split_first() {
         match event {
             Event::End(TagEnd::Heading(_)) => break,
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => literal += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => literal -= 1,
             Event::Text(_) => {
                 let (run, count) = TextRun::read(events, source);
                 for span in run.spans() {
                     let label = match span {
+                        Span::CrossRef(raw, _) if literal == 0 => {
+                            crossrefs.label(&raw[1..]).unwrap_or(raw)
+                        }
                         Span::Term(raw, _) => {
                             Term::read(raw, options).map_or(raw, |term| term.label)
                         }

@@ -24,6 +24,7 @@ mod calendar;
 mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
+mod crossrefs;
 mod disclosure;
 mod fence;
 #[cfg(feature = "grammars")]
@@ -160,6 +161,8 @@ pub struct Diagnostic {
 #[non_exhaustive]
 pub enum DiagnosticKind {
     DuplicateFootnote,
+    DuplicateLabel,
+    UnresolvedReference,
     InvalidFence,
     InvalidMath,
     InvalidStructuredPreview,
