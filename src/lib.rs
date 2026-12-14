@@ -52,6 +52,8 @@ mod table_spans;
 #[cfg(feature = "terminals")]
 mod terminal;
 mod theme;
+#[cfg(feature = "diagrams")]
+mod trace;
 mod transcript;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;

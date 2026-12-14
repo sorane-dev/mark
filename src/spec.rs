@@ -14,7 +14,11 @@ use crate::metadata::parse_yaml;
 
 mod asyncapi;
 mod cyclonedx;
+mod har;
+mod sarif;
+mod spdx;
 mod table_schema;
+mod vex;
 
 type Rendered = Result<String, String>;
 
@@ -34,6 +38,11 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         }
         "cyclonedx" => cyclonedx::render(source, attrs),
         "table-schema" => table_schema::render(source, attrs),
+        "sarif" => sarif::render(source, attrs),
+        "spdx" => spdx::render(source, attrs),
+        "vex" => vex::render(source, attrs),
+        "har" => har::render(source, attrs, false),
+        "http-exchange" => har::render(source, attrs, true),
         _ => catalog(
             source,
             catalog_title(language).expect("supported specification"),

@@ -133,7 +133,9 @@ impl FenceModule {
         Some(match language {
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
             | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
-            | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree" => Self::Diagrams,
+            | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree"
+            | "trace-waterfall" => Self::Diagrams,
+            "otel-trace" if preview => Self::Diagrams,
             "plantuml" | "puml" => Self::Plantuml,
             "geojson" | "topojson" => Self::Maps,
             "gpx" if preview => Self::Maps,
@@ -143,7 +145,11 @@ impl FenceModule {
             "ansi" | "asciicast" if preview => Self::Terminals,
             "bibtex" | "csl-json" if preview => Self::References,
             "abnf" if preview => Self::Grammars,
-            "table-schema" | "cyclonedx" if preview => Self::Specifications,
+            "table-schema" | "cyclonedx" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
+                if preview =>
+            {
+                Self::Specifications
+            }
             "browser" | "window" => Self::BrowserMockups,
             "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
             | "sql-ddl" => Self::Specifications,
@@ -158,6 +164,7 @@ enum InputLimit {
     Default,
     Map,
     CycloneDx,
+    LargeSpec,
     StructuredPreview,
 }
 
@@ -247,6 +254,11 @@ fn render_module(
         InputLimit::Map
     } else if language == "cyclonedx" {
         InputLimit::CycloneDx
+    } else if matches!(
+        language,
+        "sarif" | "spdx" | "har" | "otel-trace" | "trace-waterfall"
+    ) {
+        InputLimit::LargeSpec
     } else {
         InputLimit::Default
     };
@@ -315,6 +327,11 @@ fn validate_input(source: &str, attrs: &str, limit: InputLimit) -> Result<(), St
             256 * 1024,
             Some(6_000),
             "CycloneDX source exceeds 256 KiB or 6000 lines",
+        )),
+        InputLimit::LargeSpec => Some((
+            256 * 1024,
+            Some(6_000),
+            "specification source exceeds 256 KiB or 6000 lines",
         )),
         InputLimit::Default => Some((
             MAX_SOURCE_BYTES,
@@ -424,6 +441,7 @@ pub(crate) fn render_image(
             "jsoncanvas" => "JSON Canvas diagram".into(),
             "typst" => "Typst document fragment".into(),
             "abnf" => "ABNF grammar railroad diagram".into(),
+            "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);
