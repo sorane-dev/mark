@@ -24,7 +24,8 @@ assert!(document.html.contains("<ruby>申請<rt>しんせい</rt></ruby>"));
 
 `parse_metadata` reads a standalone YAML or TOML mapping using the same rules as
 front matter. For a Markdown document, start with `---` for YAML or `+++` for
-TOML and close the block with the same delimiter on its own line. A line within
+TOML and close the block with the same delimiter on its own line. YAML also accepts
+`...` as its closing delimiter. A line within
 a TOML multiline string belongs to that value. A block with a delimiter-looking
 line inside a value requires an actual closing delimiter outside the string.
 Malformed delimited metadata is an error. An opening with no delimiter-looking
@@ -58,6 +59,45 @@ exports `render_json(source, options_json)` when targeting `wasm32-unknown-unkno
 The JSON result is the same as the native CLI output with `--json`.
 For standalone HTML pages, include [sorane-mark.css](assets/sorane-mark.css)
 for Japanese composition and fence styles.
+
+## Document editions
+
+For a public handout, pin the audience and training profile in the host. Pass
+this JSON to `sorane-render --options public.json page.md`,
+`sorane-preview --options public.json --watch page.md` or the Wasm renderer.
+
+```json
+{ "audience": "external", "manual_profile": "student" }
+```
+
+An explicit host setting overrides the corresponding front matter key. Otherwise
+Mark reads the key from YAML or TOML. When both are absent Mark defaults to
+`external` and `student`. Set `audience: internal` and `manual_profile: instructor`
+to see both sets of restricted material. Public builds that accept author-supplied
+front matter should always pass the public settings explicitly.
+
+| Markdown | External or student edition | Internal or instructor edition |
+| --- | --- | --- |
+| `:::internal-only` | Omit | Include the body |
+| `:::redacted` or `[redacted: text]` | Show `[REDACTED]` | Include the body or text |
+| `:::answer` | Show `[ 解答欄 ]` | Include the answer |
+| `:::instructor-only` | Omit | Include the body |
+
+The first two rows use `audience`, the last two use `manual_profile`. Put the
+container opener and closing `:::` on their own lines. Inline redactions must
+close on the same line. Normal code examples remain literal. Wrap an entire
+code fence in a restricted container to hide its source. An unclosed control
+or an unknown profile needed by a control fails rendering with a byte offset.
+
+Mark renders the handout. It includes `:::handout` and `:::doc-only` bodies,
+omits `:::notes` and `:::speaker-notes`, and drops presenter comments starting
+a line in Marp decks. See the [handout example](tests/fixtures/compatibility/editions.md).
+
+Selection happens before building the table of contents, collecting headings
+and fences, or requesting split Wasm modules. Front matter remains in the JSON
+result. Keep private data out of metadata and publish only the selected output.
+Hosts that separately index the original source or submit standalone fences
+must apply the same selection themselves.
 
 ## Live browser preview
 
@@ -94,8 +134,8 @@ time and size every 500 ms. A parse error leaves the last successful view in pla
 Only saved changes to the selected file are tracked.
 
 JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
-Other extensions default to Markdown. The preview uses the bundled CSS and
-default render options. It serves no neighboring files and only loads embedded
+Other extensions default to Markdown. The preview uses the bundled CSS. It reads an optional
+`--options FILE` once at startup. It serves no neighboring files and only loads embedded
 data images. Relative images, other documents and external theme files are
 outside this prototype.
 

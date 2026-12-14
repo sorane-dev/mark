@@ -29,7 +29,9 @@ const sample = [
   "> ```topojson", '> {"type":"Topology","arcs":[],"objects":{"site":{"type":"Point","coordinates":[139,35]}}}',
   "> ```", "", "```text", "mermaid はここでは原文", "```", "",
 ].join("\r\n");
+const editions = read("compatibility/editions.md");
 const cases = [
+  ["Public handout", editions],
   ["Japanese reference", read("reference-ja.md")],
   ["Structured metadata", read("portable.toml.md")],
   ["All renderer groups", allModules],
@@ -104,6 +106,11 @@ const mapsOnly = await import(pathToFileURL(resolve(directory, "maps/sorane_mark
 assert.equal(mapsOnly.render_json, undefined);
 assert.equal(mapsOnly.fence_html("https://example.org", "link"), undefined);
 const core = await import(pathToFileURL(resolve(directory, "core/sorane_mark.js")));
+const handoutRequests = JSON.parse(core.fence_requests_json(editions, options));
+assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
+assert.equal(handoutRequests[0].offset, Buffer.byteLength(editions.slice(0, editions.indexOf("```mermaid"))));
+assert.doesNotMatch(JSON.stringify(handoutRequests), /PRIVATE/);
+assert.throws(() => core.fence_requests_json(":::internal-only\nPRIVATE", options), /unclosed/);
 const requested = JSON.parse(core.fence_requests_json(data, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(requested)], ["diagrams", "maps", "calendars", "canvases"]);
 const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);
@@ -161,6 +168,10 @@ if (flags.includes("--browser")) {
     const plain = "## [25]{.tcy}日\n\n```rust\nfn main() {}\n```";
     assert.equal(await render(page, plain, options), nativeJson(plain));
     assert.deepEqual(requests, ["/loader.mjs", "/core/sorane_mark.js", wasmPath("core")]);
+    const hidden = "---\naudience: internal\n---\n:::internal-only\n```plantuml\nPRIVATE\n```\n:::\n";
+    const visible = await render(page, hidden, JSON.stringify({ audience: "external" }));
+    assert.doesNotMatch(visible, /PRIVATE/);
+    assert.equal(requests.length, 3, "a private diagram must not load its module");
     const publicationJson = await render(page, publication, options);
     assert.equal(publicationJson, nativeJson(publication));
     assert.equal(requests.length, 3, "publication directives use only the core module");

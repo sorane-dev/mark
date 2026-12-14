@@ -12,10 +12,15 @@ const binary = process.argv[2] ?? "target/debug/sorane-preview";
 const browser = await chromium.launch();
 const dir = await mkdtemp(join(tmpdir(), "sorane-preview-"));
 
-async function check(name, content, watch, test) {
+async function check(name, content, watch, test, options) {
   const file = join(dir, name);
   await writeFile(file, content);
   const args = watch ? ["--watch", "--zed-file"] : ["--", file];
+  if (options) {
+    const path = join(dir, "options.json");
+    await writeFile(path, JSON.stringify(options));
+    args.unshift("--options", path);
+  }
   const server = spawn(binary, ["--no-open", ...args], {
     env: { ...process.env, ZED_FILE: file },
     stdio: ["ignore", "pipe", "inherit"],
@@ -57,6 +62,15 @@ try {
     await expect(page.locator("h1")).toHaveText("完了");
     await expect(page.locator("#notice")).toBeEmpty();
   });
+  const handout = await readFile("tests/fixtures/compatibility/editions.md", "utf8");
+  await check("handout.md", handout.replace("external", "internal").replace("student", "instructor"), true, async (page, file) => {
+    await expect(page.locator("main")).toContainText("配布資料");
+    await expect(page.locator("main")).not.toContainText("PRIVATE");
+    await writeFile(file, ":::internal-only\nPRIVATE");
+    await expect(page.locator("#notice")).toContainText("unclosed publication container");
+    await expect(page.locator("main")).not.toContainText("PRIVATE");
+    await expect(page.locator("main")).toContainText("配布資料");
+  }, { audience: "external", manual_profile: "student" });
   const sample = await readFile("examples/preview.md", "utf8");
   await check("sample.md", sample, false, async page => {
     await page.setViewportSize({ width: 480, height: 800 });

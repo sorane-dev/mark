@@ -29,6 +29,7 @@ const nativeFences = readFixture("native-fences.md");
 const previewFence = '## データ\n\n```json preview\n{"id":9007199254740993,"value":"<img src=x>"}\n```';
 const withYaml = (source) => `---\n${source}${source.endsWith("\n") ? "" : "\n"}---\n\n## 本文\n`;
 const cases = new Map([
+  ["Public handout", readFixture("compatibility/editions.md")],
   ["Japanese reference", reference],
   ["TOML front matter", portable],
   ["BOM and CRLF", `\uFEFF${reference.replaceAll("\n", "\r\n")}`],
@@ -63,6 +64,7 @@ const cases = new Map([
   ["empty document", ""],
 ]);
 const invalidMarkup = new Map([
+  ["Incomplete restricted block", ":::internal-only\nPRIVATE"],
   ["bad YAML", "---\na: [\n---\n## Hidden"],
   ["bad TOML", "+++\na = inf\n+++\n"],
   ["unclosed TOML metadata string", "+++\ntitle = \"\"\"never closed\n+++\n## Hidden"],

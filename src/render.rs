@@ -12,8 +12,10 @@ use regex::Regex;
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+use crate::publication::Body;
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, RenderOptions,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, MetadataError,
+    RenderOptions,
 };
 
 // Only generated table cells can match this pattern because source HTML is escaped.
@@ -23,7 +25,7 @@ static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
         .expect("fixed table attribute")
 });
 
-fn parser(source: &str) -> Parser<'_> {
+pub(crate) fn parser(source: &str) -> Parser<'_> {
     let syntax = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
@@ -37,28 +39,26 @@ type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, F
 
 pub(crate) fn document<'f>(
     source: &str,
-    body_offset: usize,
-    metadata: Option<Metadata>,
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
-) -> Document {
-    document_at_depth(source, body_offset, metadata, options, fences, 0)
+) -> Result<Document, MetadataError> {
+    let (metadata, body) = crate::publication::prepare(source, options)?;
+    Ok(document_at_depth(&body, metadata, options, fences, 0))
 }
 
 fn document_at_depth<'f>(
-    source: &str,
-    body_offset: usize,
+    body: &Body<'_>,
     metadata: Option<Metadata>,
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
     table_depth: usize,
 ) -> Document {
-    let normalized = crate::myst::normalize(&source[body_offset..]);
+    let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
     let events: Vec<_> = parser(source).into_offset_iter().collect();
     let mut renderer = Renderer {
         source,
-        body_offset,
+        body,
         normalized: &normalized,
         options,
         output: Vec::new(),
@@ -147,8 +147,12 @@ pub(crate) struct FenceRequest {
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceRequest> {
-    let normalized = crate::myst::normalize(&source[body_offset..]);
+pub(crate) fn fence_requests(
+    source: &str,
+    options: &RenderOptions,
+) -> Result<Vec<FenceRequest>, MetadataError> {
+    let (_, body) = crate::publication::prepare(source, options)?;
+    let normalized = crate::myst::normalize(&body.text);
     let mut events = parser(&normalized.text).into_offset_iter();
     let mut requests = Vec::new();
     while let Some((event, range)) = events.next() {
@@ -172,18 +176,18 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
             }
         }
         requests.push(FenceRequest {
-            offset: body_offset + normalized.original(range.start),
+            offset: body.original(normalized.original(range.start)),
             module: module.name(),
             info: info.into_string(),
             source,
         });
     }
-    requests
+    Ok(requests)
 }
 
 struct Renderer<'a, 'f> {
     source: &'a str,
-    body_offset: usize,
+    body: &'a Body<'a>,
     normalized: &'a crate::myst::Normalized<'a>,
     options: &'a RenderOptions,
     output: Vec<Event<'a>>,
@@ -207,6 +211,10 @@ struct Renderer<'a, 'f> {
 }
 
 impl<'a> Renderer<'a, '_> {
+    fn original(&self, offset: usize) -> usize {
+        self.body.original(self.normalized.original(offset))
+    }
+
     fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
         while let Some(((event, range), tail)) = events.split_first() {
             let current = events;
@@ -252,8 +260,7 @@ impl<'a> Renderer<'a, '_> {
                                     }
                                     WikiImage::Unresolved => {
                                         if let Some(target) = Target::wiki(raw) {
-                                            let source_offset =
-                                                self.normalized.original(offset) + self.body_offset;
+                                            let source_offset = self.original(offset);
                                             self.local_links.push(Pending::new(
                                                 self.output.len(),
                                                 target,
@@ -369,6 +376,7 @@ impl<'a> Renderer<'a, '_> {
                         let mut words = info.split_whitespace();
                         let language = words.next().unwrap_or_default();
                         let academic = crate::bibliography::is_academic_fence(language);
+                        let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
                         if language == "word-bibliography"
                             && self.source[..range.start].trim().is_empty()
@@ -385,11 +393,7 @@ impl<'a> Renderer<'a, '_> {
                             rendered = Some(format!("{markup}\n"));
                         } else if language != "word-bibliography"
                             && (!academic || self.source[..range.start].trim().is_empty())
-                            && let Some(result) = (self.fences)(
-                                self.body_offset + self.normalized.original(range.start),
-                                &content,
-                                info,
-                            )
+                            && let Some(result) = (self.fences)(original, &content, info)
                         {
                             match result {
                                 Ok(markup) => {
@@ -508,7 +512,7 @@ impl<'a> Renderer<'a, '_> {
                         && let Some(prefix) = text.strip_suffix("{ref}") =>
                 {
                     *text = prefix.to_owned().into();
-                    let source_offset = self.normalized.original(range.start) + self.body_offset;
+                    let source_offset = self.original(range.start);
                     self.local_links
                         .push(Pending::new(self.output.len(), target, source_offset));
                     Event::Text(format!("{{ref}}{raw}").into())
@@ -552,8 +556,7 @@ impl<'a> Renderer<'a, '_> {
             return None;
         }
         let document = document_at_depth(
-            source,
-            0,
+            &Body::literal(source),
             None,
             self.options,
             self.fences,
@@ -618,8 +621,7 @@ impl<'a> Renderer<'a, '_> {
                 == 1;
             let rendered = if paragraph {
                 let document = document_at_depth(
-                    options.body,
-                    0,
+                    &Body::literal(options.body),
                     None,
                     self.options,
                     self.fences,
@@ -691,7 +693,7 @@ impl<'a> Renderer<'a, '_> {
     fn diagnostic(&mut self, kind: DiagnosticKind, offset: usize) {
         self.document.diagnostics.push(Diagnostic {
             kind,
-            offset: self.normalized.original(offset) + self.body_offset,
+            offset: self.original(offset),
         });
     }
 }

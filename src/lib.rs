@@ -38,6 +38,7 @@ mod myst;
 mod notes;
 mod patch;
 mod preview;
+mod publication;
 #[cfg(feature = "rdf")]
 mod rdf;
 mod references;
@@ -61,12 +62,17 @@ use serde::{Deserialize, Serialize};
 pub use fence::{FenceError, render_fence, render_fence_with_theme};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
+pub use publication::{Audience, ManualProfile};
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
 /// Options shared by native builds and WebAssembly builds.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderOptions {
+    /// Force the audience for restricted content, overriding front matter.
+    pub audience: Option<Audience>,
+    /// Force the training edition, overriding front matter.
+    pub manual_profile: Option<ManualProfile>,
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
     pub glossary: BTreeMap<String, GlossaryTerm>,
     /// Published paths or aliases for resolving Obsidian note links.
@@ -149,17 +155,12 @@ pub enum DiagnosticKind {
     UnknownTerm,
 }
 
-/// Render a document. Malformed delimited front matter is an error. Unsupported
+/// Render a document. Invalid metadata or publication controls fail the document. Unsupported
 /// math and unresolved glossary links fall back to readable text in the HTML.
 pub fn render(source: &str, options: &RenderOptions) -> Result<Document, MetadataError> {
-    let (metadata, body_offset) = metadata::front_matter(source)?;
-    Ok(render::document(
-        source,
-        body_offset,
-        metadata,
-        options,
-        &mut |_, source, info| render_fence(source, info),
-    ))
+    render::document(source, options, &mut |_, source, info| {
+        render_fence(source, info)
+    })
 }
 
 /// Render using a theme explicitly supplied by the host.
@@ -168,14 +169,9 @@ pub fn render_with_theme(
     options: &RenderOptions,
     theme: &Theme,
 ) -> Result<ThemedDocument, MetadataError> {
-    let (metadata, body_offset) = metadata::front_matter(source)?;
-    let document = render::document(
-        source,
-        body_offset,
-        metadata,
-        options,
-        &mut |_, source, info| render_fence_with_theme(source, info, theme),
-    );
+    let document = render::document(source, options, &mut |_, source, info| {
+        render_fence_with_theme(source, info, theme)
+    })?;
     Ok(theme_document(document, theme))
 }
 
@@ -201,8 +197,8 @@ mod wasm {
 
         use crate::fence::FenceModule;
         use crate::{
-            FenceError, PreviewFormat, RenderOptions, Theme, ThemeTokenSource, metadata, preview,
-            render, render_fence,
+            FenceError, PreviewFormat, RenderOptions, Theme, ThemeTokenSource, preview, render,
+            render_fence,
         };
         use wasm_bindgen::prelude::*;
 
@@ -291,11 +287,9 @@ mod wasm {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            options(options_json)?;
-            let (_, body_offset) =
-                metadata::front_matter(source).map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&crate::render::fence_requests(source, body_offset))
-                .map_err(|error| JsError::new(&error.to_string()))
+            let requests = crate::render::fence_requests(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&requests).map_err(|error| JsError::new(&error.to_string()))
         }
 
         /// Render a document with HTML produced by trusted, matching fence modules.
@@ -315,25 +309,18 @@ mod wasm {
             options_json: Option<String>,
         ) -> Result<crate::Document, JsError> {
             let options = options(options_json)?;
-            let (metadata, body_offset) =
-                metadata::front_matter(source).map_err(|error| JsError::new(&error.to_string()))?;
             let mut results: HashMap<usize, Option<String>> = serde_json::from_str(results_json)
                 .map_err(|error| JsError::new(&error.to_string()))?;
-            Ok(crate::render::document(
-                source,
-                body_offset,
-                metadata,
-                &options,
-                &mut |offset, source, info| {
-                    if FenceModule::for_info(info).is_some() {
-                        return Some(results.remove(&offset).flatten().ok_or_else(|| FenceError {
-                            language: info.split_whitespace().next().unwrap_or_default().into(),
-                            message: "fence module did not render the source".into(),
-                        }));
-                    }
-                    render_fence(source, info)
-                },
-            ))
+            crate::render::document(source, &options, &mut |offset, source, info| {
+                if FenceModule::for_info(info).is_some() {
+                    return Some(results.remove(&offset).flatten().ok_or_else(|| FenceError {
+                        language: info.split_whitespace().next().unwrap_or_default().into(),
+                        message: "fence module did not render the source".into(),
+                    }));
+                }
+                render_fence(source, info)
+            })
+            .map_err(|error| JsError::new(&error.to_string()))
         }
 
         /// Identify the lazy-loaded module for a fence, if any.
