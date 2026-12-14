@@ -111,6 +111,8 @@ assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
 assert.equal(handoutRequests[0].offset, Buffer.byteLength(editions.slice(0, editions.indexOf("```mermaid"))));
 assert.doesNotMatch(JSON.stringify(handoutRequests), /PRIVATE/);
 assert.throws(() => core.fence_requests_json(":::internal-only\nPRIVATE", options), /unclosed/);
+const docsIds = JSON.parse(await loader.renderJson(read("compatibility/docs-headings.md"), read("docs-options.json")));
+assert.deepEqual(docsIds.headings.slice(0, 3).map((h) => h.id), ["同じ見出し", "同じ見出し-1", "同じ見出し-2"]);
 const requested = JSON.parse(core.fence_requests_json(data, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(requested)], ["diagrams", "maps", "calendars", "canvases"]);
 const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);

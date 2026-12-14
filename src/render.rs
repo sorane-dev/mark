@@ -14,8 +14,8 @@ use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
 use crate::publication::Body;
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, MetadataError,
-    RenderOptions,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
+    MetadataError, RenderOptions,
 };
 
 // Only generated table cells can match this pattern because source HTML is escaped.
@@ -69,7 +69,7 @@ fn document_at_depth<'f>(
             fences: Vec::new(),
             diagnostics: Vec::new(),
         },
-        anchors: Anchors::new(&events, source, &normalized),
+        anchors: Anchors::new(&events, source, &normalized, options.heading_ids),
         heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
@@ -754,6 +754,7 @@ fn heading_text(mut events: &[SpannedEvent<'_>], source: &str, options: &RenderO
 }
 
 struct Anchors {
+    policy: HeadingIds,
     used: HashSet<String>,
     explicit: HashSet<String>,
     suffix: HashMap<String, usize>,
@@ -764,6 +765,7 @@ impl Anchors {
         events: &[SpannedEvent<'_>],
         source: &str,
         normalized: &crate::myst::Normalized<'_>,
+        policy: HeadingIds,
     ) -> Self {
         let explicit = events
             .iter()
@@ -803,6 +805,7 @@ impl Anchors {
             )
             .collect();
         Self {
+            policy,
             used: HashSet::new(),
             explicit,
             suffix: HashMap::new(),
@@ -817,11 +820,17 @@ impl Anchors {
         }
         let base = id
             .filter(|id| valid_id(id))
-            .map_or_else(|| slug(text), str::to_owned);
+            .map_or_else(|| slug(text, self.policy), str::to_owned);
         if !self.explicit.contains(&base) && self.used.insert(base.clone()) {
             return base;
         }
-        let count = self.suffix.entry(base.clone()).or_insert(1);
+        let count = self
+            .suffix
+            .entry(base.clone())
+            .or_insert(match self.policy {
+                HeadingIds::Sites => 1,
+                HeadingIds::Docs => 0,
+            });
         loop {
             *count += 1;
             let candidate = format!("{base}-{count}");
@@ -832,14 +841,48 @@ impl Anchors {
     }
 }
 
+fn reserved_id(id: &str) -> bool {
+    id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX)
+}
+
 fn valid_id(id: &str) -> bool {
-    !(id.is_empty() || id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX))
+    !id.is_empty()
+        && !reserved_id(id)
         && id
             .chars()
             .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
 }
 
-fn slug(text: &str) -> String {
+fn slug(text: &str, policy: HeadingIds) -> String {
+    let mut id = match policy {
+        HeadingIds::Sites => sites_slug(text),
+        HeadingIds::Docs => docs_slug(text),
+    };
+    // Mark always publishes a usable target, even for punctuation-only headings.
+    if id.is_empty() {
+        id.push_str("section");
+    }
+    if reserved_id(&id) {
+        id.insert_str(0, "section-");
+    }
+    id
+}
+
+fn docs_slug(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let mut id = String::new();
+    for cluster in text.to_lowercase().graphemes(true) {
+        match cluster.chars().next() {
+            Some(' ' | '-') => id.push('-'),
+            Some(c) if c.is_alphanumeric() || c == '_' => id.push_str(cluster),
+            _ => {}
+        }
+    }
+    id
+}
+
+fn sites_slug(text: &str) -> String {
     let mut slug = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
         if ch == '-' || ch.is_whitespace() {
@@ -853,12 +896,6 @@ fn slug(text: &str) -> String {
     }
     if slug.ends_with('-') {
         slug.pop();
-    }
-    if slug.is_empty() {
-        slug.push_str("section");
-    }
-    if slug.starts_with(NOTE_PREFIX) || slug.starts_with(REFERENCE_PREFIX) {
-        slug.insert_str(0, "section-");
     }
     slug
 }

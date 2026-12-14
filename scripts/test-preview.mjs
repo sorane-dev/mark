@@ -71,6 +71,14 @@ try {
     await expect(page.locator("main")).not.toContainText("PRIVATE");
     await expect(page.locator("main")).toContainText("配布資料");
   }, { audience: "external", manual_profile: "student" });
+  const headings = await readFile("tests/fixtures/compatibility/docs-headings.md", "utf8");
+  await check("headings.md", headings, false, async page => {
+    for (const number of [2, 3]) {
+      await page.getByRole("link", { name: number + "番目" }).click();
+      await expect(page.locator("h2:target + p")).toHaveText("本文" + number);
+    }
+    await expect(page.locator("nav a")).toHaveCount(10);
+  }, { heading_ids: "docs" });
   const sample = await readFile("examples/preview.md", "utf8");
   await check("sample.md", sample, false, async page => {
     await page.setViewportSize({ width: 480, height: 800 });

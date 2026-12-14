@@ -65,10 +65,23 @@ pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{Audience, ManualProfile};
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
+/// Policy for automatically generated heading IDs. Explicit labels take precedence.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HeadingIds {
+    /// Preserve existing Sites fragment identifiers.
+    #[default]
+    Sites,
+    /// Follow the Docs heading and duplicate numbering rules.
+    Docs,
+}
+
 /// Options shared by native builds and WebAssembly builds.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderOptions {
+    /// Select one fragment convention for all links, headings and the TOC.
+    pub heading_ids: HeadingIds,
     /// Force the audience for restricted content, overriding front matter.
     pub audience: Option<Audience>,
     /// Force the training edition, overriding front matter.

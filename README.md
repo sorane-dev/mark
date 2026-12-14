@@ -99,6 +99,25 @@ result. Keep private data out of metadata and publish only the selected output.
 Hosts that separately index the original source or submit standalone fences
 must apply the same selection themselves.
 
+## Heading IDs
+
+The default `heading_ids: "sites"` preserves published Sites URLs. For a Docs
+manuscript, use [docs-options.json](tests/fixtures/docs-options.json) with
+`--options`, or set `RenderOptions::heading_ids` to `HeadingIds::Docs` in Rust.
+The Docs profile keeps Unicode letters, numbers, combining marks and underscores.
+Each ASCII space becomes a hyphen. Explicit targets take precedence in both
+profiles. Mark uses `section` for an otherwise empty ID and reserves footnote IDs.
+
+| Heading sequence | Sites | Docs |
+| --- | --- | --- |
+| Three headings named 受付 | `受付`, `受付-2`, `受付-3` | `受付`, `受付-1`, `受付-2` |
+| A - B | `a-b` | `a---b` |
+| Über Cafe | `ber-cafe` | `über-cafe` |
+
+Choose the same profile for preview, publishing, and indexing. Check existing
+fragment links before switching a published site. A link to `#受付-2` goes to
+different headings in the two profiles. Use explicit IDs for permanent links.
+
 ## Live browser preview
 
 Open [examples/preview.md](examples/preview.md) in Zed from this checkout.

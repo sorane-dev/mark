@@ -125,6 +125,10 @@ for (const [label, source] of cases) {
   nativeJson.set(label, serialized);
 }
 
+const docsHeadingSource = readFixture("compatibility/docs-headings.md");
+const docsHeadingOptions = fileURLToPath(new URL("docs-options.json", fixtures));
+assert.equal(renderJson(docsHeadingSource, readFixture("docs-options.json")),
+  nativeRender(docsHeadingSource, docsHeadingOptions).stdout.trimEnd());
 for (const [label, source] of invalidMarkup) {
   expectError(label, nativeRender(source, ""), () => renderJson(source));
 }
