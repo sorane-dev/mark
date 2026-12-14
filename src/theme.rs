@@ -139,7 +139,12 @@ impl Theme {
 
     #[cfg_attr(
         not(all(
-            any(feature = "diagrams", feature = "maps", feature = "grammars"),
+            any(
+                feature = "diagrams",
+                feature = "maps",
+                feature = "grammars",
+                feature = "canvases"
+            ),
             target_arch = "wasm32"
         )),
         allow(dead_code)

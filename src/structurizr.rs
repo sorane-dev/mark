@@ -38,12 +38,16 @@ struct ElementInfo<'a> {
     parent_id: Option<&'a str>,
 }
 
-pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, String> {
+pub(crate) fn render(
+    source: &str,
+    selected: Option<&str>,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
     if !source.trim_start().starts_with('{') && looks_like_structurizr_dsl(source) {
         if selected.is_some() {
             return Err("view= selection requires a Structurizr JSON workspace".into());
         }
-        return chart::render_diagram(DiagramLanguage::C4, source);
+        return chart::render_diagram(DiagramLanguage::C4, source, theme);
     }
 
     let workspace: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -104,9 +108,14 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
         view_desc.to_owned()
     };
 
+    let cluster_border = theme.and_then(|t| t.color("primary")).unwrap_or("#64748b");
+    let edge_color = theme.and_then(|t| t.color("primary")).unwrap_or("#475569");
+    let font_color = theme.and_then(|t| t.color("text")).unwrap_or("#334155");
+
     let mut graph = format!(
-        "digraph view {{ rankdir=LR; label={}; labelloc=t;\n",
-        quote(&graph_title)
+        "digraph view {{ rankdir=LR; label={}; labelloc=t; fontcolor={};\n",
+        quote(&graph_title),
+        quote(font_color),
     );
     let mut emitted = BTreeSet::new();
 
@@ -125,20 +134,18 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
                         .any(|&other| other != id && is_ancestor(other, id, &elements))
             })
             .collect();
+        let ctx = DeploymentClusterCtx {
+            visible_order: &visible_order,
+            cluster_nodes: &cluster_nodes,
+            elements: &elements,
+            theme,
+        };
         for &id in &visible_order {
             if cluster_nodes.contains(id)
                 && !emitted.contains(id)
                 && nearest_visible_cluster(id, &cluster_nodes, &elements).is_none()
             {
-                emit_deployment_cluster(
-                    &mut graph,
-                    id,
-                    &visible_order,
-                    &cluster_nodes,
-                    &elements,
-                    &mut emitted,
-                    &mut cluster_counter,
-                );
+                emit_deployment_cluster(&mut graph, id, &ctx, &mut emitted, &mut cluster_counter);
             }
         }
     } else if matches!(
@@ -165,13 +172,13 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
             let label = cluster_label(boundary_id, parent_info, &elements);
             writeln!(
                 graph,
-                "subgraph cluster_0 {{ label={}; style=\"dashed,rounded\"; color=\"#64748b\";",
+                "subgraph cluster_0 {{ label={}; style=\"dashed,rounded\"; color=\"{cluster_border}\"; fontcolor=\"{font_color}\";",
                 quote(&label)
             )
             .unwrap();
             for child_id in boundary_children {
                 if emitted.insert(child_id) {
-                    emit_node(&mut graph, child_id, &elements[child_id], &elements);
+                    emit_node(&mut graph, child_id, &elements[child_id], &elements, theme);
                 }
             }
             graph.push_str("}\n");
@@ -180,7 +187,7 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
 
     for &id in &visible_order {
         if emitted.insert(id) {
-            emit_node(&mut graph, id, &elements[id], &elements);
+            emit_node(&mut graph, id, &elements[id], &elements, theme);
         }
     }
 
@@ -188,7 +195,7 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
         if emitted.contains(from) && emitted.contains(to) {
             writeln!(
                 graph,
-                "{} -> {} [label={}, color=\"#475569\", fontcolor=\"#334155\"];",
+                "{} -> {} [label={}, color=\"{edge_color}\", fontcolor=\"{font_color}\"];",
                 quote(from),
                 quote(to),
                 quote(&label)
@@ -197,7 +204,7 @@ pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, Str
         }
     }
     graph.push('}');
-    chart::render_diagram(DiagramLanguage::Dot, &graph)
+    chart::render_diagram(DiagramLanguage::Dot, &graph, theme)
 }
 
 fn looks_like_structurizr_dsl(source: &str) -> bool {
@@ -359,45 +366,54 @@ fn nearest_visible_cluster<'a>(
     None
 }
 
+struct DeploymentClusterCtx<'c, 'a, 't> {
+    visible_order: &'c [&'a str],
+    cluster_nodes: &'c BTreeSet<&'a str>,
+    elements: &'c BTreeMap<&'a str, ElementInfo<'a>>,
+    theme: Option<&'t crate::Theme>,
+}
+
 fn emit_deployment_cluster<'a>(
     graph: &mut String,
     cluster_id: &'a str,
-    visible_order: &[&'a str],
-    cluster_nodes: &BTreeSet<&'a str>,
-    elements: &BTreeMap<&'a str, ElementInfo<'a>>,
+    ctx: &DeploymentClusterCtx<'_, 'a, '_>,
     emitted: &mut BTreeSet<&'a str>,
     cluster_counter: &mut usize,
 ) {
     if !emitted.insert(cluster_id) {
         return;
     }
-    let label = cluster_label(cluster_id, &elements[cluster_id], elements);
+    let cluster_border = ctx
+        .theme
+        .and_then(|t| t.color("primary"))
+        .unwrap_or("#64748b");
+    let font_color = ctx.theme.and_then(|t| t.color("text")).unwrap_or("#0f172a");
+    let label = cluster_label(cluster_id, &ctx.elements[cluster_id], ctx.elements);
     writeln!(
         graph,
-        "subgraph cluster_{} {{ label={}; style=\"dashed,rounded\"; color=\"#64748b\";",
+        "subgraph cluster_{} {{ label={}; style=\"dashed,rounded\"; color=\"{cluster_border}\"; fontcolor=\"{font_color}\";",
         *cluster_counter,
         quote(&label)
     )
     .unwrap();
     *cluster_counter += 1;
-    for &child_id in visible_order {
+    for &child_id in ctx.visible_order {
         if emitted.contains(child_id)
-            || nearest_visible_cluster(child_id, cluster_nodes, elements) != Some(cluster_id)
+            || nearest_visible_cluster(child_id, ctx.cluster_nodes, ctx.elements)
+                != Some(cluster_id)
         {
             continue;
         }
-        if cluster_nodes.contains(child_id) {
-            emit_deployment_cluster(
+        if ctx.cluster_nodes.contains(child_id) {
+            emit_deployment_cluster(graph, child_id, ctx, emitted, cluster_counter);
+        } else if emitted.insert(child_id) {
+            emit_node(
                 graph,
                 child_id,
-                visible_order,
-                cluster_nodes,
-                elements,
-                emitted,
-                cluster_counter,
+                &ctx.elements[child_id],
+                ctx.elements,
+                ctx.theme,
             );
-        } else if emitted.insert(child_id) {
-            emit_node(graph, child_id, &elements[child_id], elements);
         }
     }
     graph.push_str("}\n");
@@ -487,11 +503,29 @@ fn contains_db_keyword(text: &str) -> bool {
         })
 }
 
+fn contrast_ink(hex: &str) -> &'static str {
+    if let Some(body) = hex.strip_prefix('#')
+        && body.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&body[0..2], 16),
+            u8::from_str_radix(&body[2..4], 16),
+            u8::from_str_radix(&body[4..6], 16),
+        )
+    {
+        let luma = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
+        if luma > 145.0 {
+            return "#0f172a";
+        }
+    }
+    "#ffffff"
+}
+
 fn emit_node<'a>(
     graph: &mut String,
     id: &'a str,
     info: &'a ElementInfo<'a>,
     elements: &'a BTreeMap<&'a str, ElementInfo<'a>>,
+    theme: Option<&crate::Theme>,
 ) {
     let (name, tech, desc, location, tags, effective_kind) =
         resolve_element_fields(id, info, elements);
@@ -508,6 +542,9 @@ fn emit_node<'a>(
             .is_some_and(|raw| has_tag(raw, "external"));
     let is_db = matches!(effective_kind, ElementKind::Container)
         && (contains_db_keyword(tech) || contains_db_keyword(tags));
+    let theme_primary = theme.and_then(|t| t.color("primary"));
+    let theme_subtle = theme.and_then(|t| t.color("surface_subtle"));
+    let theme_text = theme.and_then(|t| t.color("text"));
     let (shape, style, fill, color, fontcolor) = match info.kind {
         ElementKind::Person => {
             if external {
@@ -519,6 +556,14 @@ fn emit_node<'a>(
         ElementKind::SoftwareSystem | ElementKind::SoftwareSystemInstance => {
             if external {
                 ("box", "rounded,filled", "#999999", "#64748b", "#ffffff")
+            } else if let Some(primary) = theme_primary {
+                (
+                    "box",
+                    "rounded,filled",
+                    primary,
+                    primary,
+                    contrast_ink(primary),
+                )
             } else {
                 ("box", "rounded,filled", "#1168bd", "#0b4884", "#ffffff")
             }
@@ -528,20 +573,26 @@ fn emit_node<'a>(
             let style = if is_db { "filled" } else { "rounded,filled" };
             if external {
                 (shape, style, "#999999", "#64748b", "#ffffff")
+            } else if let Some(primary) = theme_primary {
+                (shape, style, primary, primary, contrast_ink(primary))
             } else {
                 (shape, style, "#438dd5", "#2e6295", "#ffffff")
             }
         }
         ElementKind::Component => ("component", "filled", "#85bbf0", "#5d82a8", "#0f172a"),
-        ElementKind::InfrastructureNode => {
-            ("box", "rounded,filled", "#e2e8f0", "#64748b", "#0f172a")
-        }
+        ElementKind::InfrastructureNode => (
+            "box",
+            "rounded,filled",
+            theme_subtle.unwrap_or("#e2e8f0"),
+            theme_primary.unwrap_or("#64748b"),
+            theme_text.unwrap_or("#0f172a"),
+        ),
         ElementKind::DeploymentNode => (
             "box",
             "rounded,filled,dashed",
-            "#f8fafc",
-            "#64748b",
-            "#0f172a",
+            theme_subtle.unwrap_or("#f8fafc"),
+            theme_primary.unwrap_or("#64748b"),
+            theme_text.unwrap_or("#0f172a"),
         ),
     };
     writeln!(

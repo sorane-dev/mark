@@ -370,7 +370,12 @@ mod wasm {
     }
 
     /// Render a fence with the resolved color tokens produced by the core module.
-    #[cfg(any(feature = "diagrams", feature = "maps", feature = "grammars"))]
+    #[cfg(any(
+        feature = "diagrams",
+        feature = "maps",
+        feature = "grammars",
+        feature = "canvases"
+    ))]
     #[wasm_bindgen]
     pub fn themed_fence_html(
         source: &str,

@@ -374,14 +374,14 @@ Desk --> Applicant: 受付番号
 
 | Fences | Output |
 | --- | --- |
-| `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
-| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, and `timeline`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
+| `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static theme-styled diagrams (Mermaid, DOT, D2, C4; PlantUML via supported subset) supporting `caption=` and `source=full`. |
+| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with theme colors, technology badges, containment boundaries, `caption=`, and `source=full`. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Theme-styled charts, waveform diagrams, and schema diagrams supporting `caption=` and `source=full`. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, and `timeline`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
 | `otel-trace preview`, `trace-waterfall` | Theme-colored OpenTelemetry distributed trace waterfall from OTLP JSON or compact YAML/JSON spans (`service=`, `width=`, `layout=svg \| tree \| table \| source`, `source=full`). |
-| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, and attribution. |
-| `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, `attribution=` / `caption=`, and `source=full`. |
+| `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`, `attribution=` / `caption=`, `source=full`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
 | `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
-| `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
+| `jsoncanvas` | Theme-styled static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds, or `layout=svg \| tree \| table \| source`, `caption=`, and `source=full`. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
 | `abnf preview` | Theme-styled railroad SVG with `rule=RuleA,RuleB`, `layout=diagram \| source`, and `source=full \| none`. |
@@ -395,9 +395,9 @@ Desk --> Applicant: 受付番号
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
-| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
-| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
-| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
+| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax (`caption=` and `source=full`; `svgbob` uses theme colors). |
+| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport, plus `caption=`. |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), or a link to the supplied URL. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
@@ -457,10 +457,11 @@ series:
   table. The fence renders up to 512 occurrences, and secondly or minutely
   rules require an explicit `COUNT` of 512 or fewer.
 - For `jsoncanvas`, paste the JSON Canvas document in the body. The diagram
-  keeps the node stacking order and positions, edge sides, arrows, and labels.
-  Markdown text nodes show their text and list markers. File and link nodes
-  show their reference labels, and group nodes show their label and outline.
-  The renderer accepts up to 256 nodes and 512 edges.
+  keeps the node stacking order and positions, edge sides, arrows, labels, and
+  resolved document theme colors. Markdown text nodes show their text and list
+  markers. File and link nodes show their reference labels, and group nodes show
+  their label and outline. Supports `layout=svg | tree | table | source`,
+  `caption="…"`, `source=full`, up to 256 nodes, and up to 512 edges.
 
 See the [shared publication fixture](tests/fixtures/compatibility/data-publication.md)
 for complete examples. Failed previews keep their original fenced source.
@@ -605,7 +606,8 @@ muted background geometry from the same fence. `properties.name` or
 `marker-color`, `marker-size`) style individual features on top of theme
 palettes. `labels=false` hides the visible labels, `legend=true` adds a
 geometry legend, `scale=true` draws a geodesic scale bar, `north=true` adds a
-north arrow, and `attribution="…"` adds a caption below the image. Map sources
+north arrow, `attribution="…"` (or `caption="…"`) adds a caption below the image,
+and `source=full` appends a collapsed copy of the source. Map sources
 are limited to 2 MiB and 20,000 positions, counting both decoded and expanded
 TopoJSON arcs.
 
