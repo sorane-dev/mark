@@ -230,17 +230,21 @@ fn render_fence_svg_with_options(
                 crate::map::render(source_stripped, language == "topojson", attrs, theme)
             }
             #[cfg(feature = "canvases")]
-            FenceModule::Canvases => match crate::canvas::render_svg_only(source_stripped, attrs, theme) {
-                Ok(Some(svg)) => Ok(svg),
-                Ok(None) => return None,
-                Err(error) => Err(error),
-            },
+            FenceModule::Canvases => {
+                match crate::canvas::render_svg_only(source_stripped, attrs, theme) {
+                    Ok(Some(svg)) => Ok(svg),
+                    Ok(None) => return None,
+                    Err(error) => Err(error),
+                }
+            }
             #[cfg(feature = "grammars")]
-            FenceModule::Grammars => match crate::grammar::render_svg_only(source_stripped, attrs, theme) {
-                Ok(Some(svg)) => Ok(svg),
-                Ok(None) => return None,
-                Err(error) => Err(error),
-            },
+            FenceModule::Grammars => {
+                match crate::grammar::render_svg_only(source_stripped, attrs, theme) {
+                    Ok(Some(svg)) => Ok(svg),
+                    Ok(None) => return None,
+                    Err(error) => Err(error),
+                }
+            }
             #[cfg(any(
                 not(feature = "diagrams"),
                 not(feature = "plantuml"),

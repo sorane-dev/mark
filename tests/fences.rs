@@ -1668,8 +1668,14 @@ fn render_fence_svg_returns_raw_svg_for_svg_fences_and_none_for_others() {
     assert!(themed.svg.contains("<svg"));
 
     for non_svg in [
-        ("openapi: '3.0.0'\ninfo:\n  title: API\n  version: '1.0'\npaths: {}", "openapi"),
-        ("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"}", "sarif preview"),
+        (
+            "openapi: '3.0.0'\ninfo:\n  title: API\n  version: '1.0'\npaths: {}",
+            "openapi",
+        ),
+        (
+            "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"}",
+            "sarif preview",
+        ),
         ("BEGIN:VCALENDAR\nEND:VCALENDAR", "icalendar preview"),
         ("hello", "ansi preview"),
         ("--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y", "diff preview"),
@@ -1677,9 +1683,19 @@ fn render_fence_svg_returns_raw_svg_for_svg_fences_and_none_for_others() {
         ("<div>hi</div>", "browser html"),
         ("fn main() {}", "rust"),
     ] {
-        assert!(render_fence_svg(non_svg.0, non_svg.1).is_none(), "{}", non_svg.1);
+        assert!(
+            render_fence_svg(non_svg.0, non_svg.1).is_none(),
+            "{}",
+            non_svg.1
+        );
     }
     assert!(render_fence_svg("{\"nodes\":[],\"edges\":[]}", "jsoncanvas layout=table").is_none());
     assert!(render_fence_svg("rule = \"ok\"", "abnf preview layout=source").is_none());
-    assert!(render_fence_svg("spans:\n  - { id: s1, service: api, name: GET, start_ms: 0, duration_ms: 12 }", "otel-trace preview layout=table").is_none());
+    assert!(
+        render_fence_svg(
+            "spans:\n  - { id: s1, service: api, name: GET, start_ms: 0, duration_ms: 12 }",
+            "otel-trace preview layout=table"
+        )
+        .is_none()
+    );
 }

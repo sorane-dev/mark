@@ -10,22 +10,23 @@ use crate::{
     inline::escape,
 };
 
+struct GpxImages {
+    view: Option<String>,
+    map: Option<String>,
+    profile: Option<String>,
+}
+
 pub(crate) fn render(
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
-    let (view, map_svg, profile_svg) = build_svgs(source, attrs, theme)?;
+    let GpxImages { view, map, profile } = build_svgs(source, attrs, theme)?;
     let mut html = String::new();
-    if let Some(svg) = map_svg {
-        html.push_str(&render_image(
-            source,
-            "gpx",
-            attrs,
-            DiagramImage::Svg(svg),
-        )?);
+    if let Some(svg) = map {
+        html.push_str(&render_image(source, "gpx", attrs, DiagramImage::Svg(svg))?);
     }
-    if let Some(svg) = profile_svg {
+    if let Some(svg) = profile {
         let profile_attrs = if view.as_deref() == Some("profile") {
             attrs
         } else {
@@ -47,9 +48,10 @@ pub(crate) fn render_svg_only(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
-    let (_, map_svg, profile_svg) = build_svgs(source, attrs, theme)?;
-    map_svg
-        .or(profile_svg)
+    let images = build_svgs(source, attrs, theme)?;
+    images
+        .map
+        .or(images.profile)
         .ok_or_else(|| "no GPX geometry".into())
 }
 
@@ -57,7 +59,7 @@ fn build_svgs(
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
-) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+) -> Result<GpxImages, String> {
     let view = attribute(attrs, "view");
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
@@ -140,7 +142,11 @@ fn build_svgs(
     } else {
         None
     };
-    Ok((view, map_svg, profile_svg))
+    Ok(GpxImages {
+        view,
+        map: map_svg,
+        profile: profile_svg,
+    })
 }
 
 fn position(map: &mut Map<'_>, waypoint: &Waypoint) -> Result<Point, String> {

@@ -111,7 +111,12 @@ pub(crate) fn render(
                 .iter()
                 .map(|&(idx, depth)| (&prepared.spans[idx], depth))
                 .collect();
-            render_structured(&config, prepared.trace_id.as_deref(), &filtered, prepared.layout)
+            render_structured(
+                &config,
+                prepared.trace_id.as_deref(),
+                &filtered,
+                prepared.layout,
+            )
         }
     }
 }

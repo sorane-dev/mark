@@ -364,7 +364,11 @@ fn preserve_keeps_critic_markup_intact_while_applying_edition_and_vars() {
     let source = "---\naudience: external\nvars:\n  product: soraneDocs\n  secret: TOP_SECRET\n---\n\nProduct: {{vars.product}}\n\n{++Added: {{vars.product}}++} {--Removed--} {~~old~>new~~} {>>Alice: Check<<} {==Note==}\n\n:::internal-only\n{{vars.secret}}\n:::\n\nHost: [redacted: 10.0.0.1]\n";
     let body = select_body(source, &options(CriticMarkup::Preserve)).unwrap();
     assert!(body.text.contains("Product: soraneDocs"), "{}", body.text);
-    assert!(body.text.contains("{++Added: soraneDocs++}"), "{}", body.text);
+    assert!(
+        body.text.contains("{++Added: soraneDocs++}"),
+        "{}",
+        body.text
+    );
     assert!(body.text.contains("{--Removed--}"), "{}", body.text);
     assert!(body.text.contains("{~~old~>new~~}"), "{}", body.text);
     assert!(body.text.contains("{>>Alice: Check<<}"), "{}", body.text);
