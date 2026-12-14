@@ -8,7 +8,8 @@ use serde_json::Value;
 
 mod tokens;
 pub use tokens::ThemeTokenSource;
-use tokens::{Tokens, color_literal};
+use tokens::Tokens;
+pub(crate) use tokens::color_literal;
 
 const COLORS: &[(&str, &str)] = &[
     ("primary", "primary"),
@@ -137,7 +138,10 @@ impl Theme {
     }
 
     #[cfg_attr(
-        not(all(feature = "diagrams", target_arch = "wasm32")),
+        not(all(
+            any(feature = "diagrams", feature = "maps", feature = "grammars"),
+            target_arch = "wasm32"
+        )),
         allow(dead_code)
     )]
     pub(crate) fn from_chart_tokens_json(json: &str) -> Result<Self, ThemeError> {
@@ -153,6 +157,12 @@ impl Theme {
         struct FenceColors {
             #[serde(default)]
             chart: Vec<Value>,
+            #[serde(default)]
+            text: Option<Value>,
+            #[serde(default)]
+            primary: Option<Value>,
+            #[serde(default)]
+            surface_subtle: Option<Value>,
         }
         let tokens: FenceTokens = serde_json::from_str(json)
             .map_err(|error| ThemeError::new(format!("invalid chart tokens JSON: {error}")))?;
@@ -165,8 +175,22 @@ impl Theme {
             .iter()
             .map(|value| color(value, "chart", None))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut properties = BTreeMap::new();
+        for (key, property, raw) in [
+            ("text", "text", tokens.colors.text.as_ref()),
+            ("primary", "primary", tokens.colors.primary.as_ref()),
+            (
+                "surface_subtle",
+                "surface-subtle",
+                tokens.colors.surface_subtle.as_ref(),
+            ),
+        ] {
+            if let Some(value) = raw {
+                properties.insert(property, color(value, key, None)?);
+            }
+        }
         Ok(Self {
-            properties: BTreeMap::new(),
+            properties,
             chart_colors,
         })
     }
@@ -305,6 +329,34 @@ impl Theme {
                 .unwrap();
             }
         }
+        if self.properties.contains_key("success") {
+            writeln!(
+                css,
+                "{scope} .patch-stat-added {{ color: var(--sm-success); }}"
+            )
+            .unwrap();
+        }
+        if self.properties.contains_key("danger") {
+            writeln!(
+                css,
+                "{scope} .patch-stat-removed {{ color: var(--sm-danger); }}"
+            )
+            .unwrap();
+        }
+        if self.properties.contains_key("code-background")
+            || self.properties.contains_key("code-text")
+        {
+            writeln!(
+                css,
+                "{scope} .terminal-preview pre {{ background-color: var(--term-17); color: var(--term-16); }}"
+            )
+            .unwrap();
+            writeln!(
+                css,
+                "{scope} .terminal-preview pre code {{ background-color: transparent; color: inherit; }}"
+            )
+            .unwrap();
+        }
         ThemeStylesheet { class_name, css }
     }
 }
@@ -377,10 +429,14 @@ mod tests {
 
     #[test]
     fn from_chart_tokens_json_parses_valid_and_rejects_invalid() {
-        let theme =
-            Theme::from_chart_tokens_json(r##"{"colors":{"chart":["#123456","#abcdef"]}}"##)
-                .unwrap();
+        let theme = Theme::from_chart_tokens_json(
+            r##"{"colors":{"chart":["#123456","#abcdef"],"text":"#111827","primary":"#2563eb","surface_subtle":"#f3f4f6"}}"##,
+        )
+        .unwrap();
         assert_eq!(theme.chart_colors(), ["#123456", "#abcdef"]);
+        assert_eq!(theme.color("text"), Some("#111827"));
+        assert_eq!(theme.color("primary"), Some("#2563eb"));
+        assert_eq!(theme.color("surface_subtle"), Some("#f3f4f6"));
         assert!(
             Theme::from_chart_tokens_json(r##"{"colors":{"chart":["not-a-color"]}}"##).is_err()
         );

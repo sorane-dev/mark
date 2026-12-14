@@ -156,10 +156,22 @@ fn chart_palette_is_applied_inside_the_svg_image() {
 #[test]
 fn validates_accents_even_when_chart_is_set_and_styles_collapsible_callouts() {
     assert!(Theme::from_yaml("colors: {chart: ['#123456'], accents: ['not-a-color']}").is_err());
-    let css = Theme::from_yaml("colors: {info: '#3460fb'}")
-        .unwrap()
-        .stylesheet()
-        .css;
+    let css = Theme::from_yaml(
+        "colors: {info: '#3460fb', success: '#16a34a', danger: '#dc2626', code_background: '#f8fafc', code_text: '#0f172a'}",
+    )
+    .unwrap()
+    .stylesheet()
+    .css;
     assert!(css.contains("aside.callout-note"));
     assert!(css.contains("details.callout-note"));
+    assert!(css.contains(".patch-stat-added { color: var(--sm-success); }"));
+    assert!(css.contains(".patch-stat-removed { color: var(--sm-danger); }"));
+    assert!(css.contains(
+        ".terminal-preview pre { background-color: var(--term-17); color: var(--term-16); }"
+    ));
+    assert!(
+        css.contains(
+            ".terminal-preview pre code { background-color: transparent; color: inherit; }"
+        )
+    );
 }

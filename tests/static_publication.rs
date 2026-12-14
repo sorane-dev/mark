@@ -154,3 +154,109 @@ fn transcript_handles_uppercase_voice_lang_and_overlapping_tags() {
     assert!(!html.contains("&lt;/i&gt;"));
     assert!(html.contains("&lt;/script&gt;"));
 }
+
+#[test]
+fn patch_renders_stats_disclosure_and_source_layouts() {
+    let diff = concat!(
+        "diff --git a/a.txt b/a.txt\n",
+        "--- a/a.txt\n+++ b/a.txt\n",
+        "@@ -1,2 +1,3 @@\n line1\n-old\n+new1\n+new2\n",
+        "diff --git a/b.txt b/b.txt\n",
+        "--- a/b.txt\n+++ b/b.txt\n",
+        "@@ -1 +1 @@\n-removed\n+kept\n",
+    );
+    let table = render_fence(diff, "diff preview title=\"Changes\"")
+        .unwrap()
+        .unwrap();
+    assert!(
+        table.contains(
+            "<p class=\"patch-stats\"><span class=\"patch-stat-files\">2 files</span> <span class=\"patch-stat-added\">+3</span> <span class=\"patch-stat-removed\">-2</span></p>"
+        ),
+        "{table}"
+    );
+
+    let no_stats = render_fence(diff, "diff preview stats=false")
+        .unwrap()
+        .unwrap();
+    assert!(!no_stats.contains("patch-stats"), "{no_stats}");
+
+    let tree = render_fence(diff, "diff preview layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tree.contains("<details class=\"patch-file-disclosure\"><summary>a/a.txt → b/a.txt <span class=\"patch-file-stats\"><span class=\"patch-stat-added\">+2</span> <span class=\"patch-stat-removed\">-1</span></span></summary>"),
+        "{tree}"
+    );
+    assert!(
+        tree.contains("<details class=\"spec-source\"><summary>Original diff</summary>"),
+        "{tree}"
+    );
+
+    let src = render_fence(diff, "diff preview layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(src.contains("<code class=\"language-diff\">"), "{src}");
+    assert!(!src.contains("<table"), "{src}");
+}
+
+#[test]
+fn transcript_supports_header_title_ids_speaker_filter_classes_and_layouts() {
+    let vtt = concat!(
+        "WEBVTT - Intro Session\n\n",
+        "chapter-1\n",
+        "00:00.500 --> 00:02.000\n",
+        "<v Alice>Welcome <c.highlight.key>aboard</c></v>\n\n",
+        "chapter-2\n",
+        "00:02.500 --> 00:05.000\n",
+        "<v Bob>Questions?</v>\n",
+    );
+    let table = render_fence(vtt, "vtt preview ids=true").unwrap().unwrap();
+    assert!(
+        table.contains("<figcaption>Intro Session</figcaption>"),
+        "{table}"
+    );
+    assert!(
+        table.contains("<span class=\"transcript-cue-id\">chapter-1</span>"),
+        "{table}"
+    );
+    assert!(
+        table.contains("<span class=\"transcript-cue-highlight transcript-cue-key\">aboard</span>"),
+        "{table}"
+    );
+
+    let alice_only = render_fence(vtt, "vtt preview speaker=alice layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        alice_only.contains("<summary>chapter-1 (00:00:00.500 – 00:00:02.000)</summary>"),
+        "{alice_only}"
+    );
+    assert!(
+        alice_only.contains("<dt>Filter</dt><dd>alice</dd>"),
+        "{alice_only}"
+    );
+    assert!(
+        !alice_only
+            .split("<details class=\"spec-source\">")
+            .next()
+            .unwrap()
+            .contains("chapter-2"),
+        "{alice_only}"
+    );
+    assert!(
+        alice_only.contains("<code class=\"language-vtt\">"),
+        "{alice_only}"
+    );
+
+    let src = render_fence(vtt, "vtt preview layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(src.contains("<code class=\"language-vtt\">"), "{src}");
+    assert!(!src.contains("<dl"), "{src}");
+
+    assert!(
+        render_fence(vtt, "vtt preview speaker=missing")
+            .unwrap()
+            .is_err()
+    );
+}

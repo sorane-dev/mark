@@ -374,6 +374,10 @@ still renders as code.
 - XML displays elements, text, and attributes, with expanded namespace names
   and sibling positions. DTD processing is disabled. XML names and values are
   displayed as text.
+- Markdown structured preview fences also accept `title="…"`, `layout=table`
+  (default), `layout=tree` (collapsible disclosure view), `layout=source`
+  (source code view), and `source=full` (appending a collapsed copy of the
+  original input).
 
 The previews accept UTF-8 with an optional BOM. Each source is limited to
 1 MiB, the rendered HTML to 2 MiB, the tree to 32 levels, and the table to 1,000
@@ -448,24 +452,24 @@ Desk --> Applicant: 受付番号
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
 | `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
-| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
-| `gpx preview` | Route and track maps with waypoints, plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, and attribution. |
+| `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
 | `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
 | `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
-| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
+| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
-| `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |
+| `abnf preview` | Theme-styled railroad SVG with `rule=RuleA,RuleB`, `layout=diagram \| source`, and `source=full \| none`. |
 | `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
 | `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
-| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot. |
+| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
-| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. For `openapi`, `json-schema`, `dmn` and `sql-ddl`, use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full`. |
-| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
+| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
 Generated diagrams, charts, maps, and document previews use transparent SVG
 canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
@@ -520,17 +524,28 @@ for complete examples. Failed previews keep their original fenced source.
 #### RDF, terminal screens, and references
 
 - Turtle and N-Triples accept up to 512 triples and 512 KiB of expanded
-  triples or table markup. Use `base=…` to supply a
-  base IRI for relative Turtle identifiers. With `view=skos lang=ja`, the
-  table shows preferred labels, definitions, and direct broader concepts.
-  Label selection tries an exact language tag, then the primary language,
-  then untagged text, then the first available text.
+  triples or table markup, plus `layout=tree | table | source`, `source=full`,
+  and `title=…`. Use `base=…` to supply a base IRI for relative Turtle
+  identifiers. With `view=skos lang=ja`, the table and disclosure views show
+  preferred and alternative labels, notations, definitions, broader and
+  narrower hierarchy links, symmetric `related` concepts, and concept
+  schemes (`inScheme`, `topConceptOf`, `hasTopConcept`). Label selection tries
+  an exact language tag, then the primary language, then untagged text, then
+  the first available text.
 - ANSI accepts real ESC bytes and the written forms `\x1b` and `\u001b`.
   Use `cols=… rows=…` to set the screen size. Asciicast accepts v2 and v3
   recordings, honors resize events, and shows the visible screen after the
   final event or at `at=SECONDS`. It displays up to 160 columns by 80 rows.
-  The stylesheet renders a fixed 16-color palette, with 256-color and RGB
-  values mapped to the nearest palette color.
+  The stylesheet renders a fixed 16-color palette (plus `term-dim` styling),
+  with 256-color and RGB values mapped to the nearest palette color. Add
+  `meta=true` for a format/dimensions/duration/shell metadata summary and
+  `source=full` for a collapsed source copy.
+- `diff preview` / `patch preview` display a file/addition/deletion stats
+  summary (`stats=false` to hide) and support `layout=table | tree | source`
+  plus `source=full`. `vtt preview` / `webvtt preview` / `srt preview` fall back
+  to the WebVTT header title and support `speaker=…`, `ids=true` /
+  `chapters=true`, `<c.class>` highlight spans, `layout=table | tree | source`,
+  and `source=full`.
 - Put one BibTeX bibliography or CSL-JSON array in the first block after
   front matter. The Sorane numeric style shows up to 128 entries in input
   order. Use `{{cite:Guide#12; Survey}}` for citation links and
@@ -544,11 +559,12 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
 #### Grammars and machine-readable specifications
 
 - `abnf preview` renders RFC 5234 rules and RFC 7405 string literals as
-  a railroad diagram. It joins incremental `=/` alternatives using
+  a theme-styled railroad diagram. It joins incremental `=/` alternatives using
   case-insensitive rule names and labels the repetition bounds. Use
-  `rule=Name` to select a rule and `alt=…` to name the diagram. The original
-  fence text is available beneath the diagram. Groups and options are
-  limited to 32 levels, and the diagram to 1,024 grammar nodes.
+  `rule=RuleA,RuleB` to select one or more rules, `alt=…` to name the
+  diagram, `layout=diagram | source`, and `source=full | none` (the original
+  fence disclosure is shown by default). Groups and options are limited to
+  32 levels, and the diagram to 1,024 grammar nodes.
 - `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
   operation direction, channel address, message content type, payload and header
   fields (including nested objects, arrays of objects, `allOf` composition,
@@ -574,13 +590,16 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   select names and descriptions as in the SKOS table. Paths can include
   sequences, alternatives, inverse links, and repetition. The tables
   document the constraints in the fence for readers.
-- `openapi`, `json-schema`, `dmn`, `sql-ddl`, `asyncapi preview`,
-  `table-schema preview`, and `turtle preview view=shacl` default to
-  `layout=table` and also accept `layout=tree` (responsive disclosure view),
-  `layout=source` (source code preview), and `source=full` (appending a
-  collapsed original source disclosure). `openapi` and `json-schema` also
-  expand formats, nullable/array types, `oneOf`/`anyOf`/`allOf` combinators,
-  nested objects, and schema constraints.
+- `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`,
+  `sql-ddl`, `asyncapi preview`, `table-schema preview`,
+  `turtle preview view=shacl`, and structured YAML/JSON specification blocks
+  default to `layout=table` and also accept `layout=tree` (responsive
+  disclosure view), `layout=source` (source code preview), and `source=full`
+  (appending a collapsed original source disclosure). `decision-table` supports
+  rule `annotation` / `note` and `description`; `traceability` supports
+  `status`, `owner`, `notes`, and `status=` filtering; `openapi` and
+  `json-schema` also expand formats, nullable/array types,
+  `oneOf`/`anyOf`/`allOf` combinators, nested objects, and schema constraints.
 
 See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 
@@ -621,10 +640,14 @@ The viewport fits the supplied geometry. Web Mercator clamps latitudes to
 ±85.05112878°, and the largest gap between longitudes determines the map
 seam. Include a feature with `"properties":{"role":"basemap"}` to draw
 muted background geometry from the same fence. `properties.name` or
-`properties.title` supplies labels. `labels=false` hides the visible
-labels, `legend=true` adds a geometry legend, and `attribution="…"` adds
-a caption below the image. Map sources are limited to 2 MiB and 20,000
-positions, counting both decoded and expanded TopoJSON arcs.
+`properties.title` supplies labels, and `simplestyle-spec` properties
+(`fill`, `fill-opacity`, `stroke`, `stroke-width`, `stroke-opacity`,
+`marker-color`, `marker-size`) style individual features on top of theme
+palettes. `labels=false` hides the visible labels, `legend=true` adds a
+geometry legend, `scale=true` draws a geodesic scale bar, `north=true` adds a
+north arrow, and `attribution="…"` adds a caption below the image. Map sources
+are limited to 2 MiB and 20,000 positions, counting both decoded and expanded
+TopoJSON arcs.
 
 With `operation=…`, OpenAPI shows the selected operation's parameters,
 request content and response content. OpenAPI and JSON Schema follow

@@ -24,7 +24,6 @@ mod calendar;
 mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
-#[cfg(any(feature = "specifications", feature = "rdf", feature = "calendars"))]
 mod disclosure;
 mod fence;
 #[cfg(feature = "grammars")]
@@ -268,11 +267,19 @@ mod wasm {
                     .map_err(|error| JsError::new(&error.to_string()))
             }
 
-            /// Resolved tokens for the diagram module, independent of the theme's source format.
+            /// Resolved tokens for fence modules, independent of the theme's source format.
             pub fn fence_tokens_json(&self) -> Option<String> {
+                let mut colors = serde_json::Map::new();
                 let chart = self.0.chart_colors();
-                (!chart.is_empty())
-                    .then(|| serde_json::json!({"colors": {"chart": chart}}).to_string())
+                if !chart.is_empty() {
+                    colors.insert("chart".into(), serde_json::json!(chart));
+                }
+                for role in ["text", "primary", "surface_subtle"] {
+                    if let Some(value) = self.0.color(role) {
+                        colors.insert(role.into(), serde_json::Value::String(value.to_owned()));
+                    }
+                }
+                (!colors.is_empty()).then(|| serde_json::json!({"colors": colors}).to_string())
             }
 
             /// Render a document with built-in fences and preserve exact metadata numbers in JSON.
@@ -372,7 +379,7 @@ mod wasm {
     }
 
     /// Render a fence with the resolved color tokens produced by the core module.
-    #[cfg(feature = "diagrams")]
+    #[cfg(any(feature = "diagrams", feature = "maps", feature = "grammars"))]
     #[wasm_bindgen]
     pub fn themed_fence_html(
         source: &str,

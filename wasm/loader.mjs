@@ -60,7 +60,7 @@ async function renderFences(core, source, optionsJson, diagramTokens) {
   const results = await Promise.all(requests.map(async (request) => {
     try {
       const module = await load(request.module);
-      const html = diagramTokens && request.module === "diagrams"
+      const html = diagramTokens && typeof module.themed_fence_html === "function"
         ? module.themed_fence_html(request.source, request.info, diagramTokens)
         : module.fence_html(request.source, request.info);
       return [request.offset, html ?? null];

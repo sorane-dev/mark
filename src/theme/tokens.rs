@@ -117,7 +117,7 @@ fn css_color<'a>(
     })
 }
 
-pub(super) fn color_literal(text: &str) -> Option<String> {
+pub(crate) fn color_literal(text: &str) -> Option<String> {
     let text = text.trim();
     let digits = text.strip_prefix('#').unwrap_or(text);
     if let Ok((r, g, b, 1.0)) = cssparser::color::parse_hash_color(digits.as_bytes()) {
