@@ -129,12 +129,18 @@ impl FenceModule {
     }
 
     pub(crate) fn for_parts(language: &str, attrs: &str) -> Option<Self> {
-        let preview = attrs.split_whitespace().next() == Some("preview");
+        let first_attr = attrs.split_whitespace().next();
+        let preview = first_attr == Some("preview");
+        let diagram = first_attr == Some("diagram");
         Some(match language {
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
             | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
             | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree"
-            | "trace-waterfall" => Self::Diagrams,
+            | "trace-waterfall" | "cargo-metadata" | "go-mod-graph" | "package-lock"
+            | "markdown-outline" | "json-mindmap" => Self::Diagrams,
+            "sql-ddl" | "openapi" | "json-schema" | "json" | "markdown" | "md" if diagram => {
+                Self::Diagrams
+            }
             "otel-trace" if preview => Self::Diagrams,
             "plantuml" | "puml" => Self::Plantuml,
             "geojson" | "topojson" => Self::Maps,
@@ -256,7 +262,14 @@ fn render_module(
         InputLimit::CycloneDx
     } else if matches!(
         language,
-        "sarif" | "spdx" | "har" | "otel-trace" | "trace-waterfall"
+        "sarif"
+            | "spdx"
+            | "har"
+            | "otel-trace"
+            | "trace-waterfall"
+            | "cargo-metadata"
+            | "go-mod-graph"
+            | "package-lock"
     ) {
         InputLimit::LargeSpec
     } else {
@@ -445,6 +458,14 @@ pub(crate) fn render_image(
             "typst" => "Typst document fragment".into(),
             "abnf" => "ABNF grammar railroad diagram".into(),
             "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
+            "cargo-metadata" => "Cargo dependency graph".into(),
+            "go-mod-graph" => "Go module dependency graph".into(),
+            "package-lock" => "npm dependency graph".into(),
+            "markdown-outline" | "markdown" | "md" => "Markdown outline diagram".into(),
+            "json-mindmap" | "json" => "JSON mindmap diagram".into(),
+            "sql-ddl" => "SQL schema diagram".into(),
+            "openapi" => "OpenAPI schema diagram".into(),
+            "json-schema" => "JSON Schema diagram".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);

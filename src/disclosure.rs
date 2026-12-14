@@ -93,7 +93,7 @@ pub(crate) struct RenderConfig<'a> {
 
 pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
     match lang {
-        "json" => "Original JSON",
+        "json" | "json-mindmap" => "Original JSON",
         "jsonl" => "Original JSONL",
         "yaml" => "Original YAML",
         "toml" => "Original TOML",
@@ -129,6 +129,11 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "svg" => "Original SVG",
         "protobuf" | "proto" => "Original Protobuf",
         "graphql" => "Original GraphQL",
+        "cargo-metadata" => "Original Cargo metadata",
+        "go-mod-graph" => "Original Go module graph",
+        "package-lock" => "Original package-lock.json",
+        "markdown-outline" => "Original Markdown outline",
+        "markdown" | "md" => "Original Markdown",
         "qr" | "qrcode" => "Original QR data",
         _ => "Original source",
     }

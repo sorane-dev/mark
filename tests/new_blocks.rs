@@ -510,6 +510,383 @@ colors:
         .unwrap();
         assert_eq!(trace.matches("<details class=\"spec-source\">").count(), 1);
     }
+
+    #[test]
+    fn advanced_chart_types_render_valid_transparent_svgs_and_respect_theme() {
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+  chart: ["#125b9a", "#0e9f6e", "#d97706", "#7c3aed"]
+"##,
+        )
+        .unwrap();
+
+        let cases = [
+            (
+                "calendar",
+                r#"
+type: calendar
+title: Daily Deploys
+days:
+  - { date: "2026-01-05", value: 2 }
+  - { date: "2026-01-12", value: 5 }
+  - { date: "2026-02-02", value: 9 }
+"#,
+            ),
+            (
+                "stat",
+                r#"
+type: stat
+title: Service KPIs
+columns: 2
+sparkline_type: bar
+items:
+  - { label: Latency, value: 42, unit: ms, delta: -8.5, delta_label: "vs last week", sparkline: [55, 50, 46, 42] }
+  - { label: Availability, value_text: "99.99%", delta: 0.02, sparkline: [99.9, 99.95, 99.99] }
+"#,
+            ),
+            (
+                "kpi",
+                r#"
+type: kpi
+cards:
+  - { label: Throughput, value: 1200, unit: " req/s" }
+"#,
+            ),
+            (
+                "chord",
+                r#"
+type: chord
+title: Service Mesh
+link_gradient: true
+link_opacity: 0.6
+nodes: [Gateway, Auth, Billing]
+links:
+  - { source: Gateway, target: Auth, value: 40 }
+  - { source: Auth, target: Gateway, value: 15 }
+  - { source: Gateway, target: Billing, value: 25 }
+"#,
+            ),
+            (
+                "tree-orthogonal",
+                r#"
+type: tree
+title: Component Tree
+orient: LR
+layout: orthogonal
+edge_shape: polyline
+items:
+  - name: Root
+    children:
+      - name: Ingress
+        children:
+          - { name: HTTP }
+          - { name: gRPC }
+      - { name: Worker }
+"#,
+            ),
+            (
+                "tree-radial",
+                r#"
+type: tree
+layout: radial
+items:
+  - name: Core
+    children:
+      - { name: Auth, value: 10 }
+      - { name: Billing, value: 20 }
+"#,
+            ),
+            (
+                "graph",
+                r#"
+type: graph
+title: Dependency Graph
+layout: circular
+categories: [Service, Store]
+nodes:
+  - { name: API, category: 0, value: 20 }
+  - { name: Cache, category: 1, value: 15 }
+links:
+  - { source: API, target: Cache, value: 5 }
+  - { source: API, target: Queue }
+"#,
+            ),
+            (
+                "polar-bar",
+                r#"
+type: polar-bar
+title: Latency by Region
+categories: [APAC, EMEA, NA]
+series:
+  - P95: [32, 48, 29]
+"#,
+            ),
+            (
+                "stacked-radial-bar",
+                r#"
+type: stacked-radial-bar
+title: Quota Usage
+round_cap: true
+categories: [CPU, Mem, Disk]
+series:
+  - System: [20, 35, 15]
+  - Workloads: [45, 40, 55]
+"#,
+            ),
+            (
+                "parallel",
+                r#"
+type: parallel
+title: Instance Benchmarks
+categories: [vCPU, RAM, IOPS, Price]
+series:
+  - Small: [2, 4, 1500, 12]
+  - Large: [8, 32, 6000, 64]
+"#,
+            ),
+            (
+                "theme-river",
+                r#"
+type: theme-river
+title: Traffic Channels
+categories: ["Q1", "Q2", "Q3", "Q4"]
+series:
+  - Web: [40, 55, 70, 65]
+  - Mobile: [25, 35, 50, 80]
+"#,
+            ),
+            (
+                "streamgraph",
+                r#"
+type: streamgraph
+categories: [T1, T2, T3]
+series:
+  - Events: [10, 20, 15]
+  - Alerts: [4, 2, 6]
+"#,
+            ),
+            (
+                "wordcloud",
+                r#"
+type: wordcloud
+title: Stack Keywords
+seed: 42
+words:
+  - { name: Rust, value: 95, category: Language }
+  - { name: WebAssembly, value: 78, category: Runtime }
+  - { name: SVG, value: 64, category: Output }
+"#,
+            ),
+        ];
+
+        for (name, source) in cases {
+            let rendered = render_fence(source, "chart")
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name} failed: {e}"));
+            assert_transparent_svg(&rendered, name);
+            let themed = render_fence_with_theme(source, "chart", &theme)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name} themed failed: {e}"));
+            assert_transparent_svg(&themed, &format!("{name} themed"));
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            assert!(
+                svg.contains("#125b9a") || svg.contains("#eef2f6") || svg.contains("#182230"),
+                "{name}: expected theme colors in SVG: {svg}"
+            );
+        }
+    }
+
+    #[test]
+    fn advanced_chart_types_reject_invalid_inputs() {
+        let invalid_cases = [
+            (
+                "calendar invalid date",
+                "type: calendar\ndays:\n  - { date: '2026-02-30', value: 1 }\n",
+            ),
+            (
+                "calendar inverted date range",
+                "type: calendar\nstart_date: '2026-06-01'\nend_date: '2026-05-01'\ndays:\n  - { date: '2026-05-15', value: 2 }\n",
+            ),
+            (
+                "calendar range exceeds 5 years",
+                "type: calendar\nstart_date: '2020-01-01'\nend_date: '2026-01-01'\ndays:\n  - { date: '2023-01-01', value: 1 }\n",
+            ),
+            ("stat empty", "type: stat\nitems: []\n"),
+            (
+                "stat columns out of range",
+                "type: stat\ncolumns: 9\nitems:\n  - { label: RPS, value: 10 }\n",
+            ),
+            (
+                "stat missing value and value_text",
+                "type: stat\nitems:\n  - { label: Broken }\n",
+            ),
+            (
+                "chord self loop",
+                "type: chord\nlinks:\n  - { source: A, target: A, value: 10 }\n",
+            ),
+            (
+                "chord zero link value",
+                "type: chord\nlinks:\n  - { source: A, target: B, value: 0 }\n",
+            ),
+            (
+                "tree invalid orient",
+                "type: tree\norient: DIAGONAL\nitems:\n  - { name: Root }\n",
+            ),
+            (
+                "graph negative weight",
+                "type: graph\nlinks:\n  - { source: A, target: B, value: -1 }\n",
+            ),
+            (
+                "graph out of range category",
+                "type: graph\ncategories: [One]\nnodes:\n  - { name: A, category: 2 }\n",
+            ),
+            (
+                "polar invalid category_axis",
+                "type: polar\ncategory_axis: diagonal\ncategories: [A]\nseries:\n  - S: [1]\n",
+            ),
+            (
+                "parallel too few dimensions",
+                "type: parallel\ncategories: [OnlyOne]\nseries:\n  - Row: [1]\n",
+            ),
+            (
+                "theme-river negative value",
+                "type: theme-river\ncategories: [T1, T2]\nseries:\n  - S: [5, -1]\n",
+            ),
+            (
+                "wordcloud non-positive weight",
+                "type: wordcloud\nwords:\n  - { name: Zero, value: 0 }\n",
+            ),
+        ];
+        for (name, source) in invalid_cases {
+            assert!(
+                render_fence(source, "chart").unwrap().is_err(),
+                "{name} should fail validation"
+            );
+        }
+    }
+
+    #[test]
+    fn source_format_diagrams_transpile_and_preserve_existing_fences() {
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+  chart: ["#125b9a", "#0e9f6e"]
+"##,
+        )
+        .unwrap();
+
+        let cargo_meta = r#"{
+          "packages": [
+            { "name": "app", "version": "0.1.0", "id": "app 0.1.0" },
+            { "name": "core", "version": "0.2.0", "id": "core 0.2.0" }
+          ],
+          "workspace_members": ["app 0.1.0"],
+          "resolve": {
+            "root": "app 0.1.0",
+            "nodes": [
+              { "id": "app 0.1.0", "deps": [{ "name": "core", "pkg": "core 0.2.0" }] },
+              { "id": "core 0.2.0", "deps": [] }
+            ]
+          }
+        }"#;
+        let go_mod = "example.com/app@v1.0.0 github.com/pkg/errors@v0.9.1\n";
+        let pkg_lock = r#"{
+          "name": "web-app",
+          "version": "1.0.0",
+          "lockfileVersion": 3,
+          "packages": {
+            "": { "name": "web-app", "version": "1.0.0", "dependencies": { "tiny": "^1.0.0" } },
+            "node_modules/tiny": { "version": "1.0.0" }
+          }
+        }"#;
+        let sql_ddl = "CREATE TABLE orgs (id INT PRIMARY KEY, name TEXT);\nCREATE TABLE repos (id INT PRIMARY KEY, org_id INT REFERENCES orgs(id));\n";
+        let openapi_json = r#"{"openapi":"3.0.3","paths":{"/orders":{"get":{"responses":{"200":{"description":"OK"}}}}},"components":{"schemas":{"Order":{"type":"object","properties":{"id":{"type":"string"},"total":{"type":"number"}}}}}}"#;
+        let openapi_yaml = "openapi: '3.0.3'\ncomponents:\n  schemas:\n    User:\n      type: object\n      properties:\n        id:\n          type: string\n        email:\n          type: string\n";
+        let json_schema_json = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"host":{"type":"string"},"port":{"type":"integer"}}}"#;
+        let json_schema_yaml =
+            "type: object\nproperties:\n  name:\n    type: string\n  enabled:\n    type: boolean\n";
+        let markdown_doc =
+            "# System Architecture\n## Ingestion\n- Queue\n- Parser\n## Storage\n- Ledger\n";
+        let json_doc = r#"{"service":{"name":"mark","features":["charts","diagrams"]}}"#;
+
+        let diagram_cases = [
+            (cargo_meta, "cargo-metadata", "Original Cargo metadata"),
+            (go_mod, "go-mod-graph", "Original Go module graph"),
+            (pkg_lock, "package-lock", "Original package-lock.json"),
+            (sql_ddl, "sql-ddl diagram", "Original source"),
+            (openapi_json, "openapi diagram", "Original source"),
+            (openapi_yaml, "openapi diagram", "Original source"),
+            (json_schema_json, "json-schema diagram", "Original source"),
+            (json_schema_yaml, "json-schema diagram", "Original source"),
+            (
+                markdown_doc,
+                "markdown-outline",
+                "Original Markdown outline",
+            ),
+            (markdown_doc, "markdown diagram", "Original Markdown"),
+            (markdown_doc, "md diagram", "Original Markdown"),
+            (json_doc, "json-mindmap", "Original JSON"),
+            (json_doc, "json diagram", "Original JSON"),
+        ];
+
+        for (src, info, expected_summary) in diagram_cases {
+            let rendered = render_fence(src, info)
+                .unwrap_or_else(|| panic!("{info} returned None"))
+                .unwrap_or_else(|e| panic!("{info} failed: {e}"));
+            assert_transparent_svg(&rendered, info);
+
+            let with_meta = format!("{info} caption=\"Diagram\" source=full");
+            let disclosed = render_fence(src, &with_meta).unwrap().unwrap();
+            assert!(
+                disclosed.contains("<figcaption>Diagram</figcaption>"),
+                "{info}"
+            );
+            assert!(
+                disclosed.contains(&format!("<summary>{expected_summary}</summary>")),
+                "{info}: missing expected summary {expected_summary} in {disclosed}"
+            );
+
+            let themed = render_fence_with_theme(src, info, &theme)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{info} themed failed: {e}"));
+            assert_transparent_svg(&themed, &format!("{info} themed"));
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            assert!(
+                svg.contains("#125b9a") || svg.contains("#eef2f6") || svg.contains("#182230"),
+                "{info}: expected theme colors in SVG: {svg}"
+            );
+        }
+
+        // Preserve existing non-diagram behavior for shared fence languages.
+        assert!(render_fence(json_doc, "json").is_none());
+        assert!(render_fence(markdown_doc, "markdown").is_none());
+        assert!(render_fence(markdown_doc, "md").is_none());
+
+        let json_preview = render_fence(json_doc, "json preview").unwrap().unwrap();
+        assert!(!json_preview.contains("data:image/svg+xml"));
+
+        #[cfg(feature = "specifications")]
+        {
+            for (src, lang) in [
+                (sql_ddl, "sql-ddl"),
+                (openapi_json, "openapi"),
+                (json_schema_json, "json-schema"),
+            ] {
+                let spec_html = render_fence(src, lang).unwrap().unwrap();
+                assert!(
+                    !spec_html.contains("data:image/svg+xml"),
+                    "bare {lang} should keep rendering HTML table preview"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(feature = "specifications")]

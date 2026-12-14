@@ -376,7 +376,7 @@ Desk --> Applicant: 受付番号
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static theme-styled diagrams (Mermaid, DOT, D2, C4; PlantUML via supported subset) supporting `caption=` and `source=full`. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with theme colors, technology badges, containment boundaries, `caption=`, and `source=full`. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Theme-styled charts, waveform diagrams, and schema diagrams supporting `caption=` and `source=full`. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, and `timeline`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql`, `cargo-metadata`, `go-mod-graph`, `package-lock`, `markdown-outline`, `json-mindmap` | Theme-styled charts, waveform diagrams, schema diagrams, and dependency/outline graphs supporting `caption=` and `source=full`. Add `diagram` to `sql-ddl`, `openapi`, `json-schema`, `json`, or `markdown` / `md` to render ER/class/mindmap SVGs instead of HTML or plain code. YAML and CSV `chart` fences support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, `timeline`, `calendar`, `stat` / `kpi`, `chord`, `tree`, `graph`, `polar` / `radial-bar`, `parallel`, `theme-river` / `streamgraph`, and `wordcloud`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
 | `otel-trace preview`, `trace-waterfall` | Theme-colored OpenTelemetry distributed trace waterfall from OTLP JSON or compact YAML/JSON spans (`service=`, `width=`, `layout=svg \| tree \| table \| source`, `source=full`). |
 | `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, `attribution=` / `caption=`, and `source=full`. |
 | `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`, `attribution=` / `caption=`, `source=full`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
@@ -425,6 +425,15 @@ Keep the existing `chart` fence and choose the data shape with `type`.
 | `candlestick`, `ohlc` | `candles: [{ label, open, high, low, close }]` (or `[open, close, low, high]` series) |
 | `gantt` | `tasks: [{ name, start, end, row, category, progress }]` using ISO dates or numbers (inside `chart`) |
 | `timeline` | `periods: [{ label, events, section, color }]` with natural automatic height |
+| `calendar` | `days: [{ date, value }]` with optional `start_date`, `end_date`, `min`, `max`, `thresholds` |
+| `stat`, `kpi` | `items`/`cards: [{ label, value, value_text, unit, delta, delta_label, sparkline }]` with `columns`, `sparkline_type` |
+| `chord` | Bidirectional `links: [{ source, target, value }]` and optional `nodes`, `link_gradient`, `link_opacity` |
+| `tree` | Nested `items`/`tree: [{ name, value, children, color }]` with `orient`, `layout`, `edge_shape` |
+| `graph` | Network `nodes: [{ name, value, category, color }]` and `links`, optional `layout: force \| circular` |
+| `polar`, `polar-bar`, `radial-bar` | Categories + series (supports `stacked-*`, `category_axis`, `round_cap`, `start_angle`) |
+| `parallel`, `parallel-coordinates` | Dimension names in `categories` and one numeric vector per record in `series` |
+| `theme-river`, `streamgraph` | Time steps in `categories` and non-negative flows in `series` |
+| `wordcloud`, `word-cloud` | `words: [{ name, value, category, color }]` (or `categories` + `series`) |
 
 - `otel-trace preview` and `trace-waterfall` accept OTLP JSON (`resourceSpans`)
   or compact YAML/JSON (`spans: [{ id, parent, service, name, start_ms, duration_ms, status, attributes }]`).

@@ -151,6 +151,53 @@ assert.ok(themedSvgs[0].includes("#135b90"), "themed waterfall should use theme 
 assert.ok(themedSvgs[3].includes("#111827"), "themed mermaid should use theme text color");
 assert.ok(themedSvgs[4].includes("#135b90") || themedSvgs[4].includes("#111827"), "themed dot should use theme colors");
 assert.ok(themedSvgs[5].includes("#111827"), "themed jsoncanvas should use theme text color");
+const wave2Source = [
+  "```chart",
+  "type: calendar",
+  "title: Releases",
+  "days:",
+  "  - { date: '2026-01-05', value: 2 }",
+  "  - { date: '2026-01-19', value: 8 }",
+  "```",
+  "",
+  "```chart",
+  "type: stat",
+  "items:",
+  "  - { label: Builds, value: 42, delta: 5, sparkline: [30, 35, 42] }",
+  "```",
+  "",
+  "```chart",
+  "type: wordcloud",
+  "words:",
+  "  - { name: Rust, value: 95 }",
+  "  - { name: Wasm, value: 75 }",
+  "```",
+  "",
+  "```go-mod-graph",
+  "example.com/app@v1.0.0 github.com/pkg/errors@v0.9.1",
+  "```",
+  "",
+  "```sql-ddl diagram",
+  "CREATE TABLE orgs (id INT PRIMARY KEY);",
+  "CREATE TABLE repos (id INT PRIMARY KEY, org_id INT REFERENCES orgs(id));",
+  "```",
+  "",
+  "```json-mindmap",
+  '{"service":"mark","wave":2}',
+  "```",
+  "",
+].join("\n");
+const nativeWave2 = nativeJson(wave2Source);
+assertDocument(await loader.renderJson(wave2Source, options), nativeWave2, "Node Wave 2 blocks");
+const nativeWave2Themed = nativeJson(wave2Source, themeArgs);
+const wave2Themed = await loader.renderThemedJson(wave2Source, themeYaml, themeTokens, options);
+assertDocument(wave2Themed, nativeWave2Themed, "Node themed Wave 2 blocks");
+assert.equal(JSON.parse(wave2Themed).diagnostics.length, 0);
+const wave2Svgs = [...JSON.parse(wave2Themed).html.matchAll(/data:image\/svg\+xml;base64,([^\"]+)/g)]
+  .map((match) => Buffer.from(match[1], "base64").toString().toLowerCase());
+assert.equal(wave2Svgs.length, 6);
+assert.ok(wave2Svgs[0].includes("#135b90") || wave2Svgs[0].includes("#111827"), "themed calendar should use theme colors");
+assert.ok(wave2Svgs[1].includes("#135b90") && wave2Svgs[1].includes("#111827"), "themed stat should use theme colors");
 assert.equal(await loader.fenceHtml("fn main() {}", "rust"), undefined);
 assert.match(await loader.fenceHtml("https://example.org", "link"), /href="https:\/\/example\.org"/);
 assert.match(await loader.fenceHtml("flowchart LR\nA --> B", "mermaid"), /data:image\/svg\+xml/);
@@ -306,6 +353,12 @@ if (flags.includes("--browser")) {
     }, { source: phaseBSource, themeYaml, themeTokens, options });
     assertDocument(browserPhaseBThemed, nativePhaseBThemed, "Chromium themed Phase B and diagrams");
     assert.equal(requests.length, artifacts.size + 1, "Phase B and themed diagrams reuse cached modules");
+    const browserWave2Themed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {
+      const loader = await import("/loader.mjs");
+      return loader.renderThemedJson(source, themeYaml, themeTokens, options);
+    }, { source: wave2Source, themeYaml, themeTokens, options });
+    assertDocument(browserWave2Themed, nativeWave2Themed, "Chromium themed Wave 2 blocks");
+    assert.equal(requests.length, artifacts.size + 1, "Wave 2 blocks reuse cached modules");
     const images = await page.evaluate(async (html) => {
       document.body.innerHTML = html;
       const images = [...document.images];
