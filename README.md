@@ -820,6 +820,13 @@ Unicode node names in three-column `sankey` and `sankey-beta` CSV with
 finite, nonnegative weights. The fence inventory and `source=full` retain
 the original spelling.
 
+The Wasm diagram renderer reads the JavaScript clock for Mermaid Gantt
+charts. For reproducible output, use fixed task dates and `todayMarker off`.
+Flowchart symbols that normally omit text keep a visible label when the
+label differs from the node ID. Mark uses a circle for start, stop and
+junction symbols and a rectangle for fork, hourglass and bolt symbols in
+that case.
+
 The default CLI and monolithic Wasm builds include the standard renderer
 modules and browser mockups. Use
 `--no-default-features --features standard-fences` for the compact CLI and

@@ -123,6 +123,9 @@ fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String>
     let mut diagram = oxmaid::parse_with(source, options)
         .or_else(|error| labels::retry(source, options).ok_or(error))
         .map_err(|error| error.to_string())?;
+    if let Diagram::Flowchart(chart) = &mut diagram {
+        labels::preserve_node_labels(chart);
+    }
     if let Some(t) = themed
         && let Some(config) = diagram_config_mut(&mut diagram)
     {

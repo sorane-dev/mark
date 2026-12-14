@@ -99,7 +99,7 @@ try {
   const mermaidLabels = await readFile("tests/fixtures/compatibility/mermaid-labels.md", "utf8");
   await check("labels.md", mermaidLabels, false, async page => {
     const images = page.locator(".diagram--mermaid img");
-    await expect(images).toHaveCount(4);
+    await expect(images).toHaveCount(6);
     await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
     await expect(page.locator("#notice")).toBeEmpty();
   });

@@ -1541,14 +1541,16 @@ fn mermaid_retries_unicode_labels_before_layout_and_keeps_the_manuscript() {
     let source = include_str!("fixtures/compatibility/mermaid-labels.md");
     let doc = render(source, &RenderOptions::default()).unwrap();
     assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
-    assert_eq!(doc.fences.len(), 4);
+    assert_eq!(doc.fences.len(), 6);
     let svgs = support::decode_svgs(&doc.html);
-    assert_eq!(svgs.len(), 4);
+    assert_eq!(svgs.len(), 6);
     for ((fence, svg), labels) in doc.fences.iter().zip(svgs).zip([
         &["4月", "5月", "6月"][..],
         &["受付前", "確認中", "受付済み"],
         &["FORM-01", "受付番号を発行すること", "satisfies"],
         &["受付\n16", "確認中\n2", "再確認, 必要\n1", "処理済み\n15"],
+        &["募集期間", "結果通知"],
+        &["開始", "分岐", "照合", "送信", "合流", "終了"],
     ]) {
         assert!(source.contains(&fence.source));
         let image = roxmltree::Document::parse(&svg).unwrap();

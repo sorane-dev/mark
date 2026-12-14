@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Retry a small set of unquoted or non-ASCII labels rejected by oxmaid.
-//! Keep the manuscript and its diagnostics in the original coordinate space.
+//! Keep labels visible without changing the manuscript or its source offsets.
 
 use std::{collections::BTreeMap, fmt::Write};
 
+use oxmaid::flowchart::{Flowchart, NodeShape};
 use oxmaid::{Diagram, RenderOptions};
+
+// oxmaid 0.5 draws these symbols without any label. Keep the former
+// label-bearing shapes when the author supplied text distinct from the ID.
+pub(super) fn preserve_node_labels(chart: &mut Flowchart) {
+    use NodeShape::*;
+    for node in &mut chart.nodes {
+        if node.label == node.id || node.label.trim().is_empty() {
+            continue;
+        }
+        node.shape = match node.shape {
+            SmallCircle | FramedCircle | FilledCircle => Circle,
+            Fork | Hourglass | Bolt => Rect,
+            _ => continue,
+        };
+    }
+}
 
 pub(super) fn retry(source: &str, options: &RenderOptions) -> Option<Diagram> {
     let (header, body) = source.trim().split_once('\n')?;
