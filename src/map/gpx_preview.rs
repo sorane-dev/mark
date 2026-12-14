@@ -107,6 +107,7 @@ pub(crate) fn render(
             return Err("no track or route elevations".into());
         }
     }
+    crate::disclosure::maybe_append_source(&mut html, source, "gpx", attrs)?;
     Ok(html)
 }
 

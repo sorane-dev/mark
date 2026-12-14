@@ -112,6 +112,24 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "asciicast" => "Original asciicast",
         "abnf" => "Original ABNF",
         "http" => "Original HTTP",
+        "mermaid" => "Original Mermaid",
+        "plantuml" | "puml" => "Original PlantUML",
+        "dot" | "graphviz" => "Original DOT",
+        "d2" => "Original D2",
+        "dbml" => "Original DBML",
+        "wavedrom" => "Original WaveDrom",
+        "c4" => "Original C4",
+        "chart" => "Original chart",
+        "bpmn" | "bpmn-yaml" => "Original BPMN",
+        "structurizr" => "Original Structurizr",
+        "geojson" => "Original GeoJSON",
+        "topojson" => "Original TopoJSON",
+        "gpx" => "Original GPX",
+        "jsoncanvas" => "Original JSON Canvas",
+        "svg" => "Original SVG",
+        "protobuf" | "proto" => "Original Protobuf",
+        "graphql" => "Original GraphQL",
+        "qr" | "qrcode" => "Original QR data",
         _ => "Original source",
     }
 }
@@ -165,6 +183,29 @@ pub(crate) fn append_source_disclosure(html: &mut String, config: &RenderConfig<
     .unwrap();
     append_source_pre(html, config.source, config.source_lang);
     html.push_str("</details>\n");
+}
+
+#[allow(dead_code)]
+pub(crate) fn maybe_append_source(
+    html: &mut String,
+    source: &str,
+    lang: &str,
+    attrs: &str,
+) -> Result<(), String> {
+    if parse_include_source(attrs)? {
+        append_source_disclosure(
+            html,
+            &RenderConfig {
+                prefix: "spec",
+                title: "",
+                source,
+                source_lang: lang,
+                source_label: source_label_for_lang(lang),
+                include_source: true,
+            },
+        );
+    }
+    Ok(())
 }
 
 fn preview_open(config: &RenderConfig<'_>) -> String {

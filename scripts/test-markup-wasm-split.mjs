@@ -100,6 +100,64 @@ assert.match(styled.stylesheet.css, /--sm-link: #135b90/);
 const image = styled.html.match(/data:image\/svg\+xml;base64,([^\"]+)/);
 assert.ok(image);
 assert.match(Buffer.from(image[1], "base64").toString(), /#135b90/i);
+const phaseBSource = [
+  "```chart",
+  "type: waterfall",
+  "steps:",
+  "  - { label: Base, value: 10 }",
+  "  - { label: Add, value: 5 }",
+  "```",
+  "",
+  "```otel-trace preview",
+  "spans:",
+  "  - { id: root, service: edge, name: request, start_ms: 0, duration_ms: 25 }",
+  "```",
+  "",
+  "```sarif preview",
+  '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"Scanner"}},"results":[{"ruleId":"R1","message":{"text":"Finding"}}]}]}',
+  "```",
+  "",
+  "```spdx preview",
+  '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"app","packages":[{"name":"core","SPDXID":"SPDXRef-core"}]}',
+  "```",
+  "",
+  "```vex preview",
+  '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-2026-0001"},"status":"not_affected","justification":"component_not_present"}]}',
+  "```",
+  "",
+  "```har preview",
+  '{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"https://example.org/"},"response":{"status":200,"statusText":"OK"}}]}}',
+  "```",
+  "",
+  '```qr size=200 ec=H caption="Scan" source=full',
+  "https://example.org",
+  "```",
+  "",
+  '```mermaid caption="Flow" source=full',
+  "flowchart LR",
+  "  A --> B",
+  "```",
+  "",
+  "```dot",
+  "digraph { a -> b }",
+  "```",
+  "",
+  '```jsoncanvas caption="Board"',
+  '{"nodes":[{"id":"n1","type":"text","x":0,"y":0,"width":160,"height":80,"text":"Node"}],"edges":[]}',
+  "```",
+  "",
+].join("\n");
+assertDocument(await loader.renderJson(phaseBSource, options), nativeJson(phaseBSource), "Node Phase B blocks");
+const nativePhaseBThemed = nativeJson(phaseBSource, themeArgs);
+const phaseBThemed = await loader.renderThemedJson(phaseBSource, themeYaml, themeTokens, options);
+assertDocument(phaseBThemed, nativePhaseBThemed, "Node themed Phase B and diagrams");
+const themedSvgs = [...JSON.parse(phaseBThemed).html.matchAll(/data:image\/svg\+xml;base64,([^\"]+)/g)]
+  .map((match) => Buffer.from(match[1], "base64").toString().toLowerCase());
+assert.ok(themedSvgs.length >= 6);
+assert.ok(themedSvgs[0].includes("#135b90"), "themed waterfall should use theme chart color");
+assert.ok(themedSvgs[3].includes("#111827"), "themed mermaid should use theme text color");
+assert.ok(themedSvgs[4].includes("#135b90") || themedSvgs[4].includes("#111827"), "themed dot should use theme colors");
+assert.ok(themedSvgs[5].includes("#111827"), "themed jsoncanvas should use theme text color");
 assert.equal(await loader.fenceHtml("fn main() {}", "rust"), undefined);
 assert.match(await loader.fenceHtml("https://example.org", "link"), /href="https:\/\/example\.org"/);
 assert.match(await loader.fenceHtml("flowchart LR\nA --> B", "mermaid"), /data:image\/svg\+xml/);
@@ -305,6 +363,12 @@ if (flags.includes("--browser")) {
     }
     await render(page, allModules, options);
     assert.equal(requests.length, artifacts.size + 1, "the loader reuses all initialized modules");
+    const browserPhaseBThemed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {
+      const loader = await import("/loader.mjs");
+      return loader.renderThemedJson(source, themeYaml, themeTokens, options);
+    }, { source: phaseBSource, themeYaml, themeTokens, options });
+    assertDocument(browserPhaseBThemed, nativePhaseBThemed, "Chromium themed Phase B and diagrams");
+    assert.equal(requests.length, artifacts.size + 1, "Phase B and themed diagrams reuse cached modules");
     const images = await page.evaluate(async (html) => {
       document.body.innerHTML = html;
       const images = [...document.images];

@@ -17,7 +17,9 @@ pub(super) fn render(
     if language == "dbml"
         && let Some(name) = attribute(attrs, "table")
     {
-        return dbml_table(source, &name);
+        let mut html = dbml_table(source, &name)?;
+        crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+        return Ok(html);
     }
     if matches!(language, "otel-trace" | "trace-waterfall") {
         return crate::trace::render(source, language, attrs, theme);
@@ -28,20 +30,26 @@ pub(super) fn render(
     {
         packet
     } else if let Some(diagram) = diagram_language(language) {
-        chart::render_diagram(diagram, source)
+        chart::render_diagram(diagram, source, theme)
     } else {
         match language {
-            "mermaid" => mermaid(source),
+            "mermaid" => mermaid(source, theme),
             "chart" => chart::render(source, attrs, theme),
-            "bpmn" => bpmn::xml(source),
-            "bpmn-yaml" => bpmn::yaml(source),
-            "structurizr" => structurizr::render(source, attribute(attrs, "view").as_deref()),
-            "protobuf" | "proto" => source_diagram(source, charts_rs::SourceFormat::Protobuf),
-            "graphql" => source_diagram(source, charts_rs::SourceFormat::GraphqlSdl),
+            "bpmn" => bpmn::xml(source, theme),
+            "bpmn-yaml" => bpmn::yaml(source, theme),
+            "structurizr" => {
+                structurizr::render(source, attribute(attrs, "view").as_deref(), theme)
+            }
+            "protobuf" | "proto" => {
+                source_diagram(source, charts_rs::SourceFormat::Protobuf, theme)
+            }
+            "graphql" => source_diagram(source, charts_rs::SourceFormat::GraphqlSdl, theme),
             _ => return Err(format!("unknown diagram {language}")),
         }
     }?;
-    render_image(source, language, attrs, DiagramImage::Svg(svg))
+    let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
+    crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+    Ok(html)
 }
 
 fn normalize_svg(svg: String) -> String {
@@ -73,15 +81,86 @@ fn diagram_language(language: &str) -> Option<DiagramLanguage> {
     })
 }
 
-fn source_diagram(source: &str, format: charts_rs::SourceFormat) -> Result<String, String> {
+fn source_diagram(
+    source: &str,
+    format: charts_rs::SourceFormat,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
     let diagram = charts_rs::convert_source(format, source).map_err(|error| error.to_string())?;
-    mermaid(&diagram.source)
+    mermaid(&diagram.source, theme)
 }
 
-fn mermaid(source: &str) -> Result<String, String> {
-    static OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
-    let options = OPTIONS.get_or_init(RenderOptions::default);
+fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
+    static DEFAULT_OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
+    let themed = theme.filter(|t| {
+        t.color("primary").is_some()
+            || t.color("surface_subtle").is_some()
+            || t.color("text").is_some()
+    });
+    let custom_options = themed.map(|t| {
+        let mut opts = RenderOptions::default();
+        if let Some(primary) = t.color("primary") {
+            opts.theme.node_stroke = primary.to_owned();
+            opts.theme.cluster_stroke = primary.to_owned();
+        }
+        if let Some(subtle) = t.color("surface_subtle") {
+            opts.theme.node_fill = subtle.to_owned();
+            opts.theme.cluster_fill = subtle.to_owned();
+            opts.theme.edge_label_background = subtle.to_owned();
+        }
+        if let Some(ink) = t.color("text") {
+            opts.theme.text = ink.to_owned();
+            opts.theme.line = ink.to_owned();
+        }
+        opts
+    });
+    let options = custom_options
+        .as_ref()
+        .unwrap_or_else(|| DEFAULT_OPTIONS.get_or_init(RenderOptions::default));
+
     let mut diagram = oxmaid::parse_with(source, options).map_err(|error| error.to_string())?;
+    if let Some(t) = themed
+        && let Some(config) = diagram_config_mut(&mut diagram)
+    {
+        let vars = map_value(
+            map_value(config.raw.get_or_insert_with(empty_map))
+                .entry("themeVariables".into())
+                .or_insert_with(empty_map),
+        );
+        let has_user_primary_color = vars.contains_key("primaryColor");
+        let has_user_primary_border = vars.contains_key("primaryBorderColor");
+        let insert_if_absent = |map: &mut BTreeMap<String, Value>, key: &str, val: &str| {
+            map.entry(key.into())
+                .or_insert_with(|| Value::Str(val.to_owned()));
+        };
+        if let Some(subtle) = t.color("surface_subtle") {
+            if !has_user_primary_color {
+                insert_if_absent(vars, "mainBkg", subtle);
+                insert_if_absent(vars, "actorBkg", subtle);
+            }
+            insert_if_absent(vars, "primaryColor", subtle);
+            insert_if_absent(vars, "clusterBkg", subtle);
+        } else if let Some(primary) = t.color("primary") {
+            insert_if_absent(vars, "primaryColor", primary);
+        }
+        if let Some(primary) = t.color("primary") {
+            if !has_user_primary_border {
+                insert_if_absent(vars, "nodeBorder", primary);
+                insert_if_absent(vars, "actorBorder", primary);
+            }
+            insert_if_absent(vars, "primaryBorderColor", primary);
+            insert_if_absent(vars, "clusterBorder", primary);
+        }
+        if let Some(ink) = t.color("text") {
+            insert_if_absent(vars, "textColor", ink);
+            insert_if_absent(vars, "primaryTextColor", ink);
+            insert_if_absent(vars, "lineColor", ink);
+            insert_if_absent(vars, "actorTextColor", ink);
+            insert_if_absent(vars, "signalColor", ink);
+            insert_if_absent(vars, "signalTextColor", ink);
+        }
+    }
+
     if let Some((config, section)) = match &mut diagram {
         Diagram::Wardley(map) => Some((&mut map.config, "wardley")),
         Diagram::XYChart(chart) => Some((&mut chart.config, "xyChart")),
@@ -116,6 +195,44 @@ fn mermaid(source: &str) -> Result<String, String> {
         normalize_svg(svg)
     } else {
         svg
+    })
+}
+
+fn diagram_config_mut(diagram: &mut Diagram) -> Option<&mut oxmaid::config::DiagramConfig> {
+    Some(match diagram {
+        Diagram::Flowchart(d) => &mut d.config,
+        Diagram::Sequence(d) => &mut d.config,
+        Diagram::ZenUml(d) => &mut d.sequence.config,
+        Diagram::Class(d) => &mut d.config,
+        Diagram::Wardley(d) => &mut d.config,
+        Diagram::Mindmap(d) => &mut d.config,
+        Diagram::Agentflow(d) => &mut d.graph.config,
+        Diagram::EventModeling(d) => &mut d.config,
+        Diagram::Block(d) => &mut d.config,
+        Diagram::Railroad(d) => &mut d.config,
+        Diagram::GitGraph(d) => &mut d.config,
+        Diagram::UseCase(d) => &mut d.config,
+        Diagram::Cynefin(d) => &mut d.config,
+        Diagram::Architecture(d) => &mut d.config,
+        Diagram::Ishikawa(d) => &mut d.config,
+        Diagram::C4(d) => &mut d.config,
+        Diagram::Treemap(d) => &mut d.config,
+        Diagram::Requirement(d) => &mut d.config,
+        Diagram::State(d) => &mut d.config,
+        Diagram::Er(d) => &mut d.config,
+        Diagram::TreeView(d) => &mut d.config,
+        Diagram::Sankey(d) => &mut d.config,
+        Diagram::Gantt(d) => &mut d.config,
+        Diagram::Venn(d) => &mut d.config,
+        Diagram::Timeline(d) => &mut d.config,
+        Diagram::Journey(d) => &mut d.config,
+        Diagram::Kanban(d) => &mut d.config,
+        Diagram::XYChart(d) => &mut d.config,
+        Diagram::Radar(d) => &mut d.config,
+        Diagram::Quadrant(d) => &mut d.config,
+        Diagram::Packet(d) => &mut d.config,
+        Diagram::Pie(d) => &mut d.config,
+        _ => return None,
     })
 }
 

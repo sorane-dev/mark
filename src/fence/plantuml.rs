@@ -6,7 +6,9 @@ use super::{DiagramImage, render_image};
 
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
     let svg = plantuml(source)?;
-    render_image(source, language, attrs, DiagramImage::Svg(svg))
+    let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
+    crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+    Ok(html)
 }
 
 fn plantuml(source: &str) -> Result<String, String> {
