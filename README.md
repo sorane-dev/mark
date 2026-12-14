@@ -59,6 +59,49 @@ The JSON result is the same as the native CLI output with `--json`.
 For standalone HTML pages, include [sorane-mark.css](assets/sorane-mark.css)
 for Japanese composition and fence styles.
 
+## Live browser preview
+
+Open [examples/preview.md](examples/preview.md) in Zed from this checkout.
+Run `task: spawn` and choose **soraneMark: Preview**. The [project task](.zed/tasks.json)
+runs Cargo from the worktree root and reads the active file path from
+`ZED_FILE`. Save the file to update the browser. Stop the task with Ctrl+C
+in its terminal before switching files.
+
+From a terminal, run:
+
+```sh
+cargo run --locked --features preview-server --bin sorane-preview -- --watch examples/preview.md
+```
+
+For other projects, install with
+`cargo install --locked --path . --features preview-server --bin sorane-preview`.
+Then run `sorane-preview --watch FILE` or add this task to your Zed task list:
+
+```json
+[
+  {
+    "label": "soraneMark: Preview",
+    "command": "sorane-preview",
+    "args": ["--watch", "--zed-file"]
+  }
+]
+```
+
+The native server prints a random loopback URL and opens your default browser.
+Use `--no-open` to open it manually. Without `--watch`, the server keeps the
+initial snapshot until Ctrl+C. With `--watch`, the page checks file modification
+time and size every 500 ms. A parse error leaves the last successful view in place.
+Only saved changes to the selected file are tracked.
+
+JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
+Other extensions default to Markdown. The preview uses the bundled CSS and
+default render options. It serves no neighboring files and only loads embedded
+data images. Relative images, other documents and external theme files are
+outside this prototype.
+
+To run the browser regression after building the binary, use `npm ci`,
+`npx playwright install chromium` and `node scripts/test-preview.mjs`.
+
 ## Document themes
 
 `Theme::from_yaml` accepts the Web fields of a Docs/Sites `tokens.yaml` file.
