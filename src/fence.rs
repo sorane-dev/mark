@@ -45,24 +45,90 @@ impl fmt::Display for FenceError {
 
 impl Error for FenceError {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FenceModule {
-    Diagrams,
-    Maps,
-    Plantuml,
-    Specifications,
-    BrowserMockups,
-    Calendars,
-    Canvases,
-    Rdf,
-    Terminals,
-    References,
-    Grammars,
+macro_rules! define_fence_modules {
+    ($(($variant:ident, $name:literal, $unavailable:literal)),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum FenceModule {
+            $($variant,)+
+        }
+
+        impl FenceModule {
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            pub(crate) fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+
+            #[allow(dead_code)]
+            fn unavailable(self) -> String {
+                match self {
+                    $(Self::$variant => $unavailable,)+
+                }
+                .into()
+            }
+        }
+    };
 }
 
+define_fence_modules!(
+    (
+        Diagrams,
+        "diagrams",
+        "diagram previews require the diagrams feature"
+    ),
+    (Maps, "maps", "map previews require the maps feature"),
+    (
+        Plantuml,
+        "plantuml",
+        "PlantUML previews require the plantuml feature"
+    ),
+    (
+        Specifications,
+        "specifications",
+        "specification previews require the specifications feature"
+    ),
+    (
+        BrowserMockups,
+        "browser-mockups",
+        "browser previews require the browser-mockups feature"
+    ),
+    (
+        Calendars,
+        "calendars",
+        "iCalendar previews require the calendars feature"
+    ),
+    (
+        Canvases,
+        "canvases",
+        "JSON Canvas previews require the canvases feature"
+    ),
+    (Rdf, "rdf", "RDF previews require the rdf feature"),
+    (
+        Terminals,
+        "terminals",
+        "terminal previews require the terminals feature"
+    ),
+    (
+        References,
+        "references",
+        "bibliography previews require the references feature"
+    ),
+    (
+        Grammars,
+        "grammars",
+        "ABNF previews require the grammars feature"
+    ),
+);
+
 impl FenceModule {
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
     pub(crate) fn for_info(info: &str) -> Option<Self> {
         let (language, attrs) = fence_info(info)?;
+        Self::for_parts(language, attrs)
+    }
+
+    pub(crate) fn for_parts(language: &str, attrs: &str) -> Option<Self> {
         let preview = attrs.split_whitespace().next() == Some("preview");
         Some(match language {
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
@@ -85,53 +151,14 @@ impl FenceModule {
             _ => return None,
         })
     }
+}
 
-    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Diagrams => "diagrams",
-            Self::Maps => "maps",
-            Self::Plantuml => "plantuml",
-            Self::Specifications => "specifications",
-            Self::BrowserMockups => "browser-mockups",
-            Self::Calendars => "calendars",
-            Self::Canvases => "canvases",
-            Self::Rdf => "rdf",
-            Self::Terminals => "terminals",
-            Self::References => "references",
-            Self::Grammars => "grammars",
-        }
-    }
-
-    #[cfg(not(all(
-        feature = "diagrams",
-        feature = "maps",
-        feature = "plantuml",
-        feature = "specifications",
-        feature = "browser-mockups",
-        feature = "calendars",
-        feature = "canvases",
-        feature = "rdf",
-        feature = "terminals",
-        feature = "references",
-        feature = "grammars"
-    )))]
-    fn unavailable(self) -> String {
-        match self {
-            Self::BrowserMockups => "browser previews require the browser-mockups feature",
-            Self::Diagrams => "diagram previews require the diagrams feature",
-            Self::Maps => "map previews require the maps feature",
-            Self::Plantuml => "PlantUML previews require the plantuml feature",
-            Self::Specifications => "specification previews require the specifications feature",
-            Self::Calendars => "iCalendar previews require the calendars feature",
-            Self::Canvases => "JSON Canvas previews require the canvases feature",
-            Self::Rdf => "RDF previews require the rdf feature",
-            Self::Terminals => "terminal previews require the terminals feature",
-            Self::References => "bibliography previews require the references feature",
-            Self::Grammars => "ABNF previews require the grammars feature",
-        }
-        .into()
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputLimit {
+    Default,
+    Map,
+    CycloneDx,
+    StructuredPreview,
 }
 
 /// Render a recognized diagram or specification fence as a safe HTML fragment.
@@ -149,13 +176,20 @@ pub fn render_fence_with_theme(
     render_fence_with_options(source, info, Some(theme))
 }
 
+pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
+    let (language, attrs) = fence_info(info)?;
+    (attrs == "preview")
+        .then(|| PreviewFormat::from_name(language))
+        .flatten()
+}
+
 fn render_fence_with_options(
     source: &str,
     info: &str,
     theme: Option<&crate::Theme>,
 ) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    if let Some(module) = FenceModule::for_info(info) {
+    if let Some(module) = FenceModule::for_parts(language, attrs) {
         return Some(render_module(module, source, language, attrs, theme));
     }
     let data_format = PreviewFormat::from_name(language).filter(|format| {
@@ -174,7 +208,12 @@ fn render_fence_with_options(
     {
         return None;
     }
-    Some(render_checked(source, language, attrs, false, || {
+    let limit = if data_format.is_some() {
+        InputLimit::StructuredPreview
+    } else {
+        InputLimit::Default
+    };
+    Some(render_checked(source, language, attrs, limit, |source| {
         render_core(source, language, attrs, data_format)
     }))
 }
@@ -186,7 +225,7 @@ pub(crate) fn render_module_fence(
     theme: Option<&crate::Theme>,
 ) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    let module = FenceModule::for_info(info)?;
+    let module = FenceModule::for_parts(language, attrs)?;
     Some(render_module(module, source, language, attrs, theme))
 }
 
@@ -203,73 +242,61 @@ fn render_module(
     attrs: &str,
     _theme: Option<&crate::Theme>,
 ) -> Result<String, FenceError> {
-    render_checked(
-        source,
-        language,
-        attrs,
-        module == FenceModule::Maps,
-        || match module {
-            #[cfg(feature = "diagrams")]
-            FenceModule::Diagrams => diagrams::render(source, language, attrs, _theme),
-            #[cfg(feature = "plantuml")]
-            FenceModule::Plantuml => plantuml::render(source, language, attrs),
-            #[cfg(feature = "maps")]
-            FenceModule::Maps if language == "gpx" => {
-                crate::map::gpx_preview::render(source, attrs)
-            }
-            #[cfg(feature = "maps")]
-            FenceModule::Maps => crate::map::render(
-                source,
-                language == "topojson",
-                attribute(attrs, "labels").as_deref() != Some("false"),
-                attribute(attrs, "legend").as_deref() == Some("true"),
-            )
-            .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg))),
-            #[cfg(feature = "browser-mockups")]
-            FenceModule::BrowserMockups => crate::browser::render(source, attrs)
-                .and_then(|image| render_image(source, language, attrs, image)),
-            #[cfg(feature = "specifications")]
-            FenceModule::Specifications => crate::spec::render(language, source, attrs),
-            #[cfg(feature = "calendars")]
-            FenceModule::Calendars => crate::calendar::render(source, attrs),
-            #[cfg(feature = "canvases")]
-            FenceModule::Canvases => crate::canvas::render(source, attrs)
-                .and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg))),
-            #[cfg(feature = "rdf")]
-            FenceModule::Rdf => crate::rdf::render(source, language, attrs),
-            #[cfg(feature = "terminals")]
-            FenceModule::Terminals => crate::terminal::render(source, language, attrs),
-            #[cfg(feature = "references")]
-            FenceModule::References => crate::academic::render(source, language),
-            #[cfg(feature = "grammars")]
-            FenceModule::Grammars => crate::grammar::render(source, attrs),
-            #[cfg(not(all(
-                feature = "diagrams",
-                feature = "maps",
-                feature = "plantuml",
-                feature = "specifications",
-                feature = "browser-mockups",
-                feature = "calendars",
-                feature = "canvases",
-                feature = "rdf",
-                feature = "terminals",
-                feature = "references",
-                feature = "grammars"
-            )))]
-            module => Err(module.unavailable()),
-        },
-    )
+    let limit = if module == FenceModule::Maps {
+        InputLimit::Map
+    } else if language == "cyclonedx" {
+        InputLimit::CycloneDx
+    } else {
+        InputLimit::Default
+    };
+    render_checked(source, language, attrs, limit, |_source| match module {
+        #[cfg(feature = "diagrams")]
+        FenceModule::Diagrams => diagrams::render(_source, language, attrs, _theme),
+        #[cfg(feature = "plantuml")]
+        FenceModule::Plantuml => plantuml::render(_source, language, attrs),
+        #[cfg(feature = "maps")]
+        FenceModule::Maps if language == "gpx" => crate::map::gpx_preview::render(_source, attrs),
+        #[cfg(feature = "maps")]
+        FenceModule::Maps => crate::map::render(
+            _source,
+            language == "topojson",
+            attribute(attrs, "labels").as_deref() != Some("false"),
+            attribute(attrs, "legend").as_deref() == Some("true"),
+        )
+        .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
+        #[cfg(feature = "browser-mockups")]
+        FenceModule::BrowserMockups => crate::browser::render(_source, attrs)
+            .and_then(|image| render_image(_source, language, attrs, image)),
+        #[cfg(feature = "specifications")]
+        FenceModule::Specifications => crate::spec::render(language, _source, attrs),
+        #[cfg(feature = "calendars")]
+        FenceModule::Calendars => crate::calendar::render(_source, attrs),
+        #[cfg(feature = "canvases")]
+        FenceModule::Canvases => crate::canvas::render(_source, attrs)
+            .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
+        #[cfg(feature = "rdf")]
+        FenceModule::Rdf => crate::rdf::render(_source, language, attrs),
+        #[cfg(feature = "terminals")]
+        FenceModule::Terminals => crate::terminal::render(_source, language, attrs),
+        #[cfg(feature = "references")]
+        FenceModule::References => crate::academic::render(_source, language),
+        #[cfg(feature = "grammars")]
+        FenceModule::Grammars => crate::grammar::render(_source, attrs),
+        #[allow(unreachable_patterns)]
+        module => Err(module.unavailable()),
+    })
 }
 
 fn render_checked(
     source: &str,
     language: &str,
     attrs: &str,
-    map: bool,
-    render: impl FnOnce() -> Result<String, String>,
+    limit: InputLimit,
+    render: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<String, FenceError> {
-    validate_input(source, language, attrs, map)
-        .and_then(|()| render())
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    validate_input(source, attrs, limit)
+        .and_then(|()| render(source))
         .and_then(|html| {
             if html.len() <= 2 * MAX_IMAGE_BYTES {
                 Ok(html)
@@ -283,24 +310,25 @@ fn render_checked(
         })
 }
 
-fn validate_input(source: &str, language: &str, attrs: &str, map: bool) -> Result<(), String> {
-    let (bytes, lines, limit) = if map {
-        (2 * 1024 * 1024, None, "map source exceeds 2 MiB")
-    } else if language == "cyclonedx" {
-        (
+fn validate_input(source: &str, attrs: &str, limit: InputLimit) -> Result<(), String> {
+    let bounds = match limit {
+        InputLimit::Map => Some((2 * 1024 * 1024, None, "map source exceeds 2 MiB")),
+        InputLimit::CycloneDx => Some((
             256 * 1024,
             Some(6_000),
             "CycloneDX source exceeds 256 KiB or 6000 lines",
-        )
-    } else {
-        (
+        )),
+        InputLimit::Default => Some((
             MAX_SOURCE_BYTES,
             Some(MAX_SOURCE_LINES),
             "source exceeds 64 KiB or 800 lines",
-        )
+        )),
+        InputLimit::StructuredPreview => None,
     };
-    if source.len() > bytes || lines.is_some_and(|lines| source.lines().nth(lines).is_some()) {
-        return Err(limit.into());
+    if let Some((bytes, lines, message)) = bounds
+        && (source.len() > bytes || lines.is_some_and(|lines| source.lines().nth(lines).is_some()))
+    {
+        return Err(message.into());
     }
     if attribute(attrs, "src").is_some() {
         return Err("put the source in the fence body".into());
@@ -321,7 +349,7 @@ fn render_core(
     }
     match language {
         "prompt" => {
-            let title = attribute(attrs, "title").filter(|title| !title.trim().is_empty());
+            let title = nonempty_attr(attrs, "title");
             Ok(format!(
                 "<figure class=\"prompt-preview\"><figcaption>{}</figcaption><pre><code>{}</code></pre></figure>\n",
                 escape(title.as_deref().unwrap_or("Prompt")),
@@ -335,17 +363,20 @@ fn render_core(
         "qr" | "qrcode" => {
             qr(source).and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
         }
-        "svg" => render_image(
-            source,
-            language,
-            attrs,
-            DiagramImage::Svg(source.to_owned()),
-        ),
-        "diff" | "patch" => crate::patch::render(source, attribute(attrs, "title").as_deref()),
+        "svg" => {
+            validate_user_svg(source)?;
+            render_image(
+                source,
+                language,
+                attrs,
+                DiagramImage::Svg(source.to_owned()),
+            )
+        }
+        "diff" | "patch" => crate::patch::render(source, nonempty_attr(attrs, "title").as_deref()),
         "vtt" | "webvtt" | "srt" => crate::transcript::render(
             source,
             language != "srt",
-            attribute(attrs, "title").as_deref(),
+            nonempty_attr(attrs, "title").as_deref(),
         ),
         #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
         "typst" => crate::typst_preview::render(source, attrs),
@@ -366,23 +397,24 @@ pub(crate) fn render_image(
     let (media_type, bytes) = match image {
         #[cfg(feature = "browser-mockups")]
         DiagramImage::Png(bytes) => ("image/png", bytes),
-        DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg, language)?),
+        DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg)?),
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("diagram image exceeds 1 MiB".into());
     }
-    let alt = attribute(attrs, "alt")
-        .filter(|alt| !alt.trim().is_empty())
+    let alt = nonempty_attr(attrs, "alt")
         .or_else(|| {
-            source.lines().find_map(|line| {
-                line.trim()
-                    .strip_prefix("%%")?
-                    .trim_start()
-                    .strip_prefix("alt:")
-                    .map(str::trim)
-                    .filter(|label| !label.is_empty())
-                    .map(str::to_owned)
-            })
+            (language == "mermaid").then(|| {
+                source.lines().find_map(|line| {
+                    line.trim()
+                        .strip_prefix("%%")?
+                        .trim_start()
+                        .strip_prefix("alt:")
+                        .map(str::trim)
+                        .filter(|label| !label.is_empty())
+                        .map(str::to_owned)
+                })
+            })?
         })
         .unwrap_or_else(|| match language {
             "mermaid" => "Mermaid diagram".into(),
@@ -400,11 +432,10 @@ pub(crate) fn render_image(
     // SVG is an image document, isolated from the page (including IDs and CSS).
     let encoded = STANDARD.encode(bytes);
     let caption = match language {
-        "geojson" | "topojson" | "gpx" => attribute(attrs, "attribution"),
-        "typst" => attribute(attrs, "caption"),
+        "geojson" | "topojson" | "gpx" | "gpx-profile" => nonempty_attr(attrs, "attribution"),
+        "typst" => nonempty_attr(attrs, "caption"),
         _ => None,
     }
-    .filter(|text| !text.trim().is_empty())
     .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
     .unwrap_or_default();
     Ok(format!(
@@ -412,31 +443,150 @@ pub(crate) fn render_image(
     ))
 }
 
-fn svg_bytes(svg: String, language: &str) -> Result<Vec<u8>, String> {
-    let validation = validate_svg(&svg);
-    #[cfg(feature = "diagrams")]
-    if language == "mermaid" && validation == Err("renderer returned invalid SVG") {
-        let repaired = diagrams::normalize_svg(svg);
-        validate_svg(&repaired)?;
-        return Ok(repaired.into_bytes());
-    }
-    #[cfg(not(feature = "diagrams"))]
-    let _ = language;
-    validation?;
+pub(crate) fn parse_xml(
+    source: &str,
+    nodes_limit: u32,
+) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit,
+        ..Default::default()
+    };
+    roxmltree::Document::parse_with_options(source, options)
+}
+
+fn svg_bytes(svg: String) -> Result<Vec<u8>, String> {
+    validate_svg(&svg)?;
     Ok(svg.into_bytes())
 }
 
-fn validate_svg(svg: &str) -> Result<(), &'static str> {
+pub(crate) fn validate_svg(svg: &str) -> Result<(), &'static str> {
     if svg.len() > MAX_IMAGE_BYTES {
         return Err("diagram image exceeds 1 MiB");
     }
-    let document = roxmltree::Document::parse(svg).map_err(|_| "renderer returned invalid SVG")?;
+    let document = parse_xml(svg, 32_768).map_err(|_| "renderer returned invalid SVG")?;
     if !document
         .root_element()
         .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
     {
         return Err("renderer did not return an SVG root");
     }
+    Ok(())
+}
+
+fn validate_user_svg(svg: &str) -> Result<(), String> {
+    if svg.len() > MAX_IMAGE_BYTES {
+        return Err("diagram image exceeds 1 MiB".into());
+    }
+    let document = parse_xml(svg, 8_192).map_err(|_| "invalid SVG")?;
+    if !document
+        .root_element()
+        .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
+    {
+        return Err("SVG fence requires an <svg> root element".into());
+    }
+    let mut ids = std::collections::HashMap::new();
+    let mut uses = Vec::new();
+    for node in document.descendants().filter(roxmltree::Node::is_element) {
+        let tag = node.tag_name().name();
+        if matches!(
+            tag.to_ascii_lowercase().as_str(),
+            "script" | "foreignobject" | "iframe" | "object" | "embed" | "handler" | "listener"
+        ) {
+            return Err(format!("SVG element <{tag}> is not allowed"));
+        }
+        if tag.eq_ignore_ascii_case("style") {
+            let css: String = node
+                .children()
+                .filter(|child| child.is_text())
+                .filter_map(|child| child.text())
+                .collect();
+            if css.to_ascii_lowercase().contains("@import") || has_external_css_url(&css) {
+                return Err("SVG <style> cannot reference external resources".into());
+            }
+        }
+        for attr in node.attributes() {
+            let name = attr.name();
+            if name.len() >= 2 && name[..2].eq_ignore_ascii_case("on") {
+                return Err("SVG event handler attributes are not allowed".into());
+            }
+            let value = attr.value();
+            if name.eq_ignore_ascii_case("href") && !value.trim().starts_with('#') {
+                return Err("SVG href attributes must target local fragment IDs".into());
+            }
+            if has_external_css_url(value) {
+                return Err("SVG url() references must target local fragment IDs".into());
+            }
+        }
+        if let Some(id) = node
+            .attribute("id")
+            .or_else(|| node.attribute(("http://www.w3.org/XML/1998/namespace", "id")))
+            .filter(|id| !id.is_empty())
+        {
+            ids.entry(id).or_insert(node);
+        }
+        if tag.eq_ignore_ascii_case("use") {
+            uses.push(node);
+            if uses.len() > 64 {
+                return Err("SVG contains more than 64 <use> elements".into());
+            }
+        }
+    }
+    let mut budget = 256usize;
+    let mut visiting = Vec::new();
+    for use_node in uses {
+        check_svg_use(use_node, &ids, &mut visiting, &mut budget)?;
+    }
+    Ok(())
+}
+
+fn has_external_css_url(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("url(") {
+        let after = rest[pos + 4..].trim_start();
+        let target = after
+            .strip_prefix(['\'', '"'])
+            .unwrap_or(after)
+            .trim_start();
+        if !target.starts_with('#') {
+            return true;
+        }
+        rest = &rest[pos + 4..];
+    }
+    false
+}
+
+fn check_svg_use<'a>(
+    use_node: roxmltree::Node<'a, 'a>,
+    ids: &std::collections::HashMap<&'a str, roxmltree::Node<'a, 'a>>,
+    visiting: &mut Vec<roxmltree::NodeId>,
+    budget: &mut usize,
+) -> Result<(), String> {
+    *budget = budget
+        .checked_sub(1)
+        .ok_or("SVG <use> expansion exceeds 256 elements")?;
+    let Some(target_id) = use_node
+        .attributes()
+        .find(|attr| attr.name().eq_ignore_ascii_case("href"))
+        .and_then(|attr| attr.value().trim().strip_prefix('#'))
+    else {
+        return Ok(());
+    };
+    let Some(&target) = ids.get(target_id) else {
+        return Ok(());
+    };
+    if visiting.contains(&target.id()) {
+        return Err("SVG contains cyclic <use> references".into());
+    }
+    visiting.push(target.id());
+    for desc in target
+        .descendants()
+        .filter(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case("use"))
+    {
+        check_svg_use(desc, ids, visiting, budget)?;
+    }
+    visiting.pop();
     Ok(())
 }
 
@@ -459,7 +609,7 @@ fn render_link(source: &str, attrs: &str) -> Result<String, String> {
     if url.is_empty() || url.chars().any(char::is_whitespace) || !safe_url(url, false) {
         return Err("expected one safe URL".into());
     }
-    let title = attribute(attrs, "title").unwrap_or_else(|| url.into());
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| url.into());
     Ok(format!(
         "<p class=\"sorane-link\"><a href=\"{}\">{}</a></p>\n",
         escape(url),
@@ -472,12 +622,60 @@ pub(crate) fn attribute(attrs: &str, name: &str) -> Option<String> {
         if &fields[1] != name {
             return None;
         }
-        let value = fields
-            .get(2)
-            .or_else(|| fields.get(3))
-            .or_else(|| fields.get(4))?;
-        Some(value.as_str().replace("\\\"", "\"").replace("\\'", "'"))
+        if let Some(double) = fields.get(2) {
+            Some(unescape_attr(double.as_str(), '"'))
+        } else if let Some(single) = fields.get(3) {
+            Some(unescape_attr(single.as_str(), '\''))
+        } else {
+            fields.get(4).map(|plain| plain.as_str().to_owned())
+        }
     })
+}
+
+fn unescape_attr(raw: &str, quote: char) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('\\') => out.push('\\'),
+                Some(next) if next == quote => out.push(quote),
+                Some(next) => {
+                    out.push('\\');
+                    out.push(next);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(crate) fn nonempty_attr(attrs: &str, name: &str) -> Option<String> {
+    attribute(attrs, name).filter(|value| !value.trim().is_empty())
+}
+
+#[allow(dead_code)]
+pub(crate) fn uint_attr(
+    attrs: &str,
+    name: &str,
+    default: u32,
+    min: u32,
+    max: u32,
+    message: impl FnOnce() -> String,
+) -> Result<u32, String> {
+    match attribute(attrs, name) {
+        Some(value) => value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| value.parse::<u32>().ok())
+            .flatten()
+            .filter(|value| (min..=max).contains(value))
+            .ok_or_else(message),
+        None => Ok(default),
+    }
 }
 
 pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {

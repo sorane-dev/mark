@@ -96,15 +96,17 @@ pub(crate) fn role_prefix(source: &str) -> bool {
 
 pub(crate) struct Pending {
     index: usize,
+    offset: usize,
     kind: Kind,
     target: String,
     label: String,
 }
 
 impl Pending {
-    pub(crate) fn new(index: usize, target: Target<'_>) -> Self {
+    pub(crate) fn new(index: usize, target: Target<'_>, offset: usize) -> Self {
         Self {
             index,
+            offset,
             kind: target.kind,
             target: target.target.to_owned(),
             label: target.label.to_owned(),
@@ -119,7 +121,7 @@ pub(crate) fn resolve(
     directives: &HashMap<String, Option<String>>,
     links: Vec<Pending>,
     options: &RenderOptions,
-) {
+) -> Vec<usize> {
     let by_id: HashMap<_, _> = headings
         .iter()
         .map(|heading| (heading.id.as_str(), heading))
@@ -132,6 +134,7 @@ pub(crate) fn resolve(
             .or_insert(Some(heading));
     }
 
+    let mut unsafe_offsets = Vec::new();
     for link in links {
         let exact = by_id.get(link.target.as_str()).copied();
         let href = match link.kind {
@@ -149,7 +152,14 @@ pub(crate) fn resolve(
             Kind::Heading => exact
                 .or_else(|| by_title.get(&link.target.to_lowercase()).copied().flatten())
                 .map(|heading| format!("#{}", heading.id)),
-            Kind::Note => note_href(&link.target, options),
+            Kind::Note => match note_href(&link.target, options) {
+                NoteHref::Found(href) => Some(href),
+                NoteHref::Unsafe => {
+                    unsafe_offsets.push(link.offset);
+                    None
+                }
+                NoteHref::Missing => None,
+            },
         };
         if let Some(href) = href {
             events[link.index] = html(format!(
@@ -159,40 +169,65 @@ pub(crate) fn resolve(
             ));
         }
     }
+    unsafe_offsets
 }
 
-fn note_href(target: &str, options: &RenderOptions) -> Option<String> {
+enum NoteHref {
+    Found(String),
+    Missing,
+    Unsafe,
+}
+
+fn note_href(target: &str, options: &RenderOptions) -> NoteHref {
     let (note, section) = target
         .split_once('#')
         .map_or((target, None), |(note, part)| (note, Some(part)));
     let name = note.trim().to_lowercase();
     let key = name.strip_suffix(".md").unwrap_or(&name);
-    let destination = options.note_links.get(key)?;
+    let Some(destination) = options.note_links.get(key) else {
+        return NoteHref::Missing;
+    };
     if !safe_url(&destination.href, false) {
-        return None;
+        return NoteHref::Unsafe;
     }
     match section {
-        None => Some(destination.href.clone()),
+        None => NoteHref::Found(destination.href.clone()),
         Some(section) => {
             let section = section.trim();
-            let anchor = destination
+            let Some(anchor) = destination
                 .headings
                 .get(section)
-                .or_else(|| destination.headings.get(&section.to_lowercase()))?;
-            Some(format!("{}#{anchor}", destination.href))
+                .or_else(|| destination.headings.get(&section.to_lowercase()))
+            else {
+                return NoteHref::Missing;
+            };
+            NoteHref::Found(format!("{}#{anchor}", destination.href))
         }
     }
 }
 
-pub(crate) fn wiki_image(source: &str, options: &RenderOptions) -> Option<Event<'static>> {
-    let body = source.strip_prefix("![[")?.strip_suffix("]]")?;
+pub(crate) enum WikiImage {
+    Resolved(Event<'static>),
+    Unresolved,
+    UnsafeUrl,
+}
+
+pub(crate) fn wiki_image(source: &str, options: &RenderOptions) -> WikiImage {
+    let Some(body) = source
+        .strip_prefix("![[")
+        .and_then(|s| s.strip_suffix("]]"))
+    else {
+        return WikiImage::Unresolved;
+    };
     let (path, size) = body
         .split_once('|')
         .map_or((body, None), |(path, size)| (path, Some(size)));
     let path = path.trim();
-    let url = options.image_links.get(path)?;
+    let Some(url) = options.image_links.get(path) else {
+        return WikiImage::Unresolved;
+    };
     if !safe_url(url, true) {
-        return None;
+        return WikiImage::UnsafeUrl;
     }
     let mut attributes = String::new();
     if let Some(size) = size {
@@ -207,13 +242,19 @@ pub(crate) fn wiki_image(source: &str, options: &RenderOptions) -> Option<Event<
                 .ok()
                 .filter(|n| (1..=10_000).contains(n))
         };
-        write!(attributes, " width=\"{}\"", parse(width)?).unwrap();
+        let Some(w) = parse(width) else {
+            return WikiImage::Unresolved;
+        };
+        write!(attributes, " width=\"{w}\"").unwrap();
         if let Some(height) = height {
-            write!(attributes, " height=\"{}\"", parse(height)?).unwrap();
+            let Some(h) = parse(height) else {
+                return WikiImage::Unresolved;
+            };
+            write!(attributes, " height=\"{h}\"").unwrap();
         }
     }
     let alt = path.rsplit('/').next().unwrap_or(path);
-    Some(html(format!(
+    WikiImage::Resolved(html(format!(
         "<img src=\"{}\" alt=\"{}\"{attributes}>",
         escape(url),
         escape(alt)

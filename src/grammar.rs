@@ -21,7 +21,6 @@ struct Rule {
 
 pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     check_nesting(source)?;
-    let source = source.trim_start_matches('\u{feff}');
     let mut input = source.to_owned();
     if !input.ends_with('\n') {
         input.push('\n');

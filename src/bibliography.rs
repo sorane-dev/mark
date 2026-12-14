@@ -18,7 +18,7 @@ pub(crate) fn read(source: &str) -> Option<Vec<(String, String)>> {
     if source.len() > 65_536 {
         return None;
     }
-    let doc = roxmltree::Document::parse(source).ok()?;
+    let doc = crate::fence::parse_xml(source, 8_192).ok()?;
     let root = doc.root_element();
     if !root.has_tag_name((NS, "Sources")) {
         return None;
@@ -65,7 +65,7 @@ pub(crate) fn is_academic_fence(language: &str) -> bool {
 }
 
 pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
-    let document = roxmltree::Document::parse(html).ok()?;
+    let document = crate::fence::parse_xml(html, 8_192).ok()?;
     let list = document.root_element();
     if !list.has_tag_name("ol")
         || list.attribute("class") != Some("bibliography bibliography-academic")
@@ -93,15 +93,17 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
     let list = list_html(entries, academic);
     let mut output = Vec::with_capacity(events.len());
     let mut iter = std::mem::take(events).into_iter().peekable();
-    let mut literal = false;
-    let mut link = false;
+    let mut literal_depth = 0usize;
+    let mut link_depth = 0usize;
     while let Some(event) = iter.next() {
         match &event {
-            Event::Start(Tag::CodeBlock(_) | Tag::Image { .. }) => literal = true,
-            Event::End(TagEnd::CodeBlock | TagEnd::Image) => literal = false,
-            Event::Start(Tag::Link { .. }) => link = true,
-            Event::End(TagEnd::Link) => link = false,
-            Event::Text(text) if !literal => {
+            Event::Start(Tag::CodeBlock(_) | Tag::Image { .. }) => literal_depth += 1,
+            Event::End(TagEnd::CodeBlock | TagEnd::Image) => {
+                literal_depth = literal_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Link { .. }) => link_depth += 1,
+            Event::End(TagEnd::Link) => link_depth = link_depth.saturating_sub(1),
+            Event::Text(text) if literal_depth == 0 => {
                 if matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
                     && matches!(output.last(), Some(Event::Start(Tag::Paragraph)))
                     && matches!(iter.peek(), Some(Event::End(TagEnd::Paragraph)))
@@ -115,8 +117,9 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
                     continue;
                 }
                 if text.contains("{{cite:") {
-                    let escaped = escape(text);
-                    let value = CITATION.replace_all(&escaped, |capture: &regex::Captures<'_>| {
+                    let mut cursor = 0usize;
+                    let mut replaced = false;
+                    for capture in CITATION.captures_iter(text) {
                         let parts: Option<Vec<_>> = capture[1]
                             .split(';')
                             .map(|item| {
@@ -127,23 +130,31 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
                                     || number.to_string(),
                                     |page| format!("{number}, p. {}", page.as_str()),
                                 );
-                                Some(if link {
+                                Some(if link_depth > 0 {
                                     label
                                 } else {
                                     format!("<a href=\"#sorane-bib-{id}\">{label}</a>")
                                 })
                             })
                             .collect();
-                        parts.map_or_else(
-                            || capture[0].to_owned(),
-                            |parts| {
-                                cited = true;
-                                format!("[{}]", parts.join("; "))
-                            },
-                        )
-                    });
-                    output.push(html(value.into_owned()));
-                    continue;
+                        let Some(parts) = parts else {
+                            continue;
+                        };
+                        replaced = true;
+                        cited = true;
+                        let whole = capture.get(0).unwrap();
+                        if whole.start() > cursor {
+                            output.push(Event::Text(text[cursor..whole.start()].to_owned().into()));
+                        }
+                        output.push(html(format!("[{}]", parts.join("; "))));
+                        cursor = whole.end();
+                    }
+                    if replaced {
+                        if cursor < text.len() {
+                            output.push(Event::Text(text[cursor..].to_owned().into()));
+                        }
+                        continue;
+                    }
                 }
             }
             _ => {}

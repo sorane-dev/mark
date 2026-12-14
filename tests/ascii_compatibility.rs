@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[cfg(feature = "diagrams")]
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sorane_mark::{DiagnosticKind, RenderOptions, render};
+mod support;
 
-#[cfg(feature = "diagrams")]
-fn image(html: &str) -> String {
-    let encoded = html
-        .split_once("data:image/svg+xml;base64,")
-        .unwrap()
-        .1
-        .split_once('"')
-        .unwrap()
-        .0;
-    String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap()
-}
+use sorane_mark::{DiagnosticKind, RenderOptions, render};
 
 #[cfg(feature = "diagrams")]
 #[test]
@@ -24,7 +12,7 @@ fn packet_fields_keep_bit_widths_labels_and_original_source() {
     assert!(doc.diagnostics.is_empty());
     assert_eq!(doc.fences[0].language, "ascii-art");
     assert!(doc.fences[0].source.contains("| Ver | Flags |"));
-    let svg = image(&doc.html);
+    let svg = support::decode_svg(&doc.html);
     for value in [
         "Ver (3 bits)",
         "Flags (4 bits)",
@@ -48,7 +36,7 @@ fn box_diagram_preserves_node_text_and_connectors() {
     )
     .unwrap();
     assert!(doc.diagnostics.is_empty());
-    let svg = image(&doc.html);
+    let svg = support::decode_svg(&doc.html);
     for name in ["Client", "Service", "Store"] {
         assert!(svg.contains(name));
     }
@@ -91,7 +79,7 @@ fn unicode_boxes_have_an_arrow_between_the_named_nodes() {
     )
     .unwrap();
     assert!(doc.diagnostics.is_empty());
-    let svg = image(&doc.html);
+    let svg = support::decode_svg(&doc.html);
     let xml = roxmltree::Document::parse(&svg).unwrap();
     let texts: Vec<_> = xml
         .descendants()
@@ -184,8 +172,8 @@ fn ascii_junctions_keep_connected_segments_and_arrow_directions() {
     .unwrap();
     assert!(doc.diagnostics.is_empty());
     let mut figures = doc.html.split_inclusive("</figure>");
-    let branch = image(figures.next().unwrap());
-    let crossing = image(figures.next().unwrap());
+    let branch = support::decode_svg(figures.next().unwrap());
+    let crossing = support::decode_svg(figures.next().unwrap());
 
     // The branch meets both horizontal lines at x=92.5.
     for path in [

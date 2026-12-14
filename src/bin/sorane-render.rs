@@ -28,13 +28,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut fences_json = false;
     let mut format = None;
     let mut options = RenderOptions::default();
+    let mut has_options = false;
     let mut theme_file = None;
     let mut token_file = None;
     let mut input = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
-                println!("{USAGE}\n       sorane-render --fences-json [--theme FILE] [FILE|-]");
+                println!(
+                    "{USAGE}\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                );
                 return Ok(());
             }
             Some("--json") => json = true,
@@ -53,6 +56,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("--options") => {
                 let file = args.next().ok_or("--options requires a file")?;
                 options = serde_json::from_str(&fs::read_to_string(file)?)?;
+                has_options = true;
             }
             Some("--theme") => theme_file = Some(args.next().ok_or("--theme requires a file")?),
             Some(flag @ ("--theme-tokens-css" | "--theme-tokens-json")) => {
@@ -68,6 +72,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ if input.is_none() => input = Some(arg),
             _ => return Err(format!("expected a single input file\n{USAGE}").into()),
         }
+    }
+    if fences_json && (format.is_some() || has_options) {
+        return Err("--fences-json cannot be combined with --format or --options".into());
     }
     let theme = match (theme_file, token_file) {
         (None, Some(_)) => return Err("external theme tokens require --theme".into()),

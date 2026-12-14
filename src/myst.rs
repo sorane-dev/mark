@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 use crate::inline::safe_url;
 use crate::local_links::valid_label;
@@ -82,6 +82,7 @@ fn closing(lines: &[Line<'_>], fence_style: &Fence<'_>) -> Option<usize> {
 struct Output {
     text: String,
     offsets: Vec<(usize, usize, bool)>,
+    generated_fences: HashSet<usize>,
     changed: bool,
 }
 
@@ -147,11 +148,9 @@ impl Output {
                             + 1;
                         let delimiter = "~".repeat(fence_size);
                         let language = if kind == "figure" { FIGURE } else { MATH };
-                        self.push(
-                            &format!("{prefix}\n{prefix}{delimiter}{language}\n"),
-                            line.offset,
-                            false,
-                        );
+                        self.push(&format!("{prefix}\n{prefix}"), line.offset, false);
+                        self.generated_fences.insert(self.text.len());
+                        self.push(&format!("{delimiter}{language}\n"), line.offset, false);
                         if kind == "figure" {
                             self.push(&format!("{prefix}:src: {argument}\n"), line.offset, false);
                         }
@@ -179,6 +178,7 @@ impl Output {
 pub(crate) struct Normalized<'a> {
     pub(crate) text: Cow<'a, str>,
     offsets: Vec<(usize, usize, bool)>,
+    generated_fences: HashSet<usize>,
 }
 
 impl Normalized<'_> {
@@ -192,6 +192,10 @@ impl Normalized<'_> {
         let (start, original, copied) = self.offsets[index - 1];
         original + if copied { offset - start } else { 0 }
     }
+
+    pub(crate) fn is_generated_fence(&self, offset: usize) -> bool {
+        self.generated_fences.contains(&offset)
+    }
 }
 
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
@@ -199,6 +203,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
         return Normalized {
             text: Cow::Borrowed(source),
             offsets: Vec::new(),
+            generated_fences: HashSet::new(),
         };
     }
     let mut offset = 0;
@@ -216,11 +221,13 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
         Normalized {
             text: Cow::Owned(output.text),
             offsets: output.offsets,
+            generated_fences: output.generated_fences,
         }
     } else {
         Normalized {
             text: Cow::Borrowed(source),
             offsets: Vec::new(),
+            generated_fences: HashSet::new(),
         }
     }
 }

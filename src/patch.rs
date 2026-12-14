@@ -7,7 +7,7 @@ use crate::inline::escape;
 const NO_NEWLINE: &str = "\\ No newline at end of file";
 
 pub(crate) fn render(source: &str, title: Option<&str>) -> Result<String, String> {
-    let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
+    let lines: Vec<_> = source.lines().collect();
     let mut remaining = lines.as_slice();
     let mut html = String::from("<figure class=\"patch-preview\">");
     if let Some(title) = title {

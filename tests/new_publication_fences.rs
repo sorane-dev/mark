@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod support;
+
 #[cfg(feature = "standard-fences")]
 mod publication {
     use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
@@ -130,12 +132,31 @@ mod publication {
             .unwrap_err();
         assert!(error.to_string().contains("expanded RDF exceeds"));
     }
+
+    #[test]
+    fn ansi_and_asciicast_handle_escaped_event_kind_and_single_pass_escapes() {
+        let cast =
+            "{\"version\":2,\"width\":40,\"height\":4}\n[0.1, \"\\u006f\", \"escaped-ok\\r\\n\"]\n";
+        let html = render_fence(cast, "asciicast preview").unwrap().unwrap();
+        assert!(html.contains("escaped-ok"));
+
+        let ansi =
+            r"\x1b[32mOK\x1b[0m\n".replace(r"\n", "\n") + "Line2\r\n" + r"\u001b[31mERR\u001b[0m";
+        let html = render_fence(&ansi, r#"ansi preview title="   ""#)
+            .unwrap()
+            .unwrap();
+        assert!(html.contains(r#"<span class="term-fg-2"#));
+        assert!(html.contains("OK"));
+        assert!(html.contains("Line2"));
+        assert!(html.contains(r#"<span class="term-fg-1"#));
+        assert!(html.contains("ERR"));
+        assert!(!html.contains("<figcaption>"));
+    }
 }
 
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 #[test]
 fn typst_lays_out_math_and_pages_using_the_embedded_world() {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use sorane_mark::render_fence;
 
     let source = "= Formula\n$ sum_(i=1)^3 i = 6 $\n#pagebreak()\nThe second page.";
@@ -147,8 +168,7 @@ fn typst_lays_out_math_and_pages_using_the_embedded_world() {
     .unwrap();
     assert!(html.contains("class=\"diagram diagram--typst\""));
     assert!(html.contains("<figcaption>Formula example</figcaption>"));
-    let data = html.split_once("data:image/svg+xml;base64,").unwrap().1;
-    let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
+    let svg = support::decode_svg(&html);
     let document = roxmltree::Document::parse(&svg).unwrap();
     assert!(
         document
@@ -170,8 +190,7 @@ fn typst_lays_out_math_and_pages_using_the_embedded_world() {
     )
     .unwrap()
     .unwrap();
-    let data = explicit.split_once("data:image/svg+xml;base64,").unwrap().1;
-    let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
+    let svg = support::decode_svg(&explicit);
     assert!(svg.contains("fill=\"#e8ddba\""));
     for invalid in [
         "#read(\"secret.txt\")",

@@ -8,7 +8,7 @@ use std::{
 use charts_rs::DiagramLanguage;
 use serde_json::Value;
 
-use crate::{bpmn::quote, chart};
+use crate::chart::{self, quote};
 
 pub(crate) fn render(source: &str, selected: Option<&str>) -> Result<String, String> {
     let workspace: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;

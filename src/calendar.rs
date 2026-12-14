@@ -17,7 +17,10 @@ use ical::{
     value::IcalValue,
 };
 
-use crate::{fence::attribute, inline::escape};
+use crate::{
+    fence::{attribute, nonempty_attr},
+    inline::escape,
+};
 
 const DAY: i64 = 86_400;
 
@@ -29,7 +32,6 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         return Err("expected an exclusive to date 1–366 days after from".into());
     }
     let timezone = attribute(attrs, "timezone").unwrap_or_else(|| "UTC".into());
-    let source = source.trim_start_matches('\u{feff}');
     let cst = IcalCst::parse(source).map_err(|error| error.to_string())?;
     let calendar = cst.decode();
     let mut events: Vec<_> = calendar
@@ -87,13 +89,7 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             if let IcalValue::Recur(value) = &prop.value {
                 let rule =
                     IcalRecurRule::parse(value.0.as_ref()).map_err(|error| error.to_string())?;
-                if matches!(rule.freq, IcalRecurFreq::Secondly | IcalRecurFreq::Minutely)
-                    && rule.count.is_none_or(|count| count > 512)
-                {
-                    return Err(
-                        "secondly and minutely recurrences need COUNT of at most 512".into(),
-                    );
-                }
+                validate_recurrence(&rule)?;
             }
         }
         if event.props.iter().flat_map(|prop| &prop.params).any(|param| {
@@ -173,7 +169,7 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             *title,
         )
     });
-    let title = attribute(attrs, "title").unwrap_or_else(|| "Calendar".into());
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Calendar".into());
     let mut html = format!(
         "<table class=\"calendar-preview\"><caption>{} ({}–{}, {})</caption><thead><tr><th scope=\"col\">When</th><th scope=\"col\">Event</th><th scope=\"col\">Location</th></tr></thead><tbody>",
         escape(&title),
@@ -301,4 +297,63 @@ fn render_time(
         shown.minute
     )
     .unwrap();
+}
+
+fn validate_recurrence(rule: &IcalRecurRule) -> Result<(), String> {
+    if matches!(rule.freq, IcalRecurFreq::Secondly | IcalRecurFreq::Minutely)
+        && rule.count.is_none_or(|count| count > 512)
+    {
+        return Err("secondly and minutely recurrences need COUNT of at most 512".into());
+    }
+    if rule.count.is_some_and(|count| count > 4_096) {
+        return Err("recurrence COUNT exceeds 4096".into());
+    }
+    let days: usize = match rule.freq {
+        IcalRecurFreq::Yearly => {
+            if !rule.by_day.is_empty()
+                || !rule.by_year_day.is_empty()
+                || !rule.by_week_no.is_empty()
+                || !rule.by_month_day.is_empty()
+            {
+                366
+            } else {
+                rule.by_month.len().max(1)
+            }
+        }
+        IcalRecurFreq::Monthly => {
+            if !rule.by_day.is_empty() || !rule.by_month_day.is_empty() {
+                31
+            } else {
+                1
+            }
+        }
+        IcalRecurFreq::Weekly => rule.by_day.len().max(1),
+        _ => 1,
+    };
+    let hours = if matches!(
+        rule.freq,
+        IcalRecurFreq::Secondly | IcalRecurFreq::Minutely | IcalRecurFreq::Hourly
+    ) {
+        1
+    } else {
+        rule.by_hour.len().max(1)
+    };
+    let minutes = if matches!(rule.freq, IcalRecurFreq::Secondly | IcalRecurFreq::Minutely) {
+        1
+    } else {
+        rule.by_minute.len().max(1)
+    };
+    let seconds = if rule.freq == IcalRecurFreq::Secondly {
+        1
+    } else {
+        rule.by_second.len().max(1)
+    };
+    let per_period = days
+        .saturating_mul(hours)
+        .saturating_mul(minutes)
+        .saturating_mul(seconds);
+    if per_period > 4_096 {
+        return Err("recurrence rule expands too many candidates per period".into());
+    }
+    Ok(())
 }

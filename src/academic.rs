@@ -17,18 +17,23 @@ static STYLE: LazyLock<IndependentStyle> = LazyLock::new(|| {
 
 pub(crate) fn render(source: &str, language: &str) -> Result<String, String> {
     let request = BibliographyRequest::new(&STYLE, None, &[]);
+    macro_rules! drive {
+        ($entries:expr) => {{
+            let mut driver = BibliographyDriver::new();
+            for entry in $entries {
+                driver.citation(CitationRequest::from_items(
+                    vec![CitationItem::with_entry(entry)],
+                    &STYLE,
+                    &[],
+                ));
+            }
+            driver.finish(request)
+        }};
+    }
     let rendered = if language == "bibtex" {
         let library = from_biblatex_str(source).map_err(|_| "invalid BibTeX bibliography")?;
         validate_keys(library.keys())?;
-        let mut driver = BibliographyDriver::new();
-        for entry in &library {
-            driver.citation(CitationRequest::from_items(
-                vec![CitationItem::with_entry(entry)],
-                &STYLE,
-                &[],
-            ));
-        }
-        driver.finish(request)
+        drive!(&library)
     } else {
         let entries: Vec<Item> =
             serde_json::from_str(source).map_err(|_| "invalid CSL-JSON bibliography")?;
@@ -37,15 +42,7 @@ pub(crate) fn render(source: &str, language: &str) -> Result<String, String> {
             return Err("CSL-JSON bibliography entries require an id".into());
         }
         validate_keys(ids.iter().map(|id| id.as_ref()))?;
-        let mut driver = BibliographyDriver::new();
-        for entry in &entries {
-            driver.citation(CitationRequest::from_items(
-                vec![CitationItem::with_entry(entry)],
-                &STYLE,
-                &[],
-            ));
-        }
-        driver.finish(request)
+        drive!(&entries)
     };
     let mut entries = Vec::new();
     for item in rendered

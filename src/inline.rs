@@ -5,7 +5,7 @@ use std::{ops::Range, sync::LazyLock};
 use pulldown_cmark::{CowStr, Event};
 use regex::Regex;
 
-const DELIMITERS: [char; 10] = ['{', '}', '《', '》', '=', '+', '^', '~', '[', ']'];
+const DELIMITERS: [char; 11] = ['{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
@@ -68,14 +68,17 @@ impl TextRun {
             for captures in matches.by_ref() {
                 let whole = captures.get(0).expect("whole match");
                 let get = |name| captures.name(name).map(|capture| capture.as_str());
-                let span = if let Some(term) = get("term") {
+                let source_offset = || {
                     let part = self
                         .offsets
                         .partition_point(|&(start, _)| start <= whole.start());
                     let (start, source_start) = self.offsets[part - 1];
-                    Span::Term(term, source_start + whole.start() - start)
+                    source_start + whole.start() - start
+                };
+                let span = if let Some(term) = get("term") {
+                    Span::Term(term, source_offset())
                 } else if let Some(wiki) = get("wiki") {
-                    Span::Wiki(wiki)
+                    Span::Wiki(wiki, source_offset())
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
                     Span::Ruby(base, reading)
                 } else if let Some(reading) = get("reading") {
@@ -132,7 +135,7 @@ pub(crate) enum Span<'a> {
     Text(&'a str),
     Ruby(&'a str, &'a str),
     Term(&'a str, usize),
-    Wiki(&'a str),
+    Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
 }
@@ -142,7 +145,7 @@ impl<'a> Span<'a> {
         match *self {
             Self::Text(text)
             | Self::Term(text, _)
-            | Self::Wiki(text)
+            | Self::Wiki(text, _)
             | Self::Ruby(text, _)
             | Self::Styled(_, text)
             | Self::Japanese(_, text) => text,
@@ -151,7 +154,7 @@ impl<'a> Span<'a> {
 
     pub(crate) fn event(self) -> Event<'static> {
         match self {
-            Self::Text(text) | Self::Term(text, _) | Self::Wiki(text) => {
+            Self::Text(text) | Self::Term(text, _) | Self::Wiki(text, _) => {
                 Event::Text(text.to_owned().into())
             }
             Self::Ruby(base, reading) => html(format!(

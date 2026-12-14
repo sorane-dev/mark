@@ -143,3 +143,14 @@ fn subtitle_timestamps_and_inline_text_survive_bom_and_cr_line_endings() {
     assert!(html.contains(r#"<time datetime="PT3600.100S">01:00:00.100</time>"#));
     assert!(html.contains("本文 <b>字  続き</b></span></dd>"));
 }
+
+#[test]
+fn transcript_handles_uppercase_voice_lang_and_overlapping_tags() {
+    let source = "WEBVTT\n\n00:00.000 --> 00:01.000\n<V Alice><LANG en><b><i>Hello</b></i></LANG></V></script>";
+    let html = render_fence(source, "webvtt preview").unwrap().unwrap();
+    assert!(html.contains("<span class=\"transcript-speaker\">Alice:</span>"));
+    assert!(html.contains("<span lang=\"en\">"));
+    assert!(html.contains("<b><i>Hello</i></b>"));
+    assert!(!html.contains("&lt;/i&gt;"));
+    assert!(html.contains("&lt;/script&gt;"));
+}

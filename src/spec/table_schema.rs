@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Rendered, attribute, entries, items, repr, table, text, value};
+use super::{Rendered, entries, items, nonempty_attr, repr, table, text, value};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let schema = value(source)?;
@@ -47,7 +47,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             repr(&field["description"]),
         ]);
     }
-    let title = attribute(attrs, "title").unwrap_or_else(|| {
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| {
         schema["title"]
             .as_str()
             .unwrap_or("Table Schema")

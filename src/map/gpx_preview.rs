@@ -12,9 +12,10 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
     }
-    if source.contains("<!DOCTYPE") {
-        return Err("GPX document types are unsupported".into());
-    }
+    crate::fence::parse_xml(source, 65_536).map_err(|error| match error {
+        roxmltree::Error::DtdDetected => "GPX document types are unsupported".into(),
+        other => other.to_string(),
+    })?;
     let gpx = gpx::read(source.as_bytes()).map_err(|error| error.to_string())?;
     let mut map = Map {
         shapes: Vec::new(),

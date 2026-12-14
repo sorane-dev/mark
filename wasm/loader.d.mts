@@ -7,5 +7,10 @@ export function renderThemedJson(
   themeTokens?: { format: "css" | "dtcg"; source: string },
   optionsJson?: string,
 ): Promise<string>;
-export function fenceHtml(source: string, info: string): Promise<string | undefined>;
+export function fenceHtml(
+  source: string,
+  info: string,
+  themeYaml?: string,
+  themeTokens?: { format: "css" | "dtcg"; source: string },
+): Promise<string | undefined>;
 export function previewJson(source: string, format: string): Promise<string>;

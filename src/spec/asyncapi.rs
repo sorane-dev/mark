@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{
-    Rendered, attribute, entries, items, local_target, repr, schema_type, table, text, value,
+    MAX_SPEC_ROWS, Rendered, attribute, entries, items, local_target, nonempty_attr, repr,
+    schema_type, table, text, value,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -54,6 +55,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         if let Some(linked_name) = linked_name {
             active_channels.insert(linked_name);
         }
+        if operation_rows.len() >= MAX_SPEC_ROWS {
+            return Err("AsyncAPI preview exceeds 1024 operations".into());
+        }
         let caption = channel_caption(channel_name, channel);
         operation_rows.push(vec![
             id.into(),
@@ -74,7 +78,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .or_else(|| reference.rsplit_once('/').map(|(_, name)| name))
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("{id} #{}", index + 1));
-                add_message(&mut messages, &mut seen, &caption, name, message, &root);
+                add_message(&mut messages, &mut seen, &caption, name, message, &root)?;
             }
         } else {
             for (name, message) in entries(&channel["messages"]) {
@@ -85,7 +89,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     name.into(),
                     message,
                     &root,
-                );
+                )?;
             }
         }
     }
@@ -100,6 +104,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             || (requested_operation.is_some() && !active_channels.contains(name))
         {
             continue;
+        }
+        if channel_rows.len() >= MAX_SPEC_ROWS {
+            return Err("AsyncAPI preview exceeds 1024 channels".into());
         }
         let caption = channel_caption(name, channel);
         channel_rows.push(vec![
@@ -117,7 +124,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     id.into(),
                     message,
                     &root,
-                );
+                )?;
             }
         }
     }
@@ -125,7 +132,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Err("no matching AsyncAPI channels or operations".into());
     }
 
-    let title = attribute(attrs, "title").unwrap_or_else(|| {
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| {
         root["info"]["title"]
             .as_str()
             .unwrap_or("AsyncAPI")
@@ -146,15 +153,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             channel_rows,
         ));
     }
-    if messages.len() > 128 {
-        return Err("AsyncAPI preview exceeds 128 messages; select an operation or channel".into());
-    }
     if !messages.is_empty() {
         html.push_str(&message_table(&messages, &root));
         let mut examples = Vec::new();
         let mut fields = Vec::new();
         for message in &messages {
             for example in items(&message.data["examples"]) {
+                if examples.len() + fields.len() >= 512 {
+                    return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
+                }
                 examples.push(vec![
                     message.name.clone(),
                     first_text(&example["name"], &example["summary"]).into(),
@@ -169,6 +176,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 let schema = schema_document(schema);
                 let resolved = local_target(schema, &root).unwrap_or(schema);
                 for (key, property) in entries(&resolved["properties"]) {
+                    if examples.len() + fields.len() >= 512 {
+                        return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
+                    }
                     fields.push(vec![
                         message.name.clone(),
                         part.into(),
@@ -184,9 +194,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                         repr(&property["description"]),
                     ]);
                 }
-            }
-            if examples.len() + fields.len() > 512 {
-                return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
             }
         }
         if !fields.is_empty() {
@@ -243,9 +250,14 @@ fn add_message<'a>(
     name: String,
     entry: &'a Value,
     root: &'a Value,
-) {
+) -> Result<(), String> {
     let data = local_target(entry, root).unwrap_or(entry);
     if seen.insert((std::ptr::from_ref(data), channel.into())) {
+        if messages.len() >= 128 {
+            return Err(
+                "AsyncAPI preview exceeds 128 messages; select an operation or channel".into(),
+            );
+        }
         messages.push(Message {
             channel: channel.into(),
             name: data["name"].as_str().unwrap_or(&name).to_owned(),
@@ -253,6 +265,7 @@ fn add_message<'a>(
             data,
         });
     }
+    Ok(())
 }
 
 fn schema_document(schema: &Value) -> &Value {

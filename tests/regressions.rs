@@ -506,3 +506,128 @@ fn unterminated_toml_multiline_metadata_never_becomes_body() {
         "expected a closing delimiter outside the multiline value"
     );
 }
+
+#[test]
+fn toc_placeholder_text_is_never_substituted_and_escaped_wiki_image_stays_literal() {
+    let mut options = RenderOptions::default();
+    options
+        .image_links
+        .insert("images/chart.png".into(), "/chart.png".into());
+    let source = concat!(
+        "[TOC]\n\n# 見出し\n\n本文 <!--SORANE-TOC-0--> `<!--SORANE-TOC-0-->`\n\n",
+        "\\![[images/chart.png]]\n\n",
+        "```sorane-myst-figure\n:src: img.png\n```\n\n",
+        "```sorane-myst-math\nx^2\n```\n",
+    );
+    let doc = render(source, &options).unwrap();
+    assert_eq!(
+        doc.html
+            .matches(r#"<nav class="table-of-contents""#)
+            .count(),
+        1
+    );
+    assert!(doc.html.contains("&lt;!--SORANE-TOC-0--&gt;"));
+    assert!(doc.html.contains("![[images/chart.png]]"));
+    assert!(!doc.html.contains("<img"));
+    assert!(
+        doc.html
+            .contains(r#"<pre><code class="language-sorane-myst-figure">"#)
+    );
+    assert!(
+        doc.html
+            .contains(r#"<pre><code class="language-sorane-myst-math">"#)
+    );
+
+    let bib_source = concat!(
+        "\n\n```word-bibliography\n",
+        "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\">",
+        "<b:Source><b:Tag>Ref1</b:Tag><b:Title>書名</b:Title></b:Source></b:Sources>\n",
+        "```\n\n引用 {{cite:Ref1}}\n",
+    );
+    let bib = docs(bib_source);
+    assert!(!bib.html.contains("language-word-bibliography"));
+    assert!(bib.html.contains(r##"href="#sorane-bib-Ref1">1</a>"##));
+    assert!(bib.html.contains(r#"id="sorane-bib-Ref1">書名</li>"#));
+}
+
+#[test]
+fn unsafe_note_links_wiki_images_and_myst_figures_emit_diagnostics() {
+    let mut options = RenderOptions::default();
+    options.note_links.insert(
+        "bad".into(),
+        sorane_mark::NoteLink {
+            href: "javascript:alert(1)".into(),
+            headings: BTreeMap::new(),
+        },
+    );
+    options
+        .image_links
+        .insert("bad.png".into(), "javascript:alert(1)".into());
+    options
+        .image_links
+        .insert("fig.png".into(), "javascript:alert(1)".into());
+
+    let note_src = "Link [[bad]]";
+    let note_doc = render(note_src, &options).unwrap();
+    assert_eq!(note_doc.diagnostics.len(), 1);
+    assert_eq!(note_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);
+    assert_eq!(
+        note_doc.diagnostics[0].offset,
+        note_src.find("[[bad]]").unwrap()
+    );
+    assert!(!note_doc.html.contains("javascript:"));
+
+    let img_src = "Img ![[bad.png]]";
+    let img_doc = render(img_src, &options).unwrap();
+    assert_eq!(img_doc.diagnostics.len(), 1);
+    assert_eq!(img_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);
+    assert_eq!(
+        img_doc.diagnostics[0].offset,
+        img_src.find("![[bad.png]]").unwrap()
+    );
+    assert!(!img_doc.html.contains("<img"));
+
+    let fig_src = ":::{figure} fig.png\n:::\n";
+    let fig_doc = render(fig_src, &options).unwrap();
+    assert_eq!(fig_doc.diagnostics.len(), 1);
+    assert_eq!(fig_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);
+    assert!(fig_doc.html.contains(r#"src="fig.png""#));
+    assert!(!fig_doc.html.contains("javascript:"));
+}
+
+#[test]
+fn references_and_citations_preserve_nested_links_and_text_events_and_reject_reserved_ids() {
+    let source = concat!(
+        "```word-bibliography\n",
+        "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\">",
+        "<b:Source><b:Tag>Ref1</b:Tag><b:Title>参考資料</b:Title></b:Source></b:Sources>\n",
+        "```\n\n",
+        "## 見出し {#intro}\n\n",
+        "図 {{seq:figure}} {#intro}\n\n",
+        "図 {{seq:figure}} {#fig1}\n\n",
+        "本文 {{ref:intro}} と {{ref:fig1}} と {{cite:Ref1}} と [![alt](https://example.org/a.png)](https://example.org) {{ref:fig1}}\n",
+    );
+    let doc = docs(source);
+    assert!(
+        doc.html
+            .contains(r#"<span class="unresolved-reference">{{ref:intro}}</span>"#),
+        "{}",
+        doc.html
+    );
+    assert_eq!(
+        doc.html.matches(r##"<a href="#fig1">2</a>"##).count(),
+        2,
+        "{}",
+        doc.html
+    );
+    assert!(
+        doc.html.contains(r##"<a href="#sorane-bib-Ref1">1</a>"##),
+        "{}",
+        doc.html
+    );
+    assert!(
+        doc.html.contains(r#"<a href="https://example.org"><img"#),
+        "{}",
+        doc.html
+    );
+}

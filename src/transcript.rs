@@ -13,7 +13,7 @@ static CUE_TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(crate) fn render(source: &str, webvtt: bool, title: Option<&str>) -> Result<String, String> {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<_> = normalized.trim_start_matches('\u{feff}').lines().collect();
+    let lines: Vec<_> = normalized.lines().collect();
     let mut index = 0;
     if webvtt {
         if !lines.first().is_some_and(|line| {
@@ -139,6 +139,19 @@ fn render_time(html: &mut String, milliseconds: u64) {
     .unwrap();
 }
 
+fn cue_element(name: &str, webvtt: bool) -> Option<&'static str> {
+    match name {
+        "b" => Some("b"),
+        "i" => Some("i"),
+        "u" => Some("u"),
+        "ruby" if webvtt => Some("ruby"),
+        "rt" if webvtt => Some("rt"),
+        "v" | "c" | "lang" if webvtt => Some("span"),
+        "font" if !webvtt => Some("span"),
+        _ => None,
+    }
+}
+
 fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
     let mut cursor = 0;
     let mut stack: Vec<(&str, &str)> = Vec::new();
@@ -156,35 +169,37 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
             }
         } else {
             let tag = &value[1..value.len() - 1];
-            if let Some(name) = tag.strip_prefix('/')
-                && stack
-                    .last()
-                    .is_some_and(|&(source, _)| name.eq_ignore_ascii_case(source))
-            {
-                let (_, element) = stack.pop().unwrap();
-                write!(html, "</{element}>").unwrap();
+            if let Some(close) = tag.strip_prefix('/') {
+                if let Some(pos) = stack
+                    .iter()
+                    .rposition(|&(source, _)| close.eq_ignore_ascii_case(source))
+                {
+                    while stack.len() > pos {
+                        let (_, element) = stack.pop().unwrap();
+                        write!(html, "</{element}>").unwrap();
+                    }
+                    continue;
+                }
+                if cue_element(&close.to_ascii_lowercase(), webvtt).is_some() {
+                    continue;
+                }
+                html.push_str(&escape(value));
                 continue;
             }
             let end_name = tag.find(['.', ' ', '\t']).unwrap_or(tag.len());
             let name = &tag[..end_name];
+            let lower = name.to_ascii_lowercase();
             let annotation = tag
                 .split_once([' ', '\t'])
                 .map_or("", |(_, text)| text.trim());
-            let element = match name.to_ascii_lowercase().as_str() {
-                "b" => "b",
-                "i" => "i",
-                "u" => "u",
-                "ruby" if webvtt => "ruby",
-                "rt" if webvtt => "rt",
-                "v" | "c" | "lang" if webvtt => "span",
-                "font" if !webvtt => "span",
-                _ if webvtt && timestamp(tag, true).is_some() => continue,
-                _ => {
-                    html.push_str(&escape(value));
+            let Some(element) = cue_element(&lower, webvtt) else {
+                if webvtt && timestamp(tag, true).is_some() {
                     continue;
                 }
+                html.push_str(&escape(value));
+                continue;
             };
-            if name == "v" && !annotation.is_empty() {
+            if lower == "v" && !annotation.is_empty() {
                 write!(
                     html,
                     "<span class=\"transcript-speaker\">{}:</span> ",
@@ -192,7 +207,7 @@ fn cue_html(cue: &str, webvtt: bool, html: &mut String) {
                 )
                 .unwrap();
             }
-            if name == "lang"
+            if lower == "lang"
                 && !annotation.is_empty()
                 && annotation
                     .bytes()

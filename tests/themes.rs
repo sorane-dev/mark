@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod support;
+
 use sorane_mark::{RenderOptions, Theme, ThemeTokenSource, render, render_with_theme};
 
 const DOCUMENT: &str = "---\ndesign_system: common\n---\n# 朝\n\n> [!NOTE]\n> 朝《あさ》\n\n```rust\nlet a = \"文書\";\n```\n";
@@ -140,18 +142,24 @@ fn theme_values_cannot_break_out_of_the_generated_css() {
 #[cfg(feature = "diagrams")]
 #[test]
 fn chart_palette_is_applied_inside_the_svg_image() {
-    use base64::Engine;
     use sorane_mark::render_fence_with_theme;
     let theme = Theme::from_yaml("colors: {chart: ['#123456', '#fedcba']}").unwrap();
     let chart = "type: column\ncategories: [One]\nseries:\n  - First: [1]\n  - Second: [2]\n";
     let html = render_fence_with_theme(chart, "chart", &theme)
         .unwrap()
         .unwrap();
-    let (_, encoded) = html.split_once("data:image/svg+xml;base64,").unwrap();
-    let svg = base64::engine::general_purpose::STANDARD
-        .decode(encoded.split('"').next().unwrap())
-        .unwrap();
-    let svg = String::from_utf8(svg).unwrap().to_lowercase();
+    let svg = support::decode_svg(&html).to_lowercase();
     assert!(svg.contains("#123456"));
     assert!(svg.contains("#fedcba"));
+}
+
+#[test]
+fn validates_accents_even_when_chart_is_set_and_styles_collapsible_callouts() {
+    assert!(Theme::from_yaml("colors: {chart: ['#123456'], accents: ['not-a-color']}").is_err());
+    let css = Theme::from_yaml("colors: {info: '#3460fb'}")
+        .unwrap()
+        .stylesheet()
+        .css;
+    assert!(css.contains("aside.callout-note"));
+    assert!(css.contains("details.callout-note"));
 }

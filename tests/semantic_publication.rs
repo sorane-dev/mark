@@ -2,7 +2,8 @@
 
 #![cfg(feature = "standard-fences")]
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+mod support;
+
 use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
 
 const SOURCE: &str = include_str!("fixtures/compatibility/semantic-publication.md");
@@ -47,8 +48,7 @@ fn publishes_the_five_previews_in_a_shared_document() {
     }
     assert!(!html.contains("<td>receiveNotice</td>"));
     assert!(!html.contains("<script>"));
-    let data = html.split_once("data:image/svg+xml;base64,").unwrap().1;
-    let svg = String::from_utf8(STANDARD.decode(data.split('"').next().unwrap()).unwrap()).unwrap();
+    let svg = support::decode_svg(&html);
     let svg = roxmltree::Document::parse(&svg).unwrap();
     assert!(
         svg.root_element()
@@ -178,4 +178,32 @@ fn grammar_bounds_nested_input_and_keeps_bare_fences_as_code() {
     let error = render_fence(&source, "abnf preview").unwrap().unwrap_err();
     assert!(error.message.contains("32 levels"));
     assert!(render_fence("rule = DIGIT", "abnf").is_none());
+}
+
+#[test]
+fn asyncapi_enforces_message_and_row_limits_incrementally() {
+    let mut channels = String::from("channels:\n");
+    for i in 0..129 {
+        channels.push_str(&format!(
+            "  c{i}:\n    messages:\n      m{i}:\n        payload: {{type: object}}\n"
+        ));
+    }
+    let too_many_msgs = format!("asyncapi: 3.0.0\ninfo: {{title: T, version: 1}}\n{channels}");
+    let error = render_fence(&too_many_msgs, "asyncapi preview")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.message.contains("128 messages"));
+
+    let mut props =
+        String::from("        payload:\n          type: object\n          properties:\n");
+    for i in 0..515 {
+        props.push_str(&format!("            f{i}: {{type: string}}\n"));
+    }
+    let too_many_fields = format!(
+        "asyncapi: 3.0.0\ninfo: {{title: T, version: 1}}\nchannels:\n  c0:\n    messages:\n      m0:\n{props}"
+    );
+    let error = render_fence(&too_many_fields, "asyncapi preview")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.message.contains("512"));
 }

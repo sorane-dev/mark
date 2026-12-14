@@ -165,23 +165,23 @@ impl<'a> Map<'a> {
                     .arcs
                     .get(usize::try_from(decoded).map_err(|_| "invalid arc index")?)
                     .ok_or("unknown arc index")?;
-                let mut part = arc.clone();
-                if index < 0 {
-                    part.reverse();
-                }
-                if let (Some(last), Some(first)) = (points.last(), part.first()) {
+                let first = if index < 0 { arc.last() } else { arc.first() };
+                let skip = if let (Some(last), Some(first)) = (points.last(), first) {
                     if last != first {
                         return Err("topology arcs do not connect".into());
                     }
-                    part.remove(0);
-                }
-                self.count += part.len();
+                    1
+                } else {
+                    0
+                };
+                self.count += arc.len().saturating_sub(skip);
                 if self.count > 20_000 {
                     return Err("map exceeds 20,000 coordinates".into());
                 }
-                points.extend(part);
-                if points.len() > 20_000 {
-                    return Err("map exceeds 20,000 coordinates".into());
+                if index < 0 {
+                    points.extend(arc.iter().rev().skip(skip).copied());
+                } else {
+                    points.extend(arc.iter().skip(skip).copied());
                 }
             } else {
                 points.push(self.point(item, false)?);
@@ -300,25 +300,39 @@ impl<'a> Map<'a> {
         Ok(rings)
     }
 
+    fn all_points(&self) -> impl Iterator<Item = Point> + '_ {
+        enum Points<'a> {
+            Point(Option<Point>),
+            Line(std::slice::Iter<'a, Point>),
+            Polygon(std::iter::Flatten<std::slice::Iter<'a, Vec<Point>>>),
+        }
+        impl Iterator for Points<'_> {
+            type Item = Point;
+            fn next(&mut self) -> Option<Self::Item> {
+                match self {
+                    Self::Point(p) => p.take(),
+                    Self::Line(iter) => iter.next().copied(),
+                    Self::Polygon(iter) => iter.next().copied(),
+                }
+            }
+        }
+        self.shapes.iter().flat_map(|shape| match shape {
+            Shape::Point(p, _) => Points::Point(Some(*p)),
+            Shape::Line(points, _) => Points::Line(points.iter()),
+            Shape::Polygon(rings, _) => Points::Polygon(rings.iter().flatten()),
+        })
+    }
+
     fn svg(&self, labels: bool, legend: bool) -> Result<String, String> {
-        let points = self
-            .shapes
-            .iter()
-            .flat_map(|shape| match shape {
-                Shape::Point(p, _) => vec![*p],
-                Shape::Line(points, _) => points.clone(),
-                Shape::Polygon(rings, _) => rings.iter().flatten().copied().collect(),
-            })
-            .collect::<Vec<_>>();
-        if points.is_empty() {
+        let mut longitudes: Vec<f64> = self
+            .all_points()
+            .map(|point| point.0.rem_euclid(360.0))
+            .collect();
+        if longitudes.is_empty() {
             return Err("map has no geometry".into());
         }
         // Pick the widest longitude gap as the map seam, keeping nearby
         // features together when they straddle the antimeridian.
-        let mut longitudes: Vec<f64> = points
-            .iter()
-            .map(|point| point.0.rem_euclid(360.0))
-            .collect();
         longitudes.sort_by(f64::total_cmp);
         let mut seam = 0.0;
         let mut largest_gap = -1.0;
@@ -348,7 +362,7 @@ impl<'a> Map<'a> {
             f64::INFINITY,
             f64::NEG_INFINITY,
         );
-        for &(x, y) in &points {
+        for (x, y) in self.all_points() {
             let (x, y) = (longitude(x), mercator(y));
             minx = minx.min(x);
             maxx = maxx.max(x);
@@ -479,7 +493,7 @@ fn polygon_anchor(rings: &[Vec<Point>], project: impl Fn(Point) -> Point) -> Opt
             }
         }
         crossings.sort_by(f64::total_cmp);
-        for interval in crossings.chunks_exact(2) {
+        for interval in crossings.as_chunks::<2>().0 {
             if interval[1] - interval[0] > width {
                 width = interval[1] - interval[0];
                 best = Some(((interval[0] + interval[1]) / 2.0, y));
