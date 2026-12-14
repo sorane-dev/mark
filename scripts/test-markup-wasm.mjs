@@ -14,7 +14,7 @@ assert.ok(buildDirectory && nativeBinary && flags.every((flag) => flag === "--br
 const compact = flags.includes("--compact");
 const loaderPath = resolve(buildDirectory, "sorane_mark.js");
 const wasmBytes = readFileSync(join(buildDirectory, "sorane_mark_bg.wasm"));
-const { default: init, render_json: renderJson, preview_json: previewJson, fence_html: fenceHtml } = await import(pathToFileURL(loaderPath));
+const { default: init, render_json: renderJson, select_body_json: selectBodyJson, preview_json: previewJson, fence_html: fenceHtml } = await import(pathToFileURL(loaderPath));
 await init({ module_or_path: new WebAssembly.Module(wasmBytes) });
 
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
@@ -28,7 +28,20 @@ const multiline = readFixture("toml-multiline.md");
 const nativeFences = readFixture("native-fences.md");
 const previewFence = '## データ\n\n```json preview\n{"id":9007199254740993,"value":"<img src=x>"}\n```';
 const withYaml = (source) => `---\n${source}${source.endsWith("\n") ? "" : "\n"}---\n\n## 本文\n`;
+const academic = readFixture("compatibility/academic.md");
+const revisions = readFixture("compatibility/revisions.md");
+const manuals = new Map([
+  ["Front matter variables", readFixture("compatibility/variables.md")],
+  ["Docusaurus and Zenn manual", readFixture("compatibility/dialects.md")],
+  ["Link card and standards lists", readFixture("compatibility/manual-cards.md")],
+  ["Mermaid labels", readFixture("compatibility/mermaid-labels.md")],
+]);
 const cases = new Map([
+  ...manuals,
+  ["Accepted revisions", revisions],
+  ["Academic citations", academic],
+  ["Author-year citations", academic.replace("ieee", "apa")],
+  ["Public handout", readFixture("compatibility/editions.md")],
   ["Japanese reference", reference],
   ["TOML front matter", portable],
   ["BOM and CRLF", `\uFEFF${reference.replaceAll("\n", "\r\n")}`],
@@ -64,6 +77,8 @@ const cases = new Map([
   ["empty document", ""],
 ]);
 const invalidMarkup = new Map([
+  ["Unclosed revision", "原稿 {>>PRIVATE"],
+  ["Incomplete restricted block", ":::internal-only\nPRIVATE"],
   ["bad YAML", "---\na: [\n---\n## Hidden"],
   ["bad TOML", "+++\na = inf\n+++\n"],
   ["unclosed TOML metadata string", "+++\ntitle = \"\"\"never closed\n+++\n## Hidden"],
@@ -71,6 +86,7 @@ const invalidMarkup = new Map([
   ["YAML metadata alias", withYaml("a: &shared [one]\nb: *shared\n")],
 ]);
 const invalidOptions = new Map([
+  ["Unknown revision mode", '{"critic_markup":"publish-all"}'],
   ["trailing JSON data", "{} {}"],
   ["invalid JSON escape", String.raw`{"glossary": "\q"}`],
   ["JSON options are null", "null"],
@@ -124,6 +140,25 @@ for (const [label, source] of cases) {
   nativeJson.set(label, serialized);
 }
 
+const editionSource = readFixture("compatibility/editions.md");
+const selected = spawnSync(nativeBinary, ["--select-json", "-"], { input: editionSource, encoding: "utf8" });
+assert.equal(selected.status, 0, selected.stderr);
+assert.equal(selectBodyJson(editionSource), selected.stdout.trimEnd());
+assert.doesNotMatch(selected.stdout, /PRIVATE/);
+for (const mode of ["review", "reject"]) {
+  const name = mode + "-options.json";
+  const path = fileURLToPath(new URL(name, fixtures));
+  const result = nativeRender(revisions, path);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(renderJson(revisions, readFixture(name)), result.stdout.trimEnd());
+  const selection = spawnSync(nativeBinary, ["--select-json", "--options", path, "-"], { input: revisions, encoding: "utf8" });
+  assert.equal(selection.status, 0, selection.stderr);
+  assert.equal(selectBodyJson(revisions, readFixture(name)), selection.stdout.trimEnd());
+}
+const docsHeadingSource = readFixture("compatibility/docs-headings.md");
+const docsHeadingOptions = fileURLToPath(new URL("docs-options.json", fixtures));
+assert.equal(renderJson(docsHeadingSource, readFixture("docs-options.json")),
+  nativeRender(docsHeadingSource, docsHeadingOptions).stdout.trimEnd());
 for (const [label, source] of invalidMarkup) {
   expectError(label, nativeRender(source, ""), () => renderJson(source));
 }
@@ -212,7 +247,9 @@ if (flags.includes("--browser")) {
       }
     });
     await page.goto("https://markup.test/");
-    const { browserJson, previewJson, fenceJson, diagramJson, mapJson, publicationJson } = await page.evaluate(async ({ source, options, xml, fence, diagrams, mapSource, publication }) => {
+    const {
+      browserJson, previewJson, fenceJson, diagramJson, mapJson, publicationJson, academicJson, manualsJson,
+    } = await page.evaluate(async ({ source, options, xml, fence, diagrams, mapSource, publication, academic, manuals }) => {
       const { default: initMarkup, render_json: renderMarkup, preview_json: preview } = await import("/sorane_mark.js");
       await initMarkup();
       return {
@@ -222,6 +259,8 @@ if (flags.includes("--browser")) {
         diagramJson: renderMarkup(diagrams, options),
         mapJson: renderMarkup(mapSource, options),
         publicationJson: renderMarkup(publication, options),
+        academicJson: renderMarkup(academic, options),
+        manualsJson: manuals.map(([name, text]) => [name, renderMarkup(text, options)]),
       };
     }, {
       source: reference,
@@ -231,6 +270,8 @@ if (flags.includes("--browser")) {
       diagrams: nativeFences,
       mapSource: cases.get("Static map"),
       publication: cases.get("Publication links and table merges"),
+      academic,
+      manuals: [...manuals],
     });
     assert.equal(normalizePng(browserJson), normalizePng(nativeJson.get("Japanese reference")));
     assert.equal(previewJson, nativePreviews.get("xml"));
@@ -238,8 +279,10 @@ if (flags.includes("--browser")) {
     assert.equal(normalizePng(diagramJson), normalizePng(nativeJson.get("Native Markdown fences")));
     assert.equal(mapJson, nativeJson.get("Static map"));
     assert.equal(publicationJson, nativeJson.get("Publication links and table merges"));
+    assert.equal(academicJson, nativeJson.get("Academic citations"));
+    for (const [name, json] of manualsJson) assert.equal(json, nativeJson.get(name), name);
     const { html } = JSON.parse(browserJson);
-    await page.setContent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'none'"><main>${html}</main><aside>${JSON.parse(previewJson).html}${JSON.parse(fenceJson).html}</aside><section id="diagrams">${JSON.parse(diagramJson).html}</section><section id="map">${JSON.parse(mapJson).html}</section><section id="publication">${JSON.parse(publicationJson).html}</section>`);
+    await page.setContent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'none'"><main>${html}</main><aside>${JSON.parse(previewJson).html}${JSON.parse(fenceJson).html}</aside><section id="diagrams">${JSON.parse(diagramJson).html}</section><section id="map">${JSON.parse(mapJson).html}</section><section id="publication">${JSON.parse(publicationJson).html}</section><article>${JSON.parse(academicJson).html}</article>`);
     assert.equal(await page.locator("main h1").textContent(), "公共施設の利用案内");
     assert.ok(await page.locator("math").count() >= 6);
     assert.ok(await page.locator("ruby").count() >= 4);

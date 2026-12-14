@@ -139,6 +139,7 @@ fn resolves_forward_references_and_leaves_literal_code_alone() {
     }
 }
 
+#[cfg(feature = "legacy-word-bibliography")]
 #[test]
 fn renders_bibliography_from_word_sources_with_page_ranges() {
     let source = concat!(

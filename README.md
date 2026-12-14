@@ -24,7 +24,8 @@ assert!(document.html.contains("<ruby>申請<rt>しんせい</rt></ruby>"));
 
 `parse_metadata` reads a standalone YAML or TOML mapping using the same rules as
 front matter. For a Markdown document, start with `---` for YAML or `+++` for
-TOML and close the block with the same delimiter on its own line. A line within
+TOML and close the block with the same delimiter on its own line. YAML also accepts
+`...` as its closing delimiter. A line within
 a TOML multiline string belongs to that value. A block with a delimiter-looking
 line inside a value requires an actual closing delimiter outside the string.
 Malformed delimited metadata is an error. An opening with no delimiter-looking
@@ -52,12 +53,187 @@ cargo run --locked -p sorane-mark --bin sorane-render -- --json page.md
 ```
 
 With `-` or no input path, the command reads from standard input. Supply a JSON
-file with `--options FILE` to resolve glossary terms, linked notes, and images. The [`options.json` test
+file with `--options FILE` to resolve glossary terms, linked notes, images,
+and external bibliographies. The [`options.json` test
 fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
 For standalone HTML pages, include [sorane-mark.css](assets/sorane-mark.css)
 for Japanese composition and fence styles.
+
+## Document editions
+
+For a public handout, pin the audience and training profile in the host. Pass
+this JSON to `sorane-render --options public.json page.md`,
+`sorane-preview --options public.json --watch page.md` or the Wasm renderer.
+
+```json
+{ "audience": "external", "manual_profile": "student" }
+```
+
+An explicit host setting overrides the corresponding front matter key. Otherwise
+Mark reads the key from YAML or TOML. When both are absent Mark defaults to
+`external` and `student`. Set `audience: internal` and `manual_profile: instructor`
+to see both sets of restricted material. Public builds that accept author-supplied
+front matter should always pass the public settings explicitly.
+
+| Markdown | External or student edition | Internal or instructor edition |
+| --- | --- | --- |
+| `:::internal-only` | Omit | Include the body |
+| `:::redacted` or `[redacted: text]` | Show `[REDACTED]` | Include the body or text |
+| `:::answer` | Show `[ 解答欄 ]` | Include the answer |
+| `:::instructor-only` | Omit | Include the body |
+
+The first two rows use `audience`, the last two use `manual_profile`. Put the
+container opener and closing `:::` on their own lines. Inline redactions must
+close on the same line. Normal code examples remain literal. Wrap an entire
+code fence in a restricted container to hide its source. An unclosed control
+or an unknown profile needed by a control fails rendering with a byte offset.
+
+Mark renders the handout. It includes `:::handout` and `:::doc-only` bodies,
+omits `:::notes` and `:::speaker-notes`, and drops presenter comments starting
+a line in Marp decks. See the [handout example](tests/fixtures/compatibility/editions.md).
+
+Selection happens before building the table of contents, collecting headings
+and fences, or requesting split Wasm modules. Front matter remains in the JSON
+result. Keep private data out of metadata and publish only the selected output.
+Hosts that separately index the original source or submit standalone fences
+must apply the same selection themselves.
+
+### Tracked changes and comments
+
+The default publication accepts CriticMarkup edits. Set `critic_markup` in
+the host's JSON options or `RenderOptions::critic_markup` in Rust. This is a
+host-only choice. Front matter such as `track_changes: true` cannot enable
+review output.
+
+| Source | `accept` (default) | `reject` | `review` |
+| --- | --- | --- | --- |
+| `{++担当: 追記++}` | 追記 | Omit | Insertion with author |
+| `{--旧文--}` | Omit | 旧文 | Deletion |
+| `{~~旧~>新~~}` | 新 | 旧 | Deletion followed by insertion |
+| `{>>担当: 要確認<<}` | Omit | Omit | Comment with author |
+| `{==注目==}` | 注目 | 注目 | Highlight |
+
+For insertions, deletions and comments, separate an optional author from the
+text with a colon and a space. Times like `10:30` and URLs keep their colons.
+Use a code span or a fenced code block for literal examples. Code and math
+are left alone. Changes may span lines and nest up to 32 levels. An unclosed
+change or a substitution without exactly one `~>` stops rendering and
+selection with the original UTF-8 byte position.
+
+```sh
+sorane-render tests/fixtures/compatibility/revisions.md
+sorane-render --options tests/fixtures/reject-options.json tests/fixtures/compatibility/revisions.md
+sorane-preview --options tests/fixtures/review-options.json --watch tests/fixtures/compatibility/revisions.md
+```
+
+Use `accept` or `reject` for publishing and indexing. Mark applies audience
+restrictions before selecting revisions and checks the resulting Markdown
+again for newly exposed restrictions. Only the selected text contributes to
+headings, citations, diagrams and search results.
+
+**Review output includes earlier text, authors and comments.** In this mode
+`select_body` returns the visible manuscript with its CriticMarkup intact.
+The HTML preview shows changed content as escaped text, including any Markdown
+syntax inside it. If a change occurs in a structural position such as a link
+destination, the preview shows the annotated Markdown source for the whole
+document, reports `review_source` and skips all fence renderers.
+
+
+### Indexing the selected body
+
+Use `select_body(source, &options)` in Rust, `select_body_json` in Wasm, or
+`selectBodyJson` in the split loader to get the Markdown body without metadata.
+This step runs before MyST normalization and does not render any fences.
+
+```sh
+sorane-render --select-json --options tests/fixtures/docs-options.json page.md
+```
+
+The JSON contains `text` and `spans`. Each span maps a copied byte range
+`[start, end)` in `text` to the original file starting at `source_start`,
+including any BOM and front matter. Use UTF-8 byte positions in all hosts.
+Inserted placeholders and separators have no source span. In Rust,
+`SelectedBody::source_offset` returns `None` for those bytes.
+
+## Front matter variables
+
+Put reusable values in the `vars` mapping in YAML or TOML front matter.
+For example, `vars: { release: { version: "2.1" } }` supplies
+`{{vars.release.version}}` and `{{release.version}}` in the Markdown body.
+Mark substitutes single-line strings, numbers and booleans, including in
+fence bodies. Unknown keys and escaped placeholders stay literal. Values
+are inserted once as Markdown or fence source. Mark checks public-content
+restrictions again after expansion. Substituted bytes have no source span.
+An expansion that inserts more than 1 MiB produces an error.
+
+## Heading IDs
+
+The default `heading_ids: "sites"` preserves published Sites URLs. For a Docs
+manuscript, use [docs-options.json](tests/fixtures/docs-options.json) with
+`--options`, or set `RenderOptions::heading_ids` to `HeadingIds::Docs` in Rust.
+The Docs profile keeps Unicode letters, numbers, combining marks and underscores.
+Each ASCII space becomes a hyphen. Explicit targets take precedence in both
+profiles. Mark uses `section` for an otherwise empty ID and reserves footnote IDs.
+
+| Heading sequence | Sites | Docs |
+| --- | --- | --- |
+| Three headings named 受付 | `受付`, `受付-2`, `受付-3` | `受付`, `受付-1`, `受付-2` |
+| A - B | `a-b` | `a---b` |
+| Über Cafe | `ber-cafe` | `über-cafe` |
+
+Choose the same profile for preview, publishing, and indexing. Check existing
+fragment links before switching a published site. A link to `#受付-2` goes to
+different headings in the two profiles. Use explicit IDs for permanent links.
+
+## Figure numbers and citations
+
+In the [academic example](tests/fixtures/compatibility/academic.md),
+`@fig:flow` links to `システム構成図 {#fig:flow}`. Labels at the end of a
+paragraph or on a heading may use `fig:`, `tbl:`, `eq:` or `sec:` followed by
+ASCII letters, digits, underscores or hyphens. Each kind has its own counter.
+Section headings keep their titles. Use `lang: ja` for Japanese labels and
+`lang: en` for English. Without a language, Mark checks the selected source
+for kana or kanji. References can precede their targets. Missing or ambiguous
+targets retain the reference text and produce `unresolved_reference` or
+`duplicate_label` diagnostics with original UTF-8 offsets.
+
+With the `references` feature, a citation such as `[@knuth1984, p. 99; @guide]`
+activates plain `bib`, `bibtex` and `csl-json` fences anywhere in the selected
+document. Keys may contain ASCII letters, digits, `_`, `-` and `.`. The list
+includes cited entries in first-use order. Insert `::: bibliography` in its
+own paragraph to place it manually. Otherwise Mark adds a References heading
+and list at the end. Code, link labels, image descriptions, math and escaped
+examples do not activate citation processing.
+
+| Front matter | Inline example |
+| --- | --- |
+| `citation_style: ieee` (default) | `[1, p. 99]` |
+| `citation_style: apa` | `(Knuth, 1984, p. 99)` |
+| `citation_style: sist02` | `1), p. 99` |
+
+These are Docs-compatible inline conventions. Sorane's bundled CSL styles
+format the entries. To supply an external source, set `bibliography: library.bib`
+and pass its contents in `RenderOptions.bibliographies` or the CLI options JSON.
+
+```json
+{
+  "bibliographies": {
+    "library.bib": "@book{guide, title={Reading guide}, author={Smith, Kim}, year={2004}}"
+  }
+}
+```
+
+The host controls which files are available. Mark looks up the exact key
+(`.bib` or `.bibtex` for BibTeX, `.json` for CSL-JSON) without opening files
+or fetching URLs. A missing or invalid host source reports
+`invalid_bibliography` at the start of the document. Conflicting keys across
+sources get no link. Unknown keys in a declared bibliography produce
+`unresolved_citation`. The original inline fences remain in `Document.fences`.
+A leading `bibtex preview` or `csl-json preview` explicitly selects the
+source-order list, including uncited records.
+
 
 ## Live browser preview
 
@@ -94,8 +270,8 @@ time and size every 500 ms. A parse error leaves the last successful view in pla
 Only saved changes to the selected file are tracked.
 
 JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
-Other extensions default to Markdown. The preview uses the bundled CSS and
-default render options. It serves no neighboring files and only loads embedded
+Other extensions default to Markdown. The preview uses the bundled CSS. It reads an optional
+`--options FILE` once at startup. It serves no neighboring files and only loads embedded
 data images. Relative images, other documents and external theme files are
 outside this prototype.
 
@@ -171,6 +347,37 @@ document, while page chrome and webfont delivery belong to the host.
   `nested-table` comments. Within a nested-table comment, write `<br>` between
   inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
   below the outer table.
+
+### Docusaurus and Zenn manuals
+
+Start a container on its own line and close it with at least as many colons.
+Use a longer delimiter around nested blocks. An alert keeps its label and
+shows an optional title in bold. Both `:::tip Save` and `:::tip[Save]` work.
+
+| Opening line | Default label |
+| --- | --- |
+| `:::info`, `:::note`, `:::message` | NOTE |
+| `:::tip` | TIP |
+| `:::warning`, `:::caution` | WARNING |
+| `:::danger`, `:::message alert` | CAUTION |
+
+MyST `:::{caution}` retains its CAUTION label. Use `:::details` with a
+plain-text title for a section the reader can expand. The contents are
+included in the HTML even when the section is closed. Apply the publication
+controls above to exclude private material.
+
+```markdown
+::::details Keyboard shortcuts
+:::tip[Save]
+Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save the current file.
+:::
+::::
+```
+
+Inline `<kbd>` pairs around plain text on one line produce keyboard labels
+such as `[Ctrl]+[S]` in the document, headings and table of contents. Mark
+generates the HTML from the escaped label. Tags with attributes, incomplete
+pairs and code examples stay literal.
 
 ### Prompts
 
@@ -327,8 +534,13 @@ fields. CSV and TSV count each header and data cell toward that limit.
   and width within the same HTML row group.
 - A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
   linked to those heading IDs, including headings following the marker.
-- A leading `word-bibliography` fence can supply Word bibliography XML
-  as document metadata. Citations such as `{{cite:Tanaka:1041#12–15}}`
+- To read old manuscripts with a leading `word-bibliography` fence, build
+  with `--features legacy-word-bibliography`. This optional importer is
+  excluded from the default, compact and split builds. Without it, Mark
+  omits the leading metadata from HTML, reports `invalid_bibliography` and
+  retains the source in `Document.fences`. For migration, use a leading
+  `csl-json preview` block with the old tags as entry IDs.
+  Citations such as `{{cite:Tanaka:1041#12–15}}`
   link to numbered entries in `::: bibliography` or `::: bibliography 1041`.
   Without a marker, the list follows the document when a citation resolves.
   Numbers follow source order, and locale suffixes use the same numeric style.
@@ -345,9 +557,9 @@ fields. CSV and TSV count each header and data cell toward that limit.
   Unresolved terms produce a visible label and a diagnostic.
 - Inline `$…$`, display `$$…$$`, and `math`, `latex`, or `tex` fences render to
   MathML. Invalid formulas produce escaped source and a diagnostic.
-- Relative `.md` links become `.html`. Raw HTML is shown as text and unsafe URL
-  schemes are stripped while keeping the label. Markdown processing does not
-  read files or make network requests.
+- Relative `.md` links become `.html`. Apart from the keyboard notation above,
+  raw HTML is shown as text. Unsafe URL schemes are stripped while keeping
+  the label. Markdown processing does not read files or make network requests.
 - Recognized diagram and specification fences render using the Rust engines
   below. The document still contains their original source in its fence inventory.
 
@@ -405,7 +617,7 @@ Desk --> Applicant: 受付番号
 | `graphql preview` | Pure-Rust GraphQL schema SDL and executable operation preview (`type=`, `kind=`; bare `graphql` keeps rendering a class diagram). |
 | `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport, plus `caption=`. |
-| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), or a link to the supplied URL. |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), a plain link, or a link card. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
@@ -413,6 +625,54 @@ Generated diagrams, charts, maps, and document previews use transparent SVG
 canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
 `page(fill: ...)` can paint the canvas. QR symbols include their light modules
 and quiet zone, and raw `svg` fences keep their supplied fills.
+
+#### Checking requirement references
+
+Use `check_traceability` in Rust, `check_traceability_json` in Wasm, or
+`checkTraceabilityJson` with the split loader. Supply the body of a
+`traceability` fence and a map from the path in each reference to its source text.
+For example, `adr/intake.md#ADR_014` checks an explicit heading ID in the
+selected Markdown, and `acceptance.feature#REQ_014` checks a tag on a Gherkin
+scenario or on its enclosing rule or feature. An empty `tests` array in
+the result identifies a requirement with no declared test.
+
+```sh
+sorane-render --check-traceability targets.json requirements.yaml
+```
+
+`targets.json` contains Markdown and Gherkin strings keyed by their exact
+paths. A path absent from the map reports `unchecked`. A supplied target
+can report `found`, `missing_fragment`, or `invalid_target`. Malformed
+references report `invalid_reference`. The checker uses only the supplied
+sources. The usual document renderer continues to display the declared
+references in the publication.
+
+#### Link cards and standards lists
+
+A single URL in a `link` or `url` fence renders as a plain link. To show a
+card, supply a YAML mapping with `url` and optional `title` and `description`.
+The fence attribute `title=` takes precedence. Mark shows the destination
+and generates a QR code locally for absolute HTTP and HTTPS URLs that fit
+in a QR symbol. It never fetches the page.
+
+~~~markdown
+```link
+url: https://example.org/guide
+title: Application guide
+description: How to apply and check the status of a request
+```
+
+```terms
+- id: T-1
+  term: Receipt
+  definition: Confirmation that the application was received
+```
+~~~
+
+`terms` / `glossary` and `references` / `normative-refs` also accept a
+nonempty YAML or JSON list of records. Each field becomes a column in order
+of first appearance. Missing fields leave empty cells. Use `layout=tree` for
+expandable entries or `source=full` to include the original data.
 
 #### Statistical, financial, hierarchy, and schedule charts
 
@@ -508,12 +768,13 @@ for complete examples. Failed previews keep their original fenced source.
   to the WebVTT header title and support `speaker=…`, `ids=true` /
   `chapters=true`, `<c.class>` highlight spans, `layout=table | tree | source`,
   and `source=full`.
-- Put one BibTeX bibliography or CSL-JSON array in the first block after
-  front matter. The Sorane numeric style shows up to 128 entries in input
+- Use `bibtex preview` or `csl-json preview` in the first block after front
+  matter for a complete list. The Sorane numeric style shows up to 128 entries in input
   order. Use `{{cite:Guide#12; Survey}}` for citation links and
   `::: bibliography` to place the list. The list otherwise appears at the
   end of the document, including uncited entries. Later bibliography
-  fences stay as source examples.
+  fences stay as source examples in this mode. See [Figure numbers and citations](#figure-numbers-and-citations)
+  for first-use numbering and external sources.
 
 See [RDF, BibTeX and terminal examples](tests/fixtures/compatibility/linked-data-and-references.md)
 and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
@@ -600,6 +861,20 @@ an `invalid_fence` diagnostic. The supported diagram syntax does not cover
 every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
+
+For Mermaid diagrams, Mark first parses the original source. If that fails,
+it can quote bare `x-axis` categories in `xychart` and `xychart-beta`, or
+bare `id` and `text` values in `requirementDiagram`. It also accepts plain
+Unicode node names in three-column `sankey` and `sankey-beta` CSV with
+finite, nonnegative weights. The fence inventory and `source=full` retain
+the original spelling.
+
+The Wasm diagram renderer reads the JavaScript clock for Mermaid Gantt
+charts. For reproducible output, use fixed task dates and `todayMarker off`.
+Flowchart symbols that normally omit text keep a visible label when the
+label differs from the node ID. Mark uses a circle for start, stop and
+junction symbols and a rectangle for fork, hourglass and bolt symbols in
+that case.
 
 The default CLI and monolithic Wasm builds include the standard renderer
 modules and browser mockups. Use

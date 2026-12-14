@@ -5,12 +5,47 @@ use std::{ops::Range, sync::LazyLock};
 use pulldown_cmark::{CowStr, Event};
 use regex::Regex;
 
-const DELIMITERS: [char; 11] = ['{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
+const DELIMITERS: [char; 12] = ['@', '{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
+// Fold only complete, attribute-free inline pairs around plain text. Code
+// events keep the key label opaque to extension matching, citations and links.
+pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec<SpannedEvent<'a>> {
+    let mut output: Vec<SpannedEvent<'a>> = Vec::new();
+    let mut open = None;
+    for (event, range) in events {
+        match &event {
+            Event::InlineHtml(tag) if tag.as_ref() == "<kbd>" => open = Some(output.len()),
+            Event::InlineHtml(tag) if tag.as_ref() == "</kbd>" => {
+                if let Some(index) = open.take() {
+                    let mut key = String::new();
+                    for (item, _) in &output[index + 1..] {
+                        if let Event::Text(value) = item {
+                            key.push_str(value);
+                        }
+                    }
+                    let key = key.trim();
+                    if !key.is_empty() {
+                        let start = output[index].1.start;
+                        output.truncate(index);
+                        output.push((Event::Code(format!("[{key}]").into()), start..range.end));
+                        continue;
+                    }
+                }
+            }
+            Event::Text(_) => {}
+            _ => open = None,
+        }
+        output.push((event, range));
+    }
+    output
+}
+
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
+        r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
+        r"(?P<crossref>@(?:fig|tbl|eq|sec):[a-zA-Z0-9_-]+)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
@@ -21,6 +56,16 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
     )).expect("fixed inline syntax")
 });
+
+pub(crate) fn escaped(source: &str, offset: usize) -> bool {
+    source.as_bytes()[..offset]
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count()
+        % 2
+        == 1
+}
 
 pub(crate) struct TextRun {
     text: String,
@@ -39,13 +84,8 @@ impl TextRun {
         for (event, range) in events {
             let Event::Text(text) = event else { break };
             if text.starts_with(DELIMITERS) {
-                let preceding = source.as_bytes()[..range.start]
-                    .iter()
-                    .rev()
-                    .take_while(|&&c| c == b'\\')
-                    .count();
                 let raw = &source[range.clone()];
-                if preceding % 2 == 1 || (raw.starts_with('&') && raw != text.as_ref()) {
+                if escaped(source, range.start) || (raw.starts_with('&') && raw != text.as_ref()) {
                     run.literal.push(run.text.len());
                 }
             }
@@ -75,7 +115,17 @@ impl TextRun {
                     let (start, source_start) = self.offsets[part - 1];
                     source_start + whole.start() - start
                 };
-                let span = if let Some(term) = get("term") {
+                let span = if let Some(citation) = get("citation") {
+                    Span::Citation(citation, source_offset())
+                } else if let Some(reference) = get("crossref") {
+                    if text.as_bytes()[..whole.start()]
+                        .last()
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                    {
+                        continue;
+                    }
+                    Span::CrossRef(reference, source_offset())
+                } else if let Some(term) = get("term") {
                     Span::Term(term, source_offset())
                 } else if let Some(wiki) = get("wiki") {
                     Span::Wiki(wiki, source_offset())
@@ -112,7 +162,11 @@ impl TextRun {
                 let touches_tilde = matches!(span, Span::Styled("sub", _))
                     && (text[..whole.start()].ends_with('~')
                         || text[whole.end()..].starts_with('~'));
-                if contains_literal_delimiter || touches_tilde {
+                let escaped_change = matches!(span, Span::Styled("u" | "mark", _))
+                    && text[..whole.start()].ends_with('{')
+                    && text[whole.end()..].starts_with('}')
+                    && self.literal.binary_search(&(whole.start() - 1)).is_ok();
+                if contains_literal_delimiter || touches_tilde || escaped_change {
                     continue;
                 }
                 let before = &text[cursor..whole.start()];
@@ -134,6 +188,8 @@ impl TextRun {
 pub(crate) enum Span<'a> {
     Text(&'a str),
     Ruby(&'a str, &'a str),
+    Citation(&'a str, usize),
+    CrossRef(&'a str, usize),
     Term(&'a str, usize),
     Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
@@ -144,6 +200,8 @@ impl<'a> Span<'a> {
     pub(crate) fn text(&self) -> &'a str {
         match *self {
             Self::Text(text)
+            | Self::Citation(text, _)
+            | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::Wiki(text, _)
             | Self::Ruby(text, _)
@@ -154,9 +212,11 @@ impl<'a> Span<'a> {
 
     pub(crate) fn event(self) -> Event<'static> {
         match self {
-            Self::Text(text) | Self::Term(text, _) | Self::Wiki(text, _) => {
-                Event::Text(text.to_owned().into())
-            }
+            Self::Text(text)
+            | Self::Citation(text, _)
+            | Self::CrossRef(text, _)
+            | Self::Term(text, _)
+            | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
             Self::Ruby(base, reading) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),

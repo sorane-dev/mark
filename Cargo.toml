@@ -30,13 +30,14 @@ canvases = ["dep:unicode-width"]
 rdf = ["dep:getrandom", "dep:oxrdf", "dep:oxttl"]
 terminals = ["dep:vt100"]
 references = ["dep:hayagriva"]
+legacy-word-bibliography = []
 grammars = ["dep:abnf", "dep:railroad"]
 typst-preview = ["dep:typst", "dep:typst-assets", "dep:typst-layout", "dep:typst-svg"]
 plantuml = ["dep:puml"]
 specifications = ["dep:gherkin", "dep:sqlparser"]
 browser-mockups = ["dep:turbo-dom-raster"]
 wasm = ["wasm-fences"]
-wasm-fences = ["dep:wasm-bindgen"]
+wasm-fences = ["dep:wasm-bindgen", "oxmaid?/js-date"]
 
 [dependencies]
 abnf = { version = "0.13", optional = true }
@@ -50,7 +51,7 @@ gpx = { version = "0.10", optional = true }
 hayagriva = { version = "0.10.1", default-features = false, features = ["biblatex", "csl-json"], optional = true }
 ical-rs = { version = "0.7.3", default-features = false, features = ["parser", "tzdb"], optional = true }
 math-core = "0.9.1"
-oxmaid = { version = "0.4", optional = true }
+oxmaid = { version = "0.5", optional = true }
 oxrdf = { version = "0.3.6", optional = true }
 oxttl = { version = "0.2.6", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
@@ -66,6 +67,7 @@ sqlparser = { version = "0.64", default-features = false, features = ["std"], op
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 toml_parser = { version = "1.1", default-features = false }
 turbo-dom-raster = { version = "0.8.10", default-features = false, optional = true }
+unicode-segmentation = "1.14"
 unicode-width = { version = "0.2", optional = true }
 vt100 = { version = "0.18.1", optional = true }
 

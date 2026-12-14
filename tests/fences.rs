@@ -1450,3 +1450,137 @@ fn gherkin_decision_traceability_and_catalog_disclosure_layouts() {
         .join("\n");
     assert!(render_fence(&huge_catalog, "slo").unwrap().is_err());
 }
+
+#[test]
+fn link_cards_escape_fields_and_encode_the_destination_locally() {
+    let url = "https://example.org/search?q=1&lang=ja";
+    let source = format!("url: {url}\ntitle: '<手順>'\ndescription: '<img src=x> & 詳細'\n");
+    let html = render_fence(&source, "link").unwrap().unwrap();
+    assert!(
+        html.contains("<a href=\"https://example.org/search?q=1&amp;lang=ja\">&lt;手順&gt;</a>")
+    );
+    assert!(html.contains("<small>https://example.org/search?q=1&amp;lang=ja</small>"));
+    assert!(html.contains("&lt;img src=x&gt; &amp; 詳細"));
+    let qr = render_fence(url, "qr").unwrap().unwrap();
+    assert_eq!(support::decode_svg(&html), support::decode_svg(&qr));
+
+    let relative = render_fence(
+        "href: /help\nname: Guide\nsummary: Read me",
+        "url title=操作",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(relative.contains("<a href=\"/help\">操作</a>"));
+    assert!(relative.contains("Read me"));
+    assert!(!relative.contains("<img"));
+    let long = format!("url: https://example.org/{}", "a".repeat(4000));
+    let text = render_fence(&long, "link").unwrap().unwrap();
+    assert!(text.contains("href=\"https://example.org/"));
+    assert!(!text.contains("<img"));
+}
+
+#[test]
+fn invalid_link_cards_remain_escaped_source() {
+    for invalid in [
+        "url: 'javascript:alert(1)'",
+        "href: 'data:text/html,<script>'",
+        "url: https://example.org/a b",
+        "url: https://example.org/\nurl: https://example.net/",
+        "url: /a\nhref: /b",
+        "title: no URL",
+        "url: /a\nunknown: private",
+        "url: ''",
+    ] {
+        let source = format!("```link\n{invalid}\n```\n");
+        let doc = render(&source, &RenderOptions::default()).unwrap();
+        assert_eq!(doc.diagnostics.len(), 1, "{invalid}");
+        assert_eq!(doc.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+        assert!(doc.html.contains("<pre><code"));
+        assert!(!doc.html.contains("<a ") && !doc.html.contains("<script>"));
+    }
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn terms_and_references_accept_record_lists_with_existing_table_limits() {
+    let source = include_str!("fixtures/compatibility/manual-cards.md");
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty());
+    assert_eq!(doc.fences.len(), 3);
+    assert!(doc.html.contains("<caption>用語</caption>"));
+    assert!(doc.html.contains("<th scope=\"col\">note</th>"));
+    assert!(doc.html.contains("情報を提出する手続</td><td></td>"));
+    assert!(doc.html.contains("<td>受付番号を使用</td>"));
+    assert!(doc.html.contains("<summary>DOC-02</summary>"));
+    assert!(doc.html.contains("<dt>title</dt><dd>記入例</dd>"));
+    assert!(doc.html.contains("class=\"language-yaml\">- id: DOC-01"));
+    assert!(doc.fences[1].source.starts_with("- id: T-1"));
+
+    for language in ["glossary", "normative-refs"] {
+        let html = render_fence(
+            r#"[{"id":"X","title":"<script>"}]"#,
+            &format!("{language} source=full"),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(html.contains("<td>&lt;script&gt;</td>"));
+        assert!(html.contains("class=\"language-json\">[{"));
+        assert!(!html.contains("<script>"));
+        for invalid in ["[]", "[{}]", "[42]", "- id: OK\n- text"] {
+            assert!(render_fence(invalid, language).unwrap().is_err());
+        }
+    }
+    let over_limit = "- {id: X, term: T}\n".repeat(501);
+    assert!(render_fence(&over_limit, "terms").unwrap().is_err());
+    assert!(render_fence("- id: T", "slo").unwrap().is_err());
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn mermaid_retries_unicode_labels_before_layout_and_keeps_the_manuscript() {
+    let source = include_str!("fixtures/compatibility/mermaid-labels.md");
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert_eq!(doc.fences.len(), 6);
+    let svgs = support::decode_svgs(&doc.html);
+    assert_eq!(svgs.len(), 6);
+    for ((fence, svg), labels) in doc.fences.iter().zip(svgs).zip([
+        &["4月", "5月", "6月"][..],
+        &["受付前", "確認中", "受付済み"],
+        &["FORM-01", "受付番号を発行すること", "satisfies"],
+        &["受付\n16", "確認中\n2", "再確認, 必要\n1", "処理済み\n15"],
+        &["募集期間", "結果通知"],
+        &["開始", "分岐", "照合", "送信", "合流", "終了"],
+    ]) {
+        assert!(source.contains(&fence.source));
+        let image = roxmltree::Document::parse(&svg).unwrap();
+        for label in labels {
+            assert!(
+                image
+                    .descendants()
+                    .any(|n| n.is_text() && n.text().unwrap().contains(label)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn label_retries_keep_invalid_mermaid_as_escaped_code() {
+    for invalid in [
+        "sankey\n受付,完了,2\n完了,受付,1",
+        "sankey-beta\n受付,完了,-2",
+        "sankey\n受付,完了,2件",
+        "sankey\n受付,完了,3,extra",
+        "sankey\n受付,<script>,3",
+        "xychart-beta\nx-axis [月,,水]\nbar [1,2,3]",
+        "xychart-beta\nx-axis [月,火]\nbar [a,b]",
+        "requirementDiagram\nrequirement sample {\nid: REQ-01\ntext: 未完",
+    ] {
+        assert!(
+            render_fence(invalid, "mermaid").unwrap().is_err(),
+            "{invalid}"
+        );
+    }
+}

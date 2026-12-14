@@ -7,50 +7,23 @@ use regex::Regex;
 
 use crate::inline::{escape, html};
 
-const NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+#[cfg(feature = "legacy-word-bibliography")]
+mod word;
+
+pub(crate) const LEGACY: &str = "word-bibliography";
+
 static CITATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{cite:([^{}\r\n]+)\}\}").unwrap());
 static ITEM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([A-Za-z0-9_.-]+)(?::[0-9]+)?(?:#([0-9]+(?:[-–][0-9]+)?))?$").unwrap()
 });
 
-pub(crate) fn read(source: &str) -> Option<Vec<(String, String)>> {
-    if source.len() > 65_536 {
-        return None;
-    }
-    let doc = crate::fence::parse_xml(source, 8_192).ok()?;
-    let root = doc.root_element();
-    if !root.has_tag_name((NS, "Sources")) {
-        return None;
-    }
-    let mut entries = Vec::new();
-    for node in root.children().filter(|n| n.has_tag_name((NS, "Source"))) {
-        let field = |key| {
-            node.children()
-                .find(|n| n.has_tag_name((NS, key)))
-                .and_then(|n| n.text())
-                .unwrap_or_default()
-                .trim()
-        };
-        let tag = field("Tag");
-        let title = field("Title");
-        if !valid_id(tag) || title.is_empty() || entries.iter().any(|(id, _)| id == tag) {
-            return None;
-        }
-        let authors = node
-            .descendants()
-            .filter(|n| n.has_tag_name((NS, "Last")))
-            .filter_map(|n| n.text())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let description = [authors.as_str(), title, field("Year")]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(". ");
-        entries.push((tag.to_owned(), description));
-    }
-    (!entries.is_empty()).then_some(entries)
+#[cfg(feature = "legacy-word-bibliography")]
+pub(crate) use word::read as read_legacy;
+
+#[cfg(not(feature = "legacy-word-bibliography"))]
+pub(crate) fn read_legacy(_source: &str) -> Option<Vec<(String, String)>> {
+    None
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -61,10 +34,16 @@ pub(crate) fn valid_id(id: &str) -> bool {
 }
 
 pub(crate) fn is_academic_fence(language: &str) -> bool {
-    matches!(language, "bibtex" | "csl-json")
+    matches!(language, "bib" | "bibtex" | "csl-json")
 }
 
-pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
+pub(crate) struct Entry {
+    pub(crate) id: String,
+    pub(crate) description: String,
+    pub(crate) author_year: Option<String>,
+}
+
+pub(crate) fn read_rendered(html: &str) -> Option<Vec<Entry>> {
     let document = crate::fence::parse_xml(html, 8_192).ok()?;
     let list = document.root_element();
     if !list.has_tag_name("ol")
@@ -76,10 +55,25 @@ pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
         .filter(roxmltree::Node::is_element)
         .map(|item| {
             let id = item.attribute("id")?.strip_prefix("sorane-bib-")?;
-            (item.has_tag_name("li") && valid_id(id))
-                .then(|| (id.to_owned(), item.text().unwrap_or_default().to_owned()))
+            (item.has_tag_name("li") && valid_id(id)).then(|| Entry {
+                id: id.to_owned(),
+                description: item.text().unwrap_or_default().to_owned(),
+                author_year: item.attribute("data-author-year").map(str::to_owned),
+            })
         })
         .collect()
+}
+
+pub(crate) fn has_marker(events: &[Event<'_>]) -> bool {
+    events.windows(3).any(|window| {
+        matches!(window,
+        [Event::Start(Tag::Paragraph), Event::Text(text), Event::End(TagEnd::Paragraph)]
+        if is_marker(text))
+    })
+}
+
+fn is_marker(text: &str) -> bool {
+    matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
 }
 
 pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)], academic: bool) {
@@ -104,7 +98,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
             Event::Start(Tag::Link { .. }) => link_depth += 1,
             Event::End(TagEnd::Link) => link_depth = link_depth.saturating_sub(1),
             Event::Text(text) if literal_depth == 0 => {
-                if matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
+                if is_marker(text)
                     && matches!(output.last(), Some(Event::Start(Tag::Paragraph)))
                     && matches!(iter.peek(), Some(Event::End(TagEnd::Paragraph)))
                 {
@@ -168,16 +162,27 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
 }
 
 pub(crate) fn list_html(entries: &[(String, String)], academic: bool) -> String {
+    list_with_labels(entries, academic, &[])
+}
+
+pub(crate) fn list_with_labels(
+    entries: &[(String, String)],
+    academic: bool,
+    labels: &[String],
+) -> String {
     let mut list = String::from(if academic {
         "<ol class=\"bibliography bibliography-academic\">"
     } else {
         "<ol class=\"bibliography\">"
     });
-    for (id, description) in entries {
+    for (index, (id, description)) in entries.iter().enumerate() {
+        let label = labels.get(index).map_or_else(String::new, |label| {
+            format!(" data-author-year=\"{}\"", escape(label))
+        });
         use std::fmt::Write;
         write!(
             list,
-            "<li id=\"sorane-bib-{id}\">{}</li>",
+            "<li id=\"sorane-bib-{id}\"{label}>{}</li>",
             escape(description)
         )
         .unwrap();

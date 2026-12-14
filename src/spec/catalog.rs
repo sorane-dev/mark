@@ -6,15 +6,37 @@ use crate::disclosure::{
     Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
     parse_layout, render_source_only, render_tree, source_label_for_lang,
 };
-use crate::fence::{nonempty_attr, table};
+use crate::fence::{catalog_title, nonempty_attr, table};
 
 use super::{MAX_SPEC_ROWS, Rendered, value_with_lang};
 
-pub(super) fn catalog(source: &str, caption: &str, attrs: &str) -> Rendered {
+pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
+    let caption = catalog_title(language).expect("supported specification");
     let layout = parse_layout(attrs, Layout::Table, false)?;
     let include_source = parse_include_source(attrs)?;
     let title_attr = nonempty_attr(attrs, "title");
     let (data, source_lang) = value_with_lang(source)?;
+    // A top-level list is one table. Keep the original source for disclosure
+    // and pass the rows through the same column discovery and cell limits.
+    let (data, list) = if let Some(rows) = data.as_array()
+        && matches!(
+            language,
+            "terms" | "glossary" | "references" | "normative-refs"
+        ) {
+        if rows.is_empty()
+            || !rows
+                .iter()
+                .all(|r| r.as_object().is_some_and(|m| !m.is_empty()))
+        {
+            return Err("expected a nonempty list of records".into());
+        }
+        (
+            Value::Object([("Entries".into(), data)].into_iter().collect()),
+            true,
+        )
+    } else {
+        (data, false)
+    };
     let object = data.as_object().ok_or("expected a specification mapping")?;
     if object.is_empty() {
         return Err("expected at least one specification field".into());
@@ -74,7 +96,11 @@ pub(super) fn catalog(source: &str, caption: &str, attrs: &str) -> Rendered {
             match layout {
                 Layout::Source => {}
                 Layout::Table => {
-                    let table_caption = format!("{title} · {name}");
+                    let table_caption = if list {
+                        title.to_owned()
+                    } else {
+                        format!("{title} · {name}")
+                    };
                     tables.push_str(&table(
                         &table_caption,
                         &headers,

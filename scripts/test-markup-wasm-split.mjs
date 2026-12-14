@@ -29,7 +29,21 @@ const sample = [
   "> ```topojson", '> {"type":"Topology","arcs":[],"objects":{"site":{"type":"Point","coordinates":[139,35]}}}',
   "> ```", "", "```text", "mermaid はここでは原文", "```", "",
 ].join("\r\n");
+const editions = read("compatibility/editions.md");
+const academic = read("compatibility/academic.md");
+const revisions = read("compatibility/revisions.md");
+const dialects = read("compatibility/dialects.md");
+const cards = read("compatibility/manual-cards.md");
+const mermaidLabels = read("compatibility/mermaid-labels.md");
 const cases = [
+  ["Front matter variables", read("compatibility/variables.md")],
+  ["Docusaurus and Zenn manual", dialects],
+  ["Link card and standards lists", cards],
+  ["Mermaid labels", mermaidLabels],
+  ["Accepted revisions", revisions],
+  ["Academic citations", academic],
+  ["Author-year citations", academic.replace("ieee", "apa")],
+  ["Public handout", editions],
   ["Japanese reference", read("reference-ja.md")],
   ["Structured metadata", read("portable.toml.md")],
   ["All renderer groups", allModules],
@@ -52,8 +66,8 @@ const cases = [
   ].join("\n")],
 ];
 
-function nativeJson(source, extra = []) {
-  const result = spawnSync(binary, ["--json", "--options", optionsPath, ...extra, "-"], { input: source, encoding: "utf8" });
+function nativeJson(source, extra = [], config = optionsPath) {
+  const result = spawnSync(binary, ["--json", "--options", config, ...extra, "-"], { input: source, encoding: "utf8" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trimEnd();
@@ -70,6 +84,16 @@ function assertDocument(actual, expected, label) {
 }
 
 const loader = await import(pathToFileURL(resolve(directory, "loader.mjs")));
+const trace = "requirements: [{id: REQ, title: Intake, decisions: ['adr.md#intake'], tests: ['tests.feature#REQ']}]";
+const traceTargets = JSON.stringify({ "adr.md": "# Intake {#intake}" });
+const traceNative = spawnSync(binary, [
+  "--check-traceability", fileURLToPath(new URL("traceability-targets.json", fixtures)), "-",
+], { input: trace, encoding: "utf8" });
+assert.equal(traceNative.status, 0, traceNative.stderr);
+const traceJson = await loader.checkTraceabilityJson(trace, traceTargets);
+assert.equal(traceJson, traceNative.stdout.trimEnd());
+assert.equal(JSON.parse(traceJson)[0].decisions[0].status, "found");
+assert.equal(JSON.parse(traceJson)[0].tests[0].status, "unchecked");
 for (const [name, source] of cases) {
   assertDocument(await loader.renderJson(source, options), nativeJson(source), name);
 }
@@ -277,10 +301,57 @@ const mapsOnly = await import(pathToFileURL(resolve(directory, "maps/sorane_mark
 assert.equal(mapsOnly.render_json, undefined);
 assert.equal(mapsOnly.fence_html("https://example.org", "link"), undefined);
 const core = await import(pathToFileURL(resolve(directory, "core/sorane_mark.js")));
+const selectedBody = JSON.parse(await loader.selectBodyJson(editions, options));
+assert.doesNotMatch(selectedBody.text, /PRIVATE/);
+assert.match(selectedBody.text, /```mermaid/);
+for (const { start, end, source_start } of selectedBody.spans) {
+  assert.deepEqual(Buffer.from(selectedBody.text).subarray(start, end),
+    Buffer.from(editions).subarray(source_start, source_start + (end - start)));
+}
+for (const [mode, module] of [["accept", "diagrams"], ["reject", "plantuml"], ["review", null]]) {
+  const file = mode === "accept" ? "options.json" : mode + "-options.json";
+  const config = read(file);
+  const expected = nativeJson(revisions, [], fileURLToPath(new URL(file, fixtures)));
+  assertDocument(await loader.renderJson(revisions, config), expected, mode);
+  const requests = JSON.parse(core.fence_requests_json(revisions, config));
+  assert.deepEqual(requests.map(r => r.module), module ? [module] : []);
+  if (module) {
+    const marker = module === "diagrams" ? "```mermaid" : "```plantuml";
+    assert.equal(requests[0].offset, Buffer.byteLength(revisions.slice(0, revisions.indexOf(marker))));
+  }
+  assert.doesNotMatch(await loader.selectBodyJson(revisions, config), /社内限定/);
+}
+assert.throws(() => core.fence_requests_json(revisions + "\n{--PRIVATE", options), /unclosed CriticMarkup/);
+const structuralEdit = "[updated]({~~old.md~>new.md~~})\n\n" + revisions.split("...\n")[1];
+assert.deepEqual(JSON.parse(core.fence_requests_json(structuralEdit, read("review-options.json"))), []);
+const comparison = JSON.parse(await loader.renderJson(structuralEdit, read("review-options.json")));
+assert.equal(comparison.diagnostics[0].kind, "review_source");
+assert.match(comparison.html, /^<pre class="critic-source">/);
+for (const source of [editions, dialects]) {
+  const handoutRequests = JSON.parse(core.fence_requests_json(source, options));
+  assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
+  assert.equal(handoutRequests[0].offset, Buffer.byteLength(source.slice(0, source.indexOf("```mermaid"))));
+  assert.doesNotMatch(JSON.stringify(handoutRequests), /PRIVATE/);
+}
+assert.throws(() => core.fence_requests_json(":::internal-only\nPRIVATE", options), /unclosed/);
+const docsIds = JSON.parse(await loader.renderJson(read("compatibility/docs-headings.md"), read("docs-options.json")));
+assert.deepEqual(docsIds.headings.slice(0, 3).map((h) => h.id), ["同じ見出し", "同じ見出し-1", "同じ見出し-2"]);
 const requested = JSON.parse(core.fence_requests_json(data, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(requested)], ["diagrams", "maps", "calendars", "canvases"]);
+const citations = JSON.parse(core.fence_requests_json(academic, options));
+assert.deepEqual(citations.map(({ offset, module, info }) => [offset, module, info]), [
+  [0, "references", "bibtex preview"],
+  [Buffer.byteLength(academic.slice(0, academic.indexOf("```bibtex"))), "references", "bibtex preview"],
+]);
+assert.equal(citations[0].source, JSON.parse(options).bibliographies["library.bib"]);
+assert.ok(citations.every(({ source }) => !source.includes("PRIVATE")));
+assert.deepEqual(JSON.parse(core.fence_requests_json("`[@a]`\n\n```bib\nexample\n```", options)), []);
 const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(publicationModules)], ["references", "rdf", "terminals"]);
+assert.deepEqual(JSON.parse(core.fence_requests_json(cards, options)).map(({ module, info }) => [module, info]), [
+  ["specifications", 'terms title="用語"'],
+  ["specifications", "references layout=tree source=full"],
+]);
 const semanticModules = JSON.parse(core.fence_requests_json(semantic, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(semanticModules)], ["grammars", "specifications", "rdf"]);
 assert.deepEqual(JSON.parse(core.fence_requests_json("# Other content\n\n" + csl, options)), []);
@@ -334,6 +405,20 @@ if (flags.includes("--browser")) {
     const plain = "## [25]{.tcy}日\n\n```rust\nfn main() {}\n```";
     assert.equal(await render(page, plain, options), nativeJson(plain));
     assert.deepEqual(requests, ["/loader.mjs", "/core/sorane_mark.js", wasmPath("core")]);
+    const handoutBody = await page.evaluate(async source => {
+      const api = await import("/loader.mjs");
+      return api.selectBodyJson(source);
+    }, editions);
+    assert.deepEqual(JSON.parse(handoutBody), selectedBody);
+    assert.equal(requests.length, 3, "selection does not load diagrams");
+    const hidden = "---\naudience: internal\n---\n:::internal-only\n```plantuml\nPRIVATE\n```\n:::\n";
+    const visible = await render(page, hidden, JSON.stringify({ audience: "external" }));
+    assert.doesNotMatch(visible, /PRIVATE/);
+    assert.equal(requests.length, 3, "a private diagram must not load its module");
+    const review = JSON.parse(await render(page, revisions, read("review-options.json")));
+    assert.match(review.html, /<del class="critic">旧稿<\/del>/);
+    assert.doesNotMatch(review.html, /社内限定/);
+    assert.equal(requests.length, 3, "review text must not request either diagram renderer");
     const publicationJson = await render(page, publication, options);
     assert.equal(publicationJson, nativeJson(publication));
     assert.equal(requests.length, 3, "publication directives use only the core module");
@@ -385,13 +470,17 @@ if (flags.includes("--browser")) {
     assert.match(failed.html, /diagram--mermaid/);
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 1);
     assert.equal(requests.filter((path) => path === wasmPath("diagrams")).length, 1);
+    assert.equal(await render(page, dialects, options), nativeJson(dialects));
+    assert.equal(await render(page, mermaidLabels, options), nativeJson(mermaidLabels));
     assert.equal(requests.length, 7);
 
     failMaps = false;
     assert.equal(await render(page, sample, options), nativeJson(sample));
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 2);
+    assert.equal(await render(page, academic, options), nativeJson(academic));
     const rendered = await render(page, allModules, options);
     assertDocument(rendered, nativeJson(allModules), "Chromium document");
+    assert.equal(await render(page, cards, options), nativeJson(cards));
     const browserThemed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {
       const loader = await import("/loader.mjs");
       return loader.renderThemedJson(source, themeYaml, themeTokens, options);

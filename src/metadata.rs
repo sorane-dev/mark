@@ -31,7 +31,7 @@ pub struct Metadata {
     pub values: BTreeMap<String, Value>,
 }
 
-/// An error while decoding a metadata mapping.
+/// An error while decoding metadata or applying the document edition it selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataError {
     pub format: MetadataFormat,
@@ -121,7 +121,8 @@ pub(crate) fn front_matter(source: &str) -> Result<(Option<Metadata>, usize), Me
     let mut cursor = 0;
     let mut saw_inner_delimiter = false;
     for line in remainder.split_inclusive('\n') {
-        if line.trim_end_matches(['\r', '\n']) == delimiter {
+        let closing = line.trim_end_matches(['\r', '\n']);
+        if closing == delimiter || (format == MetadataFormat::Yaml && closing == "...") {
             let inside_value = toml_tokens.as_mut().is_some_and(|tokens| {
                 // The lexer skips an entire multiline string, including any
                 // delimiter-looking lines inside it. Stop at the first real delimiter.

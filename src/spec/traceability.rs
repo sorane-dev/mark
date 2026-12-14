@@ -11,6 +11,9 @@ use crate::metadata::parse_yaml;
 
 use super::{MAX_SPEC_ROWS, Rendered, detect_source_lang, join_nonempty};
 
+mod check;
+pub use check::{ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability};
+
 #[derive(Deserialize)]
 struct Traceability {
     #[serde(default)]
@@ -39,13 +42,7 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
     let include_source = parse_include_source(attrs)?;
     let title_attr = nonempty_attr(attrs, "title");
     let status_filter = nonempty_attr(attrs, "status");
-    let trace: Traceability = parse_yaml(source).map_err(|error| error.to_string())?;
-    if trace.requirements.is_empty() {
-        return Err("expected at least one requirement".into());
-    }
-    if trace.requirements.len() > MAX_SPEC_ROWS {
-        return Err("traceability matrix exceeds 1024 requirements".into());
-    }
+    let trace = read_requirements(source)?;
     let filtered: Vec<Requirement> = trace
         .requirements
         .into_iter()
@@ -168,6 +165,17 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             Ok(render_tree(&config, &overview, &sections))
         }
     }
+}
+
+fn read_requirements(source: &str) -> Result<Traceability, String> {
+    let trace: Traceability = parse_yaml(source).map_err(|error| error.to_string())?;
+    if trace.requirements.is_empty() {
+        return Err("expected at least one requirement".into());
+    }
+    if trace.requirements.len() > MAX_SPEC_ROWS {
+        return Err("traceability matrix exceeds 1024 requirements".into());
+    }
+    Ok(trace)
 }
 
 pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {

@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::disclosure::{
     Cell, Layout, RenderConfig, Section, append_source_disclosure, render_source_only, render_tree,
 };
-use crate::fence::{attribute, catalog_title, nonempty_attr, table};
+use crate::fence::{attribute, nonempty_attr, table};
 use crate::metadata::parse_yaml;
 
 mod asyncapi;
@@ -28,7 +28,7 @@ mod openapi;
 mod sarif;
 mod spdx;
 mod table_schema;
-mod traceability;
+pub(crate) mod traceability;
 mod vex;
 
 type Rendered = Result<String, String>;
@@ -67,16 +67,12 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "docker-compose" => devops::render_docker_compose(source, attrs),
         "graphql" => graphql::render(source, attrs),
         "rss" | "atom" => feed::render(source, language, attrs),
-        _ => catalog::catalog(
-            source,
-            catalog_title(language).expect("supported specification"),
-            attrs,
-        ),
+        _ => catalog::catalog(source, language, attrs),
     }
 }
 
 pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), String> {
-    if source.trim_start().starts_with('{')
+    if source.trim_start().starts_with(['{', '['])
         && let Ok(parsed) = serde_json::from_str(source)
     {
         return Ok((parsed, "json"));

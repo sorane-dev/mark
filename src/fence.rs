@@ -221,7 +221,7 @@ fn render_fence_with_options(
         && !publication_preview
         && !matches!(
             language,
-            "link" | "url" | "word-bibliography" | "qr" | "qrcode" | "svg" | "prompt"
+            "link" | "url" | crate::bibliography::LEGACY | "qr" | "qrcode" | "svg" | "prompt"
         )
     {
         return None;
@@ -313,7 +313,7 @@ fn render_module(
         #[cfg(feature = "terminals")]
         FenceModule::Terminals => crate::terminal::render(_source, language, attrs),
         #[cfg(feature = "references")]
-        FenceModule::References => crate::academic::render(_source, language),
+        FenceModule::References => crate::academic::render(_source, language, attrs),
         #[cfg(feature = "grammars")]
         FenceModule::Grammars => crate::grammar::render(_source, attrs, _theme),
         #[allow(unreachable_patterns)]
@@ -394,7 +394,12 @@ fn render_core(
                 escape(source),
             ))
         }
-        "word-bibliography" => crate::bibliography::read(source)
+        #[cfg(not(feature = "legacy-word-bibliography"))]
+        crate::bibliography::LEGACY => {
+            Err("Word bibliography import requires the legacy-word-bibliography feature".into())
+        }
+        #[cfg(feature = "legacy-word-bibliography")]
+        crate::bibliography::LEGACY => crate::bibliography::read_legacy(source)
             .map(|entries| crate::bibliography::list_html(&entries, false))
             .ok_or_else(|| "invalid Word bibliography".into()),
         "link" | "url" => render_link(source, attrs),
@@ -668,17 +673,71 @@ fn qr(source: &str, attrs: &str) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkCard {
+    #[serde(alias = "href", alias = "link")]
+    url: String,
+    #[serde(alias = "name")]
+    title: Option<String>,
+    #[serde(alias = "desc", alias = "summary")]
+    description: Option<String>,
+}
+
 fn render_link(source: &str, attrs: &str) -> Result<String, String> {
-    let url = source.trim();
+    let body = source.trim();
+    let card = if body.contains(char::is_whitespace) || body.starts_with('{') {
+        Some(crate::metadata::parse_yaml::<LinkCard>(body).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let url = card.as_ref().map_or(body, |card| card.url.trim());
     if url.is_empty() || url.chars().any(char::is_whitespace) || !safe_url(url, false) {
         return Err("expected one safe URL".into());
     }
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| url.into());
-    Ok(format!(
-        "<p class=\"sorane-link\"><a href=\"{}\">{}</a></p>\n",
-        escape(url),
-        escape(&title)
-    ))
+    let override_title = nonempty_attr(attrs, "title");
+    let title = override_title
+        .as_deref()
+        .or_else(|| {
+            card.as_ref()?
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or(url);
+    let destination = escape(url);
+    let mut link = format!(
+        "<p class=\"sorane-link\"><a href=\"{destination}\">{}</a>",
+        escape(title)
+    );
+    let Some(card) = &card else {
+        return Ok(format!("{link}</p>\n"));
+    };
+    if title != url {
+        link.push_str(&format!("<br><small>{destination}</small>"));
+    }
+    if let Some(text) = card
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        link.push_str(&format!("<br>{}", escape(text)));
+    }
+    // A QR code is useful on paper only when the destination stands alone.
+    // Keep the readable link even when the URL exceeds the QR capacity.
+    let mut html = format!("<div class=\"sorane-link-card\">{link}</p>");
+    if let Some((scheme, rest)) = url.split_once("://")
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !rest.is_empty()
+        && !rest.starts_with(['/', '?', '#'])
+        && let Ok(svg) = qr(url, "")
+    {
+        html.push_str(&render_image(url, "qr", "", DiagramImage::Svg(svg))?);
+    }
+    html.push_str("</div>\n");
+    Ok(html)
 }
 
 pub(crate) fn attribute(attrs: &str, name: &str) -> Option<String> {

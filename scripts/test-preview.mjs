@@ -12,10 +12,15 @@ const binary = process.argv[2] ?? "target/debug/sorane-preview";
 const browser = await chromium.launch();
 const dir = await mkdtemp(join(tmpdir(), "sorane-preview-"));
 
-async function check(name, content, watch, test) {
+async function check(name, content, watch, test, options) {
   const file = join(dir, name);
   await writeFile(file, content);
   const args = watch ? ["--watch", "--zed-file"] : ["--", file];
+  if (options) {
+    const path = join(dir, "options.json");
+    await writeFile(path, JSON.stringify(options));
+    args.unshift("--options", path);
+  }
   const server = spawn(binary, ["--no-open", ...args], {
     env: { ...process.env, ZED_FILE: file },
     stdio: ["ignore", "pipe", "inherit"],
@@ -57,6 +62,73 @@ try {
     await expect(page.locator("h1")).toHaveText("完了");
     await expect(page.locator("#notice")).toBeEmpty();
   });
+  const handout = await readFile("tests/fixtures/compatibility/editions.md", "utf8");
+  await check("handout.md", handout.replace("external", "internal").replace("student", "instructor"), true, async (page, file) => {
+    await expect(page.locator("main")).toContainText("配布資料");
+    await expect(page.locator("main")).not.toContainText("PRIVATE");
+    await writeFile(file, ":::internal-only\nPRIVATE");
+    await expect(page.locator("#notice")).toContainText("unclosed publication container");
+    await expect(page.locator("main")).not.toContainText("PRIVATE");
+    await expect(page.locator("main")).toContainText("配布資料");
+  }, { audience: "external", manual_profile: "student" });
+  const dialects = await readFile("tests/fixtures/compatibility/dialects.md", "utf8");
+  await check("dialects.md", dialects, false, async page => {
+    await expect(page.locator("h1 kbd")).toHaveText(["[Ctrl]", "[S]"]);
+    await expect(page.locator(".table-of-contents a")).toHaveText("操作 [Ctrl]+[S]");
+    const details = page.locator('details[data-callout="details"]');
+    const alert = details.locator('[data-callout="caution"]');
+    await expect(alert).toBeHidden();
+    await details.locator("summary").click();
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText("本番データ");
+    await expect(details.locator(".diagram--mermaid img")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("PRIVATE");
+  });
+  const cards = await readFile("tests/fixtures/compatibility/manual-cards.md", "utf8");
+  await check("cards.md", cards, false, async page => {
+    const card = page.locator(".sorane-link-card");
+    await expect(card.locator("a")).toHaveText("利用の手引");
+    await expect(card.locator("a")).toHaveAttribute("href", "https://example.org/guide?lang=ja&v=2");
+    await expect(card).toContainText("申請と照会の手順");
+    const image = card.locator("img");
+    await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml;base64,/);
+    await image.evaluate(img => img.decode());
+    await expect(page.locator("table.sorane-spec tbody tr")).toHaveCount(2);
+    await expect(page.locator(".spec-entry summary")).toHaveText(["DOC-01", "DOC-02"]);
+  });
+  const mermaidLabels = await readFile("tests/fixtures/compatibility/mermaid-labels.md", "utf8");
+  await check("labels.md", mermaidLabels, false, async page => {
+    const images = page.locator(".diagram--mermaid img");
+    await expect(images).toHaveCount(6);
+    await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
+    await expect(page.locator("#notice")).toBeEmpty();
+  });
+  const revisions = await readFile("tests/fixtures/compatibility/revisions.md", "utf8");
+  await check("revisions.md", revisions, true, async (page, file) => {
+    await expect(page.locator("h1")).toHaveText("決定稿の手順");
+    await expect(page.locator("main")).not.toContainText(/旧稿|コメントを確認|削除部分|社内限定/);
+    await writeFile(file, "# 公開資料\n\n{>>未公開コメント");
+    await expect(page.locator("#notice")).toContainText("unclosed CriticMarkup");
+    await expect(page.locator("body")).not.toContainText("未公開コメント");
+    await expect(page.locator("h1")).toHaveText("決定稿の手順");
+  });
+  await check("review.md", revisions + '\n{>>担当: <img src=x> [hidden](https://example.org/)<<}', false, async page => {
+    await expect(page.locator("h1 ins")).toHaveText("決定稿");
+    await expect(page.locator("h1 del")).toHaveText("旧稿");
+    await expect(page.locator('ins[title="担当"]')).toHaveText("追記");
+    await expect(page.getByRole("note").first()).toContainText("編集者: コメントを確認");
+    await expect(page.getByRole("note").last()).toContainText("<img src=x>");
+    await expect(page.locator("main img, .critic-comment a")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("社内限定");
+  }, { critic_markup: "review" });
+  const headings = await readFile("tests/fixtures/compatibility/docs-headings.md", "utf8");
+  await check("headings.md", headings, false, async page => {
+    for (const number of [2, 3]) {
+      await page.getByRole("link", { name: number + "番目" }).click();
+      await expect(page.locator("h2:target + p")).toHaveText("本文" + number);
+    }
+    await expect(page.locator("nav a")).toHaveCount(10);
+  }, { heading_ids: "docs" });
   const sample = await readFile("examples/preview.md", "utf8");
   await check("sample.md", sample, false, async page => {
     await page.setViewportSize({ width: 480, height: 800 });

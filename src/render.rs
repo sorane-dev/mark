@@ -9,12 +9,16 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
+use crate::citations::{Citations, Plan};
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+use crate::publication::Review;
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, RenderOptions,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
+    MetadataError, RenderOptions,
 };
+use crate::{SelectedBody, crossrefs::CrossRefs};
 
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
@@ -23,7 +27,7 @@ static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
         .expect("fixed table attribute")
 });
 
-fn parser(source: &str) -> Parser<'_> {
+pub(crate) fn parser(source: &str) -> Parser<'_> {
     let syntax = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
@@ -33,32 +37,71 @@ fn parser(source: &str) -> Parser<'_> {
     Parser::new_ext(source, syntax)
 }
 
+fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
+    let events = parser(source).into_offset_iter();
+    if source.contains("<kbd>") {
+        crate::inline::keycaps(events)
+    } else {
+        events.collect()
+    }
+}
+
 type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
 
 pub(crate) fn document<'f>(
     source: &str,
-    body_offset: usize,
-    metadata: Option<Metadata>,
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
-) -> Document {
-    document_at_depth(source, body_offset, metadata, options, fences, 0)
+) -> Result<Document, MetadataError> {
+    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
+    Ok(document_at_depth(
+        &body, metadata, options, fences, 0, review,
+    ))
 }
 
 fn document_at_depth<'f>(
-    source: &str,
-    body_offset: usize,
+    body: &SelectedBody<'_>,
     metadata: Option<Metadata>,
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
     table_depth: usize,
+    review: Review,
 ) -> Document {
-    let normalized = crate::myst::normalize(&source[body_offset..]);
+    let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
-    let events: Vec<_> = parser(source).into_offset_iter().collect();
+    let mut events = document_events(source);
+    if let Err(offset) = review.mark_events(&mut events, &normalized) {
+        return Document {
+            html: review.source_html(&body.text),
+            metadata,
+            headings: Vec::new(),
+            fences: Vec::new(),
+            diagnostics: vec![Diagnostic {
+                kind: DiagnosticKind::ReviewSource,
+                offset,
+            }],
+        };
+    }
+    let mut diagnostics = Vec::new();
+    let citations = Plan::new(&events, source, metadata.as_ref(), options, |offset| {
+        body.original(normalized.original(offset))
+    })
+    .load(
+        |input| fences(input.offset, &input.source, &input.info)?.ok(),
+        &mut diagnostics,
+    );
+    let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
+    let mut anchors = Anchors::new(&events, source, &normalized, options.heading_ids);
+    anchors.explicit.extend(crossrefs.ids().cloned());
+    anchors.used.extend(
+        citations
+            .entries
+            .iter()
+            .map(|(id, _)| format!("sorane-bib-{id}")),
+    );
     let mut renderer = Renderer {
         source,
-        body_offset,
+        body,
         normalized: &normalized,
         options,
         output: Vec::new(),
@@ -67,9 +110,11 @@ fn document_at_depth<'f>(
             metadata,
             headings: Vec::new(),
             fences: Vec::new(),
-            diagnostics: Vec::new(),
+            diagnostics,
         },
-        anchors: Anchors::new(&events, source, &normalized),
+        anchors,
+        review,
+        crossrefs,
         heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
@@ -83,10 +128,32 @@ fn document_at_depth<'f>(
         images: Vec::new(),
         quotes: Vec::new(),
         bibliography: None,
-        academic_bibliography: false,
+        citations,
         fences,
     };
+    for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
+        renderer.diagnostic(DiagnosticKind::DuplicateLabel, offset);
+    }
     renderer.emit(&events);
+    if renderer.citations.auto_heading
+        && !renderer.citations.entries.is_empty()
+        && !crate::bibliography::has_marker(&renderer.output)
+    {
+        let title = if renderer.crossrefs.japanese {
+            "参考文献"
+        } else {
+            "References"
+        };
+        let id = renderer.anchors.next(None, title);
+        renderer
+            .output
+            .push(html(format!("<h2 id=\"{}\">{title}</h2>\n", escape(&id))));
+        renderer.document.headings.push(Heading {
+            level: 2,
+            id,
+            text: title.into(),
+        });
+    }
     let unsafe_links = local_links::resolve(
         &mut renderer.output,
         &renderer.document.headings,
@@ -122,11 +189,9 @@ fn document_at_depth<'f>(
     crate::table_spans::apply(&mut renderer.output);
     crate::references::resolve(&mut renderer.output, &renderer.anchors.used);
     if let Some(entries) = renderer.bibliography {
-        crate::bibliography::resolve(
-            &mut renderer.output,
-            &entries,
-            renderer.academic_bibliography,
-        );
+        crate::bibliography::resolve(&mut renderer.output, &entries, false);
+    } else if !renderer.citations.entries.is_empty() {
+        crate::bibliography::resolve(&mut renderer.output, &renderer.citations.entries, true);
     }
     push_html(&mut renderer.document.html, renderer.output.into_iter());
     if let std::borrow::Cow::Owned(html) =
@@ -147,10 +212,34 @@ pub(crate) struct FenceRequest {
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceRequest> {
-    let normalized = crate::myst::normalize(&source[body_offset..]);
-    let mut events = parser(&normalized.text).into_offset_iter();
-    let mut requests = Vec::new();
+pub(crate) fn fence_requests(
+    source: &str,
+    options: &RenderOptions,
+) -> Result<Vec<FenceRequest>, MetadataError> {
+    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
+    let normalized = crate::myst::normalize(&body.text);
+    let mut events = document_events(&normalized.text);
+    if review.mark_events(&mut events, &normalized).is_err() {
+        return Ok(Vec::new());
+    }
+    let plan = Plan::new(
+        &events,
+        &normalized.text,
+        metadata.as_ref(),
+        options,
+        |offset| body.original(normalized.original(offset)),
+    );
+    let mut requests: Vec<_> = plan
+        .inputs
+        .into_iter()
+        .map(|input| FenceRequest {
+            offset: input.offset,
+            module: crate::fence::FenceModule::References.name(),
+            info: input.info,
+            source: input.source,
+        })
+        .collect();
+    let mut events = events.into_iter();
     while let Some((event, range)) = events.next() {
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
             continue;
@@ -158,9 +247,7 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
         let Some(module) = crate::fence::FenceModule::for_info(&info) else {
             continue;
         };
-        if module == crate::fence::FenceModule::References
-            && !normalized.text[..range.start].trim().is_empty()
-        {
+        if module == crate::fence::FenceModule::References {
             continue;
         }
         let mut source = String::new();
@@ -172,23 +259,26 @@ pub(crate) fn fence_requests(source: &str, body_offset: usize) -> Vec<FenceReque
             }
         }
         requests.push(FenceRequest {
-            offset: body_offset + normalized.original(range.start),
+            offset: body.original(normalized.original(range.start)),
             module: module.name(),
             info: info.into_string(),
             source,
         });
     }
-    requests
+    requests.sort_by_key(|request| request.offset);
+    Ok(requests)
 }
 
 struct Renderer<'a, 'f> {
     source: &'a str,
-    body_offset: usize,
+    body: &'a SelectedBody<'a>,
     normalized: &'a crate::myst::Normalized<'a>,
     options: &'a RenderOptions,
     output: Vec<Event<'a>>,
     document: Document,
     anchors: Anchors,
+    review: Review,
+    crossrefs: CrossRefs,
     heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
@@ -202,17 +292,26 @@ struct Renderer<'a, 'f> {
     images: Vec<bool>,
     quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
-    academic_bibliography: bool,
+    citations: Citations,
     fences: &'f mut FenceRenderer<'f>,
 }
 
 impl<'a> Renderer<'a, '_> {
+    fn original(&self, offset: usize) -> usize {
+        self.body.original(self.normalized.original(offset))
+    }
+
     fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
         while let Some(((event, range), tail)) = events.split_first() {
             let current = events;
             events = tail;
             let raw = &self.source[range.clone()];
             let output = match event {
+                Event::Start(Tag::Paragraph)
+                    if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
+                {
+                    html(open)
+                }
                 Event::Start(Tag::Paragraph)
                     if let Some(label) = local_links::heading_label(current, self.source) =>
                 {
@@ -237,6 +336,24 @@ impl<'a> Renderer<'a, '_> {
                     let (run, count) = TextRun::read(current, self.source);
                     for span in run.spans() {
                         let event = match span {
+                            Span::Citation(raw, offset)
+                                if self.links.is_empty() && self.citations.declared =>
+                            {
+                                let (markup, unresolved) = self.citations.format(raw, true);
+                                if unresolved {
+                                    self.diagnostic(DiagnosticKind::UnresolvedCitation, offset);
+                                }
+                                html(markup)
+                            }
+                            Span::CrossRef(raw, offset) if self.links.is_empty() => {
+                                let id = &raw[1..];
+                                if let Some(label) = self.crossrefs.label(id) {
+                                    html(format!("<a href=\"#{id}\">{label}</a>"))
+                                } else {
+                                    self.diagnostic(DiagnosticKind::UnresolvedReference, offset);
+                                    span.event()
+                                }
+                            }
                             Span::Term(raw, offset) if self.links.is_empty() => {
                                 match Term::read(raw, self.options) {
                                     Some(term) => self.term(term, offset),
@@ -252,8 +369,7 @@ impl<'a> Renderer<'a, '_> {
                                     }
                                     WikiImage::Unresolved => {
                                         if let Some(target) = Target::wiki(raw) {
-                                            let source_offset =
-                                                self.normalized.original(offset) + self.body_offset;
+                                            let source_offset = self.original(offset);
                                             self.local_links.push(Pending::new(
                                                 self.output.len(),
                                                 target,
@@ -299,11 +415,23 @@ impl<'a> Renderer<'a, '_> {
                 }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, id, .. }) => {
-                    let text = heading_text(tail, self.source, self.options);
+                    let mut text = heading_text(
+                        tail,
+                        self.source,
+                        self.options,
+                        &self.crossrefs,
+                        &self.citations,
+                    );
                     let myst_label = self.heading_label.take();
                     let requested = id.as_deref().filter(|id| valid_id(id)).or(myst_label);
                     if let Some(label) = requested {
                         *self.labels.entry(label.to_owned()).or_default() += 1;
+                    }
+                    let prefix = requested
+                        .filter(|id| !id.starts_with("sec:"))
+                        .and_then(|id| self.crossrefs.label(id));
+                    if let Some(label) = prefix {
+                        text = format!("{label}: {text}");
                     }
                     let id = self.anchors.next(requested, &text);
                     self.document.headings.push(Heading {
@@ -311,12 +439,18 @@ impl<'a> Renderer<'a, '_> {
                         id: id.clone(),
                         text,
                     });
-                    Event::Start(Tag::Heading {
+                    let open = Event::Start(Tag::Heading {
                         level: *level,
                         id: Some(id.into()),
                         classes: Vec::new(),
                         attrs: Vec::new(),
-                    })
+                    });
+                    if let Some(label) = prefix {
+                        self.output.push(open);
+                        html(format!("<strong>{label}</strong>: "))
+                    } else {
+                        open
+                    }
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     let first_line = raw.lines().next().unwrap_or_default();
@@ -369,12 +503,19 @@ impl<'a> Renderer<'a, '_> {
                         let mut words = info.split_whitespace();
                         let language = words.next().unwrap_or_default();
                         let academic = crate::bibliography::is_academic_fence(language);
+                        let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
-                        if language == "word-bibliography"
+                        if academic && self.citations.consumed.contains(&original) {
+                            rendered = Some(String::new());
+                        } else if language == crate::bibliography::LEGACY
                             && self.source[..range.start].trim().is_empty()
-                            && let Some(entries) = crate::bibliography::read(&content)
                         {
-                            self.bibliography = Some(entries);
+                            // This leading block carries metadata. Never publish it
+                            // as a code example if the importer is absent or fails.
+                            self.bibliography = crate::bibliography::read_legacy(&content);
+                            if self.bibliography.is_none() {
+                                self.diagnostic(DiagnosticKind::InvalidBibliography, range.start);
+                            }
                             rendered = Some(String::new());
                         } else if generated_myst
                             && matches!(language, crate::myst::FIGURE | crate::myst::MATH)
@@ -383,27 +524,12 @@ impl<'a> Renderer<'a, '_> {
                         } else if matches!(language, "math" | "latex" | "tex") {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
-                        } else if language != "word-bibliography"
-                            && (!academic || self.source[..range.start].trim().is_empty())
-                            && let Some(result) = (self.fences)(
-                                self.body_offset + self.normalized.original(range.start),
-                                &content,
-                                info,
-                            )
+                        } else if language != crate::bibliography::LEGACY
+                            && !academic
+                            && let Some(result) = (self.fences)(original, &content, info)
                         {
                             match result {
-                                Ok(markup) => {
-                                    if academic
-                                        && let Some(entries) =
-                                            crate::bibliography::read_rendered(&markup)
-                                    {
-                                        self.bibliography = Some(entries);
-                                        self.academic_bibliography = true;
-                                        rendered = Some(String::new());
-                                    } else {
-                                        rendered = Some(markup);
-                                    }
-                                }
+                                Ok(markup) => rendered = Some(markup),
                                 Err(_) => {
                                     let kind = if crate::fence::structured_preview_format(info)
                                         .is_some()
@@ -499,6 +625,16 @@ impl<'a> Renderer<'a, '_> {
                 Event::End(TagEnd::Strikethrough) if !raw.starts_with("~~") => {
                     html("</sub>".into())
                 }
+                Event::Code(_)
+                    if self.images.is_empty()
+                        && let Some(markup) =
+                            self.review.html(self.normalized.original(range.start)) =>
+                {
+                    html(markup.to_owned())
+                }
+                Event::Code(key) if self.images.is_empty() && raw.starts_with("<kbd>") => {
+                    html(format!("<kbd>{}</kbd>", escape(key)))
+                }
                 Event::Code(code)
                     if self.images.is_empty()
                         && self.links.is_empty()
@@ -508,7 +644,7 @@ impl<'a> Renderer<'a, '_> {
                         && let Some(prefix) = text.strip_suffix("{ref}") =>
                 {
                     *text = prefix.to_owned().into();
-                    let source_offset = self.normalized.original(range.start) + self.body_offset;
+                    let source_offset = self.original(range.start);
                     self.local_links
                         .push(Pending::new(self.output.len(), target, source_offset));
                     Event::Text(format!("{{ref}}{raw}").into())
@@ -552,12 +688,12 @@ impl<'a> Renderer<'a, '_> {
             return None;
         }
         let document = document_at_depth(
-            source,
-            0,
+            &SelectedBody::literal(source, 0),
             None,
             self.options,
             self.fences,
             self.table_depth + 1,
+            Review::default(),
         );
         for diagnostic in document.diagnostics {
             self.diagnostic(diagnostic.kind, offset);
@@ -618,12 +754,12 @@ impl<'a> Renderer<'a, '_> {
                 == 1;
             let rendered = if paragraph {
                 let document = document_at_depth(
-                    options.body,
-                    0,
+                    &SelectedBody::literal(options.body, 0),
                     None,
                     self.options,
                     self.fences,
                     self.table_depth,
+                    Review::default(),
                 );
                 for diagnostic in document.diagnostics {
                     self.diagnostic(diagnostic.kind, offset);
@@ -691,7 +827,7 @@ impl<'a> Renderer<'a, '_> {
     fn diagnostic(&mut self, kind: DiagnosticKind, offset: usize) {
         self.document.diagnostics.push(Diagnostic {
             kind,
-            offset: self.normalized.original(offset) + self.body_offset,
+            offset: self.original(offset),
         });
     }
 }
@@ -721,15 +857,31 @@ impl<'a> Term<'a> {
     }
 }
 
-fn heading_text(mut events: &[SpannedEvent<'_>], source: &str, options: &RenderOptions) -> String {
+fn heading_text(
+    mut events: &[SpannedEvent<'_>],
+    source: &str,
+    options: &RenderOptions,
+    crossrefs: &CrossRefs,
+    citations: &Citations,
+) -> String {
     let mut text = String::new();
+    let mut literal = 0usize;
     while let Some(((event, _), tail)) = events.split_first() {
         match event {
             Event::End(TagEnd::Heading(_)) => break,
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => literal += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => literal -= 1,
             Event::Text(_) => {
                 let (run, count) = TextRun::read(events, source);
                 for span in run.spans() {
                     let label = match span {
+                        Span::Citation(raw, _) if literal == 0 && citations.declared => {
+                            text.push_str(&citations.format(raw, false).0);
+                            continue;
+                        }
+                        Span::CrossRef(raw, _) if literal == 0 => {
+                            crossrefs.label(&raw[1..]).unwrap_or(raw)
+                        }
                         Span::Term(raw, _) => {
                             Term::read(raw, options).map_or(raw, |term| term.label)
                         }
@@ -752,6 +904,7 @@ fn heading_text(mut events: &[SpannedEvent<'_>], source: &str, options: &RenderO
 }
 
 struct Anchors {
+    policy: HeadingIds,
     used: HashSet<String>,
     explicit: HashSet<String>,
     suffix: HashMap<String, usize>,
@@ -762,6 +915,7 @@ impl Anchors {
         events: &[SpannedEvent<'_>],
         source: &str,
         normalized: &crate::myst::Normalized<'_>,
+        policy: HeadingIds,
     ) -> Self {
         let explicit = events
             .iter()
@@ -801,6 +955,7 @@ impl Anchors {
             )
             .collect();
         Self {
+            policy,
             used: HashSet::new(),
             explicit,
             suffix: HashMap::new(),
@@ -815,11 +970,17 @@ impl Anchors {
         }
         let base = id
             .filter(|id| valid_id(id))
-            .map_or_else(|| slug(text), str::to_owned);
+            .map_or_else(|| slug(text, self.policy), str::to_owned);
         if !self.explicit.contains(&base) && self.used.insert(base.clone()) {
             return base;
         }
-        let count = self.suffix.entry(base.clone()).or_insert(1);
+        let count = self
+            .suffix
+            .entry(base.clone())
+            .or_insert(match self.policy {
+                HeadingIds::Sites => 1,
+                HeadingIds::Docs => 0,
+            });
         loop {
             *count += 1;
             let candidate = format!("{base}-{count}");
@@ -830,14 +991,48 @@ impl Anchors {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !(id.is_empty() || id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX))
+fn reserved_id(id: &str) -> bool {
+    id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX)
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && !reserved_id(id)
         && id
             .chars()
             .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
 }
 
-fn slug(text: &str) -> String {
+fn slug(text: &str, policy: HeadingIds) -> String {
+    let mut id = match policy {
+        HeadingIds::Sites => sites_slug(text),
+        HeadingIds::Docs => docs_slug(text),
+    };
+    // Mark always publishes a usable target, even for punctuation-only headings.
+    if id.is_empty() {
+        id.push_str("section");
+    }
+    if reserved_id(&id) {
+        id.insert_str(0, "section-");
+    }
+    id
+}
+
+fn docs_slug(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let mut id = String::new();
+    for cluster in text.to_lowercase().graphemes(true) {
+        match cluster.chars().next() {
+            Some(' ' | '-') => id.push('-'),
+            Some(c) if c.is_alphanumeric() || c == '_' => id.push_str(cluster),
+            _ => {}
+        }
+    }
+    id
+}
+
+fn sites_slug(text: &str) -> String {
     let mut slug = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
         if ch == '-' || ch.is_whitespace() {
@@ -851,12 +1046,6 @@ fn slug(text: &str) -> String {
     }
     if slug.ends_with('-') {
         slug.pop();
-    }
-    if slug.is_empty() {
-        slug.push_str("section");
-    }
-    if slug.starts_with(NOTE_PREFIX) || slug.starts_with(REFERENCE_PREFIX) {
-        slug.insert_str(0, "section-");
     }
     slug
 }

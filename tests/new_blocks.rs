@@ -947,7 +947,7 @@ fields:
   - { name: DSCP, range: "8-13" }
   - { name: ECN, start: 14, end: 15 }
   - { name: Total Length, bits: 16 }
-  - { name: Payload Preview, bits: 16 }
+  - { name: Payload Preview, bits: 16, color: slate }
 "#;
         let compact_bitfield = r#"
 packet-beta
@@ -983,6 +983,9 @@ msb true
             let themed = render_fence_with_theme(src, lang, &theme).unwrap().unwrap();
             assert_transparent_svg(&themed, &format!("{lang} themed"));
             let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            if src == yaml_packet {
+                assert!(svg.contains("#475569"), "Docs slate color: {svg}");
+            }
             assert!(
                 svg.contains("#125b9a") && svg.contains("#eef2f6") && svg.contains("#182230"),
                 "{lang}: expected full theme parity in packet SVG: {svg}"

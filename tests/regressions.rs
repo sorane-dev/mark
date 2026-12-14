@@ -537,7 +537,10 @@ fn toc_placeholder_text_is_never_substituted_and_escaped_wiki_image_stays_litera
         doc.html
             .contains(r#"<pre><code class="language-sorane-myst-math">"#)
     );
+}
 
+#[test]
+fn leading_legacy_bibliography_never_exposes_raw_metadata() {
     let bib_source = concat!(
         "\n\n```word-bibliography\n",
         "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\">",
@@ -546,8 +549,19 @@ fn toc_placeholder_text_is_never_substituted_and_escaped_wiki_image_stays_litera
     );
     let bib = docs(bib_source);
     assert!(!bib.html.contains("language-word-bibliography"));
-    assert!(bib.html.contains(r##"href="#sorane-bib-Ref1">1</a>"##));
-    assert!(bib.html.contains(r#"id="sorane-bib-Ref1">書名</li>"#));
+    assert!(!bib.html.contains("b:Sources"));
+    assert!(bib.fences[0].source.contains("書名"));
+    if cfg!(feature = "legacy-word-bibliography") {
+        assert!(bib.diagnostics.is_empty());
+        assert!(bib.html.contains(r##"href="#sorane-bib-Ref1">1</a>"##));
+        assert!(bib.html.contains(r#"id="sorane-bib-Ref1">書名</li>"#));
+    } else {
+        assert_eq!(bib.diagnostics.len(), 1);
+        assert_eq!(bib.diagnostics[0].kind, DiagnosticKind::InvalidBibliography);
+        assert_eq!(bib.diagnostics[0].offset, 2);
+        assert!(!bib.html.contains("書名"));
+        assert!(bib.html.contains("{{cite:Ref1}}"));
+    }
 }
 
 #[test]
@@ -598,9 +612,9 @@ fn unsafe_note_links_wiki_images_and_myst_figures_emit_diagnostics() {
 #[test]
 fn references_and_citations_preserve_nested_links_and_text_events_and_reject_reserved_ids() {
     let source = concat!(
-        "```word-bibliography\n",
-        "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\">",
-        "<b:Source><b:Tag>Ref1</b:Tag><b:Title>参考資料</b:Title></b:Source></b:Sources>\n",
+        "```csl-json preview\n",
+        r#"[{"id":"Ref1","type":"book","title":"参考資料"}]"#,
+        "\n",
         "```\n\n",
         "## 見出し {#intro}\n\n",
         "図 {{seq:figure}} {#intro}\n\n",
@@ -620,11 +634,15 @@ fn references_and_citations_preserve_nested_links_and_text_events_and_reject_res
         "{}",
         doc.html
     );
-    assert!(
-        doc.html.contains(r##"<a href="#sorane-bib-Ref1">1</a>"##),
-        "{}",
-        doc.html
-    );
+    if cfg!(feature = "references") {
+        assert!(
+            doc.html.contains(r##"<a href="#sorane-bib-Ref1">1</a>"##),
+            "{}",
+            doc.html
+        );
+    } else {
+        assert!(doc.html.contains("{{cite:Ref1}}"));
+    }
     assert!(
         doc.html.contains(r#"<a href="https://example.org"><img"#),
         "{}",
