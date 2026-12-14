@@ -31,6 +31,7 @@ const withYaml = (source) => `---\n${source}${source.endsWith("\n") ? "" : "\n"}
 const academic = readFixture("compatibility/academic.md");
 const revisions = readFixture("compatibility/revisions.md");
 const manuals = new Map([
+  ["Front matter variables", readFixture("compatibility/variables.md")],
   ["Docusaurus and Zenn manual", readFixture("compatibility/dialects.md")],
   ["Link card and standards lists", readFixture("compatibility/manual-cards.md")],
   ["Mermaid labels", readFixture("compatibility/mermaid-labels.md")],

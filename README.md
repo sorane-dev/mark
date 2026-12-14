@@ -157,6 +157,17 @@ including any BOM and front matter. Use UTF-8 byte positions in all hosts.
 Inserted placeholders and separators have no source span. In Rust,
 `SelectedBody::source_offset` returns `None` for those bytes.
 
+## Front matter variables
+
+Put reusable values in the `vars` mapping in YAML or TOML front matter.
+For example, `vars: { release: { version: "2.1" } }` supplies
+`{{vars.release.version}}` and `{{release.version}}` in the Markdown body.
+Mark substitutes single-line strings, numbers and booleans, including in
+fence bodies. Unknown keys and escaped placeholders stay literal. Values
+are inserted once as Markdown or fence source. Mark checks public-content
+restrictions again after expansion. Substituted bytes have no source span.
+An expansion that inserts more than 1 MiB produces an error.
+
 ## Heading IDs
 
 The default `heading_ids: "sites"` preserves published Sites URLs. For a Docs
@@ -606,6 +617,27 @@ Generated diagrams, charts, maps, and document previews use transparent SVG
 canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
 `page(fill: ...)` can paint the canvas. QR symbols include their light modules
 and quiet zone, and raw `svg` fences keep their supplied fills.
+
+#### Checking requirement references
+
+Use `check_traceability` in Rust, `check_traceability_json` in Wasm, or
+`checkTraceabilityJson` with the split loader. Supply the body of a
+`traceability` fence and a map from the path in each reference to its source text.
+For example, `adr/intake.md#ADR_014` checks an explicit heading ID in the
+selected Markdown, and `acceptance.feature#REQ_014` checks a tag on a Gherkin
+scenario or on its enclosing rule or feature. An empty `tests` array in
+the result identifies a requirement with no declared test.
+
+```sh
+sorane-render --check-traceability targets.json requirements.yaml
+```
+
+`targets.json` contains Markdown and Gherkin strings keyed by their exact
+paths. A path absent from the map reports `unchecked`. A supplied target
+can report `found`, `missing_fragment`, or `invalid_target`. Malformed
+references report `invalid_reference`. The checker uses only the supplied
+sources. The usual document renderer continues to display the declared
+references in the publication.
 
 #### Link cards and standards lists
 

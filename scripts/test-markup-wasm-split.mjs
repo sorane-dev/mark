@@ -36,6 +36,7 @@ const dialects = read("compatibility/dialects.md");
 const cards = read("compatibility/manual-cards.md");
 const mermaidLabels = read("compatibility/mermaid-labels.md");
 const cases = [
+  ["Front matter variables", read("compatibility/variables.md")],
   ["Docusaurus and Zenn manual", dialects],
   ["Link card and standards lists", cards],
   ["Mermaid labels", mermaidLabels],
@@ -83,6 +84,16 @@ function assertDocument(actual, expected, label) {
 }
 
 const loader = await import(pathToFileURL(resolve(directory, "loader.mjs")));
+const trace = "requirements: [{id: REQ, title: Intake, decisions: ['adr.md#intake'], tests: ['tests.feature#REQ']}]";
+const traceTargets = JSON.stringify({ "adr.md": "# Intake {#intake}" });
+const traceNative = spawnSync(binary, [
+  "--check-traceability", fileURLToPath(new URL("traceability-targets.json", fixtures)), "-",
+], { input: trace, encoding: "utf8" });
+assert.equal(traceNative.status, 0, traceNative.stderr);
+const traceJson = await loader.checkTraceabilityJson(trace, traceTargets);
+assert.equal(traceJson, traceNative.stdout.trimEnd());
+assert.equal(JSON.parse(traceJson)[0].decisions[0].status, "found");
+assert.equal(JSON.parse(traceJson)[0].tests[0].status, "unchecked");
 for (const [name, source] of cases) {
   assertDocument(await loader.renderJson(source, options), nativeJson(source), name);
 }

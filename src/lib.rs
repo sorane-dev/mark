@@ -68,6 +68,10 @@ pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{
     Audience, CriticMarkup, ManualProfile, SelectedBody, SourceSpan, select_body,
 };
+#[cfg(feature = "specifications")]
+pub use spec::traceability::{
+    ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability,
+};
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
@@ -218,25 +222,41 @@ fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
 mod wasm {
     use wasm_bindgen::prelude::*;
 
+    #[cfg(any(feature = "wasm", feature = "specifications"))]
+    fn options(options_json: Option<String>) -> Result<crate::RenderOptions, JsError> {
+        match options_json {
+            Some(json) => {
+                serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
+            }
+            None => Ok(crate::RenderOptions::default()),
+        }
+    }
+
+    /// Check a traceability fence against host-supplied source files.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn check_traceability_json(
+        source: &str,
+        targets_json: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let targets =
+            serde_json::from_str(targets_json).map_err(|error| JsError::new(&error.to_string()))?;
+        let report = crate::check_traceability(source, &targets, &options(options_json)?)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+    }
+
     #[cfg(feature = "wasm")]
     mod document {
         use std::collections::HashMap;
 
+        use super::options;
         use crate::fence::FenceModule;
         use crate::{
-            FenceError, PreviewFormat, RenderOptions, Theme, ThemeTokenSource, preview, render,
-            render_fence,
+            FenceError, PreviewFormat, Theme, ThemeTokenSource, preview, render, render_fence,
         };
         use wasm_bindgen::prelude::*;
-
-        fn options(options_json: Option<String>) -> Result<RenderOptions, JsError> {
-            match options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
-                }
-                None => Ok(RenderOptions::default()),
-            }
-        }
 
         /// Render to the same JSON representation as `sorane-render --json`.
         #[wasm_bindgen]

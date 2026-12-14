@@ -27,6 +27,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut json = false;
     let mut fences_json = false;
     let mut select_json = false;
+    let mut trace_targets = None;
     let mut format = None;
     let mut options = RenderOptions::default();
     let mut has_options = false;
@@ -37,12 +38,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(());
             }
             Some("--json") => json = true,
             Some("--select-json") => select_json = true,
+            Some("--check-traceability") => {
+                trace_targets = Some(
+                    args.next()
+                        .ok_or("--check-traceability requires TARGETS.json")?,
+                );
+            }
             Some("--fences-json") => fences_json = true,
             Some("--format") => {
                 let name = args.next().ok_or("--format requires a name")?;
@@ -74,6 +81,20 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ if input.is_none() => input = Some(arg),
             _ => return Err(format!("expected a single input file\n{USAGE}").into()),
         }
+    }
+    if let Some(targets) = trace_targets {
+        if format.is_some()
+            || fences_json
+            || select_json
+            || json
+            || theme_file.is_some()
+            || token_file.is_some()
+        {
+            return Err(
+                "--check-traceability takes a fence body, targets and --options only".into(),
+            );
+        }
+        return traceability(input, targets, &options);
     }
     if select_json
         && (format.is_some() || fences_json || json || theme_file.is_some() || token_file.is_some())
@@ -158,6 +179,29 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+fn traceability(
+    input: Option<std::ffi::OsString>,
+    targets: std::ffi::OsString,
+    options: &RenderOptions,
+) -> Result<(), Box<dyn Error>> {
+    #[cfg(feature = "specifications")]
+    {
+        let targets = serde_json::from_str(&fs::read_to_string(targets)?)?;
+        let source = match input {
+            Some(file) if file != "-" => fs::read_to_string(file)?,
+            _ => io::read_to_string(io::stdin().lock())?,
+        };
+        let report = sorane_mark::check_traceability(&source, &targets, options)?;
+        println!("{}", serde_json::to_string(&report)?);
+        Ok(())
+    }
+    #[cfg(not(feature = "specifications"))]
+    {
+        let _ = (input, targets, options);
+        Err("--check-traceability requires the specifications feature".into())
+    }
 }
 
 fn main() -> ExitCode {

@@ -995,7 +995,7 @@ fn reserved_id(id: &str) -> bool {
     id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && !reserved_id(id)
         && id

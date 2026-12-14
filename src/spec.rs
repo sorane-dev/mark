@@ -17,7 +17,7 @@ mod openapi;
 mod sarif;
 mod spdx;
 mod table_schema;
-mod traceability;
+pub(crate) mod traceability;
 mod vex;
 
 type Rendered = Result<String, String>;

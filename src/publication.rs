@@ -4,6 +4,7 @@
 //! Never render a private subtree and try to remove it from the HTML afterwards.
 
 mod critic;
+mod vars;
 
 pub use critic::CriticMarkup;
 pub(crate) use critic::Review;
@@ -91,6 +92,7 @@ pub fn select_body<'a>(
     prepare(source, options, false).map(|(_, body, _)| body)
 }
 
+#[derive(Clone, Copy)]
 struct Edition<'a> {
     parent: Option<&'a SelectedBody<'a>>,
     audience: Option<Audience>,
@@ -418,5 +420,6 @@ pub(crate) fn prepare<'a>(
     let edition = Edition::new(metadata.as_ref(), options, start);
     let body = select(&source[start..], &edition)?;
     let (body, review) = critic::apply(body, options.critic_markup, edition, rendering)?;
+    let (body, review) = vars::expand(body, review, metadata.as_ref(), edition)?;
     Ok((metadata, body, review))
 }

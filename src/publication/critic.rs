@@ -235,6 +235,18 @@ const OBJECT: &str = "&#xfffc;";
 pub(crate) struct Review(BTreeMap<usize, Annotation>);
 
 impl Review {
+    pub(super) fn remap(&mut self, copied: &[SourceSpan]) {
+        self.0 = std::mem::take(&mut self.0)
+            .into_iter()
+            .filter_map(|(at, note)| {
+                let index =
+                    copied.partition_point(|run| run.source_start + (run.end - run.start) <= at);
+                let run = copied.get(index)?;
+                (at >= run.source_start).then(|| (run.start + (at - run.source_start), note))
+            })
+            .collect();
+    }
+
     pub(crate) fn mark_events(
         &self,
         events: &mut [SpannedEvent<'_>],
@@ -335,7 +347,7 @@ pub(super) fn apply<'a>(
 
 // Intersect the copied revision runs with the earlier audience-selection
 // runs. Synthetic redaction markers and review objects keep no source span.
-fn compose(parent: &[SourceSpan], edits: Vec<SourceSpan>) -> Vec<SourceSpan> {
+pub(super) fn compose(parent: &[SourceSpan], edits: Vec<SourceSpan>) -> Vec<SourceSpan> {
     let mut spans = Vec::new();
     for edit in edits {
         let stop = edit.source_start + (edit.end - edit.start);
