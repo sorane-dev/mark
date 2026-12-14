@@ -14,7 +14,7 @@ assert.ok(buildDirectory && nativeBinary && flags.every((flag) => flag === "--br
 const compact = flags.includes("--compact");
 const loaderPath = resolve(buildDirectory, "sorane_mark.js");
 const wasmBytes = readFileSync(join(buildDirectory, "sorane_mark_bg.wasm"));
-const { default: init, render_json: renderJson, preview_json: previewJson, fence_html: fenceHtml } = await import(pathToFileURL(loaderPath));
+const { default: init, render_json: renderJson, select_body_json: selectBodyJson, preview_json: previewJson, fence_html: fenceHtml } = await import(pathToFileURL(loaderPath));
 await init({ module_or_path: new WebAssembly.Module(wasmBytes) });
 
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
@@ -125,6 +125,11 @@ for (const [label, source] of cases) {
   nativeJson.set(label, serialized);
 }
 
+const editionSource = readFixture("compatibility/editions.md");
+const selected = spawnSync(nativeBinary, ["--select-json", "-"], { input: editionSource, encoding: "utf8" });
+assert.equal(selected.status, 0, selected.stderr);
+assert.equal(selectBodyJson(editionSource), selected.stdout.trimEnd());
+assert.doesNotMatch(selected.stdout, /PRIVATE/);
 const docsHeadingSource = readFixture("compatibility/docs-headings.md");
 const docsHeadingOptions = fileURLToPath(new URL("docs-options.json", fixtures));
 assert.equal(renderJson(docsHeadingSource, readFixture("docs-options.json")),

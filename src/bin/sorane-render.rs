@@ -5,7 +5,7 @@ use std::{env, error::Error, fs, io, process::ExitCode};
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
     PreviewFormat, RenderOptions, Theme, ThemeTokenSource, preview, render, render_fence,
-    render_fence_with_theme, render_with_theme,
+    render_fence_with_theme, render_with_theme, select_body,
 };
 
 const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE]\n                     [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]";
@@ -26,6 +26,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut json = false;
     let mut fences_json = false;
+    let mut select_json = false;
     let mut format = None;
     let mut options = RenderOptions::default();
     let mut has_options = false;
@@ -36,11 +37,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(());
             }
             Some("--json") => json = true,
+            Some("--select-json") => select_json = true,
             Some("--fences-json") => fences_json = true,
             Some("--format") => {
                 let name = args.next().ok_or("--format requires a name")?;
@@ -73,6 +75,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ => return Err(format!("expected a single input file\n{USAGE}").into()),
         }
     }
+    if select_json
+        && (format.is_some() || fences_json || json || theme_file.is_some() || token_file.is_some())
+    {
+        return Err("--select-json takes Markdown and --options only".into());
+    }
     if fences_json && (format.is_some() || has_options) {
         return Err("--fences-json cannot be combined with --format or --options".into());
     }
@@ -101,7 +108,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
     };
-    if fences_json {
+    if select_json {
+        println!(
+            "{}",
+            serde_json::to_string(&select_body(&source, &options)?)?
+        );
+    } else if fences_json {
         let fences: Vec<FenceInput> = serde_json::from_str(&source)?;
         let output: Vec<FenceOutput> = fences
             .iter()

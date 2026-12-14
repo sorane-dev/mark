@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 pub use fence::{FenceError, render_fence, render_fence_with_theme};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
-pub use publication::{Audience, ManualProfile};
+pub use publication::{Audience, ManualProfile, SelectedBody, SourceSpan, select_body};
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
@@ -230,6 +230,17 @@ mod wasm {
             let document = render(source, &options(options_json)?)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Select the body and its source map without running fence renderers.
+        #[wasm_bindgen]
+        pub fn select_body_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let body = crate::select_body(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&body).map_err(|error| JsError::new(&error.to_string()))
         }
 
         /// A validated theme shared by stylesheet generation and lazy fence modules.

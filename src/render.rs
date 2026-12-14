@@ -9,10 +9,10 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
+use crate::SelectedBody;
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
-use crate::publication::Body;
 use crate::{
     Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
     MetadataError, RenderOptions,
@@ -47,7 +47,7 @@ pub(crate) fn document<'f>(
 }
 
 fn document_at_depth<'f>(
-    body: &Body<'_>,
+    body: &SelectedBody<'_>,
     metadata: Option<Metadata>,
     options: &RenderOptions,
     fences: &'f mut FenceRenderer<'f>,
@@ -187,7 +187,7 @@ pub(crate) fn fence_requests(
 
 struct Renderer<'a, 'f> {
     source: &'a str,
-    body: &'a Body<'a>,
+    body: &'a SelectedBody<'a>,
     normalized: &'a crate::myst::Normalized<'a>,
     options: &'a RenderOptions,
     output: Vec<Event<'a>>,
@@ -556,7 +556,7 @@ impl<'a> Renderer<'a, '_> {
             return None;
         }
         let document = document_at_depth(
-            &Body::literal(source),
+            &SelectedBody::literal(source, 0),
             None,
             self.options,
             self.fences,
@@ -621,7 +621,7 @@ impl<'a> Renderer<'a, '_> {
                 == 1;
             let rendered = if paragraph {
                 let document = document_at_depth(
-                    &Body::literal(options.body),
+                    &SelectedBody::literal(options.body, 0),
                     None,
                     self.options,
                     self.fences,

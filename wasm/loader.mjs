@@ -39,6 +39,12 @@ function load(name) {
   return ready;
 }
 
+/** Get the selected Markdown and source map using the core module alone. */
+export async function selectBodyJson(source, optionsJson) {
+  const core = await load("core");
+  return core.select_body_json(source, optionsJson);
+}
+
 /** Same JSON as the synchronous Rust renderer, with renderer loads on demand. */
 export async function renderJson(source, optionsJson) {
   const core = await load("core");

@@ -99,6 +99,22 @@ result. Keep private data out of metadata and publish only the selected output.
 Hosts that separately index the original source or submit standalone fences
 must apply the same selection themselves.
 
+### Indexing the selected body
+
+Use `select_body(source, &options)` in Rust, `select_body_json` in Wasm, or
+`selectBodyJson` in the split loader to get the Markdown body without metadata.
+This step runs before MyST normalization and does not render any fences.
+
+```sh
+sorane-render --select-json --options tests/fixtures/docs-options.json page.md
+```
+
+The JSON contains `text` and `spans`. Each span maps a copied byte range
+`[start, end)` in `text` to the original file starting at `source_start`,
+including any BOM and front matter. Use UTF-8 byte positions in all hosts.
+Inserted placeholders and separators have no source span. In Rust,
+`SelectedBody::source_offset` returns `None` for those bytes.
+
 ## Heading IDs
 
 The default `heading_ids: "sites"` preserves published Sites URLs. For a Docs

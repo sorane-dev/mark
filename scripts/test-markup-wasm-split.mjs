@@ -106,6 +106,13 @@ const mapsOnly = await import(pathToFileURL(resolve(directory, "maps/sorane_mark
 assert.equal(mapsOnly.render_json, undefined);
 assert.equal(mapsOnly.fence_html("https://example.org", "link"), undefined);
 const core = await import(pathToFileURL(resolve(directory, "core/sorane_mark.js")));
+const selectedBody = JSON.parse(await loader.selectBodyJson(editions, options));
+assert.doesNotMatch(selectedBody.text, /PRIVATE/);
+assert.match(selectedBody.text, /```mermaid/);
+for (const { start, end, source_start } of selectedBody.spans) {
+  assert.deepEqual(Buffer.from(selectedBody.text).subarray(start, end),
+    Buffer.from(editions).subarray(source_start, source_start + (end - start)));
+}
 const handoutRequests = JSON.parse(core.fence_requests_json(editions, options));
 assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
 assert.equal(handoutRequests[0].offset, Buffer.byteLength(editions.slice(0, editions.indexOf("```mermaid"))));
@@ -170,6 +177,12 @@ if (flags.includes("--browser")) {
     const plain = "## [25]{.tcy}日\n\n```rust\nfn main() {}\n```";
     assert.equal(await render(page, plain, options), nativeJson(plain));
     assert.deepEqual(requests, ["/loader.mjs", "/core/sorane_mark.js", wasmPath("core")]);
+    const handoutBody = await page.evaluate(async source => {
+      const api = await import("/loader.mjs");
+      return api.selectBodyJson(source);
+    }, editions);
+    assert.deepEqual(JSON.parse(handoutBody), selectedBody);
+    assert.equal(requests.length, 3, "selection does not load diagrams");
     const hidden = "---\naudience: internal\n---\n:::internal-only\n```plantuml\nPRIVATE\n```\n:::\n";
     const visible = await render(page, hidden, JSON.stringify({ audience: "external" }));
     assert.doesNotMatch(visible, /PRIVATE/);

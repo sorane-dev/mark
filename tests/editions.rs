@@ -152,3 +152,66 @@ fn ambiguous_or_incomplete_controls_do_not_emit_a_partial_document() {
     .unwrap();
     assert!(doc.html.contains("公開記事"));
 }
+
+#[test]
+fn selected_body_has_exact_copied_spans_and_no_private_metadata() {
+    use sorane_mark::select_body;
+    let source = "\u{feff}---\r\ntitle: PRIVATE_META\r\n...\r\n最初 [redacted: PRIVATE] 末尾\r\n:::internal-only\r\nPRIVATE_BODY\r\n:::\r\n## 公開\r\n";
+    let selected = select_body(source, &RenderOptions::default()).unwrap();
+    assert!(
+        !serde_json::to_string(&selected)
+            .unwrap()
+            .contains("PRIVATE")
+    );
+    for span in &selected.spans {
+        let original = &source[span.source_start..span.source_start + (span.end - span.start)];
+        assert_eq!(&selected.text[span.start..span.end], original);
+    }
+    for token in ["最初", "末尾", "## 公開"] {
+        assert_eq!(
+            selected.source_offset(selected.text.find(token).unwrap()),
+            source.find(token)
+        );
+    }
+    assert_eq!(
+        selected.source_offset(selected.text.find("REDACTED").unwrap()),
+        None
+    );
+    assert_eq!(selected.source_offset(selected.text.len()), None);
+    let internal = RenderOptions {
+        audience: Some(Audience::Internal),
+        ..Default::default()
+    };
+    let inside = select_body(source, &internal).unwrap();
+    assert_eq!(
+        inside.source_offset(inside.text.find("PRIVATE").unwrap()),
+        source.find("PRIVATE]")
+    );
+    let empty = select_body("[redacted:   ]", &internal).unwrap();
+    assert!(empty.text.is_empty() && empty.spans.is_empty());
+}
+
+#[test]
+fn selection_cli_matches_the_library_without_rendering_or_partial_output() {
+    use sorane_mark::select_body;
+    let path = "tests/fixtures/compatibility/editions.md";
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+            .arg("--select-json")
+            .args(args)
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--options", "tests/fixtures/docs-options.json"]);
+    assert!(output.status.success());
+    let json = String::from_utf8(output.stdout).unwrap();
+    let body = select_body(SOURCE, &RenderOptions::default()).unwrap();
+    assert_eq!(json.trim_end(), serde_json::to_string(&body).unwrap());
+    assert!(body.text.contains("```mermaid"));
+    assert!(!json.contains("PRIVATE"));
+    for args in [&["--fences-json"][..], &["--json"], &["--format", "csv"]] {
+        let result = run(args);
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+}

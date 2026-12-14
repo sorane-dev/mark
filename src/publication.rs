@@ -6,7 +6,7 @@
 use std::{borrow::Cow, ops::Range};
 
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Metadata, MetadataError, MetadataFormat, RenderOptions, metadata, render};
 
@@ -24,31 +24,66 @@ pub enum ManualProfile {
     Instructor,
 }
 
-/// Each edit records where copying resumed in the output and in the original file.
-/// Unchanged documents only borrow the Markdown body.
-pub(crate) struct Body<'a> {
-    pub text: Cow<'a, str>,
-    start: usize,
-    resumes: Vec<(usize, usize)>,
+/// A verbatim run of bytes in the selected Markdown and the input file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceSpan {
+    /// First byte in the selected body.
+    pub start: usize,
+    /// Exclusive end in the selected body.
+    pub end: usize,
+    /// Corresponding input byte, counting any BOM and front matter.
+    pub source_start: usize,
 }
 
-impl<'a> Body<'a> {
-    pub fn literal(text: &'a str) -> Self {
+/// A handout body without front matter. Only verbatim text has a source span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SelectedBody<'a> {
+    pub text: Cow<'a, str>,
+    pub spans: Vec<SourceSpan>,
+}
+
+impl<'a> SelectedBody<'a> {
+    pub(crate) fn literal(text: &'a str, source_start: usize) -> Self {
+        let mut spans = Vec::new();
+        if !text.is_empty() {
+            spans.push(SourceSpan {
+                start: 0,
+                end: text.len(),
+                source_start,
+            });
+        }
         Self {
             text: Cow::Borrowed(text),
-            start: 0,
-            resumes: Vec::new(),
+            spans,
         }
     }
 
-    pub fn original(&self, offset: usize) -> usize {
-        let index = self.resumes.partition_point(|&(end, _)| end <= offset);
-        if index == 0 {
-            return self.start + offset;
-        }
-        let (rendered, original) = self.resumes[index - 1];
-        original + (offset - rendered)
+    /// Map a UTF-8 byte to the input, or None for generated content and out-of-range offsets.
+    pub fn source_offset(&self, offset: usize) -> Option<usize> {
+        let index = self.spans.partition_point(|span| span.end <= offset);
+        let span = self.spans.get(index)?;
+        (span.start <= offset).then(|| span.source_start + (offset - span.start))
     }
+
+    pub(crate) fn original(&self, offset: usize) -> usize {
+        // Diagnostics on synthetic text (e.g. a redaction marker) point to
+        // the end of the preceding run rather than inside a removed section.
+        self.source_offset(offset).unwrap_or_else(|| {
+            let i = self.spans.partition_point(|span| span.end <= offset);
+            self.spans[..i]
+                .last()
+                .map_or(0, |s| s.source_start + (s.end - s.start))
+        })
+    }
+}
+
+/// Select Markdown for indexing or further parsing without rendering any fences.
+/// Uses exactly the same front matter and visibility rules as document rendering.
+pub fn select_body<'a>(
+    source: &'a str,
+    options: &RenderOptions,
+) -> Result<SelectedBody<'a>, MetadataError> {
+    prepare(source, options).map(|(_, body)| body)
 }
 
 struct Edition {
@@ -128,16 +163,28 @@ const REDACT: &str = "[redacted:";
 struct Edits<'a> {
     text: String,
     cursor: usize,
-    resumes: Vec<(usize, usize)>,
+    spans: Vec<SourceSpan>,
+    start: usize,
     source: &'a str,
 }
 
 impl Edits<'_> {
+    fn copy_to(&mut self, end: usize) {
+        if end > self.cursor {
+            let start = self.text.len();
+            self.text.push_str(&self.source[self.cursor..end]);
+            self.spans.push(SourceSpan {
+                start,
+                end: self.text.len(),
+                source_start: self.start + self.cursor,
+            });
+        }
+    }
+
     fn replace(&mut self, range: Range<usize>, replacement: &str) {
-        self.text.push_str(&self.source[self.cursor..range.start]);
+        self.copy_to(range.start);
         self.text.push_str(replacement);
         self.cursor = range.end;
-        self.resumes.push((self.text.len(), range.end));
     }
 
     fn inline(
@@ -176,7 +223,11 @@ impl Edits<'_> {
             if edition.external(at)? {
                 self.replace(at..offset + end + 1, MASK);
             } else {
-                self.replace(at..offset + end + 1, line[pos..end].trim());
+                let inner = &line[pos..end];
+                let leading = inner.len() - inner.trim_start().len();
+                let start = offset + pos + leading;
+                self.replace(at..start, "");
+                self.replace(start + inner.trim().len()..offset + end + 1, "");
             }
             pos = end + 1;
         }
@@ -257,18 +308,15 @@ fn marker(line: &str) -> &str {
     }
 }
 
-fn select<'a>(source: &'a str, edition: &Edition) -> Result<Body<'a>, MetadataError> {
-    let mut body = Body {
-        start: edition.start,
-        ..Body::literal(source)
-    };
+fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, MetadataError> {
     let slides = edition.slides && source.contains("<!--");
     if !slides && !source.contains(":::") && !source.contains(REDACT) {
-        return Ok(body);
+        return Ok(SelectedBody::literal(source, edition.start));
     }
     let literals = code_ranges(source);
     let mut edits = Edits {
         source,
+        start: edition.start,
         ..Edits::default()
     };
     let mut stack = Vec::<Container>::new();
@@ -335,22 +383,20 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<Body<'a>, MetadataEr
     if let Some(open) = stack.first() {
         return Err(edition.error(open.begin, "unclosed publication container"));
     }
-    if !edits.resumes.is_empty() {
-        edits.text.push_str(&source[edits.cursor..]);
-        body.text = Cow::Owned(edits.text);
-        body.resumes = edits
-            .resumes
-            .into_iter()
-            .map(|(pos, origin)| (pos, edition.start + origin))
-            .collect();
+    if edits.cursor == 0 {
+        return Ok(SelectedBody::literal(source, edition.start));
     }
-    Ok(body)
+    edits.copy_to(source.len());
+    Ok(SelectedBody {
+        text: Cow::Owned(edits.text),
+        spans: edits.spans,
+    })
 }
 
 pub(crate) fn prepare<'a>(
     source: &'a str,
     options: &RenderOptions,
-) -> Result<(Option<Metadata>, Body<'a>), MetadataError> {
+) -> Result<(Option<Metadata>, SelectedBody<'a>), MetadataError> {
     let (metadata, start) = metadata::front_matter(source)?;
     let edition = Edition::new(metadata.as_ref(), options, start);
     let body = select(&source[start..], &edition)?;
