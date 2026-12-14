@@ -949,3 +949,223 @@ CREATE INDEX ix_orders_customer ON orders (customer_id);
     );
     assert!(!dmn_source.contains("<table"), "{dmn_source}");
 }
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn bpmn_xml_renders_gateways_events_flows_subprocesses_and_wrapped_labels() {
+    let xml = concat!(
+        r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" "#,
+        r#"xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" "#,
+        r#"xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" "#,
+        r#"xmlns:di="http://www.omg.org/spec/DD/20100524/DI">"#,
+        r#"<process id="p" name="Intake Process">"#,
+        r#"<laneSet><lane id="l1" name="Front Desk Lane With Long Label"/></laneSet>"#,
+        r#"<intermediateCatchEvent id="catch1" name="Wait"><timerEventDefinition/></intermediateCatchEvent>"#,
+        r#"<userTask id="t1" name="Verify Long Intake Application Documents Quickly" default="seq_def"/>"#,
+        r#"<boundaryEvent id="bnd1" attachedToRef="t1" cancelActivity="false"><timerEventDefinition/></boundaryEvent>"#,
+        r#"<inclusiveGateway id="gw1" name="Route"/>"#,
+        r#"<subProcess id="sub1" name="Subprocess Details"><serviceTask id="sub_inner" name="Check"/></subProcess>"#,
+        r#"<callActivity id="call1" name="External Audit"/>"#,
+        r#"<dataObjectReference id="data1" name="Dossier"/>"#,
+        r#"<textAnnotation id="note1" name="Must complete within 2 days"/>"#,
+        r#"<sequenceFlow id="seq_def" sourceRef="t1" targetRef="gw1"/>"#,
+        r#"<sequenceFlow id="seq_cond" sourceRef="t1" targetRef="call1"><conditionExpression>urgent == true</conditionExpression></sequenceFlow>"#,
+        r#"<messageFlow id="msg1" sourceRef="t1" targetRef="call1" name="Notify"/>"#,
+        r#"<association id="assoc1" sourceRef="t1" targetRef="note1"/>"#,
+        r#"</process>"#,
+        r#"<bpmndi:BPMNDiagram><bpmndi:BPMNPlane bpmnElement="p">"#,
+        r#"<bpmndi:BPMNShape bpmnElement="l1"><dc:Bounds x="0" y="0" width="760" height="240"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="catch1"><dc:Bounds x="20" y="80" width="36" height="36"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="t1"><dc:Bounds x="90" y="70" width="110" height="60"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="bnd1"><dc:Bounds x="160" y="112" width="32" height="32"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="gw1"><dc:Bounds x="240" y="75" width="44" height="44"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="sub1" isExpanded="true"><dc:Bounds x="310" y="30" width="200" height="140"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="sub_inner"><dc:Bounds x="350" y="70" width="90" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="call1"><dc:Bounds x="540" y="70" width="90" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="data1"><dc:Bounds x="240" y="150" width="36" height="46"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="note1"><dc:Bounds x="90" y="160" width="120" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="seq_def"><di:waypoint x="200" y="97"/><di:waypoint x="240" y="97"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="seq_cond"><di:waypoint x="200" y="100"/><di:waypoint x="540" y="95"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="msg1"><di:waypoint x="145" y="70"/><di:waypoint x="585" y="70"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="assoc1"><di:waypoint x="145" y="130"/><di:waypoint x="145" y="160"/></bpmndi:BPMNEdge>"#,
+        r#"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>"#,
+    );
+    let html = render_fence(xml, "bpmn").unwrap().unwrap();
+    let svg = support::decode_svg(&html);
+    assert!(svg.contains(r#"role="img""#), "{svg}");
+    assert!(svg.contains("<title>Intake Process</title>"), "{svg}");
+    assert!(svg.contains(r#"text-anchor="start""#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="4 3""#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="6 4""#), "{svg}");
+    assert!(svg.contains(r#"url(#circle-start)"#), "{svg}");
+    assert!(svg.contains(r#"url(#arrow-open)"#), "{svg}");
+    assert!(svg.contains(r#"stroke-dasharray="2 4""#), "{svg}");
+    assert!(svg.contains(r#"url(#default-slash)"#), "{svg}");
+    assert!(svg.contains(r#"url(#cond-diamond)"#), "{svg}");
+    assert!(svg.contains(r#"stroke-width="3""#), "{svg}");
+    assert!(svg.contains("<tspan "), "{svg}");
+    assert!(svg.contains("Front Desk Lane With Long Label"), "{svg}");
+    let sub_pos = svg.find("Subprocess Details").unwrap();
+    let inner_pos = svg.find(">Check</text>").unwrap();
+    assert!(sub_pos < inner_pos, "{svg}");
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn bpmn_yaml_supports_extended_nodes_inclusive_gateways_and_message_flows() {
+    let source = concat!(
+        "process: { id: review, name: Review }\n",
+        "lanes:\n",
+        "  - { id: desk, name: Desk }\n",
+        "nodes:\n",
+        "  - { id: start, type: startEvent, lane: desk }\n",
+        "  - { id: wait, type: intermediateCatchEvent, name: Wait SLA, lane: desk }\n",
+        "  - { id: gw, type: inclusiveGateway, lane: desk, default: fallback }\n",
+        "  - { id: sub, type: subProcess, name: Verify Docs, lane: desk }\n",
+        "  - { id: ext, type: callActivity, name: External Check }\n",
+        "  - { id: done, type: endEvent }\n",
+        "flows:\n",
+        "  - { from: start, to: wait }\n",
+        "  - { from: wait, to: gw }\n",
+        "  - { from: gw, to: sub, condition: 'score > 0' }\n",
+        "  - { id: fallback, from: gw, to: done, name: Skip }\n",
+        "  - { type: messageFlow, from: sub, to: ext, name: Send request }\n",
+        "  - { type: association, from: ext, to: done, name: Record }\n",
+    );
+    let html = render_fence(source, "bpmn-yaml").unwrap().unwrap();
+    let svg = support::decode_svg(&html);
+    assert!(svg.contains("Wait SLA"), "{svg}");
+    assert!(svg.contains("Verify Docs"), "{svg}");
+    assert!(svg.contains("External Check"), "{svg}");
+    assert!(svg.contains("Skip (default)"), "{svg}");
+    assert!(svg.contains("Send request"), "{svg}");
+
+    let bad_kind = format!("{source}  - {{ type: unknownFlow, from: start, to: done }}\n");
+    assert!(render_fence(&bad_kind, "bpmn-yaml").unwrap().is_err());
+
+    let bad_cond =
+        format!("{source}  - {{ type: messageFlow, from: sub, to: ext, condition: 'x' }}\n");
+    assert!(render_fence(&bad_cond, "bpmn-yaml").unwrap().is_err());
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn structurizr_renders_boundaries_technology_deployment_dynamic_and_dsl() {
+    let workspace = r#"{
+  "model": {
+    "people": [
+      {
+        "id": "u1",
+        "name": "Citizen",
+        "relationships": [
+          { "id": "r1", "sourceId": "u1", "destinationId": "c1", "description": "Submits form", "technology": "HTTPS/JSON" }
+        ]
+      }
+    ],
+    "softwareSystems": [
+      {
+        "id": "sys1",
+        "name": "Intake Platform",
+        "containers": [
+          {
+            "id": "c1",
+            "name": "Web Portal",
+            "technology": "Rust",
+            "description": "Accepts requests",
+            "relationships": [
+              { "id": "r2", "sourceId": "c1", "destinationId": "c2", "description": "Stores", "technology": "SQL" }
+            ]
+          },
+          {
+            "id": "c2",
+            "name": "Records Store",
+            "technology": "PostgreSQL 16",
+            "description": "Primary ledger"
+          }
+        ]
+      }
+    ],
+    "deploymentNodes": [
+      {
+        "id": "dn1",
+        "name": "Production Region",
+        "technology": "Cloud",
+        "children": [
+          {
+            "id": "dn2",
+            "name": "App Host",
+            "technology": "Ubuntu Linux",
+            "containerInstances": [
+              { "id": "ci1", "containerId": "c1" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "views": {
+    "containerViews": [
+      {
+        "key": "Containers",
+        "softwareSystemId": "sys1",
+        "title": "Container Architecture",
+        "description": "Runtime services",
+        "elements": [{ "id": "u1" }, { "id": "c1" }, { "id": "c2" }]
+      }
+    ],
+    "deploymentViews": [
+      {
+        "key": "Prod",
+        "title": "Production Topology",
+        "elements": [{ "id": "dn1" }, { "id": "dn2" }, { "id": "ci1" }]
+      }
+    ],
+    "dynamicViews": [
+      {
+        "key": "Flow",
+        "softwareSystemId": "sys1",
+        "title": "Submission Flow",
+        "elements": [{ "id": "u1" }, { "id": "c1" }, { "id": "c2" }],
+        "relationships": [
+          { "id": "r1", "order": "1" },
+          { "id": "r2", "order": "2", "description": "Writes row" }
+        ]
+      }
+    ]
+  }
+}"#;
+
+    let cont_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Containers")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(cont_svg.contains("Intake Platform"), "{cont_svg}");
+    assert!(cont_svg.contains("Container: Rust"), "{cont_svg}");
+    assert!(cont_svg.contains("HTTPS/JSON"), "{cont_svg}");
+    assert!(cont_svg.contains("Records Store"), "{cont_svg}");
+
+    let dep_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Prod")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(dep_svg.contains("Production Region"), "{dep_svg}");
+    assert!(dep_svg.contains("App Host"), "{dep_svg}");
+    assert!(dep_svg.contains("Web Portal"), "{dep_svg}");
+    assert!(dep_svg.contains("Container: Rust"), "{dep_svg}");
+
+    let dyn_svg = support::decode_svg(
+        &render_fence(workspace, "structurizr view=Flow")
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(dyn_svg.contains("1. Submits form"), "{dyn_svg}");
+    assert!(dyn_svg.contains("2. Writes row"), "{dyn_svg}");
+
+    let dsl = "workspace {\n  model {\n    u = person \"Citizen\"\n    s = softwareSystem \"Intake\"\n    u -> s \"Uses\"\n  }\n  views {\n    systemContext s {\n      include *\n    }\n  }\n}\n";
+    let dsl_svg = support::decode_svg(&render_fence(dsl, "structurizr").unwrap().unwrap());
+    assert!(dsl_svg.contains("Intake"), "{dsl_svg}");
+
+    assert!(render_fence(dsl, "structurizr view=Sys").unwrap().is_err());
+}
