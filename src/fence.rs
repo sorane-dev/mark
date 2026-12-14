@@ -133,11 +133,12 @@ impl FenceModule {
         let preview = first_attr == Some("preview");
         let diagram = first_attr == Some("diagram");
         Some(match language {
+            "graphql" if preview => Self::Specifications,
             "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
             | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
             | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree"
             | "trace-waterfall" | "cargo-metadata" | "go-mod-graph" | "package-lock"
-            | "markdown-outline" | "json-mindmap" => Self::Diagrams,
+            | "markdown-outline" | "json-mindmap" | "packet" | "bitfield" => Self::Diagrams,
             "sql-ddl" | "openapi" | "json-schema" | "json" | "markdown" | "md" if diagram => {
                 Self::Diagrams
             }
@@ -152,6 +153,9 @@ impl FenceModule {
             "bibtex" | "csl-json" if preview => Self::References,
             "abnf" if preview => Self::Grammars,
             "table-schema" | "cyclonedx" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
+            | "jwt" | "jwks" | "cron" | "crontab" | "dotenv" | "env" | "ini" | "properties"
+            | "prometheus" | "openmetrics" | "json-patch" | "json-merge-patch"
+            | "github-actions" | "docker-compose" | "rss" | "atom"
                 if preview =>
             {
                 Self::Specifications
@@ -270,6 +274,10 @@ fn render_module(
             | "cargo-metadata"
             | "go-mod-graph"
             | "package-lock"
+            | "prometheus"
+            | "openmetrics"
+            | "rss"
+            | "atom"
     ) {
         InputLimit::LargeSpec
     } else {
@@ -466,6 +474,8 @@ pub(crate) fn render_image(
             "sql-ddl" => "SQL schema diagram".into(),
             "openapi" => "OpenAPI schema diagram".into(),
             "json-schema" => "JSON Schema diagram".into(),
+            "packet" => "Packet bitfield diagram".into(),
+            "bitfield" => "Register bitfield diagram".into(),
             _ => format!("{language} diagram"),
         });
     let alt = escape(&alt);

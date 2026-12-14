@@ -887,6 +887,85 @@ colors:
             }
         }
     }
+
+    #[test]
+    fn structured_packet_and_bitfield_render_themed_transparent_svgs() {
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+  chart: ["#125b9a", "#0e9f6e"]
+"##,
+        )
+        .unwrap();
+
+        let yaml_packet = r#"
+title: IPv4 Header Prefix
+bits: 32
+fields:
+  - { name: Version, bits: 4, note: "Always 4" }
+  - { name: IHL, bits: 4 }
+  - { name: DSCP, range: "8-13" }
+  - { name: ECN, start: 14, end: 15 }
+  - { name: Total Length, bits: 16 }
+  - { name: Payload Preview, bits: 16 }
+"#;
+        let compact_bitfield = r#"
+packet-beta
+title Control Register
+bits 16
+msb true
+0: "EN"
+1-3: "MODE"
+4-7: "IRQ"
++8: "STATUS"
+"#;
+        let rfc_ascii = concat!(
+            " 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5\n",
+            "+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n",
+            "|   Type    |Code   | Checksum  |\n",
+            "+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n",
+        );
+
+        for (lang, src) in [
+            ("packet", yaml_packet),
+            ("bitfield", compact_bitfield),
+            ("packet", rfc_ascii),
+        ] {
+            let html = render_fence(src, lang).unwrap().unwrap();
+            assert_transparent_svg(&html, lang);
+
+            let meta = render_fence(src, &format!("{lang} caption=\"Layout\" source=full"))
+                .unwrap()
+                .unwrap();
+            assert!(meta.contains("<figcaption>Layout</figcaption>"));
+            assert!(meta.contains("Original "));
+
+            let themed = render_fence_with_theme(src, lang, &theme).unwrap().unwrap();
+            assert_transparent_svg(&themed, &format!("{lang} themed"));
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            assert!(
+                svg.contains("#125b9a") && svg.contains("#eef2f6") && svg.contains("#182230"),
+                "{lang}: expected full theme parity in packet SVG: {svg}"
+            );
+        }
+
+        let invalid = [
+            ("overlap", "0-7: A\n4-11: B\n"),
+            ("zero bits", "fields:\n  - { name: Bad, bits: 0 }\n"),
+            ("inverted range", "7-3: Backwards\n"),
+            ("bad width", "bits 128\n0-7: Byte\n"),
+            ("empty label", "fields:\n  - { name: '  ', bits: 4 }\n"),
+        ];
+        for (name, src) in invalid {
+            assert!(
+                render_fence(src, "packet").unwrap().is_err(),
+                "packet {name} should fail"
+            );
+        }
+    }
 }
 
 #[cfg(feature = "specifications")]
@@ -1168,6 +1247,372 @@ duration_ms: 3.4
             .unwrap();
         assert!(yaml_html.contains("GET /healthz"));
         assert!(yaml_html.contains("3.4 ms"));
+    }
+
+    #[test]
+    fn jwt_and_jwks_previews_handle_claims_warnings_and_redaction() {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let hdr = URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256","typ":"JWT","kid":"k1"}"#);
+        let pld = URL_SAFE_NO_PAD.encode(
+            br#"{"sub":"user-42","email":"alice@example.org","iat":1704067200,"exp":1704070800}"#,
+        );
+        let compact = format!("Bearer {hdr}.{pld}.c2ln");
+
+        let html = render_fence(&compact, "jwt preview redact=email source=full")
+            .unwrap()
+            .unwrap();
+        assert!(html.contains("Unverified (static inspection only)"));
+        assert!(html.contains("HS256"));
+        assert!(html.contains("2024-01-01 00:00:00 UTC"));
+        assert!(html.contains("1h"));
+        assert!(html.contains("&lt;redacted&gt;"));
+        assert!(!html.contains("alice@example.org"));
+        assert!(html.contains("<details class=\"spec-source\"><summary>Original JWT</summary>"));
+
+        let unsigned_hdr =
+            URL_SAFE_NO_PAD.encode(br#"{"alg":"none","jku":"https://evil.test/jwks"}"#);
+        let unsigned_pld = URL_SAFE_NO_PAD.encode(br#"{"sub":"anon"}"#);
+        let warn_html = render_fence(&format!("{unsigned_hdr}.{unsigned_pld}."), "jwt preview")
+            .unwrap()
+            .unwrap();
+        assert!(warn_html.contains("none"));
+        assert!(warn_html.contains("jku"));
+        assert!(warn_html.contains("missing expiration"));
+
+        let rsa_n = URL_SAFE_NO_PAD.encode(vec![1u8; 256]);
+        let jwks = format!(
+            r#"{{
+              "keys": [
+                {{ "kty": "RSA", "kid": "rsa-1", "use": "sig", "alg": "RS256", "n": "{rsa_n}", "e": "AQAB" }},
+                {{ "kty": "EC", "kid": "ec-priv", "crv": "P-256", "x": "abc", "y": "def", "d": "SECRET_EC_PRIVATE_KEY_VALUE" }}
+              ]
+            }}"#
+        );
+        let jwks_html = render_fence(&jwks, "jwks preview layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(jwks_html.contains("2048-bit RSA"));
+        assert!(jwks_html.contains("Curve P-256"));
+        assert!(jwks_html.contains("Present (redacted)"));
+        assert!(!jwks_html.contains("SECRET_EC_PRIVATE_KEY_VALUE"));
+
+        let filtered = render_fence(&jwks, "jwks preview kty=RSA")
+            .unwrap()
+            .unwrap();
+        assert!(filtered.contains("rsa-1"));
+        assert!(!filtered.contains("Curve P-256"));
+    }
+
+    #[test]
+    fn cron_preview_parses_schedules_and_computes_deterministic_utc_runs() {
+        let crontab = concat!(
+            "CRON_TZ=UTC\n",
+            "*/15 * * * * /usr/local/bin/poll\n",
+            "@daily /usr/local/bin/rotate\n",
+            "@reboot /usr/local/bin/boot\n",
+            "0 0 31 2 * /usr/local/bin/never\n",
+        );
+        let html = render_fence(
+            crontab,
+            "cron preview from=2026-01-01T00:00 count=2 source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(html.contains("Every 15 minutes"));
+        assert!(html.contains("2026-01-01 00:00:00 UTC"));
+        assert!(html.contains("2026-01-01 00:15:00 UTC"));
+        assert!(html.contains("No matching UTC occurrences within 4 years"));
+        assert!(html.contains("Original crontab"));
+
+        let yaml_cron = "timezone: Asia/Tokyo\njobs:\n  - name: sync\n    schedule: '30 4 * * 1'\n    command: sync.sh\n";
+        let yaml_html = render_fence(yaml_cron, "crontab preview layout=table")
+            .unwrap()
+            .unwrap();
+        assert!(yaml_html.contains("Asia/Tokyo"));
+        assert!(yaml_html.contains("sync.sh"));
+
+        assert!(
+            render_fence("99 * * * * bad", "cron preview")
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn dotenv_ini_and_properties_mask_secrets_by_default() {
+        let env_src = concat!(
+            "# App config\n",
+            "export API_TOKEN=\"MY_SUPER_SECRET_TOKEN\"\n",
+            "DATABASE_URL=postgres://svc:DB_PASSWORD_SECRET@db.internal:5432/app\n",
+            "APP_ENV=production # inline comment\n",
+        );
+        let masked = render_fence(env_src, "dotenv preview").unwrap().unwrap();
+        assert!(masked.contains("APP_ENV"));
+        assert!(masked.contains("production"));
+        assert!(!masked.contains("MY_SUPER_SECRET_TOKEN"));
+        assert!(!masked.contains("DB_PASSWORD_SECRET"));
+        assert!(masked.contains("postgres://svc:********@db.internal:5432/app"));
+
+        let masked_disclosed = render_fence(env_src, "dotenv preview source=full")
+            .unwrap()
+            .unwrap();
+        let masked_table = masked_disclosed
+            .split("<details class=\"spec-source\">")
+            .next()
+            .unwrap();
+        assert!(!masked_table.contains("MY_SUPER_SECRET_TOKEN"));
+        assert!(masked_disclosed.contains("Original .env"));
+
+        let unmasked = render_fence(env_src, "env preview mask=false prefix=APP_")
+            .unwrap()
+            .unwrap();
+        assert!(unmasked.contains("production"));
+        assert!(!unmasked.contains("API_TOKEN"));
+
+        let ini_src = "[server]\nhost = 127.0.0.1\n\n[auth]\nclient_secret = INI_SECRET_VAL\n";
+        let ini_html = render_fence(ini_src, "ini preview").unwrap().unwrap();
+        assert!(ini_html.contains("127.0.0.1"));
+        assert!(!ini_html.contains("INI_SECRET_VAL"));
+
+        let props_src =
+            "! Java config\napp.title = Hello \\\n  World \\u0021\ndb.password: PROP_SECRET_PW\n";
+        let props_html = render_fence(props_src, "properties preview")
+            .unwrap()
+            .unwrap();
+        assert!(props_html.contains("Hello World !"));
+        assert!(!props_html.contains("PROP_SECRET_PW"));
+    }
+
+    #[test]
+    fn prometheus_and_openmetrics_previews_parse_families_and_samples() {
+        let prom = concat!(
+            "# HELP http_requests_total Total HTTP requests\n",
+            "# TYPE http_requests_total counter\n",
+            "http_requests_total{method=\"GET\",status=\"200\"} 1024 1704067200 # {trace_id=\"abc\"} 1.0\n",
+            "# TYPE request_latency_seconds histogram\n",
+            "request_latency_seconds_bucket{le=\"+Inf\"} +Inf\n",
+            "# EOF\n",
+        );
+        let html = render_fence(
+            prom,
+            "openmetrics preview metric=http_requests_total source=full",
+        )
+        .unwrap()
+        .unwrap();
+        let preview_tables = html
+            .split("<details class=\"spec-source\">")
+            .next()
+            .unwrap();
+        assert!(preview_tables.contains("http_requests_total"));
+        assert!(preview_tables.contains("method=GET, status=200"));
+        assert!(preview_tables.contains("1024"));
+        assert!(!preview_tables.contains("request_latency_seconds"));
+        assert!(html.contains("Original metrics"));
+    }
+
+    #[test]
+    fn json_patch_and_merge_patch_validate_and_simulate() {
+        let patch_doc = r#"{
+          "target": { "user": { "name": "Ada", "role": "guest" }, "tags": ["a"] },
+          "patch": [
+            { "op": "test", "path": "/user/role", "value": "guest" },
+            { "op": "replace", "path": "/user/role", "value": "admin" },
+            { "op": "add", "path": "/tags/-", "value": "b" }
+          ]
+        }"#;
+        let html = render_fence(patch_doc, "json-patch preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(html.contains("RFC 6902"));
+        assert!(html.contains("Applied cleanly"));
+        assert!(html.contains("admin"));
+        assert!(html.contains("Original JSON Patch"));
+
+        let merge_doc = r#"{
+          "target": { "a": 1, "b": "drop", "arr": [1] },
+          "patch": { "a": 2, "b": null, "arr": [3, 4], "nested": { "ok": true } }
+        }"#;
+        let merge_html = render_fence(merge_doc, "json-merge-patch preview")
+            .unwrap()
+            .unwrap();
+        assert!(merge_html.contains("RFC 7396"));
+        assert!(merge_html.contains("delete"));
+        assert!(merge_html.contains("replace array"));
+        assert!(merge_html.contains("Applied cleanly"));
+
+        let bad_move = r#"[{"op":"move","from":"/a","path":"/a/b"}]"#;
+        assert!(
+            render_fence(bad_move, "json-patch preview")
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn github_actions_and_docker_compose_previews_work() {
+        let gha = r#"
+name: CI
+on:
+  push:
+    branches: [main]
+permissions: read-all
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@v4
+      - run: npm test
+"#;
+        let gha_html = render_fence(gha, "github-actions preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(gha_html.contains("SHA-pinned"));
+        assert!(gha_html.contains("Mutable ref"));
+        assert!(gha_html.contains("ubuntu-latest"));
+        assert!(gha_html.contains("Original GitHub Actions workflow"));
+
+        let compose = r#"
+services:
+  db:
+    image: postgres:16
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SUPER_SECRET_DB_PASS
+  web:
+    build: { context: ., dockerfile: Dockerfile }
+    depends_on:
+      db:
+        condition: service_healthy
+"#;
+        let compose_html = render_fence(compose, "docker-compose preview")
+            .unwrap()
+            .unwrap();
+        assert!(compose_html.contains("postgres:16"));
+        assert!(compose_html.contains("db (service_healthy)"));
+        assert!(!compose_html.contains("SUPER_SECRET_DB_PASS"));
+    }
+
+    #[test]
+    fn graphql_preview_parses_sdl_and_operations_while_keeping_diagram_mode() {
+        let gql = r#"
+directive @auth on FIELD_DEFINITION
+scalar DateTime
+enum Role { ADMIN MEMBER }
+union SearchResult = User | Post
+type User @auth {
+  id: ID!
+  posts(limit: Int = 10): [Post!]!
+}
+type Post { id: ID! title: String! }
+query FetchUser($id: ID!) {
+  user(id: $id) { id }
+}
+"#;
+        let preview_html = render_fence(gql, "graphql preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(preview_html.contains("FetchUser"));
+        assert!(preview_html.contains("[Post!]!"));
+        assert!(preview_html.contains("Original GraphQL"));
+        assert!(!preview_html.contains("data:image/svg+xml"));
+
+        #[cfg(feature = "diagrams")]
+        {
+            let diagram_gql = "type User { id: ID! name: String! }";
+            let svg_html = render_fence(diagram_gql, "graphql").unwrap().unwrap();
+            assert!(svg_html.contains("data:image/svg+xml"));
+        }
+
+        assert!(
+            render_fence("this is not graphql {{{", "graphql preview")
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn rss_and_atom_previews_strip_html_and_reject_dtd() {
+        let rss = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Release Notes</title>
+    <link>https://example.org</link>
+    <item>
+      <title>v2.0</title>
+      <link>https://example.org/v2</link>
+      <category>Release</category>
+      <pubDate>Mon, 01 Jan 2026 00:00:00 GMT</pubDate>
+      <description>&lt;p&gt;Faster &lt;b&gt;builds&lt;/b&gt; everywhere.&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>v1.0</title>
+      <category>Legacy</category>
+      <description>Initial release</description>
+    </item>
+  </channel>
+</rss>"#;
+        let rss_html = render_fence(rss, "rss preview category=Release limit=1")
+            .unwrap()
+            .unwrap();
+        assert!(rss_html.contains("Release Notes"));
+        assert!(rss_html.contains("Faster builds everywhere."));
+        assert!(!rss_html.contains("<b>"));
+        assert!(!rss_html.contains("Initial release"));
+
+        let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Security Advisories</title>
+  <link href="https://example.org/feed.xml" rel="self"/>
+  <link href="https://example.org/" rel="alternate"/>
+  <entry>
+    <title>Advisory 1</title>
+    <link href="https://example.org/adv/1"/>
+    <updated>2026-01-02T00:00:00Z</updated>
+    <summary>Patched parser.</summary>
+  </entry>
+</feed>"#;
+        let atom_html = render_fence(atom, "atom preview source=full")
+            .unwrap()
+            .unwrap();
+        assert!(atom_html.contains("Atom 1.0"));
+        assert!(atom_html.contains("Patched parser."));
+        assert!(atom_html.contains("Original Atom"));
+
+        let dtd = "<!DOCTYPE rss [ <!ENTITY x \"y\"> ]><rss version=\"2.0\"><channel><title>X</title></channel></rss>";
+        assert!(render_fence(dtd, "rss preview").unwrap().is_err());
+    }
+
+    #[test]
+    fn bare_preview_gated_wave3_fences_return_none() {
+        let langs = [
+            "jwt",
+            "jwks",
+            "cron",
+            "crontab",
+            "dotenv",
+            "env",
+            "ini",
+            "properties",
+            "prometheus",
+            "openmetrics",
+            "json-patch",
+            "json-merge-patch",
+            "github-actions",
+            "docker-compose",
+            "rss",
+            "atom",
+        ];
+        for lang in langs {
+            assert!(
+                render_fence("placeholder", lang).is_none(),
+                "bare {lang} fence must remain plain code"
+            );
+        }
     }
 }
 

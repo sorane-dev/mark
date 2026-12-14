@@ -395,7 +395,15 @@ Desk --> Applicant: 受付番号
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
-| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax (`caption=` and `source=full`; `svgbob` uses theme colors). |
+| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `packet`, `bitfield` | Static diagrams from text using the ASCII renderer (`caption=`, `source=full`; `svgbob` uses theme colors), plus themed bit-ruler, YAML/JSON, or compact bit-range `packet` / `bitfield` SVGs (`bits=`, `msb=`). |
+| `jwt preview`, `jwks preview` | Unverified static inspection of compact JWTs and JWKS documents with UTC timestamp formatting, security warnings (`alg=none`, missing `exp`), and automatic private/symmetric JWK parameter redaction (`redact=`, `kid=`, `kty=`, `use=`). |
+| `cron preview`, `crontab preview` | Crontab / YAML schedule validation, English summaries, and deterministic next UTC run timestamps (`from=`, `count=1..10`, `seconds=true`). |
+| `dotenv preview` / `env preview`, `ini preview`, `properties preview` | Configuration tables with automatic secret masking (`mask=false` to unmask, `prefix=`, `section=`). |
+| `prometheus preview`, `openmetrics preview` | Prometheus and OpenMetrics family and sample tables (`metric=`, `type=`). |
+| `json-patch preview`, `json-merge-patch preview` | RFC 6902 / RFC 7396 operation validation and in-memory target simulation (`op=`, `layout=tree \| table \| source \| json`). |
+| `github-actions preview`, `docker-compose preview` | CI workflow jobs/steps (including SHA pinning status) and Compose services, ports, volumes, and masked environments (`job=`, `service=`, `mask=`). |
+| `graphql preview` | Pure-Rust GraphQL schema SDL and executable operation preview (`type=`, `kind=`; bare `graphql` keeps rendering a class diagram). |
+| `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport, plus `caption=`. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), or a link to the supplied URL. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
