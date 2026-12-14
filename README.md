@@ -329,11 +329,11 @@ Desk --> Applicant: 受付番号
 | --- | --- |
 | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static diagrams using the Rust parsers' supported syntax. |
 | `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with technology badges and containment boundaries. |
-| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots. A CSV chart uses column bars. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql` | Charts, waveform diagrams, and schema diagrams. YAML and CSV charts support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap and box plots, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
 | `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes. Include background geometry, readable feature labels, a legend, and source attribution. |
-| `gpx preview` | Route and track maps with waypoints, plus an elevation profile when heights are available. |
-| `icalendar preview` | A static event table for an explicit date range and display timezone. |
-| `jsoncanvas` | Static SVG with text, groups, labeled references, and edges at the submitted coordinates. |
+| `gpx preview` | Route and track maps with waypoints, plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
+| `jsoncanvas` | Static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
 | `abnf preview` | Railroad SVG plus the original grammar in a disclosure. |

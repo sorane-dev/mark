@@ -5,9 +5,16 @@ use std::fmt::Write;
 use gpx::Waypoint;
 
 use super::{Feature, Map, Point, Shape};
-use crate::fence::{DiagramImage, attribute, render_image};
+use crate::{
+    fence::{DiagramImage, attribute, render_image},
+    inline::escape,
+};
 
-pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
+pub(crate) fn render(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
     let view = attribute(attrs, "view");
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
@@ -71,7 +78,11 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         )?);
     }
     if view.as_deref() != Some("map") {
-        if let Some(svg) = profile.svg() {
+        let stroke_color = theme
+            .and_then(|t| t.chart_colors().first())
+            .map(String::as_str)
+            .unwrap_or("#12687c");
+        if let Some(svg) = profile.svg(stroke_color) {
             let profile_attrs = if view.as_deref() == Some("profile") {
                 attrs
             } else {
@@ -102,12 +113,15 @@ fn position(map: &mut Map<'_>, waypoint: &Waypoint) -> Result<Point, String> {
 #[derive(Default)]
 struct Profile {
     distance: f64,
+    gain: f64,
+    loss: f64,
     sections: Vec<Vec<Point>>,
 }
 
 impl Profile {
     fn segment(&mut self, positions: &[Point], points: &[Waypoint]) -> Result<(), String> {
         let mut section = Vec::new();
+        let mut prev_height: Option<f64> = None;
         for (index, (position, point)) in positions.iter().zip(points).enumerate() {
             if index > 0 {
                 self.distance += distance(positions[index - 1], *position);
@@ -116,9 +130,23 @@ impl Profile {
                 if !height.is_finite() || height.abs() > 1.0e7 {
                     return Err("GPX elevation must be a finite height in metres".into());
                 }
+                if !section.is_empty()
+                    && let Some(prev) = prev_height
+                {
+                    let delta = height - prev;
+                    if delta > 0.0 {
+                        self.gain += delta;
+                    } else {
+                        self.loss -= delta;
+                    }
+                }
+                prev_height = Some(height);
                 section.push((self.distance, height));
             } else if !section.is_empty() {
                 self.sections.push(std::mem::take(&mut section));
+                prev_height = None;
+            } else {
+                prev_height = None;
             }
         }
         if !section.is_empty() {
@@ -127,7 +155,7 @@ impl Profile {
         Ok(())
     }
 
-    fn svg(&self) -> Option<String> {
+    fn svg(&self, stroke_color: &str) -> Option<String> {
         let (low, high) = self
             .sections
             .iter()
@@ -147,22 +175,69 @@ impl Profile {
                 148.0 - 123.0 * (height - low) / (high - low),
             )
         };
+        let color = escape(stroke_color);
         let mut svg = String::from(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><g font-family="sans-serif" font-size="13" fill="#26374b">"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><path d="M82 86.5H690" fill="none" stroke="#cbd5e1" stroke-dasharray="4 4"/><g font-family="sans-serif" font-size="13" fill="#26374b">"##,
         );
-        write!(svg, r#"<text x="76" y="30" text-anchor="end">{high:.0} m</text><text x="76" y="151" text-anchor="end">{low:.0} m</text><text x="82" y="174">0 km</text><text x="690" y="174" text-anchor="end">{:.2} km</text></g>"#, self.distance / 1000.0).unwrap();
+        write!(
+            svg,
+            r#"<text x="76" y="30" text-anchor="end">{high:.0} m</text>"#
+        )
+        .unwrap();
+        if high - low >= 2.0 {
+            let mid = (high + low) / 2.0;
+            write!(
+                svg,
+                r#"<text x="76" y="90" text-anchor="end">{mid:.0} m</text>"#
+            )
+            .unwrap();
+        }
+        write!(
+            svg,
+            r#"<text x="76" y="151" text-anchor="end">{low:.0} m</text><text x="82" y="174">0 km</text>"#
+        )
+        .unwrap();
+        if self.gain > 0.0 || self.loss > 0.0 {
+            write!(
+                svg,
+                r#"<text x="386" y="174" text-anchor="middle">↑ +{:.0} m / ↓ -{:.0} m</text>"#,
+                self.gain, self.loss
+            )
+            .unwrap();
+        }
+        write!(
+            svg,
+            r#"<text x="690" y="174" text-anchor="end">{:.2} km</text></g>"#,
+            self.distance / 1000.0
+        )
+        .unwrap();
         for section in &self.sections {
             if let [point] = section.as_slice() {
                 let (x, y) = project(*point);
                 write!(
                     svg,
-                    r##"<circle cx="{x:.2}" cy="{y:.2}" r="3" fill="#12687c"/>"##
+                    r#"<circle cx="{x:.2}" cy="{y:.2}" r="3" fill="{color}"/>"#
                 )
                 .unwrap();
             } else {
-                svg.push_str(
-                    r##"<polyline fill="none" stroke="#12687c" stroke-width="2.5" points=""##,
-                );
+                let first = project(section[0]);
+                let last = project(section[section.len() - 1]);
+                write!(svg, r#"<path d="M{:.2} 148 "#, first.0).unwrap();
+                for point in section {
+                    let (x, y) = project(*point);
+                    write!(svg, "L{x:.2} {y:.2} ").unwrap();
+                }
+                write!(
+                    svg,
+                    r#"L{:.2} 148 Z" fill="{color}" fill-opacity="0.12"/>"#,
+                    last.0
+                )
+                .unwrap();
+                write!(
+                    svg,
+                    r#"<polyline fill="none" stroke="{color}" stroke-width="2.5" points=""#
+                )
+                .unwrap();
                 for point in section {
                     let (x, y) = project(*point);
                     write!(svg, "{x:.2},{y:.2} ").unwrap();

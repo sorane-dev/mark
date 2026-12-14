@@ -100,6 +100,7 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "xml" => "Original XML",
         "turtle" => "Original Turtle",
         "ntriples" => "Original N-Triples",
+        "ics" | "icalendar" => "Original iCalendar",
         _ => "Original source",
     }
 }

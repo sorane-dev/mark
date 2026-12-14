@@ -255,7 +255,9 @@ fn render_module(
         #[cfg(feature = "plantuml")]
         FenceModule::Plantuml => plantuml::render(_source, language, attrs),
         #[cfg(feature = "maps")]
-        FenceModule::Maps if language == "gpx" => crate::map::gpx_preview::render(_source, attrs),
+        FenceModule::Maps if language == "gpx" => {
+            crate::map::gpx_preview::render(_source, attrs, _theme)
+        }
         #[cfg(feature = "maps")]
         FenceModule::Maps => crate::map::render(
             _source,
