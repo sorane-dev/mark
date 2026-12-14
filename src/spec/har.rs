@@ -488,17 +488,10 @@ fn format_headers(headers: &[(String, String)]) -> String {
 fn truncate_body(body: &str) -> String {
     let trimmed = body.trim();
     if trimmed.is_empty() {
-        return String::new();
+        String::new()
+    } else {
+        crate::util::truncate_chars(trimmed, MAX_BODY_CHARS)
     }
-    let mut out = String::new();
-    for (idx, ch) in trimmed.chars().enumerate() {
-        if idx >= MAX_BODY_CHARS {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn format_duration(ms: f64) -> String {

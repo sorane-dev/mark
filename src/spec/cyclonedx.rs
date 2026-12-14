@@ -124,15 +124,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 crypto.len().to_string(),
             ]],
         );
-        for section in &sections {
-            let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
-            html.push_str(&table(&section.title, &columns, rows));
-        }
+        disclosure::append_section_tables(&mut html, &sections);
         if include_source {
             append_source_disclosure(&mut html, &config);
         }

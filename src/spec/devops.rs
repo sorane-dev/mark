@@ -103,7 +103,7 @@ pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
                 let first_line = run.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                 (
                     "run",
-                    truncate_compact(first_line.trim(), 80),
+                    crate::util::truncate_within(first_line.trim(), 80),
                     String::new(),
                 )
             } else {
@@ -433,16 +433,6 @@ fn is_sha_pinned_action(uses: &str) -> bool {
     reference.len() >= 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn truncate_compact(raw: &str, max_chars: usize) -> String {
-    if raw.chars().count() <= max_chars {
-        raw.to_owned()
-    } else {
-        let mut s: String = raw.chars().take(max_chars.saturating_sub(1)).collect();
-        s.push('…');
-        s
-    }
-}
-
 fn format_compose_ports(val: &Value) -> String {
     items(val)
         .map(|p| match p {
@@ -518,9 +508,9 @@ fn format_healthcheck(val: &Value) -> String {
         return "disabled".into();
     }
     match map.get("test") {
-        Some(Value::String(s)) => truncate_compact(s, 48),
+        Some(Value::String(s)) => crate::util::truncate_within(s, 48),
         Some(Value::Array(arr)) => {
-            truncate_compact(&arr.iter().map(repr).collect::<Vec<_>>().join(" "), 48)
+            crate::util::truncate_within(&arr.iter().map(repr).collect::<Vec<_>>().join(" "), 48)
         }
         _ => String::new(),
     }

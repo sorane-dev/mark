@@ -14,7 +14,7 @@ use crate::{
         self, Cell, Entry, RenderConfig, Section, append_source_disclosure, parse_include_source,
         render_source_only, render_tree,
     },
-    fence::{DiagramImage, attribute, nonempty_attr, render_image, table},
+    fence::{DiagramImage, attribute, nonempty_attr, render_image},
     inline::escape,
 };
 
@@ -408,14 +408,8 @@ fn render_structured(
     if layout == CanvasLayout::Table {
         let mut html = String::new();
         for section in &sections {
-            let col_refs: Vec<&str> = section.columns.iter().map(String::as_str).collect();
-            let rows = section.entries.iter().map(|entry| {
-                std::iter::once(entry.name.clone())
-                    .chain(entry.cells.iter().map(Cell::table_text))
-                    .collect()
-            });
             let caption = format!("{} · {}", config.title, section.title);
-            html.push_str(&table(&caption, &col_refs, rows));
+            html.push_str(&disclosure::render_section_table(&caption, section));
         }
         if include_source {
             append_source_disclosure(&mut html, config);

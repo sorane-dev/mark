@@ -170,7 +170,7 @@ fn parse_rss_item(node: roxmltree::Node<'_, '_>) -> FeedEntry {
         .collect::<Vec<_>>()
         .join(", ");
     let raw_summary = child_text(node, "description").if_empty_then(|| child_text(node, "encoded"));
-    let summary = truncate_plain(&strip_html_tags(&raw_summary), 240);
+    let summary = crate::util::truncate_within(&strip_html_tags(&raw_summary), 240);
 
     FeedEntry {
         title,
@@ -206,7 +206,7 @@ fn parse_atom(root: roxmltree::Node<'_, '_>) -> Result<ParsedFeedTuple, String> 
             .collect::<Vec<_>>()
             .join(", ");
         let raw_summary = child_text(node, "summary").if_empty_then(|| child_text(node, "content"));
-        let summary = truncate_plain(&strip_html_tags(&raw_summary), 240);
+        let summary = crate::util::truncate_within(&strip_html_tags(&raw_summary), 240);
 
         items.push(FeedEntry {
             title: entry_title,
@@ -287,16 +287,6 @@ fn strip_html_tags(raw: &str) -> String {
         }
     }
     plain.trim().to_owned()
-}
-
-fn truncate_plain(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_owned()
-    } else {
-        let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
 }
 
 trait EmptyFallback {

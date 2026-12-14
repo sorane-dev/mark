@@ -10,6 +10,7 @@ use charts_rs::{
 use serde::Deserialize;
 
 use super::{ChartCommon, Sample, apply_y_axis, scalars};
+pub(super) use crate::util::days_from_civil;
 
 pub(super) struct ExtendedInput {
     pub(super) sort: Option<String>,
@@ -830,7 +831,7 @@ fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
     }
 }
 
-pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
+pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), String> {
     let bytes = raw.as_bytes();
     if bytes.len() != 10
         || bytes[4] != b'-'
@@ -844,10 +845,10 @@ pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
     let year: i64 = raw[..4]
         .parse()
         .map_err(|_| format!("invalid year in {raw}"))?;
-    let month: i64 = raw[5..7]
+    let month: u32 = raw[5..7]
         .parse()
         .map_err(|_| format!("invalid month in {raw}"))?;
-    let day: i64 = raw[8..10]
+    let day: u32 = raw[8..10]
         .parse()
         .map_err(|_| format!("invalid day in {raw}"))?;
     if !(1..=12).contains(&month) {
@@ -864,15 +865,6 @@ pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, i64, i64), String> {
         return Err(format!("invalid day in {raw}"));
     }
     Ok((year, month, day))
-}
-
-pub(super) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 fn check_sankey_acyclic(nodes: &[SankeyNode], links: &[SankeyLink]) -> Result<(), String> {
