@@ -1,4 +1,7 @@
 {
+  "bibliographies": {
+    "library.bib": "@book{guide, title={Reading guide}, author={Smith, Kim}, year={2004}}"
+  },
   "glossary": {
     "desk": {
       "title": "案内係",

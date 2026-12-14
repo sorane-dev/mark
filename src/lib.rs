@@ -24,6 +24,7 @@ mod calendar;
 mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
+mod citations;
 mod crossrefs;
 mod disclosure;
 mod fence;
@@ -86,6 +87,8 @@ pub struct RenderOptions {
     pub audience: Option<Audience>,
     /// Force the training edition, overriding front matter.
     pub manual_profile: Option<ManualProfile>,
+    /// Host-supplied BibTeX or CSL-JSON text keyed by the bibliography path in front matter.
+    pub bibliographies: BTreeMap<String, String>,
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
     pub glossary: BTreeMap<String, GlossaryTerm>,
     /// Published paths or aliases for resolving Obsidian note links.
@@ -163,6 +166,8 @@ pub enum DiagnosticKind {
     DuplicateFootnote,
     DuplicateLabel,
     UnresolvedReference,
+    InvalidBibliography,
+    UnresolvedCitation,
     InvalidFence,
     InvalidMath,
     InvalidStructuredPreview,

@@ -61,10 +61,16 @@ pub(crate) fn valid_id(id: &str) -> bool {
 }
 
 pub(crate) fn is_academic_fence(language: &str) -> bool {
-    matches!(language, "bibtex" | "csl-json")
+    matches!(language, "bib" | "bibtex" | "csl-json")
 }
 
-pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
+pub(crate) struct Entry {
+    pub(crate) id: String,
+    pub(crate) description: String,
+    pub(crate) author_year: Option<String>,
+}
+
+pub(crate) fn read_rendered(html: &str) -> Option<Vec<Entry>> {
     let document = crate::fence::parse_xml(html, 8_192).ok()?;
     let list = document.root_element();
     if !list.has_tag_name("ol")
@@ -76,10 +82,25 @@ pub(crate) fn read_rendered(html: &str) -> Option<Vec<(String, String)>> {
         .filter(roxmltree::Node::is_element)
         .map(|item| {
             let id = item.attribute("id")?.strip_prefix("sorane-bib-")?;
-            (item.has_tag_name("li") && valid_id(id))
-                .then(|| (id.to_owned(), item.text().unwrap_or_default().to_owned()))
+            (item.has_tag_name("li") && valid_id(id)).then(|| Entry {
+                id: id.to_owned(),
+                description: item.text().unwrap_or_default().to_owned(),
+                author_year: item.attribute("data-author-year").map(str::to_owned),
+            })
         })
         .collect()
+}
+
+pub(crate) fn has_marker(events: &[Event<'_>]) -> bool {
+    events.windows(3).any(|window| {
+        matches!(window,
+        [Event::Start(Tag::Paragraph), Event::Text(text), Event::End(TagEnd::Paragraph)]
+        if is_marker(text))
+    })
+}
+
+fn is_marker(text: &str) -> bool {
+    matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
 }
 
 pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)], academic: bool) {
@@ -104,7 +125,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
             Event::Start(Tag::Link { .. }) => link_depth += 1,
             Event::End(TagEnd::Link) => link_depth = link_depth.saturating_sub(1),
             Event::Text(text) if literal_depth == 0 => {
-                if matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
+                if is_marker(text)
                     && matches!(output.last(), Some(Event::Start(Tag::Paragraph)))
                     && matches!(iter.peek(), Some(Event::End(TagEnd::Paragraph)))
                 {
@@ -168,16 +189,27 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
 }
 
 pub(crate) fn list_html(entries: &[(String, String)], academic: bool) -> String {
+    list_with_labels(entries, academic, &[])
+}
+
+pub(crate) fn list_with_labels(
+    entries: &[(String, String)],
+    academic: bool,
+    labels: &[String],
+) -> String {
     let mut list = String::from(if academic {
         "<ol class=\"bibliography bibliography-academic\">"
     } else {
         "<ol class=\"bibliography\">"
     });
-    for (id, description) in entries {
+    for (index, (id, description)) in entries.iter().enumerate() {
+        let label = labels.get(index).map_or_else(String::new, |label| {
+            format!(" data-author-year=\"{}\"", escape(label))
+        });
         use std::fmt::Write;
         write!(
             list,
-            "<li id=\"sorane-bib-{id}\">{}</li>",
+            "<li id=\"sorane-bib-{id}\"{label}>{}</li>",
             escape(description)
         )
         .unwrap();

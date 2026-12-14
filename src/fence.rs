@@ -277,7 +277,7 @@ fn render_module(
         #[cfg(feature = "terminals")]
         FenceModule::Terminals => crate::terminal::render(_source, language, attrs),
         #[cfg(feature = "references")]
-        FenceModule::References => crate::academic::render(_source, language),
+        FenceModule::References => crate::academic::render(_source, language, attrs),
         #[cfg(feature = "grammars")]
         FenceModule::Grammars => crate::grammar::render(_source, attrs, _theme),
         #[allow(unreachable_patterns)]

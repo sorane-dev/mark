@@ -28,7 +28,10 @@ const multiline = readFixture("toml-multiline.md");
 const nativeFences = readFixture("native-fences.md");
 const previewFence = '## データ\n\n```json preview\n{"id":9007199254740993,"value":"<img src=x>"}\n```';
 const withYaml = (source) => `---\n${source}${source.endsWith("\n") ? "" : "\n"}---\n\n## 本文\n`;
+const academic = readFixture("compatibility/academic.md");
 const cases = new Map([
+  ["Academic citations", academic],
+  ["Author-year citations", academic.replace("ieee", "apa")],
   ["Public handout", readFixture("compatibility/editions.md")],
   ["Japanese reference", reference],
   ["TOML front matter", portable],
@@ -222,7 +225,7 @@ if (flags.includes("--browser")) {
       }
     });
     await page.goto("https://markup.test/");
-    const { browserJson, previewJson, fenceJson, diagramJson, mapJson, publicationJson } = await page.evaluate(async ({ source, options, xml, fence, diagrams, mapSource, publication }) => {
+    const { browserJson, previewJson, fenceJson, diagramJson, mapJson, publicationJson, academicJson } = await page.evaluate(async ({ source, options, xml, fence, diagrams, mapSource, publication, academic }) => {
       const { default: initMarkup, render_json: renderMarkup, preview_json: preview } = await import("/sorane_mark.js");
       await initMarkup();
       return {
@@ -232,6 +235,7 @@ if (flags.includes("--browser")) {
         diagramJson: renderMarkup(diagrams, options),
         mapJson: renderMarkup(mapSource, options),
         publicationJson: renderMarkup(publication, options),
+        academicJson: renderMarkup(academic, options),
       };
     }, {
       source: reference,
@@ -241,6 +245,7 @@ if (flags.includes("--browser")) {
       diagrams: nativeFences,
       mapSource: cases.get("Static map"),
       publication: cases.get("Publication links and table merges"),
+      academic,
     });
     assert.equal(normalizePng(browserJson), normalizePng(nativeJson.get("Japanese reference")));
     assert.equal(previewJson, nativePreviews.get("xml"));
@@ -248,8 +253,9 @@ if (flags.includes("--browser")) {
     assert.equal(normalizePng(diagramJson), normalizePng(nativeJson.get("Native Markdown fences")));
     assert.equal(mapJson, nativeJson.get("Static map"));
     assert.equal(publicationJson, nativeJson.get("Publication links and table merges"));
+    assert.equal(academicJson, nativeJson.get("Academic citations"));
     const { html } = JSON.parse(browserJson);
-    await page.setContent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'none'"><main>${html}</main><aside>${JSON.parse(previewJson).html}${JSON.parse(fenceJson).html}</aside><section id="diagrams">${JSON.parse(diagramJson).html}</section><section id="map">${JSON.parse(mapJson).html}</section><section id="publication">${JSON.parse(publicationJson).html}</section>`);
+    await page.setContent(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'none'"><main>${html}</main><aside>${JSON.parse(previewJson).html}${JSON.parse(fenceJson).html}</aside><section id="diagrams">${JSON.parse(diagramJson).html}</section><section id="map">${JSON.parse(mapJson).html}</section><section id="publication">${JSON.parse(publicationJson).html}</section><article>${JSON.parse(academicJson).html}</article>`);
     assert.equal(await page.locator("main h1").textContent(), "公共施設の利用案内");
     assert.ok(await page.locator("math").count() >= 6);
     assert.ok(await page.locator("ruby").count() >= 4);

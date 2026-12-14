@@ -15,15 +15,22 @@ static STYLE: LazyLock<IndependentStyle> = LazyLock::new(|| {
         .expect("the bundled Sorane bibliography style is valid CSL")
 });
 
-pub(crate) fn render(source: &str, language: &str) -> Result<String, String> {
-    let request = BibliographyRequest::new(&STYLE, None, &[]);
+static AUTHOR_YEAR: LazyLock<IndependentStyle> = LazyLock::new(|| {
+    IndependentStyle::from_xml(include_str!("author-year.csl"))
+        .expect("the bundled author-year style is valid CSL")
+});
+
+pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
+    let author_year = crate::fence::attribute(attrs, "citation").as_deref() == Some("apa");
+    let style = if author_year { &*AUTHOR_YEAR } else { &*STYLE };
+    let request = BibliographyRequest::new(style, None, &[]);
     macro_rules! drive {
         ($entries:expr) => {{
             let mut driver = BibliographyDriver::new();
             for entry in $entries {
                 driver.citation(CitationRequest::from_items(
                     vec![CitationItem::with_entry(entry)],
-                    &STYLE,
+                    style,
                     &[],
                 ));
             }
@@ -54,22 +61,34 @@ pub(crate) fn render(source: &str, language: &str) -> Result<String, String> {
         item.content
             .write_buf(&mut description, BufWriteFormat::Plain)
             .expect("writing to String cannot fail");
-        // Keep the same text when the native and Sites pipelines parse the list.
-        let description = description
-            .chars()
-            .map(|ch| match ch {
-                '\r' => '\n',
-                '\0'..='\u{8}'
-                | '\u{b}'..='\u{c}'
-                | '\u{e}'..='\u{1f}'
-                | '\u{fffe}'
-                | '\u{ffff}' => '\u{fffd}',
-                _ => ch,
-            })
-            .collect();
-        entries.push((item.key, description));
+        entries.push((item.key, clean_text(&description)));
     }
-    Ok(bibliography::list_html(&entries, true))
+    // Both bundled styles preserve the input order and issue exactly one
+    // citation per record. Pass the author-year labels through the lazy module.
+    let mut labels = Vec::new();
+    if author_year {
+        for item in rendered.citations {
+            let mut text = String::new();
+            item.citation
+                .write_buf(&mut text, BufWriteFormat::Plain)
+                .expect("writing to String cannot fail");
+            labels.push(clean_text(&text));
+        }
+    }
+    Ok(bibliography::list_with_labels(&entries, true, &labels))
+}
+
+fn clean_text(text: &str) -> String {
+    // Keep the same text when the native and Sites pipelines parse the list.
+    text.chars()
+        .map(|ch| match ch {
+            '\r' => '\n',
+            '\0'..='\u{8}' | '\u{b}'..='\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                '\u{fffd}'
+            }
+            _ => ch,
+        })
+        .collect()
 }
 
 fn validate_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Result<(), String> {

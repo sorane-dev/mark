@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text" default-locale="en-US">
+  <info>
+    <title>Sorane author and year</title>
+    <id>https://sorane.dev/csl/author-year</id>
+    <updated>2026-12-14T00:00:00Z</updated>
+  </info>
+  <macro name="year">
+    <choose>
+      <if variable="issued"><date variable="issued"><date-part name="year"/></date></if>
+      <else><text value="n.d."/></else>
+    </choose>
+  </macro>
+  <citation et-al-min="2" et-al-use-first="1">
+    <layout>
+      <group delimiter=", ">
+        <names variable="author">
+          <name form="short"/>
+          <substitute><text variable="citation-key"/></substitute>
+        </names>
+        <text macro="year"/>
+      </group>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout>
+      <group delimiter=". ">
+        <group delimiter=" ">
+          <names variable="author">
+            <name initialize="false"/>
+            <substitute><names variable="editor"/></substitute>
+          </names>
+          <text macro="year" prefix="(" suffix=")"/>
+        </group>
+        <text variable="title"/>
+        <group delimiter=", ">
+          <text variable="container-title"/>
+          <text variable="volume"/>
+          <text variable="issue"/>
+          <text variable="page"/>
+          <text variable="publisher"/>
+        </group>
+        <choose>
+          <if variable="DOI"><text variable="DOI" prefix="https://doi.org/"/></if>
+          <else><text variable="URL"/></else>
+        </choose>
+      </group>
+    </layout>
+  </bibliography>
+</style>

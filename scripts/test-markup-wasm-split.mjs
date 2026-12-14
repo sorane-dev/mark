@@ -30,7 +30,10 @@ const sample = [
   "> ```", "", "```text", "mermaid はここでは原文", "```", "",
 ].join("\r\n");
 const editions = read("compatibility/editions.md");
+const academic = read("compatibility/academic.md");
 const cases = [
+  ["Academic citations", academic],
+  ["Author-year citations", academic.replace("ieee", "apa")],
   ["Public handout", editions],
   ["Japanese reference", read("reference-ja.md")],
   ["Structured metadata", read("portable.toml.md")],
@@ -122,6 +125,14 @@ const docsIds = JSON.parse(await loader.renderJson(read("compatibility/docs-head
 assert.deepEqual(docsIds.headings.slice(0, 3).map((h) => h.id), ["同じ見出し", "同じ見出し-1", "同じ見出し-2"]);
 const requested = JSON.parse(core.fence_requests_json(data, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(requested)], ["diagrams", "maps", "calendars", "canvases"]);
+const citations = JSON.parse(core.fence_requests_json(academic, options));
+assert.deepEqual(citations.map(({ offset, module, info }) => [offset, module, info]), [
+  [0, "references", "bibtex preview"],
+  [Buffer.byteLength(academic.slice(0, academic.indexOf("```bibtex"))), "references", "bibtex preview"],
+]);
+assert.equal(citations[0].source, JSON.parse(options).bibliographies["library.bib"]);
+assert.ok(citations.every(({ source }) => !source.includes("PRIVATE")));
+assert.deepEqual(JSON.parse(core.fence_requests_json("`[@a]`\n\n```bib\nexample\n```", options)), []);
 const publicationModules = JSON.parse(core.fence_requests_json(references, options)).map(({ module }) => module);
 assert.deepEqual([...new Set(publicationModules)], ["references", "rdf", "terminals"]);
 const semanticModules = JSON.parse(core.fence_requests_json(semantic, options)).map(({ module }) => module);
@@ -243,6 +254,7 @@ if (flags.includes("--browser")) {
     failMaps = false;
     assert.equal(await render(page, sample, options), nativeJson(sample));
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 2);
+    assert.equal(await render(page, academic, options), nativeJson(academic));
     const rendered = await render(page, allModules, options);
     assertDocument(rendered, nativeJson(allModules), "Chromium document");
     const browserThemed = await page.evaluate(async ({ source, themeYaml, themeTokens, options }) => {

@@ -9,6 +9,7 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
+use crate::citations::{Citations, Plan};
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
@@ -56,9 +57,23 @@ fn document_at_depth<'f>(
     let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
     let mut events: Vec<_> = parser(source).into_offset_iter().collect();
+    let mut diagnostics = Vec::new();
+    let citations = Plan::new(&events, source, metadata.as_ref(), options, |offset| {
+        body.original(normalized.original(offset))
+    })
+    .load(
+        |input| fences(input.offset, &input.source, &input.info)?.ok(),
+        &mut diagnostics,
+    );
     let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
     let mut anchors = Anchors::new(&events, source, &normalized, options.heading_ids);
     anchors.explicit.extend(crossrefs.ids().cloned());
+    anchors.used.extend(
+        citations
+            .entries
+            .iter()
+            .map(|(id, _)| format!("sorane-bib-{id}")),
+    );
     let mut renderer = Renderer {
         source,
         body,
@@ -70,7 +85,7 @@ fn document_at_depth<'f>(
             metadata,
             headings: Vec::new(),
             fences: Vec::new(),
-            diagnostics: Vec::new(),
+            diagnostics,
         },
         anchors,
         crossrefs,
@@ -87,13 +102,32 @@ fn document_at_depth<'f>(
         images: Vec::new(),
         quotes: Vec::new(),
         bibliography: None,
-        academic_bibliography: false,
+        citations,
         fences,
     };
     for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
         renderer.diagnostic(DiagnosticKind::DuplicateLabel, offset);
     }
     renderer.emit(&events);
+    if renderer.citations.auto_heading
+        && !renderer.citations.entries.is_empty()
+        && !crate::bibliography::has_marker(&renderer.output)
+    {
+        let title = if renderer.crossrefs.japanese {
+            "参考文献"
+        } else {
+            "References"
+        };
+        let id = renderer.anchors.next(None, title);
+        renderer
+            .output
+            .push(html(format!("<h2 id=\"{}\">{title}</h2>\n", escape(&id))));
+        renderer.document.headings.push(Heading {
+            level: 2,
+            id,
+            text: title.into(),
+        });
+    }
     let unsafe_links = local_links::resolve(
         &mut renderer.output,
         &renderer.document.headings,
@@ -129,11 +163,9 @@ fn document_at_depth<'f>(
     crate::table_spans::apply(&mut renderer.output);
     crate::references::resolve(&mut renderer.output, &renderer.anchors.used);
     if let Some(entries) = renderer.bibliography {
-        crate::bibliography::resolve(
-            &mut renderer.output,
-            &entries,
-            renderer.academic_bibliography,
-        );
+        crate::bibliography::resolve(&mut renderer.output, &entries, false);
+    } else if !renderer.citations.entries.is_empty() {
+        crate::bibliography::resolve(&mut renderer.output, &renderer.citations.entries, true);
     }
     push_html(&mut renderer.document.html, renderer.output.into_iter());
     if let std::borrow::Cow::Owned(html) =
@@ -158,10 +190,27 @@ pub(crate) fn fence_requests(
     source: &str,
     options: &RenderOptions,
 ) -> Result<Vec<FenceRequest>, MetadataError> {
-    let (_, body) = crate::publication::prepare(source, options)?;
+    let (metadata, body) = crate::publication::prepare(source, options)?;
     let normalized = crate::myst::normalize(&body.text);
-    let mut events = parser(&normalized.text).into_offset_iter();
-    let mut requests = Vec::new();
+    let events: Vec<_> = parser(&normalized.text).into_offset_iter().collect();
+    let plan = Plan::new(
+        &events,
+        &normalized.text,
+        metadata.as_ref(),
+        options,
+        |offset| body.original(normalized.original(offset)),
+    );
+    let mut requests: Vec<_> = plan
+        .inputs
+        .into_iter()
+        .map(|input| FenceRequest {
+            offset: input.offset,
+            module: crate::fence::FenceModule::References.name(),
+            info: input.info,
+            source: input.source,
+        })
+        .collect();
+    let mut events = events.into_iter();
     while let Some((event, range)) = events.next() {
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
             continue;
@@ -169,9 +218,7 @@ pub(crate) fn fence_requests(
         let Some(module) = crate::fence::FenceModule::for_info(&info) else {
             continue;
         };
-        if module == crate::fence::FenceModule::References
-            && !normalized.text[..range.start].trim().is_empty()
-        {
+        if module == crate::fence::FenceModule::References {
             continue;
         }
         let mut source = String::new();
@@ -189,6 +236,7 @@ pub(crate) fn fence_requests(
             source,
         });
     }
+    requests.sort_by_key(|request| request.offset);
     Ok(requests)
 }
 
@@ -214,7 +262,7 @@ struct Renderer<'a, 'f> {
     images: Vec<bool>,
     quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
-    academic_bibliography: bool,
+    citations: Citations,
     fences: &'f mut FenceRenderer<'f>,
 }
 
@@ -258,6 +306,15 @@ impl<'a> Renderer<'a, '_> {
                     let (run, count) = TextRun::read(current, self.source);
                     for span in run.spans() {
                         let event = match span {
+                            Span::Citation(raw, offset)
+                                if self.links.is_empty() && self.citations.declared =>
+                            {
+                                let (markup, unresolved) = self.citations.format(raw, true);
+                                if unresolved {
+                                    self.diagnostic(DiagnosticKind::UnresolvedCitation, offset);
+                                }
+                                html(markup)
+                            }
                             Span::CrossRef(raw, offset) if self.links.is_empty() => {
                                 let id = &raw[1..];
                                 if let Some(label) = self.crossrefs.label(id) {
@@ -328,7 +385,13 @@ impl<'a> Renderer<'a, '_> {
                 }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, id, .. }) => {
-                    let mut text = heading_text(tail, self.source, self.options, &self.crossrefs);
+                    let mut text = heading_text(
+                        tail,
+                        self.source,
+                        self.options,
+                        &self.crossrefs,
+                        &self.citations,
+                    );
                     let myst_label = self.heading_label.take();
                     let requested = id.as_deref().filter(|id| valid_id(id)).or(myst_label);
                     if let Some(label) = requested {
@@ -412,7 +475,9 @@ impl<'a> Renderer<'a, '_> {
                         let academic = crate::bibliography::is_academic_fence(language);
                         let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
-                        if language == "word-bibliography"
+                        if academic && self.citations.consumed.contains(&original) {
+                            rendered = Some(String::new());
+                        } else if language == "word-bibliography"
                             && self.source[..range.start].trim().is_empty()
                             && let Some(entries) = crate::bibliography::read(&content)
                         {
@@ -426,22 +491,11 @@ impl<'a> Renderer<'a, '_> {
                             let markup = self.math(&content, MathDisplay::Block, range.start);
                             rendered = Some(format!("{markup}\n"));
                         } else if language != "word-bibliography"
-                            && (!academic || self.source[..range.start].trim().is_empty())
+                            && !academic
                             && let Some(result) = (self.fences)(original, &content, info)
                         {
                             match result {
-                                Ok(markup) => {
-                                    if academic
-                                        && let Some(entries) =
-                                            crate::bibliography::read_rendered(&markup)
-                                    {
-                                        self.bibliography = Some(entries);
-                                        self.academic_bibliography = true;
-                                        rendered = Some(String::new());
-                                    } else {
-                                        rendered = Some(markup);
-                                    }
-                                }
+                                Ok(markup) => rendered = Some(markup),
                                 Err(_) => {
                                     let kind = if crate::fence::structured_preview_format(info)
                                         .is_some()
@@ -762,6 +816,7 @@ fn heading_text(
     source: &str,
     options: &RenderOptions,
     crossrefs: &CrossRefs,
+    citations: &Citations,
 ) -> String {
     let mut text = String::new();
     let mut literal = 0usize;
@@ -774,6 +829,10 @@ fn heading_text(
                 let (run, count) = TextRun::read(events, source);
                 for span in run.spans() {
                     let label = match span {
+                        Span::Citation(raw, _) if literal == 0 && citations.declared => {
+                            text.push_str(&citations.format(raw, false).0);
+                            continue;
+                        }
                         Span::CrossRef(raw, _) if literal == 0 => {
                             crossrefs.label(&raw[1..]).unwrap_or(raw)
                         }

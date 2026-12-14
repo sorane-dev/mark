@@ -53,7 +53,8 @@ cargo run --locked -p sorane-mark --bin sorane-render -- --json page.md
 ```
 
 With `-` or no input path, the command reads from standard input. Supply a JSON
-file with `--options FILE` to resolve glossary terms, linked notes, and images. The [`options.json` test
+file with `--options FILE` to resolve glossary terms, linked notes, images,
+and external bibliographies. The [`options.json` test
 fixture](tests/fixtures/options.json) shows its structure. The `wasm` feature
 exports `render_json(source, options_json)` when targeting `wasm32-unknown-unknown`.
 The JSON result is the same as the native CLI output with `--json`.
@@ -133,6 +134,54 @@ profiles. Mark uses `section` for an otherwise empty ID and reserves footnote ID
 Choose the same profile for preview, publishing, and indexing. Check existing
 fragment links before switching a published site. A link to `#受付-2` goes to
 different headings in the two profiles. Use explicit IDs for permanent links.
+
+## Figure numbers and citations
+
+In the [academic example](tests/fixtures/compatibility/academic.md),
+`@fig:flow` links to `システム構成図 {#fig:flow}`. Labels at the end of a
+paragraph or on a heading may use `fig:`, `tbl:`, `eq:` or `sec:` followed by
+ASCII letters, digits, underscores or hyphens. Each kind has its own counter.
+Section headings keep their titles. Use `lang: ja` for Japanese labels and
+`lang: en` for English. Without a language, Mark checks the selected source
+for kana or kanji. References can precede their targets. Missing or ambiguous
+targets retain the reference text and produce `unresolved_reference` or
+`duplicate_label` diagnostics with original UTF-8 offsets.
+
+With the `references` feature, a citation such as `[@knuth1984, p. 99; @guide]`
+activates plain `bib`, `bibtex` and `csl-json` fences anywhere in the selected
+document. Keys may contain ASCII letters, digits, `_`, `-` and `.`. The list
+includes cited entries in first-use order. Insert `::: bibliography` in its
+own paragraph to place it manually. Otherwise Mark adds a References heading
+and list at the end. Code, link labels, image descriptions, math and escaped
+examples do not activate citation processing.
+
+| Front matter | Inline example |
+| --- | --- |
+| `citation_style: ieee` (default) | `[1, p. 99]` |
+| `citation_style: apa` | `(Knuth, 1984, p. 99)` |
+| `citation_style: sist02` | `1), p. 99` |
+
+These are Docs-compatible inline conventions. Sorane's bundled CSL styles
+format the entries. To supply an external source, set `bibliography: library.bib`
+and pass its contents in `RenderOptions.bibliographies` or the CLI options JSON.
+
+```json
+{
+  "bibliographies": {
+    "library.bib": "@book{guide, title={Reading guide}, author={Smith, Kim}, year={2004}}"
+  }
+}
+```
+
+The host controls which files are available. Mark looks up the exact key
+(`.bib` or `.bibtex` for BibTeX, `.json` for CSL-JSON) without opening files
+or fetching URLs. A missing or invalid host source reports
+`invalid_bibliography` at the start of the document. Conflicting keys across
+sources get no link. Unknown keys in a declared bibliography produce
+`unresolved_citation`. The original inline fences remain in `Document.fences`.
+A leading `bibtex preview` or `csl-json preview` explicitly selects the
+source-order list, including uncited records.
+
 
 ## Live browser preview
 
@@ -546,12 +595,13 @@ for complete examples. Failed previews keep their original fenced source.
   to the WebVTT header title and support `speaker=…`, `ids=true` /
   `chapters=true`, `<c.class>` highlight spans, `layout=table | tree | source`,
   and `source=full`.
-- Put one BibTeX bibliography or CSL-JSON array in the first block after
-  front matter. The Sorane numeric style shows up to 128 entries in input
+- Use `bibtex preview` or `csl-json preview` in the first block after front
+  matter for a complete list. The Sorane numeric style shows up to 128 entries in input
   order. Use `{{cite:Guide#12; Survey}}` for citation links and
   `::: bibliography` to place the list. The list otherwise appears at the
   end of the document, including uncited entries. Later bibliography
-  fences stay as source examples.
+  fences stay as source examples in this mode. See [Figure numbers and citations](#figure-numbers-and-citations)
+  for first-use numbering and external sources.
 
 See [RDF, BibTeX and terminal examples](tests/fixtures/compatibility/linked-data-and-references.md)
 and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).

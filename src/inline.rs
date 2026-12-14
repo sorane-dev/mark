@@ -11,6 +11,7 @@ pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
+        r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
         r"(?P<crossref>@(?:fig|tbl|eq|sec):[a-zA-Z0-9_-]+)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
@@ -81,9 +82,10 @@ impl TextRun {
                     let (start, source_start) = self.offsets[part - 1];
                     source_start + whole.start() - start
                 };
-                let span = if let Some(reference) = get("crossref") {
-                    if text[..whole.start()]
-                        .as_bytes()
+                let span = if let Some(citation) = get("citation") {
+                    Span::Citation(citation, source_offset())
+                } else if let Some(reference) = get("crossref") {
+                    if text.as_bytes()[..whole.start()]
                         .last()
                         .is_some_and(u8::is_ascii_alphanumeric)
                     {
@@ -149,6 +151,7 @@ impl TextRun {
 pub(crate) enum Span<'a> {
     Text(&'a str),
     Ruby(&'a str, &'a str),
+    Citation(&'a str, usize),
     CrossRef(&'a str, usize),
     Term(&'a str, usize),
     Wiki(&'a str, usize),
@@ -160,6 +163,7 @@ impl<'a> Span<'a> {
     pub(crate) fn text(&self) -> &'a str {
         match *self {
             Self::Text(text)
+            | Self::Citation(text, _)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::Wiki(text, _)
@@ -172,6 +176,7 @@ impl<'a> Span<'a> {
     pub(crate) fn event(self) -> Event<'static> {
         match self {
             Self::Text(text)
+            | Self::Citation(text, _)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
