@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
 mod support;
 
 #[cfg(feature = "diagrams")]
@@ -361,6 +360,156 @@ spans:
         let neg = "spans:\n  - { id: a, name: A, start_ms: 0, duration_ms: -1 }\n";
         assert!(render_fence(neg, "trace-waterfall").unwrap().is_err());
     }
+
+    #[test]
+    fn diagram_theme_parity_and_precedence() {
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+  chart: ["#125b9a", "#0e9f6e", "#d97706", "#7c3aed"]
+"##,
+        )
+        .unwrap();
+        let empty_theme = Theme::from_yaml(
+            r##"
+name: empty-surface
+colors:
+  surface: "#ffffff"
+"##,
+        )
+        .unwrap();
+
+        let flow = "flowchart LR\n  A --> B\n";
+        assert_eq!(
+            render_fence_with_theme(flow, "mermaid", &empty_theme)
+                .unwrap()
+                .unwrap(),
+            render_fence(flow, "mermaid").unwrap().unwrap()
+        );
+
+        let themed_flow = render_fence_with_theme(flow, "mermaid", &theme)
+            .unwrap()
+            .unwrap();
+        assert_transparent_svg(&themed_flow, "themed mermaid flowchart");
+        let flow_svg = support::decode_svg(&themed_flow).to_ascii_lowercase();
+        assert!(
+            flow_svg.contains("#125b9a")
+                && flow_svg.contains("#eef2f6")
+                && flow_svg.contains("#182230"),
+            "themed mermaid flowchart missing expected colors: {flow_svg}"
+        );
+
+        let seq = "sequenceDiagram\n  Alice->>Bob: Hello\n";
+        let themed_seq = render_fence_with_theme(seq, "mermaid", &theme)
+            .unwrap()
+            .unwrap();
+        assert_transparent_svg(&themed_seq, "themed mermaid sequence");
+        let seq_svg = support::decode_svg(&themed_seq).to_ascii_lowercase();
+        assert!(
+            seq_svg.contains("#125b9a")
+                || seq_svg.contains("#eef2f6")
+                || seq_svg.contains("#182230"),
+            "themed mermaid sequence missing expected colors: {seq_svg}"
+        );
+
+        let override_flow = "%%{init: {'themeVariables': {'mainBkg': '#112233', 'nodeBorder': '#445566'}}}%%\nflowchart LR\n  A --> B\n";
+        let override_svg = support::decode_svg(
+            &render_fence_with_theme(override_flow, "mermaid", &theme)
+                .unwrap()
+                .unwrap(),
+        )
+        .to_ascii_lowercase();
+        assert!(
+            override_svg.contains("#112233") && override_svg.contains("#445566"),
+            "explicit Mermaid themeVariables override was lost: {override_svg}"
+        );
+        assert!(
+            override_svg.contains("#182230"),
+            "unoverridden theme colors should still apply: {override_svg}"
+        );
+
+        let bpmn_xml = concat!(
+            r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" "#,
+            r#"xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" "#,
+            r#"xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" "#,
+            r#"xmlns:di="http://www.omg.org/spec/DD/20100524/DI">"#,
+            r#"<process id="p"><task id="a" name="A"/><task id="b" name="B"/>"#,
+            r#"<sequenceFlow id="f1" sourceRef="a" targetRef="b" name="Go"/></process>"#,
+            r#"<bpmndi:BPMNDiagram><bpmndi:BPMNPlane bpmnElement="p">"#,
+            r#"<bpmndi:BPMNShape bpmnElement="a"><dc:Bounds x="0" y="30" width="40" height="40"/></bpmndi:BPMNShape>"#,
+            r#"<bpmndi:BPMNShape bpmnElement="b"><dc:Bounds x="180" y="30" width="40" height="40"/></bpmndi:BPMNShape>"#,
+            r#"<bpmndi:BPMNEdge bpmnElement="f1"><di:waypoint x="40" y="50"/><di:waypoint x="180" y="50"/></bpmndi:BPMNEdge>"#,
+            r#"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>"#,
+        );
+        let bpmn_yaml = "process: { id: p1, name: Intake }\nnodes:\n  - { id: start, type: startEvent }\n  - { id: task, type: task, name: Work }\n  - { id: done, type: endEvent }\nflows:\n  - { from: start, to: task }\n  - { from: task, to: done }\n";
+        let structurizr = "workspace {\n  model {\n    u = person \"User\"\n    s = softwareSystem \"App\"\n    u -> s \"Uses\"\n  }\n  views {\n    systemContext s {\n      include *\n    }\n  }\n}\n";
+
+        for (lang, src) in [
+            ("dot", "digraph { a -> b }"),
+            ("d2", "a -> b"),
+            ("bpmn", bpmn_xml),
+            ("bpmn-yaml", bpmn_yaml),
+            ("structurizr", structurizr),
+        ] {
+            let themed = render_fence_with_theme(src, lang, &theme)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{lang} themed failed: {e}"));
+            assert_transparent_svg(&themed, lang);
+            let svg = support::decode_svg(&themed).to_ascii_lowercase();
+            assert!(
+                svg.contains("#125b9a") || svg.contains("#eef2f6") || svg.contains("#182230"),
+                "{lang}: expected theme color in SVG: {svg}"
+            );
+        }
+    }
+
+    #[test]
+    fn universal_captions_and_source_disclosure() {
+        let mermaid = render_fence(
+            "flowchart LR\n  A --> B\n",
+            "mermaid caption=\"Flow\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(mermaid.contains("<figcaption>Flow</figcaption>"));
+        assert!(
+            mermaid.contains("<details class=\"spec-source\"><summary>Original Mermaid</summary>")
+        );
+
+        let chart = render_fence(
+            "type: column\ncategories: [One]\nseries:\n  - A: [1]\n",
+            "chart caption=\"Metrics\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(chart.contains("<figcaption>Metrics</figcaption>"));
+        assert!(chart.contains("<details class=\"spec-source\"><summary>Original chart</summary>"));
+
+        let dot = render_fence("digraph { a -> b }", "dot caption=\"Topology\" source=full")
+            .unwrap()
+            .unwrap();
+        assert!(dot.contains("<figcaption>Topology</figcaption>"));
+        assert!(dot.contains("<details class=\"spec-source\"><summary>Original DOT</summary>"));
+
+        let dbml = render_fence(
+            "Table users {\n  id integer [pk]\n}\n",
+            "dbml table=users source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(dbml.contains("<details class=\"spec-source\"><summary>Original DBML</summary>"));
+
+        let trace = render_fence(
+            "spans:\n  - { id: s1, service: api, name: call, start_ms: 0, duration_ms: 10 }\n",
+            "otel-trace preview source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(trace.matches("<details class=\"spec-source\">").count(), 1);
+    }
 }
 
 #[cfg(feature = "specifications")]
@@ -642,5 +791,213 @@ duration_ms: 3.4
             .unwrap();
         assert!(yaml_html.contains("GET /healthz"));
         assert!(yaml_html.contains("3.4 ms"));
+    }
+}
+
+#[cfg(feature = "canvases")]
+mod canvases {
+    use super::support;
+    use sorane_mark::{RenderOptions, Theme, render, render_fence, render_fence_with_theme};
+
+    #[test]
+    fn jsoncanvas_supports_themes_captions_and_layouts() {
+        let board = r##"{
+          "nodes": [
+            { "id": "g1", "type": "group", "x": 0, "y": 0, "width": 400, "height": 220, "label": "Service Group" },
+            { "id": "t1", "type": "text", "x": 20, "y": 40, "width": 160, "height": 80, "text": "# API\nHandles requests" },
+            { "id": "l1", "type": "link", "x": 220, "y": 40, "width": 160, "height": 80, "url": "https://example.org" }
+          ],
+          "edges": [
+            { "id": "e1", "fromNode": "t1", "toNode": "l1", "label": "calls" }
+          ]
+        }"##;
+        let theme = Theme::from_yaml(
+            r##"
+colors:
+  primary: "#125b9a"
+  text: "#182230"
+  surface_subtle: "#eef2f6"
+"##,
+        )
+        .unwrap();
+
+        let themed = render_fence_with_theme(
+            board,
+            "jsoncanvas caption=\"Architecture\" source=full",
+            &theme,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(themed.contains("<figcaption>Architecture</figcaption>"));
+        assert!(
+            themed
+                .contains("<details class=\"spec-source\"><summary>Original JSON Canvas</summary>")
+        );
+        let svg = support::decode_svg(&themed).to_ascii_lowercase();
+        assert!(svg.contains("#125b9a"));
+        assert!(svg.contains("#182230"));
+        assert!(svg.contains("#eef2f6"));
+
+        let tree = render_fence(board, "jsoncanvas layout=tree title=\"Canvas Tree\"")
+            .unwrap()
+            .unwrap();
+        assert!(tree.contains("spec-preview"));
+        assert!(tree.contains("Canvas Tree"));
+        assert!(tree.contains("Service Group"));
+        assert!(tree.contains("calls"));
+
+        let tbl = render_fence(
+            board,
+            "jsoncanvas layout=table title=\"Canvas Table\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(tbl.contains("<table class=\"sorane-spec\">"));
+        assert!(tbl.contains("Canvas Table"));
+        assert!(tbl.contains("Handles requests"));
+        assert!(
+            tbl.contains("<details class=\"spec-source\"><summary>Original JSON Canvas</summary>")
+        );
+
+        let src = render_fence(board, "jsoncanvas layout=source")
+            .unwrap()
+            .unwrap();
+        assert!(src.contains("<figcaption>JSON Canvas</figcaption>"));
+        assert!(src.contains("language-json"));
+
+        assert!(
+            render_fence(board, "jsoncanvas layout=grid")
+                .unwrap()
+                .is_err()
+        );
+
+        let bad_color_board = r##"{"nodes":[{"id":"n1","type":"text","x":0,"y":0,"width":100,"height":60,"color":"#zzz","text":"Bad"}],"edges":[]}"##;
+        assert!(
+            render_fence(bad_color_board, "jsoncanvas layout=source")
+                .unwrap()
+                .is_err()
+        );
+        let doc = render(
+            &format!("```jsoncanvas layout=source\n{bad_color_board}\n```"),
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(doc.diagnostics.len(), 1);
+    }
+}
+
+#[cfg(feature = "maps")]
+mod maps_captions {
+    use sorane_mark::render_fence;
+
+    #[test]
+    fn maps_support_caption_fallback_and_source_disclosure() {
+        let point = r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[139.767,35.681]},"properties":{"name":"Tokyo"}}"#;
+        let captioned = render_fence(point, "geojson caption=\"Tokyo Station\"")
+            .unwrap()
+            .unwrap();
+        assert!(captioned.contains("<figcaption>Tokyo Station</figcaption>"));
+
+        let attr_wins = render_fence(
+            point,
+            "geojson attribution=\"OSM Contributors\" caption=\"Ignored\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(attr_wins.contains("<figcaption>OSM Contributors</figcaption>"));
+        assert!(!attr_wins.contains("Ignored"));
+        assert!(
+            attr_wins
+                .contains("<details class=\"spec-source\"><summary>Original GeoJSON</summary>")
+        );
+
+        let gpx = r#"<gpx version="1.1" creator="test"><trk><trkseg><trkpt lat="35.0" lon="135.0"><ele>10</ele></trkpt><trkpt lat="35.01" lon="135.01"><ele>50</ele></trkpt></trkseg></trk></gpx>"#;
+        let profile = render_fence(gpx, "gpx preview view=profile source=full")
+            .unwrap()
+            .unwrap();
+        assert!(profile.contains("<details class=\"spec-source\"><summary>Original GPX</summary>"));
+    }
+}
+
+#[cfg(feature = "plantuml")]
+mod plantuml_captions {
+    use sorane_mark::render_fence;
+
+    #[test]
+    fn plantuml_supports_caption_and_source_disclosure() {
+        let html = render_fence(
+            "@startuml\nAlice -> Bob: Hi\n@enduml",
+            "plantuml caption=\"Sequence\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(html.contains("<figcaption>Sequence</figcaption>"));
+        assert!(
+            html.contains("<details class=\"spec-source\"><summary>Original PlantUML</summary>")
+        );
+    }
+}
+
+mod core_blocks {
+    use super::support;
+    use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
+
+    #[test]
+    fn qr_supports_size_ec_caption_and_source_disclosure() {
+        let html = render_fence(
+            "https://example.org",
+            "qr size=240 ec=H caption=\"Scan me\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(html.contains("<figcaption>Scan me</figcaption>"));
+        assert!(
+            html.contains("<details class=\"spec-source\"><summary>Original QR data</summary>")
+        );
+
+        let svg = support::decode_svg(&html);
+        let doc = roxmltree::Document::parse(&svg).expect("valid QR SVG");
+        let width: u32 = doc
+            .root_element()
+            .attribute("width")
+            .expect("QR SVG width")
+            .parse()
+            .expect("numeric QR width");
+        assert!(width >= 240, "expected QR width >= 240, got {width}");
+
+        assert!(
+            render_fence("https://example.org", "qr size=10")
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            render_fence("https://example.org", "qr ec=Z")
+                .unwrap()
+                .is_err()
+        );
+
+        let bad_doc = render(
+            "```qrcode ec=INVALID\nhttps://example.org\n```\n",
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(bad_doc.diagnostics.len(), 1);
+        assert!(matches!(
+            bad_doc.diagnostics[0].kind,
+            DiagnosticKind::InvalidFence
+        ));
+        assert!(bad_doc.html.contains("https://example.org"));
+    }
+
+    #[test]
+    fn svg_supports_caption_and_source_disclosure() {
+        let html = render_fence(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>"#,
+            "svg caption=\"Inline\" source=full",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(html.contains("<figcaption>Inline</figcaption>"));
+        assert!(html.contains("<details class=\"spec-source\"><summary>Original SVG</summary>"));
     }
 }

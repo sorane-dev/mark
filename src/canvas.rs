@@ -9,7 +9,22 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::{fence::nonempty_attr, inline::escape};
+use crate::{
+    disclosure::{
+        self, Cell, Entry, RenderConfig, Section, append_source_disclosure, parse_include_source,
+        render_source_only, render_tree,
+    },
+    fence::{DiagramImage, attribute, nonempty_attr, render_image, table},
+    inline::escape,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanvasLayout {
+    Svg,
+    Tree,
+    Table,
+    Source,
+}
 
 #[derive(Deserialize)]
 struct Canvas {
@@ -79,7 +94,23 @@ enum End {
     Arrow,
 }
 
-pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
+fn parse_canvas_layout(attrs: &str) -> Result<CanvasLayout, String> {
+    match attribute(attrs, "layout").as_deref() {
+        None | Some("svg") => Ok(CanvasLayout::Svg),
+        Some("tree") => Ok(CanvasLayout::Tree),
+        Some("table") => Ok(CanvasLayout::Table),
+        Some("source") => Ok(CanvasLayout::Source),
+        Some(_) => Err("expected layout=svg, tree, table, or source".into()),
+    }
+}
+
+pub(crate) fn render(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let layout = parse_canvas_layout(attrs)?;
+    let include_source = parse_include_source(attrs)?;
     let canvas: Canvas = serde_json::from_str(source).map_err(|error| error.to_string())?;
     if canvas.nodes.is_empty() || canvas.nodes.len() > 256 || canvas.edges.len() > 512 {
         return Err("expected 1–256 Canvas nodes and at most 512 edges".into());
@@ -106,8 +137,15 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         bottom = bottom.max(node.y + node.height as i32);
     }
 
+    let edge_fallback = theme.and_then(|t| t.color("primary")).unwrap_or("#46596d");
+    let border_fallback = theme.and_then(|t| t.color("primary")).unwrap_or("#64748b");
+    let card_fill = theme
+        .and_then(|t| t.color("surface_subtle"))
+        .unwrap_or("#fff");
+    let ink = theme.and_then(|t| t.color("text")).unwrap_or("#182435");
+
     let mut edge_ids = HashSet::new();
-    let mut marker_colors = vec!["#46596d"];
+    let mut marker_colors = vec![edge_fallback];
     let mut prepared_edges = Vec::with_capacity(canvas.edges.len());
     for edge in &canvas.edges {
         if edge.id.is_empty() || !edge_ids.insert(edge.id.as_str()) {
@@ -119,8 +157,8 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         let to = nodes
             .get(edge.to_node.as_str())
             .ok_or("edge references a missing destination node")?;
-        let stroke = color(edge.color.as_deref(), "#46596d")?;
-        let marker_id = if stroke == "#46596d" {
+        let stroke = color(edge.color.as_deref(), edge_fallback)?;
+        let marker_id = if stroke == edge_fallback {
             "arrow".to_owned()
         } else {
             let pos = marker_colors[1..]
@@ -206,6 +244,27 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     }
 
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Canvas".into());
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang: "json",
+        source_label: disclosure::source_label_for_lang("jsoncanvas"),
+        include_source,
+    };
+
+    for node in &canvas.nodes {
+        color(node.color.as_deref(), border_fallback)?;
+    }
+
+    if layout == CanvasLayout::Source {
+        return Ok(render_source_only(&config));
+    }
+
+    if matches!(layout, CanvasLayout::Tree | CanvasLayout::Table) {
+        return render_structured(&config, &canvas, &nodes, layout, include_source);
+    }
+
     let width = right - left + 96;
     let height = bottom - top + 96;
     let scale = 1.0_f64
@@ -219,7 +278,11 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         top - 48,
         escape(&title)
     );
-    svg.push_str(r##"<marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#46596d"/></marker>"##);
+    write!(
+        svg,
+        r#"<marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="{edge_fallback}"/></marker>"#
+    )
+    .unwrap();
     for (idx, fill) in marker_colors.iter().enumerate().skip(1) {
         write!(
             svg,
@@ -230,13 +293,120 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     svg.push_str("</defs>");
     // JSON Canvas explicitly stores node stacking order in the array; draw edges above nodes/groups.
     for (index, node) in canvas.nodes.iter().enumerate() {
-        node.render(&mut svg, index)?;
+        node.render(&mut svg, index, border_fallback, card_fill, ink)?;
     }
     for edge in &prepared_edges {
-        render_prepared_edge(&mut svg, edge);
+        render_prepared_edge(&mut svg, edge, ink, card_fill);
     }
     svg.push_str("</svg>");
-    Ok(svg)
+    let mut html = render_image(source, "jsoncanvas", attrs, DiagramImage::Svg(svg))?;
+    if include_source {
+        append_source_disclosure(&mut html, &config);
+    }
+    Ok(html)
+}
+
+fn render_structured(
+    config: &RenderConfig<'_>,
+    canvas: &Canvas,
+    nodes: &HashMap<&str, &Node>,
+    layout: CanvasLayout,
+    include_source: bool,
+) -> Result<String, String> {
+    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
+    let node_entries: Vec<Entry> = canvas
+        .nodes
+        .iter()
+        .map(|node| {
+            let (kind, content) = match &node.content {
+                Content::Text { text } => ("text", plain_markdown(text)),
+                Content::File { file, subpath } => (
+                    "file",
+                    format!("{file}{}", subpath.as_deref().unwrap_or_default()),
+                ),
+                Content::Link { url } => ("link", url.clone()),
+                Content::Group { label } => ("group", label.clone().unwrap_or_default()),
+            };
+            let pos = format!("{}, {} ({}×{})", node.x, node.y, node.width, node.height);
+            Entry {
+                name: node.id.clone(),
+                cells: [
+                    kind.to_owned(),
+                    content,
+                    pos,
+                    node.color.clone().unwrap_or_default(),
+                ]
+                .into_iter()
+                .map(Cell::Text)
+                .collect(),
+            }
+        })
+        .collect();
+
+    let node_label = |id: &str| {
+        nodes.get(id).map_or_else(
+            || id.to_owned(),
+            |node| match &node.content {
+                Content::Group { label: Some(l) } if !l.trim().is_empty() => format!("{l} ({id})"),
+                Content::File { file, .. } if !file.trim().is_empty() => format!("{file} ({id})"),
+                _ => id.to_owned(),
+            },
+        )
+    };
+    let edge_entries: Vec<Entry> = canvas
+        .edges
+        .iter()
+        .map(|edge| Entry {
+            name: node_label(&edge.from_node),
+            cells: [
+                node_label(&edge.to_node),
+                edge.label.clone().unwrap_or_default(),
+                edge.color.clone().unwrap_or_default(),
+            ]
+            .into_iter()
+            .map(Cell::Text)
+            .collect(),
+        })
+        .collect();
+
+    let mut sections = vec![Section {
+        title: "Nodes".into(),
+        columns: cols(&["ID", "Type", "Content", "Position", "Color"]),
+        entries: node_entries,
+    }];
+    if !edge_entries.is_empty() {
+        sections.push(Section {
+            title: "Edges".into(),
+            columns: cols(&["From", "To", "Label", "Color"]),
+            entries: edge_entries,
+        });
+    }
+
+    if layout == CanvasLayout::Table {
+        let mut html = String::new();
+        for section in &sections {
+            let col_refs: Vec<&str> = section.columns.iter().map(String::as_str).collect();
+            let rows = section.entries.iter().map(|entry| {
+                std::iter::once(entry.name.clone())
+                    .chain(entry.cells.iter().map(Cell::table_text))
+                    .collect()
+            });
+            let caption = format!("{} · {}", config.title, section.title);
+            html.push_str(&table(&caption, &col_refs, rows));
+        }
+        if include_source {
+            append_source_disclosure(&mut html, config);
+        }
+        return Ok(html);
+    }
+
+    let node_count = canvas.nodes.len().to_string();
+    let edge_count = canvas.edges.len().to_string();
+    Ok(render_tree(
+        config,
+        &[("Nodes", &node_count), ("Edges", &edge_count)],
+        &sections,
+    ))
 }
 
 struct PreparedEdge<'a> {
@@ -277,14 +447,21 @@ impl Node {
         }
     }
 
-    fn render(&self, svg: &mut String, index: usize) -> Result<(), String> {
+    fn render(
+        &self,
+        svg: &mut String,
+        index: usize,
+        border_fallback: &str,
+        card_fill: &str,
+        ink: &str,
+    ) -> Result<(), String> {
         let group = matches!(self.content, Content::Group { .. });
-        let color = color(self.color.as_deref(), "#64748b")?;
+        let color = color(self.color.as_deref(), border_fallback)?;
         let (x, y, width, height) = (self.x, self.y, self.width, self.height);
         let (fill, opacity) = if group {
             (color, "0.10")
         } else {
-            ("#fff", "1")
+            (card_fill, "1")
         };
         let (kind, body) = match &self.content {
             Content::Text { text } => ("text", plain_markdown(text)),
@@ -297,7 +474,7 @@ impl Node {
         };
         write!(svg, r#"<g class="canvas-{kind}"><rect x="{x}" y="{y}" width="{width}" height="{height}" rx="5" fill="{fill}" fill-opacity="{opacity}" stroke="{color}" stroke-width="2"/><clipPath id="node-{index}"><rect x="{x}" y="{y}" width="{width}" height="{height}"/></clipPath>"#).unwrap();
         if !body.trim().is_empty() && width >= 28 && height >= 24 {
-            write!(svg, r##"<text x="{}" y="{}" clip-path="url(#node-{index})" fill="#182435" font-family="sans-serif" font-size="14">"##, x + 10, y + 18).unwrap();
+            write!(svg, r##"<text x="{}" y="{}" clip-path="url(#node-{index})" fill="{ink}" font-family="sans-serif" font-size="14">"##, x + 10, y + 18).unwrap();
             let rows = ((height - 6) / 18) as usize;
             let columns = ((width - 20) / 8) as usize;
             for (line_index, line) in wrap(&body, columns, rows).iter().enumerate() {
@@ -329,7 +506,7 @@ fn facing(from: &Node, to: &Node) -> Side {
     }
 }
 
-fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>) {
+fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>, ink: &str, halo: &str) {
     let start_marker = if edge.from_arrow {
         format!(" marker-start=\"url(#{})\"", edge.marker_id)
     } else {
@@ -349,7 +526,7 @@ fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>) {
     if let Some(label) = edge.label {
         write!(
             svg,
-            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#182435" stroke="#fff" stroke-width="3" paint-order="stroke">{}</text>"##,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="{ink}" stroke="{halo}" stroke-width="3" paint-order="stroke">{}</text>"##,
             edge.mx,
             edge.my,
             escape(label)

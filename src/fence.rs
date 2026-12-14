@@ -273,7 +273,11 @@ fn render_module(
         }
         #[cfg(feature = "maps")]
         FenceModule::Maps => crate::map::render(_source, language == "topojson", attrs, _theme)
-            .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
+            .and_then(|svg| {
+                let mut html = render_image(_source, language, attrs, DiagramImage::Svg(svg))?;
+                crate::disclosure::maybe_append_source(&mut html, _source, language, attrs)?;
+                Ok(html)
+            }),
         #[cfg(feature = "browser-mockups")]
         FenceModule::BrowserMockups => crate::browser::render(_source, attrs)
             .and_then(|image| render_image(_source, language, attrs, image)),
@@ -282,8 +286,7 @@ fn render_module(
         #[cfg(feature = "calendars")]
         FenceModule::Calendars => crate::calendar::render(_source, attrs),
         #[cfg(feature = "canvases")]
-        FenceModule::Canvases => crate::canvas::render(_source, attrs)
-            .and_then(|svg| render_image(_source, language, attrs, DiagramImage::Svg(svg))),
+        FenceModule::Canvases => crate::canvas::render(_source, attrs, _theme),
         #[cfg(feature = "rdf")]
         FenceModule::Rdf => crate::rdf::render(_source, language, attrs),
         #[cfg(feature = "terminals")]
@@ -375,16 +378,21 @@ fn render_core(
             .ok_or_else(|| "invalid Word bibliography".into()),
         "link" | "url" => render_link(source, attrs),
         "qr" | "qrcode" => {
-            qr(source).and_then(|svg| render_image(source, language, attrs, DiagramImage::Svg(svg)))
+            let svg = qr(source, attrs)?;
+            let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
+            crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+            Ok(html)
         }
         "svg" => {
             validate_user_svg(source)?;
-            render_image(
+            let mut html = render_image(
                 source,
                 language,
                 attrs,
                 DiagramImage::Svg(source.to_owned()),
-            )
+            )?;
+            crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
+            Ok(html)
         }
         "diff" | "patch" => crate::patch::render(source, attrs),
         "vtt" | "webvtt" | "srt" => crate::transcript::render(source, language != "srt", attrs),
@@ -443,9 +451,10 @@ pub(crate) fn render_image(
     // SVG is an image document, isolated from the page (including IDs and CSS).
     let encoded = STANDARD.encode(bytes);
     let caption = match language {
-        "geojson" | "topojson" | "gpx" | "gpx-profile" => nonempty_attr(attrs, "attribution"),
-        "typst" => nonempty_attr(attrs, "caption"),
-        _ => None,
+        "geojson" | "topojson" | "gpx" | "gpx-profile" => {
+            nonempty_attr(attrs, "attribution").or_else(|| nonempty_attr(attrs, "caption"))
+        }
+        _ => nonempty_attr(attrs, "caption"),
     }
     .map(|text| format!("<figcaption>{}</figcaption>", escape(&text)))
     .unwrap_or_default();
@@ -601,15 +610,28 @@ fn check_svg_use<'a>(
     Ok(())
 }
 
-fn qr(source: &str) -> Result<String, String> {
+fn qr(source: &str, attrs: &str) -> Result<String, String> {
     let data = source.trim();
     if data.is_empty() {
         return Err("QR data is empty".into());
     }
-    qrcode::QrCode::new(data)
+    let size = uint_attr(attrs, "size", 180, 64, 1_024, || {
+        "expected QR size between 64 and 1024".into()
+    })?;
+    let ec = match attribute(attrs, "ec").as_deref() {
+        None => qrcode::EcLevel::M,
+        Some(raw) => match raw.trim().to_ascii_uppercase().as_str() {
+            "L" => qrcode::EcLevel::L,
+            "M" => qrcode::EcLevel::M,
+            "Q" => qrcode::EcLevel::Q,
+            "H" => qrcode::EcLevel::H,
+            _ => return Err("expected ec=L, M, Q, or H".into()),
+        },
+    };
+    qrcode::QrCode::with_error_correction_level(data, ec)
         .map(|code| {
             code.render::<qrcode::render::svg::Color<'_>>()
-                .min_dimensions(180, 180)
+                .min_dimensions(size, size)
                 .build()
         })
         .map_err(|error| error.to_string())
@@ -716,7 +738,12 @@ pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
     })
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications", feature = "rdf"))]
+#[cfg(any(
+    feature = "diagrams",
+    feature = "specifications",
+    feature = "rdf",
+    feature = "canvases"
+))]
 pub(crate) fn table(
     caption: &str,
     headers: &[&str],
