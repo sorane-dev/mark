@@ -2,10 +2,17 @@
 
 use serde_json::Value;
 
-use super::{Rendered, entries, items, nonempty_attr, repr, table, text, value};
+use crate::disclosure::{
+    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+    parse_layout, render_source_only, render_tree, source_label_for_lang,
+};
+
+use super::{Rendered, entries, items, nonempty_attr, repr, table, text, value_with_lang};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let schema = value(source)?;
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let (schema, source_lang) = value_with_lang(source)?;
     let fields = schema["fields"]
         .as_array()
         .ok_or("expected a Table Schema fields array")?;
@@ -13,6 +20,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Err("expected 1–256 Table Schema fields".into());
     }
     let mut rows = Vec::new();
+    let mut tree_entries = Vec::new();
     for field in fields {
         let name = text(&field["name"]);
         if name.trim().is_empty() {
@@ -28,23 +36,54 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             Some(_) => return Err(format!("expected a boolean required constraint for {name}")),
         };
         let format = text(&field["format"]);
+        let title_val = repr(&field["title"]);
+        let type_val: String = field["type"].as_str().unwrap_or("any").into();
+        let format_val: String = format.strip_prefix("fmt:").unwrap_or(format).into();
+        let missing_val = field
+            .get("missingValues")
+            .or_else(|| schema.get("missingValues"))
+            .map_or_else(|| "[\"\"]".into(), repr);
+        let constraint_pairs: Vec<(String, String)> = entries(constraints)
+            .filter(|(key, _)| *key != "required")
+            .map(|(key, value)| (key.to_owned(), repr(value)))
+            .collect();
+        let constraints_str = entries(constraints)
+            .filter(|(key, _)| *key != "required")
+            .map(|(key, value)| format!("{key}: {value}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let categories_val = repr(&field["categories"]);
+        let description_val = repr(&field["description"]);
+
+        if layout == Layout::Tree {
+            tree_entries.push(Entry {
+                name: name.into(),
+                cells: vec![
+                    Cell::Text(title_val.clone()),
+                    Cell::Text(type_val.clone()),
+                    Cell::Text(format_val.clone()),
+                    Cell::Text(required.into()),
+                    Cell::Text(missing_val.clone()),
+                    Cell::Fields {
+                        values: constraint_pairs,
+                        table_labels: false,
+                    },
+                    Cell::Text(categories_val.clone()),
+                    Cell::Text(description_val.clone()),
+                ],
+            });
+        }
+
         rows.push(vec![
             name.into(),
-            repr(&field["title"]),
-            field["type"].as_str().unwrap_or("any").into(),
-            format.strip_prefix("fmt:").unwrap_or(format).into(),
+            title_val,
+            type_val,
+            format_val,
             required.into(),
-            field
-                .get("missingValues")
-                .or_else(|| schema.get("missingValues"))
-                .map_or_else(|| "[\"\"]".into(), repr),
-            entries(constraints)
-                .filter(|(key, _)| *key != "required")
-                .map(|(key, value)| format!("{key}: {value}"))
-                .collect::<Vec<_>>()
-                .join(" · "),
-            repr(&field["categories"]),
-            repr(&field["description"]),
+            missing_val,
+            constraints_str,
+            categories_val,
+            description_val,
         ]);
     }
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| {
@@ -53,21 +92,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             .unwrap_or("Table Schema")
             .to_owned()
     });
-    let mut html = table(
-        &title,
-        &[
-            "Field",
-            "Title",
-            "Type",
-            "Format",
-            "Required",
-            "Missing values",
-            "Constraints",
-            "Categories",
-            "Description",
-        ],
-        rows,
-    );
     let mut keys = Vec::new();
     if let Some(key) = schema.get("primaryKey") {
         keys.push(vec![
@@ -104,14 +128,95 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             names_list(&reference["fields"])?,
         ]);
     }
-    if !keys.is_empty() {
-        html.push_str(&table(
-            "Keys",
-            &["Kind", "Fields", "Resource", "Referenced fields"],
-            keys,
-        ));
+
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang,
+        source_label: source_label_for_lang(source_lang),
+        include_source,
+    };
+
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = table(
+                &title,
+                &[
+                    "Field",
+                    "Title",
+                    "Type",
+                    "Format",
+                    "Required",
+                    "Missing values",
+                    "Constraints",
+                    "Categories",
+                    "Description",
+                ],
+                rows,
+            );
+            if !keys.is_empty() {
+                html.push_str(&table(
+                    "Keys",
+                    &["Kind", "Fields", "Resource", "Referenced fields"],
+                    keys,
+                ));
+            }
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let fields_count = tree_entries.len().to_string();
+            let keys_count = keys.len().to_string();
+            let table_missing = schema.get("missingValues").map(repr).unwrap_or_default();
+            let overview = [
+                ("Fields", fields_count.as_str()),
+                ("Keys", keys_count.as_str()),
+                ("Missing values", table_missing.as_str()),
+            ];
+            let mut sections = vec![Section {
+                title: "Fields".into(),
+                columns: vec![
+                    "Field".into(),
+                    "Title".into(),
+                    "Type".into(),
+                    "Format".into(),
+                    "Required".into(),
+                    "Missing values".into(),
+                    "Constraints".into(),
+                    "Categories".into(),
+                    "Description".into(),
+                ],
+                entries: tree_entries,
+            }];
+            if !keys.is_empty() {
+                let key_entries = keys
+                    .into_iter()
+                    .map(|mut row| {
+                        let name = row.remove(0);
+                        Entry {
+                            name,
+                            cells: row.into_iter().map(Cell::Text).collect(),
+                        }
+                    })
+                    .collect();
+                sections.push(Section {
+                    title: "Keys".into(),
+                    columns: vec![
+                        "Kind".into(),
+                        "Fields".into(),
+                        "Resource".into(),
+                        "Referenced fields".into(),
+                    ],
+                    entries: key_entries,
+                });
+            }
+            Ok(render_tree(&config, &overview, &sections))
+        }
     }
-    Ok(html)
 }
 
 fn names_list(value: &Value) -> Result<String, String> {

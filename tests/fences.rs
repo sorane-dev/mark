@@ -591,3 +591,361 @@ fn specifications_bound_row_expansion_and_xml_dtd_and_support_flow_yaml() {
     assert!(!openapi_html.contains("<caption>Request</caption>"));
     assert!(openapi_html.contains("<caption>Responses</caption>"));
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn openapi_disclosure_layout_and_rich_schema_types() {
+    let spec = concat!(
+        "openapi: 3.1.0\n",
+        "info:\n",
+        "  title: Orders API\n",
+        "  version: 2.0.0\n",
+        "paths:\n",
+        "  /orders:\n",
+        "    get:\n",
+        "      operationId: listOrders\n",
+        "      summary: List orders\n",
+        "      deprecated: true\n",
+        "      parameters:\n",
+        "        - name: cursor\n",
+        "          in: query\n",
+        "          required: false\n",
+        "          schema: {type: [\"string\", \"null\"], format: uuid}\n",
+        "      responses:\n",
+        "        \"200\":\n",
+        "          description: Order page\n",
+        "          content:\n",
+        "            application/json:\n",
+        "              schema:\n",
+        "                type: array\n",
+        "                items:\n",
+        "                  $ref: '#/components/schemas/Order'\n",
+        "    post:\n",
+        "      operationId: createOrder\n",
+        "      summary: Create order\n",
+        "      requestBody:\n",
+        "        required: true\n",
+        "        content:\n",
+        "          application/json:\n",
+        "            schema:\n",
+        "              oneOf:\n",
+        "                - $ref: '#/components/schemas/Order'\n",
+        "                - type: string\n",
+        "                  format: uri\n",
+        "      responses:\n",
+        "        \"201\":\n",
+        "          description: Created\n",
+        "components:\n",
+        "  schemas:\n",
+        "    Order:\n",
+        "      type: object\n",
+        "      description: Purchase order\n",
+        "      required: [id]\n",
+        "      properties:\n",
+        "        id:\n",
+        "          type: string\n",
+        "          format: uuid\n",
+        "        meta:\n",
+        "          type: object\n",
+        "          properties:\n",
+        "            source:\n",
+        "              type: string\n",
+        "              enum: [web, api]\n",
+    );
+
+    let table_html = render_fence(spec, "openapi operation=listOrders source=full")
+        .unwrap()
+        .unwrap();
+    assert!(table_html.contains("[deprecated]"), "{table_html}");
+    assert!(table_html.contains("string (uuid) | null"), "{table_html}");
+    assert!(
+        table_html.contains("array&lt;object (#/components/schemas/Order)&gt;"),
+        "{table_html}"
+    );
+    assert!(
+        table_html.contains("<details class=\"spec-source\">"),
+        "{table_html}"
+    );
+    assert!(table_html.contains("language-yaml"), "{table_html}");
+
+    let tree_html = render_fence(spec, "openapi layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tree_html.contains("<figure class=\"spec-preview\">"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("Operations <span class=\"spec-count\">(2)</span>"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("Schemas <span class=\"spec-count\">(1)</span>"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("GET /orders [deprecated]"),
+        "{tree_html}"
+    );
+    assert!(
+        tree_html.contains("object (#/components/schemas/Order) | string (uri)"),
+        "{tree_html}"
+    );
+    assert!(tree_html.contains("meta.source"), "{tree_html}");
+    assert!(tree_html.contains("enum: web, api"), "{tree_html}");
+    assert!(
+        tree_html.contains("<details class=\"spec-source\">"),
+        "{tree_html}"
+    );
+
+    let source_html = render_fence(spec, "openapi layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        source_html.contains("<figure class=\"spec-preview\">"),
+        "{source_html}"
+    );
+    assert!(
+        source_html.contains("<code class=\"language-yaml\">"),
+        "{source_html}"
+    );
+    assert!(!source_html.contains("<table"), "{source_html}");
+    assert!(
+        !source_html.contains("<details class=\"spec-section\""),
+        "{source_html}"
+    );
+
+    assert!(render_fence(spec, "openapi layout=bogus").unwrap().is_err());
+    assert!(
+        render_fence(spec, "openapi source=partial")
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn json_schema_expands_nested_objects_allof_combinators_and_constraints() {
+    let nested = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrderPayload",
+  "allOf": [
+    { "$ref": "#/$defs/BaseRecord" },
+    {
+      "type": "object",
+      "required": ["id", "customer", "items"],
+      "properties": {
+        "customer": {
+          "type": "object",
+          "required": ["address"],
+          "properties": {
+            "address": {
+              "$ref": "#/$defs/Address"
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["sku"],
+            "properties": {
+              "sku": {
+                "type": "string",
+                "pattern": "^[A-Z0-9-]+$",
+                "minLength": 3,
+                "maxLength": 24
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "BaseRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        }
+      }
+    },
+    "Address": {
+      "type": "object",
+      "required": ["postalCode"],
+      "properties": {
+        "postalCode": {
+          "type": "string",
+          "default": "100-0001"
+        }
+      }
+    }
+  }
+}"##;
+
+    let table_html = render_fence(nested, "json-schema source=full")
+        .unwrap()
+        .unwrap();
+    assert!(table_html.contains(">Constraints</th>"), "{table_html}");
+    assert!(
+        table_html.contains("<td>id</td><td>string (uuid)</td><td>yes</td><td>readOnly</td>"),
+        "{table_html}"
+    );
+    assert!(table_html.contains("<td>customer.address.postalCode</td><td>string</td><td>yes</td><td>default: 100-0001</td>"), "{table_html}");
+    assert!(table_html.contains("<td>items[].sku</td><td>string</td><td>yes</td><td>pattern: ^[A-Z0-9-]+$; len: 3..24</td>"), "{table_html}");
+    assert!(
+        table_html.contains("items: 1..50; uniqueItems"),
+        "{table_html}"
+    );
+    assert!(
+        table_html.contains("<code class=\"language-json\">"),
+        "{table_html}"
+    );
+
+    let tree_html = render_fence(nested, "json-schema layout=tree")
+        .unwrap()
+        .unwrap();
+    assert!(
+        tree_html.contains("<figure class=\"spec-preview\">"),
+        "{tree_html}"
+    );
+    assert!(tree_html.contains("<dt>Dialect</dt>"), "{tree_html}");
+    assert!(
+        tree_html.contains("object (#/$defs/BaseRecord) &amp; object"),
+        "{tree_html}"
+    );
+
+    // Cyclic schema expansion must terminate safely and combinator-only schemas must still expand.
+    let cyclic_and_union = r##"{
+  "title": "Choice",
+  "oneOf": [
+    {
+      "title": "TreeNode",
+      "$ref": "#/$defs/Node"
+    },
+    {
+      "title": "ScalarId",
+      "const": "anonymous"
+    }
+  ],
+  "$defs": {
+    "Node": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "next": { "$ref": "#/$defs/Node" }
+      }
+    }
+  }
+}"##;
+    let union_html = render_fence(cyclic_and_union, "json-schema")
+        .unwrap()
+        .unwrap();
+    assert!(union_html.contains("<td>TreeNode</td>"), "{union_html}");
+    assert!(
+        union_html.contains("<td>TreeNode.name</td>"),
+        "{union_html}"
+    );
+    assert!(
+        union_html.contains("<td>TreeNode.next</td><td>object (#/$defs/Node)</td>"),
+        "{union_html}"
+    );
+    assert!(
+        union_html.contains("<td>ScalarId</td><td>const anonymous</td>"),
+        "{union_html}"
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn sql_ddl_and_dmn_support_disclosure_and_source_layouts() {
+    let sql = "\
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY,
+  customer_id BIGINT NOT NULL,
+  CONSTRAINT fk_customer FOREIGN KEY (customer_id) REFERENCES customers (id)
+);
+CREATE INDEX ix_orders_customer ON orders (customer_id);
+";
+    let sql_tree = render_fence(sql, "sql-ddl layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        sql_tree.contains("<figure class=\"spec-preview\">"),
+        "{sql_tree}"
+    );
+    assert!(
+        sql_tree.contains("Tables <span class=\"spec-count\">(1)</span>"),
+        "{sql_tree}"
+    );
+    assert!(
+        sql_tree.contains("Indexes <span class=\"spec-count\">(1)</span>"),
+        "{sql_tree}"
+    );
+    assert!(sql_tree.contains("<dt>Constraint 1</dt>"), "{sql_tree}");
+    assert!(
+        sql_tree.contains("<code class=\"language-sql\">"),
+        "{sql_tree}"
+    );
+
+    let sql_source = render_fence(sql, "sql-ddl table=orders layout=source")
+        .unwrap()
+        .unwrap();
+    assert!(
+        sql_source.contains("<figcaption>SQL DDL</figcaption>"),
+        "{sql_source}"
+    );
+    assert!(
+        sql_source.contains("<code class=\"language-sql\">"),
+        "{sql_source}"
+    );
+
+    let sql_only_table_source = render_fence(
+        "CREATE TABLE items (id INT);",
+        "sql-ddl table=items layout=source",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        sql_only_table_source.contains("<figcaption>items</figcaption>"),
+        "{sql_only_table_source}"
+    );
+
+    let dmn = concat!(
+        r#"<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/">"#,
+        r#"<decision id="d1" name="Eligibility">"#,
+        r#"<decisionTable hitPolicy="FIRST">"#,
+        r#"<input label="Age"/><output label="Result"/>"#,
+        r#"<rule><inputEntry><text>&gt;= 20</text></inputEntry><outputEntry><text>"allow"</text></outputEntry></rule>"#,
+        r#"</decisionTable></decision></definitions>"#,
+    );
+    let dmn_tree = render_fence(dmn, "dmn layout=tree source=full")
+        .unwrap()
+        .unwrap();
+    assert!(
+        dmn_tree.contains("<figure class=\"spec-preview\">"),
+        "{dmn_tree}"
+    );
+    assert!(
+        dmn_tree.contains("Eligibility · FIRST <span class=\"spec-count\">(1)</span>"),
+        "{dmn_tree}"
+    );
+    assert!(dmn_tree.contains("Rule 1"), "{dmn_tree}");
+    assert!(
+        dmn_tree.contains("<code class=\"language-xml\">"),
+        "{dmn_tree}"
+    );
+
+    let dmn_source = render_fence(dmn, "dmn layout=source").unwrap().unwrap();
+    assert!(
+        dmn_source.contains("<code class=\"language-xml\">"),
+        "{dmn_source}"
+    );
+    assert!(!dmn_source.contains("<table"), "{dmn_source}");
+}

@@ -4,13 +4,20 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::disclosure::{
+    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+    parse_layout, render_source_only, render_tree, source_label_for_lang,
+};
+
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, items, local_target, nonempty_attr, repr,
-    schema_type, table, text, value,
+    MAX_SPEC_ROWS, Rendered, attribute, collect_schema_properties, entries, items, join_nonempty,
+    local_target, nonempty_attr, repr, schema_type, table, text, value_with_lang,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let root = value(source)?;
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let (root, source_lang) = value_with_lang(source)?;
     if !matches!(text(&root["asyncapi"]), "3.0.0" | "3.1.0") {
         return Err("expected an AsyncAPI 3.0 or 3.1 document".into());
     }
@@ -138,87 +145,250 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             .unwrap_or("AsyncAPI")
             .to_owned()
     });
-    let mut html = String::new();
-    if !operation_rows.is_empty() {
-        html.push_str(&table(
-            &format!("{title} · Operations"),
-            &["Operation", "Action", "Channel", "Summary", "Reference"],
-            operation_rows,
-        ));
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang,
+        source_label: source_label_for_lang(source_lang),
+        include_source,
+    };
+    if layout == Layout::Source {
+        return Ok(render_source_only(&config));
     }
-    if !channel_rows.is_empty() {
-        html.push_str(&table(
-            &format!("{title} · Channels"),
-            &["Channel", "Address", "Summary", "Reference"],
-            channel_rows,
-        ));
-    }
-    if !messages.is_empty() {
-        html.push_str(&message_table(&messages, &root));
-        let mut examples = Vec::new();
-        let mut fields = Vec::new();
-        for message in &messages {
-            for example in items(&message.data["examples"]) {
-                if examples.len() + fields.len() >= 512 {
-                    return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
+
+    let mut examples = Vec::new();
+    let mut fields = Vec::new();
+    let mut message_entries = Vec::new();
+    for message in &messages {
+        let mut msg_examples = Vec::new();
+        for example in items(&message.data["examples"]) {
+            if examples.len() + fields.len() >= 512 {
+                return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
+            }
+            let ex_name = first_text(&example["name"], &example["summary"]).to_owned();
+            let ex_headers = repr(&example["headers"]);
+            let ex_payload = repr(&example["payload"]);
+            if layout == Layout::Tree {
+                let label = if ex_name.is_empty() {
+                    format!("Example {}", msg_examples.len() + 1)
+                } else {
+                    format!("Example: {ex_name}")
+                };
+                let value = join_nonempty(&[ex_headers.as_str(), ex_payload.as_str()], " | ");
+                if !value.is_empty() {
+                    msg_examples.push((label, value));
                 }
-                examples.push(vec![
+            }
+            examples.push(vec![message.name.clone(), ex_name, ex_headers, ex_payload]);
+        }
+        let mut msg_fields = Vec::new();
+        for (part, schema) in [
+            ("Payload", &message.data["payload"]),
+            ("Headers", &message.data["headers"]),
+        ] {
+            let schema = schema_document(schema);
+            let remaining = 512usize.saturating_sub(examples.len() + fields.len());
+            let props = collect_schema_properties(schema, &root, remaining)
+                .map_err(|_| "AsyncAPI preview exceeds 512 example and schema rows".to_owned())?;
+            for prop in props {
+                if layout == Layout::Tree {
+                    let req = if prop.required { "required" } else { "" };
+                    let detail = join_nonempty(
+                        &[
+                            prop.schema_type.as_str(),
+                            req,
+                            prop.constraints.as_str(),
+                            prop.description.as_str(),
+                        ],
+                        " · ",
+                    );
+                    msg_fields.push((format!("{part}: {}", prop.name), detail));
+                }
+                let desc = if prop.constraints.is_empty() {
+                    prop.description
+                } else if prop.description.is_empty() {
+                    prop.constraints
+                } else {
+                    format!("{} · {}", prop.constraints, prop.description)
+                };
+                fields.push(vec![
                     message.name.clone(),
-                    first_text(&example["name"], &example["summary"]).into(),
-                    repr(&example["headers"]),
-                    repr(&example["payload"]),
+                    part.into(),
+                    prop.name,
+                    prop.schema_type,
+                    if prop.required { "yes" } else { "" }.into(),
+                    desc,
                 ]);
             }
-            for (part, schema) in [
-                ("Payload", &message.data["payload"]),
-                ("Headers", &message.data["headers"]),
-            ] {
-                let schema = schema_document(schema);
-                let resolved = local_target(schema, &root).unwrap_or(schema);
-                for (key, property) in entries(&resolved["properties"]) {
-                    if examples.len() + fields.len() >= 512 {
-                        return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
-                    }
-                    fields.push(vec![
-                        message.name.clone(),
-                        part.into(),
-                        key.into(),
-                        schema_type(property, &root),
-                        if items(&resolved["required"])
-                            .any(|required| required.as_str() == Some(key))
-                        {
-                            "yes".into()
-                        } else {
-                            String::new()
-                        },
-                        repr(&property["description"]),
-                    ]);
-                }
-            }
         }
-        if !fields.is_empty() {
-            html.push_str(&table(
-                "Message fields",
-                &[
-                    "Message",
-                    "Part",
-                    "Field",
-                    "Type",
-                    "Required",
-                    "Description",
+        if layout == Layout::Tree {
+            let summary = message_summary(message, &root);
+            message_entries.push(Entry {
+                name: message.name.clone(),
+                cells: vec![
+                    Cell::Text(summary.channel),
+                    Cell::Text(summary.content_type),
+                    Cell::Text(summary.payload),
+                    Cell::Text(summary.headers),
+                    Cell::Text(summary.description),
+                    Cell::Text(summary.reference),
+                    Cell::Fields {
+                        values: msg_fields,
+                        table_labels: false,
+                    },
+                    Cell::Fields {
+                        values: msg_examples,
+                        table_labels: false,
+                    },
                 ],
-                fields,
-            ));
-        }
-        if !examples.is_empty() {
-            html.push_str(&table(
-                "Message examples",
-                &["Message", "Example", "Headers", "Payload"],
-                examples,
-            ));
+            });
         }
     }
-    Ok(html)
+
+    match layout {
+        Layout::Source => unreachable!(),
+        Layout::Table => {
+            let mut html = String::new();
+            if !operation_rows.is_empty() {
+                html.push_str(&table(
+                    &format!("{title} · Operations"),
+                    &["Operation", "Action", "Channel", "Summary", "Reference"],
+                    operation_rows,
+                ));
+            }
+            if !channel_rows.is_empty() {
+                html.push_str(&table(
+                    &format!("{title} · Channels"),
+                    &["Channel", "Address", "Summary", "Reference"],
+                    channel_rows,
+                ));
+            }
+            if !messages.is_empty() {
+                html.push_str(&message_table(&messages, &root));
+                if !fields.is_empty() {
+                    html.push_str(&table(
+                        "Message fields",
+                        &[
+                            "Message",
+                            "Part",
+                            "Field",
+                            "Type",
+                            "Required",
+                            "Description",
+                        ],
+                        fields,
+                    ));
+                }
+                if !examples.is_empty() {
+                    html.push_str(&table(
+                        "Message examples",
+                        &["Message", "Example", "Headers", "Payload"],
+                        examples,
+                    ));
+                }
+            }
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let op_count = operation_rows.len().to_string();
+            let chan_count = channel_rows.len().to_string();
+            let msg_count = message_entries.len().to_string();
+            let overview = [
+                ("AsyncAPI", text(&root["asyncapi"])),
+                ("Version", text(&root["info"]["version"])),
+                ("Operations", op_count.as_str()),
+                ("Channels", chan_count.as_str()),
+                ("Messages", msg_count.as_str()),
+            ];
+            let mut sections = Vec::new();
+            if !operation_rows.is_empty() {
+                sections.push(Section {
+                    title: "Operations".into(),
+                    columns: vec![
+                        "Operation".into(),
+                        "Action".into(),
+                        "Channel".into(),
+                        "Summary".into(),
+                        "Reference".into(),
+                    ],
+                    entries: rows_to_entries(operation_rows),
+                });
+            }
+            if !channel_rows.is_empty() {
+                sections.push(Section {
+                    title: "Channels".into(),
+                    columns: vec![
+                        "Channel".into(),
+                        "Address".into(),
+                        "Summary".into(),
+                        "Reference".into(),
+                    ],
+                    entries: rows_to_entries(channel_rows),
+                });
+            }
+            if !message_entries.is_empty() {
+                sections.push(Section {
+                    title: "Messages".into(),
+                    columns: vec![
+                        "Message".into(),
+                        "Channel".into(),
+                        "Content type".into(),
+                        "Payload".into(),
+                        "Headers".into(),
+                        "Description".into(),
+                        "Reference".into(),
+                        "Fields".into(),
+                        "Examples".into(),
+                    ],
+                    entries: message_entries,
+                });
+            }
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
+}
+
+fn rows_to_entries(rows: Vec<Vec<String>>) -> Vec<Entry> {
+    rows.into_iter()
+        .map(|mut row| {
+            let name = row.remove(0);
+            Entry {
+                name,
+                cells: row.into_iter().map(Cell::Text).collect(),
+            }
+        })
+        .collect()
+}
+
+struct MessageSummary {
+    channel: String,
+    content_type: String,
+    payload: String,
+    headers: String,
+    description: String,
+    reference: String,
+}
+
+fn message_summary(message: &Message<'_>, root: &Value) -> MessageSummary {
+    let data = message.data;
+    let payload = &data["payload"];
+    let schema = schema_type(schema_document(payload), root);
+    MessageSummary {
+        channel: message.channel.clone(),
+        content_type: first_text(&data["contentType"], &root["defaultContentType"]).into(),
+        payload: if let Some(format) = payload["schemaFormat"].as_str() {
+            format!("{format} {schema}").trim_end().into()
+        } else {
+            schema
+        },
+        headers: schema_type(&data["headers"], root),
+        description: first_text(&data["summary"], &data["description"]).into(),
+        reference: message.reference.into(),
+    }
 }
 
 fn first_text<'a>(preferred: &'a Value, fallback: &'a Value) -> &'a str {
@@ -289,21 +459,15 @@ fn message_table(messages: &[Message<'_>], root: &Value) -> String {
             "Reference",
         ],
         messages.iter().map(|message| {
-            let data = message.data;
-            let payload = &data["payload"];
-            let schema = schema_type(schema_document(payload), root);
+            let summary = message_summary(message, root);
             vec![
-                message.channel.clone(),
+                summary.channel,
                 message.name.clone(),
-                first_text(&data["contentType"], &root["defaultContentType"]).into(),
-                if let Some(format) = payload["schemaFormat"].as_str() {
-                    format!("{format} {schema}").trim_end().into()
-                } else {
-                    schema
-                },
-                schema_type(&data["headers"], root),
-                first_text(&data["summary"], &data["description"]).into(),
-                message.reference.into(),
+                summary.content_type,
+                summary.payload,
+                summary.headers,
+                summary.description,
+                summary.reference,
             ]
         }),
     )

@@ -346,7 +346,7 @@ Desk --> Applicant: 受付番号
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree` | Static diagrams from text using the ASCII renderer's syntax. |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport. |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image, QR image, or a link to the supplied URL. |
-| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions and SQL tables with `operation=`, `tag=`, `decision=` and `table=`. For `openapi`, `json-schema`, `dmn` and `sql-ddl`, use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows and tables for structured YAML or JSON. |
 
 Generated diagrams, charts, maps, and document previews use transparent SVG
@@ -432,8 +432,9 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   fence text is available beneath the diagram. Groups and options are
   limited to 32 levels, and the diagram to 1,024 grammar nodes.
 - `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
-  operation direction, channel address, message content type, top-level
-  payload and header fields, and examples. Select by `operation=…` or
+  operation direction, channel address, message content type, payload and header
+  fields (including nested objects, arrays of objects, `allOf` composition,
+  constraints, and `format`), and examples. Select by `operation=…` or
   `channel=…`, using the channel identifier or address. Local JSON Pointers
   are expanded and unresolved references appear as text. The plain
   `asyncapi` fence continues to render a generic specification table.
@@ -455,6 +456,13 @@ and the [CSL-JSON example](tests/fixtures/compatibility/csl-publication.md).
   select names and descriptions as in the SKOS table. Paths can include
   sequences, alternatives, inverse links, and repetition. The tables
   document the constraints in the fence for readers.
+- `openapi`, `json-schema`, `dmn`, `sql-ddl`, `asyncapi preview`,
+  `table-schema preview`, and `turtle preview view=shacl` default to
+  `layout=table` and also accept `layout=tree` (responsive disclosure view),
+  `layout=source` (source code preview), and `source=full` (appending a
+  collapsed original source disclosure). `openapi` and `json-schema` also
+  expand formats, nullable/array types, `oneOf`/`anyOf`/`allOf` combinators,
+  nested objects, and schema constraints.
 
 See the [shared specification fixture](tests/fixtures/compatibility/semantic-publication.md).
 

@@ -4,6 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use oxrdf::{Literal, Term, Triple, vocab::rdf};
 
+use crate::disclosure::{
+    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+    parse_layout, render_source_only, render_tree, source_label_for_lang,
+};
 use crate::fence::{attribute, nonempty_attr, table};
 
 use super::{blank, choose, subject};
@@ -251,7 +255,14 @@ const CONSTRAINTS: &[&str] = &[
     "deactivated",
 ];
 
-pub(super) fn render(triples: Vec<Triple>, attrs: &str) -> Result<String, String> {
+pub(super) fn render(
+    triples: Vec<Triple>,
+    source: &str,
+    language: &str,
+    attrs: &str,
+) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
     let graph = Graph::from_triples(triples);
     let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SHACL shapes".into());
@@ -321,35 +332,115 @@ pub(super) fn render(triples: Vec<Triple>, attrs: &str) -> Result<String, String
     if nodes.is_empty() && properties.is_empty() {
         return Err("no SHACL shapes found".into());
     }
-    let mut html = String::new();
-    if !nodes.is_empty() {
-        html.push_str(&table(
-            &title,
-            &["Node shape", "Targets", "Constraints", "Description"],
-            nodes,
-        ));
+    let source_lang = if language == "ntriples" {
+        "ntriples"
+    } else {
+        "turtle"
+    };
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang,
+        source_label: source_label_for_lang(source_lang),
+        include_source,
+    };
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let mut html = String::new();
+            if !nodes.is_empty() {
+                html.push_str(&table(
+                    &title,
+                    &["Node shape", "Targets", "Constraints", "Description"],
+                    nodes,
+                ));
+            }
+            if !properties.is_empty() {
+                let caption = if html.is_empty() {
+                    title.as_str()
+                } else {
+                    "SHACL property shapes"
+                };
+                html.push_str(&table(
+                    caption,
+                    &[
+                        "Owner",
+                        "Property shape",
+                        "Path",
+                        "Minimum",
+                        "Maximum",
+                        "Constraints",
+                        "Description",
+                    ],
+                    properties,
+                ));
+            }
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let nodes_count = nodes.len().to_string();
+            let props_count = properties.len().to_string();
+            let overview = [
+                ("Node shapes", nodes_count.as_str()),
+                ("Property shapes", props_count.as_str()),
+                ("Language", lang.as_str()),
+            ];
+            let mut sections = Vec::new();
+            if !nodes.is_empty() {
+                let node_entries = nodes
+                    .into_iter()
+                    .map(|mut row| {
+                        let name = row.remove(0);
+                        Entry {
+                            name,
+                            cells: row.into_iter().map(Cell::Text).collect(),
+                        }
+                    })
+                    .collect();
+                sections.push(Section {
+                    title: "Node shapes".into(),
+                    columns: vec![
+                        "Node shape".into(),
+                        "Targets".into(),
+                        "Constraints".into(),
+                        "Description".into(),
+                    ],
+                    entries: node_entries,
+                });
+            }
+            if !properties.is_empty() {
+                let prop_entries = properties
+                    .into_iter()
+                    .map(|mut row| {
+                        let owner = row.remove(0);
+                        let name = row.remove(0);
+                        let mut cells = Vec::with_capacity(row.len() + 1);
+                        cells.push(Cell::Text(owner));
+                        cells.extend(row.into_iter().map(Cell::Text));
+                        Entry { name, cells }
+                    })
+                    .collect();
+                sections.push(Section {
+                    title: "Property shapes".into(),
+                    columns: vec![
+                        "Property shape".into(),
+                        "Owner".into(),
+                        "Path".into(),
+                        "Minimum".into(),
+                        "Maximum".into(),
+                        "Constraints".into(),
+                        "Description".into(),
+                    ],
+                    entries: prop_entries,
+                });
+            }
+            Ok(render_tree(&config, &overview, &sections))
+        }
     }
-    if !properties.is_empty() {
-        let caption = if html.is_empty() {
-            title.as_str()
-        } else {
-            "SHACL property shapes"
-        };
-        html.push_str(&table(
-            caption,
-            &[
-                "Owner",
-                "Property shape",
-                "Path",
-                "Minimum",
-                "Maximum",
-                "Constraints",
-                "Description",
-            ],
-            properties,
-        ));
-    }
-    Ok(html)
 }
 
 fn counts(graph: &Graph, id: &str, property: &str) -> String {

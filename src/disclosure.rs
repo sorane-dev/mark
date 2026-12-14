@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::fmt::Write as _;
+
+use crate::{fence::attribute, inline::escape};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layout {
+    Tree,
+    Table,
+    Source,
+}
+
+pub(crate) fn parse_layout(
+    attrs: &str,
+    default: Layout,
+    json_alias: bool,
+) -> Result<Layout, String> {
+    match attribute(attrs, "layout").as_deref() {
+        None => Ok(default),
+        Some("tree") => Ok(Layout::Tree),
+        Some("table") => Ok(Layout::Table),
+        Some("source") => Ok(Layout::Source),
+        Some("json") if json_alias => Ok(Layout::Source),
+        Some(_) => Err(if json_alias {
+            "expected layout=tree, table, or json"
+        } else {
+            "expected layout=tree, table, or source"
+        }
+        .into()),
+    }
+}
+
+pub(crate) fn parse_include_source(attrs: &str) -> Result<bool, String> {
+    match attribute(attrs, "source").as_deref() {
+        None => Ok(false),
+        Some("full") => Ok(true),
+        Some(_) => Err("expected source=full".into()),
+    }
+}
+
+pub(crate) struct Entry {
+    pub(crate) name: String,
+    pub(crate) cells: Vec<Cell>,
+}
+
+pub(crate) enum Cell {
+    Text(String),
+    #[cfg_attr(not(feature = "specifications"), allow(dead_code))]
+    Fields {
+        values: Vec<(String, String)>,
+        #[allow(dead_code)]
+        table_labels: bool,
+    },
+}
+
+impl Cell {
+    #[allow(dead_code)]
+    pub(crate) fn table_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Fields {
+                values,
+                table_labels,
+            } => values
+                .iter()
+                .map(|(key, value)| {
+                    if *table_labels {
+                        format!("{key}: {value}")
+                    } else {
+                        value.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · "),
+        }
+    }
+}
+
+pub(crate) struct Section {
+    pub(crate) title: String,
+    pub(crate) columns: Vec<String>,
+    pub(crate) entries: Vec<Entry>,
+}
+
+pub(crate) struct RenderConfig<'a> {
+    pub(crate) prefix: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) source_lang: &'a str,
+    pub(crate) source_label: &'a str,
+    pub(crate) include_source: bool,
+}
+
+pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
+    match lang {
+        "json" => "Original JSON",
+        "yaml" => "Original YAML",
+        "sql" => "Original SQL",
+        "xml" => "Original XML",
+        "turtle" => "Original Turtle",
+        "ntriples" => "Original N-Triples",
+        _ => "Original source",
+    }
+}
+
+pub(crate) fn render_source_only(config: &RenderConfig<'_>) -> String {
+    let mut html = preview_open(config);
+    append_source_pre(&mut html, config.source, config.source_lang);
+    html.push_str("</figure>\n");
+    html
+}
+
+pub(crate) fn render_tree(
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+) -> String {
+    let mut html = preview_open(config);
+    let mut overview_html = String::new();
+    for (label, value) in overview {
+        field(&mut overview_html, label, value);
+    }
+    if !overview_html.is_empty() {
+        writeln!(
+            html,
+            "<dl class=\"{}-fields\">{overview_html}</dl>",
+            config.prefix
+        )
+        .unwrap();
+    }
+    let show_section = sections.len() == 1;
+    for section in sections {
+        append_section(&mut html, config.prefix, section, show_section);
+    }
+    if sections.is_empty() {
+        html.push_str("<p>No entries in this view.</p>\n");
+    }
+    if config.include_source {
+        append_source_disclosure(&mut html, config);
+    }
+    html.push_str("</figure>\n");
+    html
+}
+
+pub(crate) fn append_source_disclosure(html: &mut String, config: &RenderConfig<'_>) {
+    write!(
+        html,
+        "<details class=\"{}-source\"><summary>{}</summary>",
+        config.prefix,
+        escape(config.source_label)
+    )
+    .unwrap();
+    append_source_pre(html, config.source, config.source_lang);
+    html.push_str("</details>\n");
+}
+
+fn preview_open(config: &RenderConfig<'_>) -> String {
+    format!(
+        "<figure class=\"{}-preview\"><figcaption>{}</figcaption>\n",
+        config.prefix,
+        escape(config.title)
+    )
+}
+
+fn append_source_pre(html: &mut String, source: &str, lang: &str) {
+    writeln!(
+        html,
+        "<pre tabindex=\"0\"><code class=\"language-{}\">{}</code></pre>",
+        escape(lang),
+        escape(source)
+    )
+    .unwrap();
+}
+
+fn append_section(html: &mut String, prefix: &str, section: &Section, show_section: bool) {
+    let open = if show_section { " open" } else { "" };
+    let count = section.entries.len();
+    writeln!(
+        html,
+        "<details class=\"{prefix}-section\"{open}><summary>{} <span class=\"{prefix}-count\">({count})</span></summary>",
+        escape(&section.title)
+    )
+    .unwrap();
+    let open_entry = if count == 1 { " open" } else { "" };
+    let field_labels = section.columns.get(1..).unwrap_or_default();
+    for entry in &section.entries {
+        let mut fields_html = String::new();
+        for (label, cell) in field_labels.iter().zip(&entry.cells) {
+            match cell {
+                Cell::Text(value) => field(&mut fields_html, label, value),
+                Cell::Fields { values, .. } => {
+                    for (key, value) in values {
+                        field(&mut fields_html, key, value);
+                    }
+                }
+            }
+        }
+        if fields_html.is_empty() {
+            writeln!(
+                html,
+                "<details class=\"{prefix}-entry\"{open_entry}><summary>{}</summary></details>",
+                escape(&entry.name)
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                html,
+                "<details class=\"{prefix}-entry\"{open_entry}><summary>{}</summary><dl class=\"{prefix}-fields\">{fields_html}</dl></details>",
+                escape(&entry.name)
+            )
+            .unwrap();
+        }
+    }
+    html.push_str("</details>\n");
+}
+
+fn field(html: &mut String, label: &str, value: &str) {
+    if !value.trim().is_empty() {
+        write!(
+            html,
+            "<div><dt>{}</dt><dd>{}</dd></div>",
+            escape(label),
+            escape(value)
+        )
+        .unwrap();
+    }
+}
