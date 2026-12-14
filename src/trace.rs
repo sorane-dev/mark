@@ -444,7 +444,7 @@ fn parse_compact(
             .as_f64()
             .or_else(|| item["start"].as_f64())
             .ok_or_else(|| format!("span {name} requires numeric start_ms"))?;
-        if !start_ms.is_finite() || start_ms < 0.0 || start_ms > 1e12 {
+        if !(0.0..=1e12).contains(&start_ms) {
             return Err(format!(
                 "span {name} start_ms must be finite and nonnegative"
             ));
@@ -453,14 +453,14 @@ fn parse_compact(
             .as_f64()
             .or_else(|| item["duration"].as_f64())
         {
-            if !dur.is_finite() || dur < 0.0 || dur > 1e12 {
+            if !(0.0..=1e12).contains(&dur) {
                 return Err(format!(
                     "span {name} duration_ms must be finite and nonnegative"
                 ));
             }
             dur
         } else if let Some(end) = item["end_ms"].as_f64().or_else(|| item["end"].as_f64()) {
-            if !end.is_finite() || end < start_ms || end > 1e12 {
+            if !(start_ms..=1e12).contains(&end) {
                 return Err(format!("span {name} end_ms must be finite and >= start_ms"));
             }
             end - start_ms
