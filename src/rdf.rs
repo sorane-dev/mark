@@ -5,12 +5,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use oxrdf::{NamedOrBlankNode, Term, Triple, vocab::rdf};
 use oxttl::{NTriplesParser, TurtleParser};
 
+use crate::disclosure::{
+    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+    parse_layout, render_source_only, render_tree, source_label_for_lang,
+};
 use crate::fence::{attribute, nonempty_attr, table};
 
 mod shacl;
 
 const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
 const SKOS_CONCEPT: &str = "http://www.w3.org/2004/02/skos/core#Concept";
+const SKOS_CONCEPT_SCHEME: &str = "http://www.w3.org/2004/02/skos/core#ConceptScheme";
 const MAX_TRIPLES: usize = 512;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 
@@ -27,30 +32,115 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
         parse(parser.for_slice(source.as_bytes()))?
     };
     let mut blank_ids = HashMap::new();
-    let table = match attribute(attrs, "view").as_deref() {
-        Some("skos") => concepts(triples, &mut blank_ids, attrs),
+    let body = match attribute(attrs, "view").as_deref() {
+        Some("skos") => concepts(triples, source, language, &mut blank_ids, attrs),
         Some("shacl") => shacl::render(triples, source, language, attrs),
-        Some("triples") | None => {
-            let rows = triples.into_iter().map(|triple| {
-                vec![
-                    subject(&triple.subject, &mut blank_ids),
-                    triple.predicate.into_string(),
-                    match triple.object {
-                        Term::NamedNode(node) => node.into_string(),
-                        Term::BlankNode(node) => blank(node.as_str(), &mut blank_ids),
-                        Term::Literal(literal) => literal.to_string(),
-                    },
-                ]
-            });
-            let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "RDF triples".into());
-            Ok(table(&title, &["Subject", "Predicate", "Object"], rows))
-        }
+        Some("triples") | None => render_triples(triples, source, language, &mut blank_ids, attrs),
         _ => Err("expected view=triples, view=skos, or view=shacl".into()),
     }?;
-    if table.len() > MAX_PREVIEW_BYTES {
+    if body.len() > MAX_PREVIEW_BYTES {
         return Err("RDF table exceeds 512 KiB".into());
     }
-    Ok(format!("<div class=\"rdf-preview\">{table}</div>\n"))
+    Ok(format!("<div class=\"rdf-preview\">{body}</div>\n"))
+}
+
+fn source_lang(language: &str) -> &'static str {
+    if language == "ntriples" {
+        "ntriples"
+    } else {
+        "turtle"
+    }
+}
+
+fn render_triples(
+    triples: Vec<Triple>,
+    source: &str,
+    language: &str,
+    blank_ids: &mut HashMap<String, usize>,
+    attrs: &str,
+) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
+    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "RDF triples".into());
+    let src_lang = source_lang(language);
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang: src_lang,
+        source_label: source_label_for_lang(src_lang),
+        include_source,
+    };
+    match layout {
+        Layout::Source => Ok(render_source_only(&config)),
+        Layout::Table => {
+            let rows = triples.into_iter().map(|triple| {
+                vec![
+                    subject(&triple.subject, blank_ids),
+                    triple.predicate.into_string(),
+                    term_text(triple.object, blank_ids),
+                ]
+            });
+            let mut html = table(&title, &["Subject", "Predicate", "Object"], rows);
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let triple_count = triples.len().to_string();
+            let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+            let mut indices: HashMap<String, usize> = HashMap::new();
+            for triple in triples {
+                let subj = subject(&triple.subject, blank_ids);
+                let pred = triple.predicate.into_string();
+                let obj = term_text(triple.object, blank_ids);
+                if let Some(&idx) = indices.get(&subj) {
+                    groups[idx].1.push((pred, obj));
+                } else {
+                    indices.insert(subj.clone(), groups.len());
+                    groups.push((subj, vec![(pred, obj)]));
+                }
+            }
+            let subject_count = groups.len().to_string();
+            let base = attribute(attrs, "base").unwrap_or_default();
+            let format_label = if src_lang == "ntriples" {
+                "N-Triples"
+            } else {
+                "Turtle"
+            };
+            let overview = [
+                ("Format", format_label),
+                ("Subjects", subject_count.as_str()),
+                ("Triples", triple_count.as_str()),
+                ("Base", base.as_str()),
+            ];
+            let entries = groups
+                .into_iter()
+                .map(|(name, values)| Entry {
+                    name,
+                    cells: vec![Cell::Fields {
+                        values,
+                        table_labels: false,
+                    }],
+                })
+                .collect();
+            let sections = [Section {
+                title: "Subjects".into(),
+                columns: vec!["Subject".into(), "Statements".into()],
+                entries,
+            }];
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
+}
+
+fn term_text(term: Term, ids: &mut HashMap<String, usize>) -> String {
+    match term {
+        Term::NamedNode(node) => node.into_string(),
+        Term::BlankNode(node) => blank(node.as_str(), ids),
+        Term::Literal(literal) => literal.to_string(),
+    }
 }
 
 fn parse(
@@ -92,49 +182,84 @@ fn subject(node: &NamedOrBlankNode, ids: &mut HashMap<String, usize>) -> String 
 #[derive(Default)]
 struct Concept {
     names: Vec<(String, String)>,
+    alt_names: Vec<(String, String)>,
     definitions: Vec<(String, String)>,
+    notations: BTreeSet<String>,
     broader: BTreeSet<String>,
+    narrower: BTreeSet<String>,
+    related: BTreeSet<String>,
+    schemes: BTreeSet<String>,
+    top_concept: bool,
+}
+
+fn resource_id(
+    term: Term,
+    ids: &mut HashMap<String, usize>,
+    literal_error: &str,
+) -> Result<String, String> {
+    match term {
+        Term::NamedNode(node) => Ok(node.into_string()),
+        Term::BlankNode(node) => Ok(blank(node.as_str(), ids)),
+        Term::Literal(_) => Err(literal_error.into()),
+    }
 }
 
 fn concepts(
     triples: Vec<Triple>,
+    source: &str,
+    language: &str,
     ids: &mut HashMap<String, usize>,
     attrs: &str,
 ) -> Result<String, String> {
+    let layout = parse_layout(attrs, Layout::Table, false)?;
+    let include_source = parse_include_source(attrs)?;
     let mut concepts = BTreeMap::<String, Concept>::new();
+    let mut explicit_concepts = BTreeSet::<String>::new();
+    let mut concept_schemes = BTreeSet::<String>::new();
+    let mut scheme_names = BTreeMap::<String, Vec<(String, String)>>::new();
+
     for triple in triples {
         let Some(predicate) = triple.predicate.as_str().strip_prefix(SKOS) else {
             if triple.predicate.as_str() == rdf::TYPE.as_str()
-                && matches!(&triple.object, Term::NamedNode(node) if node.as_str() == SKOS_CONCEPT)
+                && let Term::NamedNode(node) = &triple.object
             {
-                concepts.entry(subject(&triple.subject, ids)).or_default();
+                if node.as_str() == SKOS_CONCEPT {
+                    let id = subject(&triple.subject, ids);
+                    explicit_concepts.insert(id.clone());
+                    concepts.entry(id).or_default();
+                } else if node.as_str() == SKOS_CONCEPT_SCHEME {
+                    concept_schemes.insert(subject(&triple.subject, ids));
+                }
             }
             continue;
         };
         let id = subject(&triple.subject, ids);
         match (predicate, triple.object) {
-            ("prefLabel" | "definition", Term::Literal(value)) => {
+            ("prefLabel" | "altLabel" | "definition", Term::Literal(value)) => {
                 let concept = concepts.entry(id).or_default();
-                let dest = if predicate == "prefLabel" {
-                    &mut concept.names
-                } else {
-                    &mut concept.definitions
+                let dest = match predicate {
+                    "prefLabel" => &mut concept.names,
+                    "altLabel" => &mut concept.alt_names,
+                    _ => &mut concept.definitions,
                 };
                 dest.push((
                     value.language().unwrap_or_default().to_owned(),
                     value.value().to_owned(),
                 ));
             }
+            ("notation", Term::Literal(value)) => {
+                concepts
+                    .entry(id)
+                    .or_default()
+                    .notations
+                    .insert(value.value().to_owned());
+            }
             ("broader" | "narrower", object) => {
-                let other = match object {
-                    Term::NamedNode(node) => node.into_string(),
-                    Term::BlankNode(node) => blank(node.as_str(), ids),
-                    Term::Literal(_) => {
-                        return Err(
-                            "SKOS broader and narrower need a concept, not a literal".into()
-                        );
-                    }
-                };
+                let other = resource_id(
+                    object,
+                    ids,
+                    "SKOS broader and narrower need a concept, not a literal",
+                )?;
                 let (child, parent) = if predicate == "broader" {
                     (id, other)
                 } else {
@@ -143,59 +268,281 @@ fn concepts(
                 concepts.entry(parent.clone()).or_default();
                 concepts.entry(child).or_default().broader.insert(parent);
             }
+            ("related", object) => {
+                let other =
+                    resource_id(object, ids, "SKOS related needs a concept, not a literal")?;
+                if id == other {
+                    concepts.entry(id).or_default();
+                } else {
+                    concepts
+                        .entry(id.clone())
+                        .or_default()
+                        .related
+                        .insert(other.clone());
+                    concepts.entry(other).or_default().related.insert(id);
+                }
+            }
+            ("inScheme" | "topConceptOf", object) => {
+                let scheme = resource_id(
+                    object,
+                    ids,
+                    "SKOS scheme relations need a resource, not a literal",
+                )?;
+                concept_schemes.insert(scheme.clone());
+                let concept = concepts.entry(id).or_default();
+                concept.schemes.insert(scheme);
+                if predicate == "topConceptOf" {
+                    concept.top_concept = true;
+                }
+            }
+            ("hasTopConcept", object) => {
+                let target = resource_id(
+                    object,
+                    ids,
+                    "SKOS scheme relations need a resource, not a literal",
+                )?;
+                concept_schemes.insert(id.clone());
+                let concept = concepts.entry(target).or_default();
+                concept.schemes.insert(id);
+                concept.top_concept = true;
+            }
             _ => {}
         }
     }
+
+    for scheme_id in &concept_schemes {
+        if !explicit_concepts.contains(scheme_id) {
+            if let Some(removed) = concepts.remove(scheme_id)
+                && !removed.names.is_empty()
+            {
+                scheme_names.insert(scheme_id.clone(), removed.names);
+            }
+        } else if let Some(concept) = concepts.get(scheme_id)
+            && !concept.names.is_empty()
+        {
+            scheme_names.insert(scheme_id.clone(), concept.names.clone());
+        }
+    }
+
     if concepts.is_empty() {
         return Err("no SKOS concepts found".into());
     }
-    let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
-    let label = |id: &str| choose(&concepts[id].names, &lang).unwrap_or(id).to_owned();
-    let mut rows: Vec<_> = concepts
+
+    let broader_edges: Vec<(String, String)> = concepts
         .iter()
-        .map(|(id, concept)| {
-            vec![
-                label(id),
-                id.clone(),
-                concept
-                    .broader
-                    .iter()
-                    .map(|parent| label(parent))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                choose(&concept.definitions, &lang)
-                    .unwrap_or_default()
-                    .to_owned(),
-            ]
+        .flat_map(|(child, concept)| {
+            concept
+                .broader
+                .iter()
+                .map(|parent| (child.clone(), parent.clone()))
         })
         .collect();
-    rows.sort_by(|a, b| (&a[0], &a[1]).cmp(&(&b[0], &b[1])));
+    for (child, parent) in broader_edges {
+        if let Some(parent_concept) = concepts.get_mut(&parent) {
+            parent_concept.narrower.insert(child);
+        }
+    }
+
+    let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SKOS concepts".into());
-    Ok(table(
-        &title,
-        &["Concept", "Identifier", "Broader concepts", "Definition"],
-        rows,
-    ))
+    let src_lang = source_lang(language);
+    let config = RenderConfig {
+        prefix: "spec",
+        title: &title,
+        source,
+        source_lang: src_lang,
+        source_label: source_label_for_lang(src_lang),
+        include_source,
+    };
+
+    if layout == Layout::Source {
+        return Ok(render_source_only(&config));
+    }
+
+    let label = |id: &str| {
+        concepts
+            .get(id)
+            .and_then(|concept| choose(&concept.names, &lang))
+            .unwrap_or(id)
+            .to_owned()
+    };
+    let scheme_label = |id: &str| {
+        scheme_names
+            .get(id)
+            .and_then(|names| choose(names, &lang))
+            .unwrap_or(id)
+            .to_owned()
+    };
+
+    let mut ordered_ids: Vec<(String, String)> =
+        concepts.keys().map(|id| (label(id), id.clone())).collect();
+    ordered_ids.sort();
+
+    match layout {
+        Layout::Source => unreachable!(),
+        Layout::Table => {
+            let has_alt = concepts.values().any(|c| !c.alt_names.is_empty());
+            let has_notation = concepts.values().any(|c| !c.notations.is_empty());
+            let has_related = concepts.values().any(|c| !c.related.is_empty());
+            let has_schemes = concepts.values().any(|c| !c.schemes.is_empty());
+
+            let mut headers = vec!["Concept", "Identifier", "Broader concepts", "Definition"];
+            if has_alt {
+                headers.push("Alternative labels");
+            }
+            if has_notation {
+                headers.push("Notation");
+            }
+            if has_related {
+                headers.push("Related concepts");
+            }
+            if has_schemes {
+                headers.push("Scheme");
+            }
+
+            let rows = ordered_ids.iter().map(|(pref, id)| {
+                let concept = &concepts[id];
+                let broader = join_labels(&concept.broader, &label);
+                let definition = choose(&concept.definitions, &lang)
+                    .unwrap_or_default()
+                    .to_owned();
+                let mut row = vec![pref.clone(), id.clone(), broader, definition];
+                if has_alt {
+                    row.push(choose_all(&concept.alt_names, &lang).join(", "));
+                }
+                if has_notation {
+                    row.push(
+                        concept
+                            .notations
+                            .iter()
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                }
+                if has_related {
+                    row.push(join_labels(&concept.related, &label));
+                }
+                if has_schemes {
+                    row.push(join_labels(&concept.schemes, &scheme_label));
+                }
+                row
+            });
+            let mut html = table(&title, &headers, rows);
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            Ok(html)
+        }
+        Layout::Tree => {
+            let count = ordered_ids.len().to_string();
+            let schemes_summary = join_labels(&concept_schemes, &scheme_label);
+            let overview = [
+                ("Language", lang.as_str()),
+                ("Concepts", count.as_str()),
+                ("Schemes", schemes_summary.as_str()),
+            ];
+            let entries = ordered_ids
+                .into_iter()
+                .map(|(pref, id)| {
+                    let concept = &concepts[&id];
+                    let notations = concept
+                        .notations
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let name = if notations.is_empty() {
+                        pref
+                    } else {
+                        format!("{pref} ({notations})")
+                    };
+                    let alt_labels = choose_all(&concept.alt_names, &lang).join(", ");
+                    let broader = join_labels(&concept.broader, &label);
+                    let narrower = join_labels(&concept.narrower, &label);
+                    let related = join_labels(&concept.related, &label);
+                    let schemes = join_labels(&concept.schemes, &scheme_label);
+                    let top_concept = if concept.top_concept { "yes" } else { "" };
+                    let definition = choose(&concept.definitions, &lang)
+                        .unwrap_or_default()
+                        .to_owned();
+                    Entry {
+                        name,
+                        cells: vec![
+                            Cell::Text(id),
+                            Cell::Text(alt_labels),
+                            Cell::Text(notations),
+                            Cell::Text(broader),
+                            Cell::Text(narrower),
+                            Cell::Text(related),
+                            Cell::Text(schemes),
+                            Cell::Text(top_concept.into()),
+                            Cell::Text(definition),
+                        ],
+                    }
+                })
+                .collect();
+            let sections = [Section {
+                title: "Concepts".into(),
+                columns: vec![
+                    "Concept".into(),
+                    "Identifier".into(),
+                    "Alternative labels".into(),
+                    "Notation".into(),
+                    "Broader concepts".into(),
+                    "Narrower concepts".into(),
+                    "Related concepts".into(),
+                    "Scheme".into(),
+                    "Top concept".into(),
+                    "Definition".into(),
+                ],
+                entries,
+            }];
+            Ok(render_tree(&config, &overview, &sections))
+        }
+    }
+}
+
+fn join_labels(ids: &BTreeSet<String>, resolve: &impl Fn(&str) -> String) -> String {
+    ids.iter()
+        .map(|id| resolve(id))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn lang_rank(tag: &str, lang: &str) -> u8 {
+    if tag.eq_ignore_ascii_case(lang) {
+        0
+    } else if tag
+        .split('-')
+        .next()
+        .zip(lang.split('-').next())
+        .is_some_and(|(left, right)| left.eq_ignore_ascii_case(right))
+    {
+        1
+    } else if tag.is_empty() {
+        2
+    } else {
+        3
+    }
 }
 
 fn choose<'a>(texts: &'a [(String, String)], lang: &str) -> Option<&'a str> {
     texts
         .iter()
-        .min_by_key(|(tag, _)| {
-            if tag.eq_ignore_ascii_case(lang) {
-                0
-            } else if tag
-                .split('-')
-                .next()
-                .zip(lang.split('-').next())
-                .is_some_and(|(left, right)| left.eq_ignore_ascii_case(right))
-            {
-                1
-            } else if tag.is_empty() {
-                2
-            } else {
-                3
-            }
-        })
+        .min_by_key(|(tag, _)| lang_rank(tag, lang))
         .map(|(_, text)| text.as_str())
+}
+
+fn choose_all<'a>(texts: &'a [(String, String)], lang: &str) -> Vec<&'a str> {
+    let Some(best_rank) = texts.iter().map(|(tag, _)| lang_rank(tag, lang)).min() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (tag, text) in texts {
+        if lang_rank(tag, lang) == best_rank && !out.contains(&text.as_str()) {
+            out.push(text.as_str());
+        }
+    }
+    out
 }

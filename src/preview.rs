@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{
+    collections::{BTreeMap, HashMap},
+    error::Error,
+    fmt::{self, Write as _},
+};
 
 use serde::Serialize;
 use serde_json::{Value, value::RawValue};
 
+use crate::disclosure::{
+    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
+    parse_layout, render_source_only, render_tree, source_label_for_lang,
+};
+use crate::fence::nonempty_attr;
 use crate::inline::escape;
 use crate::metadata::{MetadataFormat, parse_metadata, parse_yaml};
 
@@ -53,6 +62,18 @@ impl PreviewFormat {
             Self::Xml => "xml",
         }
     }
+
+    fn display_name(self) -> &'static str {
+        match self {
+            Self::Json => "JSON",
+            Self::Jsonl => "JSONL",
+            Self::Yaml => "YAML",
+            Self::Toml => "TOML",
+            Self::Csv => "CSV",
+            Self::Tsv => "TSV",
+            Self::Xml => "XML",
+        }
+    }
 }
 
 /// An HTML table containing the preview of a UTF-8 data document.
@@ -87,47 +108,301 @@ impl Error for PreviewError {}
 /// larger than 2 MiB, and previews with more than 1,000 fields are rejected.
 pub fn preview(source: &str, format: PreviewFormat) -> Result<StructuredPreview, PreviewError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut table = Table {
-        format,
-        html: format!(
-            "<table class=\"sorane-data-preview\" data-format=\"{}\">\n",
-            format.name()
-        ),
-        fields: 0,
+    let html = render_table_html(source, format, None)?;
+    Ok(StructuredPreview { format, html })
+}
+
+pub(crate) fn preview_fence(
+    source: &str,
+    format: PreviewFormat,
+    attrs: &str,
+) -> Result<String, PreviewError> {
+    let layout = parse_layout(attrs, Layout::Table, false)
+        .map_err(|message| PreviewError { format, message })?;
+    let include_source =
+        parse_include_source(attrs).map_err(|message| PreviewError { format, message })?;
+    let title = nonempty_attr(attrs, "title");
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let config = RenderConfig {
+        prefix: "spec",
+        title: title.as_deref().unwrap_or(format.display_name()),
+        source,
+        source_lang: format.name(),
+        source_label: source_label_for_lang(format.name()),
+        include_source,
     };
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(table.error("input exceeds 1 MiB"));
+    let html = match layout {
+        Layout::Table => {
+            let mut html = render_table_html(source, format, title.as_deref())?;
+            if include_source {
+                append_source_disclosure(&mut html, &config);
+            }
+            html
+        }
+        Layout::Source => {
+            collect_data(source, format, false)?;
+            render_source_only(&config)
+        }
+        Layout::Tree => {
+            let data =
+                collect_data(source, format, true)?.expect("tree layout collects parsed entries");
+            render_tree_preview(&config, format, data)
+        }
+    };
+    if html.len() > MAX_HTML_BYTES {
+        return Err(PreviewError {
+            format,
+            message: "HTML output exceeds 2 MiB".into(),
+        });
+    }
+    Ok(html)
+}
+
+fn render_table_html(
+    source: &str,
+    format: PreviewFormat,
+    title: Option<&str>,
+) -> Result<String, PreviewError> {
+    let mut html = format!(
+        "<table class=\"sorane-data-preview\" data-format=\"{}\">\n",
+        format.name()
+    );
+    if let Some(caption) = title {
+        writeln!(html, "<caption>{}</caption>", escape(caption)).unwrap();
     }
     if !matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv) {
-        table.html.push_str("<thead><tr><th scope=\"col\">Path</th><th scope=\"col\">Value</th></tr></thead>\n<tbody>\n");
+        html.push_str(
+            "<thead><tr><th scope=\"col\">Path</th><th scope=\"col\">Value</th></tr></thead>\n<tbody>\n",
+        );
     }
-    match format {
-        PreviewFormat::Json => table.json_document(source, "$")?,
-        PreviewFormat::Jsonl => table.json_lines(source)?,
-        PreviewFormat::Yaml => {
-            let value =
-                parse_yaml::<Value>(source).map_err(|error| table.error(error.to_string()))?;
-            table.value(&value, "$", 1)?;
-        }
-        PreviewFormat::Toml => {
-            let values = parse_metadata(source, MetadataFormat::Toml)
-                .map_err(|error| table.error(error.to_string()))?
-                .values;
-            table.value(&Value::Object(values.into_iter().collect()), "$", 1)?;
-        }
-        PreviewFormat::Csv | PreviewFormat::Tsv => table.delimited(source)?,
-        PreviewFormat::Xml => table.xml_document(source)?,
-    }
-    table.html.push_str("</tbody>\n</table>\n");
-    Ok(StructuredPreview {
+    let mut table = Table {
         format,
-        html: table.html,
+        sink: Sink::Html(html),
+        fields: 0,
+    };
+    table.parse_input(source)?;
+    let Sink::Html(mut html) = table.sink else {
+        unreachable!("HTML sink expected");
+    };
+    html.push_str("</tbody>\n</table>\n");
+    Ok(html)
+}
+
+enum TreeData {
+    Pairs(Vec<(String, String)>),
+    Delimited {
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+}
+
+fn collect_data(
+    source: &str,
+    format: PreviewFormat,
+    keep_values: bool,
+) -> Result<Option<TreeData>, PreviewError> {
+    let sink = if !keep_values {
+        Sink::Validate { approx_bytes: 0 }
+    } else if matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv) {
+        Sink::Delimited {
+            headers: Vec::new(),
+            rows: Vec::new(),
+            approx_bytes: 0,
+        }
+    } else {
+        Sink::Pairs {
+            pairs: Vec::new(),
+            approx_bytes: 0,
+        }
+    };
+    let mut table = Table {
+        format,
+        sink,
+        fields: 0,
+    };
+    table.parse_input(source)?;
+    Ok(match table.sink {
+        Sink::Pairs { pairs, .. } => Some(TreeData::Pairs(pairs)),
+        Sink::Delimited { headers, rows, .. } => Some(TreeData::Delimited { headers, rows }),
+        Sink::Validate { .. } => None,
+        Sink::Html(_) => unreachable!("non-HTML sink expected"),
     })
+}
+
+fn render_tree_preview(config: &RenderConfig<'_>, format: PreviewFormat, data: TreeData) -> String {
+    match data {
+        TreeData::Delimited { headers, rows } => {
+            let col_count = headers.len().to_string();
+            let row_count = rows.len().to_string();
+            let overview = [
+                ("Format", format.display_name()),
+                ("Columns", col_count.as_str()),
+                ("Rows", row_count.as_str()),
+            ];
+            let sections = if rows.is_empty() {
+                Vec::new()
+            } else {
+                let mut columns = Vec::with_capacity(headers.len() + 1);
+                columns.push("Row".into());
+                columns.extend(headers.iter().cloned());
+                let entries = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, row)| {
+                        let row_number = index + 1;
+                        let name = if headers.len() > 1
+                            && let Some(first) = row.first().map(|cell| cell.trim())
+                            && !first.is_empty()
+                        {
+                            format!("Row {row_number}: {first}")
+                        } else {
+                            format!("Row {row_number}")
+                        };
+                        Entry {
+                            name,
+                            cells: row.into_iter().map(Cell::Text).collect(),
+                        }
+                    })
+                    .collect();
+                vec![Section {
+                    title: "Rows".into(),
+                    columns,
+                    entries,
+                }]
+            };
+            render_tree(config, &overview, &sections)
+        }
+        TreeData::Pairs(pairs) => {
+            let field_count = pairs.len().to_string();
+            let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
+            let mut indices: HashMap<String, usize> = HashMap::new();
+            for (path, value) in pairs {
+                let (group_key, field_key) = match format {
+                    PreviewFormat::Jsonl => jsonl_group_and_field(&path),
+                    PreviewFormat::Xml => xml_group_and_field(&path),
+                    PreviewFormat::Json | PreviewFormat::Yaml | PreviewFormat::Toml => {
+                        pointer_group_and_field(&path)
+                    }
+                    PreviewFormat::Csv | PreviewFormat::Tsv => unreachable!(),
+                };
+                if let Some(&idx) = indices.get(group_key) {
+                    groups[idx].1.push((field_key.to_owned(), value));
+                } else {
+                    indices.insert(group_key.to_owned(), groups.len());
+                    groups.push((group_key.to_owned(), vec![(field_key.to_owned(), value)]));
+                }
+            }
+            let group_count = groups.len().to_string();
+            let (group_label, section_title, key_col) = match format {
+                PreviewFormat::Jsonl => ("Records", "Records", "Record"),
+                PreviewFormat::Xml => ("Elements", "Elements", "Element"),
+                _ => ("Groups", "Entries", "Path"),
+            };
+            let overview = [
+                ("Format", format.display_name()),
+                (group_label, group_count.as_str()),
+                ("Fields", field_count.as_str()),
+            ];
+            let entries: Vec<Entry> = groups
+                .into_iter()
+                .map(|(name, values)| {
+                    let name = if format == PreviewFormat::Jsonl {
+                        format!("Line {}", name.strip_prefix("$/").unwrap_or(&name))
+                    } else {
+                        name
+                    };
+                    Entry {
+                        name,
+                        cells: vec![Cell::Fields {
+                            values,
+                            table_labels: false,
+                        }],
+                    }
+                })
+                .collect();
+            let sections = if entries.is_empty() {
+                Vec::new()
+            } else {
+                vec![Section {
+                    title: section_title.into(),
+                    columns: vec![key_col.into(), "Fields".into()],
+                    entries,
+                }]
+            };
+            render_tree(config, &overview, &sections)
+        }
+    }
+}
+
+fn pointer_group_and_field(path: &str) -> (&str, &str) {
+    let Some(after_root) = path.strip_prefix("$/") else {
+        return (path, "Value");
+    };
+    match after_root.find('/') {
+        Some(pos) => (&path[..2 + pos], &after_root[pos + 1..]),
+        None => (path, "Value"),
+    }
+}
+
+fn jsonl_group_and_field(path: &str) -> (&str, &str) {
+    let Some(after_root) = path.strip_prefix("$/") else {
+        return (path, "Value");
+    };
+    match after_root.find('/') {
+        Some(pos) => (&path[..2 + pos], &after_root[pos + 1..]),
+        None => (path, "Value"),
+    }
+}
+
+fn xml_group_and_field(path: &str) -> (&str, &str) {
+    let bytes = path.as_bytes();
+    let mut brace_depth = 0usize;
+    let mut slashes = Vec::with_capacity(3);
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => brace_depth += 1,
+            b'}' => brace_depth = brace_depth.saturating_sub(1),
+            b'/' if brace_depth == 0 => {
+                slashes.push(index);
+                if slashes.len() == 3 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(&slash1) = slashes.get(1) else {
+        return (path, "Value");
+    };
+    let seg1 = &path[slash1 + 1..];
+    if seg1.starts_with('@') || seg1.starts_with("text()[") {
+        return (&path[..slash1], seg1);
+    }
+    match slashes.get(2) {
+        Some(&slash2) => (&path[..slash2], &path[slash2 + 1..]),
+        None => (path, "Value"),
+    }
+}
+
+enum Sink {
+    Html(String),
+    Pairs {
+        pairs: Vec<(String, String)>,
+        approx_bytes: usize,
+    },
+    Delimited {
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+        approx_bytes: usize,
+    },
+    Validate {
+        approx_bytes: usize,
+    },
 }
 
 struct Table {
     format: PreviewFormat,
-    html: String,
+    sink: Sink,
     fields: usize,
 }
 
@@ -136,6 +411,29 @@ impl Table {
         PreviewError {
             format: self.format,
             message: message.into(),
+        }
+    }
+
+    fn parse_input(&mut self, source: &str) -> Result<(), PreviewError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(self.error("input exceeds 1 MiB"));
+        }
+        match self.format {
+            PreviewFormat::Json => self.json_document(source, "$"),
+            PreviewFormat::Jsonl => self.json_lines(source),
+            PreviewFormat::Yaml => {
+                let value =
+                    parse_yaml::<Value>(source).map_err(|error| self.error(error.to_string()))?;
+                self.value(&value, "$", 1)
+            }
+            PreviewFormat::Toml => {
+                let values = parse_metadata(source, MetadataFormat::Toml)
+                    .map_err(|error| self.error(error.to_string()))?
+                    .values;
+                self.value(&Value::Object(values.into_iter().collect()), "$", 1)
+            }
+            PreviewFormat::Csv | PreviewFormat::Tsv => self.delimited(source),
+            PreviewFormat::Xml => self.xml_document(source),
         }
     }
 
@@ -148,11 +446,46 @@ impl Table {
 
     fn field(&mut self, path: &str, value: &str) -> Result<(), PreviewError> {
         self.count(1)?;
-        self.html.push_str("<tr>");
-        self.cell(path, true)?;
-        self.cell(value, false)?;
-        self.html.push_str("</tr>\n");
+        match &mut self.sink {
+            Sink::Html(_) => {
+                self.push_html("<tr>");
+                self.cell(path, true)?;
+                self.cell(value, false)?;
+                self.push_html("</tr>\n");
+            }
+            Sink::Pairs {
+                pairs,
+                approx_bytes,
+            } => {
+                let delta = escape(path).len() + escape(value).len() + 64;
+                if *approx_bytes + delta > MAX_HTML_BYTES {
+                    return Err(PreviewError {
+                        format: self.format,
+                        message: "HTML output exceeds 2 MiB".into(),
+                    });
+                }
+                *approx_bytes += delta;
+                pairs.push((path.to_owned(), value.to_owned()));
+            }
+            Sink::Validate { approx_bytes } => {
+                let delta = escape(path).len() + escape(value).len() + 64;
+                if *approx_bytes + delta > MAX_HTML_BYTES {
+                    return Err(PreviewError {
+                        format: self.format,
+                        message: "HTML output exceeds 2 MiB".into(),
+                    });
+                }
+                *approx_bytes += delta;
+            }
+            Sink::Delimited { .. } => unreachable!("delimited format does not call field()"),
+        }
         Ok(())
+    }
+
+    fn push_html(&mut self, snippet: &str) {
+        if let Sink::Html(html) = &mut self.sink {
+            html.push_str(snippet);
+        }
     }
 
     fn count(&mut self, fields: usize) -> Result<(), PreviewError> {
@@ -165,22 +498,28 @@ impl Table {
 
     fn cell(&mut self, value: &str, header: bool) -> Result<(), PreviewError> {
         let escaped = escape(value);
+        let format = self.format;
+        let Sink::Html(html) = &mut self.sink else {
+            return Ok(());
+        };
         // Reserve space for the containing row and table terminators as well.
-        if self.html.len() + escaped.len() + 64 > MAX_HTML_BYTES {
-            return Err(self.error("HTML output exceeds 2 MiB"));
+        if html.len() + escaped.len() + 64 > MAX_HTML_BYTES {
+            return Err(PreviewError {
+                format,
+                message: "HTML output exceeds 2 MiB".into(),
+            });
         }
         if header {
-            let scope = if self.format == PreviewFormat::Csv || self.format == PreviewFormat::Tsv {
+            let scope = if format == PreviewFormat::Csv || format == PreviewFormat::Tsv {
                 "col"
             } else {
                 "row"
             };
-            self.html.push_str(&format!(
+            html.push_str(&format!(
                 "<th scope=\"{scope}\"><code>{escaped}</code></th>"
             ));
         } else {
-            self.html
-                .push_str(&format!("<td><code>{escaped}</code></td>"));
+            html.push_str(&format!("<td><code>{escaped}</code></td>"));
         }
         Ok(())
     }
@@ -233,10 +572,11 @@ impl Table {
             .from_reader(source.as_bytes());
         let header = reader
             .headers()
-            .map_err(|error| self.error(error.to_string()))?;
-        self.html.push_str("<thead>\n");
-        self.record(header, true)?;
-        self.html.push_str("</thead>\n<tbody>\n");
+            .map_err(|error| self.error(error.to_string()))?
+            .clone();
+        self.push_html("<thead>\n");
+        self.record(&header, true)?;
+        self.push_html("</thead>\n<tbody>\n");
         for record in reader.records() {
             let record = record.map_err(|error| self.error(error.to_string()))?;
             self.record(&record, false)?;
@@ -249,11 +589,46 @@ impl Table {
             return Ok(());
         }
         self.count(record.len())?;
-        self.html.push_str("<tr>");
-        for value in record {
-            self.cell(value, header)?;
+        match &mut self.sink {
+            Sink::Html(_) => {
+                self.push_html("<tr>");
+                for value in record {
+                    self.cell(value, header)?;
+                }
+                self.push_html("</tr>\n");
+            }
+            Sink::Delimited {
+                headers,
+                rows,
+                approx_bytes,
+            } => {
+                let delta: usize = record.iter().map(|cell| escape(cell).len() + 24).sum();
+                if *approx_bytes + delta > MAX_HTML_BYTES {
+                    return Err(PreviewError {
+                        format: self.format,
+                        message: "HTML output exceeds 2 MiB".into(),
+                    });
+                }
+                *approx_bytes += delta;
+                let cells: Vec<String> = record.iter().map(str::to_owned).collect();
+                if header {
+                    *headers = cells;
+                } else {
+                    rows.push(cells);
+                }
+            }
+            Sink::Validate { approx_bytes } => {
+                let delta: usize = record.iter().map(|cell| escape(cell).len() + 24).sum();
+                if *approx_bytes + delta > MAX_HTML_BYTES {
+                    return Err(PreviewError {
+                        format: self.format,
+                        message: "HTML output exceeds 2 MiB".into(),
+                    });
+                }
+                *approx_bytes += delta;
+            }
+            Sink::Pairs { .. } => unreachable!("pairs sink does not call record()"),
         }
-        self.html.push_str("</tr>\n");
         Ok(())
     }
 

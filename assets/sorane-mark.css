@@ -1,5 +1,28 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 
+:where(
+  .patch-preview,
+  .transcript,
+  .prompt-preview,
+  .terminal-preview,
+  .calendar-preview,
+  .rdf-preview,
+  .grammar-source,
+  .sorane-spec,
+  .sorane-data-preview,
+  .cyclonedx-preview,
+  .spec-preview,
+  .cyclonedx-source,
+  .spec-source
+) {
+  --sorane-rule: color-mix(in srgb, var(--sm-text, currentColor) 22%, transparent);
+  --sorane-wash: var(--sm-surface-subtle, color-mix(in srgb, currentColor 5%, transparent));
+  --sorane-muted: var(--sm-text-muted, color-mix(in srgb, currentColor 72%, transparent));
+  --sorane-added: var(--sm-success, #2ca64c);
+  --sorane-removed: var(--sm-danger, #df5252);
+  --sorane-radius: .4rem;
+}
+
 .myst-align-left { text-align: left; }
 .myst-align-center, .myst-math { text-align: center; }
 .myst-align-right { text-align: right; }
@@ -9,28 +32,66 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 .callout-title, .callout > summary { font-weight: bold; }
 .callout > summary { cursor: pointer; }
 
-.patch-preview, .transcript { margin-inline: 0; }
-.patch-preview figcaption, .transcript figcaption { font-weight: bold; margin-block-end: .5rem; }
-.prompt-preview { margin-inline: 0; }
-.prompt-preview figcaption { font-weight: bold; }
+.patch-preview, .transcript, .prompt-preview, .terminal-preview, .calendar-preview, .rdf-preview {
+  box-sizing: border-box;
+  margin-inline: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.patch-preview figcaption, .transcript figcaption, .prompt-preview figcaption, .terminal-preview figcaption {
+  font-weight: bold;
+  margin-block-end: .5rem;
+}
 .prompt-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.patch-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  margin: .25rem 0 .6rem;
+  font-size: .875em;
+  font-variant-numeric: tabular-nums;
+}
+.patch-file-stats {
+  font-weight: normal;
+  font-size: .875em;
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: .4rem;
+}
+.patch-stat-files { color: var(--sorane-muted); }
+.patch-stat-added { color: var(--sorane-added); font-weight: 600; }
+.patch-stat-removed { color: var(--sorane-removed); font-weight: 600; }
+.patch-file-disclosure {
+  margin-block: .6rem;
+  padding-inline-start: .55rem;
+  border-inline-start: 2px solid var(--sorane-rule);
+}
+.patch-file-disclosure > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.patch-file-disclosure > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
 .patch-file { overflow-x: auto; margin-block: .75rem; }
 .patch-file caption { text-align: start; overflow-wrap: anywhere; }
 .patch-number, .transcript time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .patch-number { width: 1%; text-align: end; vertical-align: top; }
 .patch-hunk { text-align: start; }
 .patch-line, .patch-hunk code, .patch-metadata code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.patch-added { background: color-mix(in srgb, #2ca64c 16%, transparent); }
-.patch-removed { background: color-mix(in srgb, #df5252 16%, transparent); }
+.patch-added { background: color-mix(in srgb, var(--sorane-added) 16%, transparent); }
+.patch-removed { background: color-mix(in srgb, var(--sorane-removed) 16%, transparent); }
 .patch-line ins, .patch-line del { text-decoration: none; }
 .transcript dt { font-weight: bold; }
 .transcript dd { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+.transcript time { color: var(--sorane-muted); }
+.transcript-cue-id {
+  display: inline-block;
+  margin-inline-end: .35rem;
+  padding: 0 .35rem;
+  border-radius: .25rem;
+  background: var(--sorane-wash);
+  font-size: .875em;
+  font-weight: 600;
+}
 .transcript-speaker { font-weight: bold; }
-.calendar-preview { overflow-wrap: anywhere; }
 .calendar-preview time { font-variant-numeric: tabular-nums; }
-.rdf-preview { overflow-x: auto; overflow-wrap: anywhere; }
+.rdf-preview { overflow-x: auto; }
 .terminal-preview {
-  margin-inline: 0;
   --term-0: #404756;
   --term-1: #ff7b72;
   --term-2: #7ed891;
@@ -50,13 +111,28 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
   --term-16: #e7edf6;
   --term-17: #131722;
 }
+.terminal-meta {
+  margin: .25rem 0 .4rem;
+  font-size: .875em;
+  color: var(--sorane-muted);
+  overflow-wrap: anywhere;
+}
 .terminal-preview pre {
   background-color: var(--term-17);
   color: var(--term-16);
   overflow-x: auto;
+  padding: .65rem .8rem;
+  border-radius: var(--sorane-radius);
+  margin-block: .35rem 0;
 }
-.terminal-preview pre code { background: transparent; color: inherit; white-space: pre; }
+.terminal-preview pre code {
+  background: transparent;
+  color: inherit;
+  white-space: pre;
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+}
 .terminal-preview .term-bold { font-weight: bold; }
+.terminal-preview .term-dim { opacity: .68; }
 .terminal-preview .term-italic { font-style: italic; }
 .terminal-preview .term-underline { text-decoration: underline; }
 .terminal-preview .term-fg-0 { color: var(--term-0); }
@@ -98,10 +174,53 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 @media (max-width: 600px) {
   .diagram { margin-inline: 0; }
 }
-.grammar-source { margin-block: .5rem 1rem; }
-.grammar-source > summary { cursor: pointer; }
-.sorane-spec, .sorane-data-preview { max-inline-size: 100%; }
+.grammar-source {
+  box-sizing: border-box;
+  margin-block: .5rem 1rem;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.grammar-source > summary {
+  cursor: pointer;
+  border-block-start: 1px solid var(--sorane-rule);
+  padding-block-start: .45rem;
+  font-weight: 650;
+}
+.grammar-source > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
+.grammar-source pre {
+  max-block-size: 24rem;
+  overflow: auto;
+  padding: .6rem;
+  background: var(--sorane-wash);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: var(--sorane-radius);
+}
+.grammar-source pre code { white-space: inherit; overflow-wrap: inherit; }
+.sorane-spec, .sorane-data-preview {
+  max-inline-size: 100%;
+  border-collapse: collapse;
+  margin-block: .75rem 1rem;
+}
 .sorane-spec { overflow-wrap: anywhere; }
+.sorane-spec caption, .sorane-data-preview caption {
+  text-align: start;
+  font-weight: bold;
+  margin-block-end: .35rem;
+}
+.sorane-spec th,
+.sorane-spec td,
+.sorane-data-preview th,
+.sorane-data-preview td {
+  padding: .35rem .55rem;
+  border-block-end: 1px solid var(--sorane-rule);
+  text-align: start;
+  vertical-align: top;
+}
+.sorane-spec thead th,
+.sorane-data-preview thead th {
+  background: var(--sorane-wash);
+}
 
 .sorane-tcy {
   text-combine-upright: all;
@@ -114,14 +233,14 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 
 .cyclonedx-preview,
 .spec-preview {
-  --spec-rule: color-mix(in srgb, currentColor 24%, transparent);
-  --spec-wash: color-mix(in srgb, currentColor 5%, transparent);
+  --spec-rule: var(--sorane-rule);
+  --spec-wash: var(--sorane-wash);
   box-sizing: border-box;
   margin: 1rem 0;
   max-inline-size: 100%;
   padding: .8rem;
   border: 1px solid var(--spec-rule);
-  border-radius: .4rem;
+  border-radius: var(--sorane-radius);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -129,8 +248,8 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 .spec-preview figcaption { font-weight: bold; }
 .cyclonedx-source,
 .spec-source {
-  --spec-rule: color-mix(in srgb, currentColor 24%, transparent);
-  --spec-wash: color-mix(in srgb, currentColor 5%, transparent);
+  --spec-rule: var(--sorane-rule);
+  --spec-wash: var(--sorane-wash);
   box-sizing: border-box;
   margin-block: .75rem 1rem;
   max-inline-size: 100%;
@@ -143,7 +262,7 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
 .cyclonedx-preview summary:focus-visible,
 .spec-preview summary:focus-visible,
 .cyclonedx-source > summary:focus-visible,
-.spec-source > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.spec-source > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
 .cyclonedx-section,
 .spec-section,
 .cyclonedx-preview > .cyclonedx-source,
@@ -185,6 +304,7 @@ aside.callout, details.callout { border-inline-start: .25rem solid currentColor;
   background: var(--spec-wash);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  border-radius: var(--sorane-radius);
 }
 .cyclonedx-preview pre code,
 .spec-preview pre code,

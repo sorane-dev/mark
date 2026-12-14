@@ -245,3 +245,60 @@ fn json_preview_handles_nested_empty_containers_escaped_keys_and_repeated_keys()
     assert!(table.html.contains(r"&quot;line\n\&quot;q\&quot;&quot;"));
     assert!(preview("<!DOCTYPE r [<!ENTITY a 'x'>]><r/>", PreviewFormat::Xml).is_err());
 }
+
+#[test]
+fn structured_preview_fences_support_titles_and_disclosure_layouts() {
+    let source = concat!(
+        "```json preview title=\"Response\" layout=tree source=full\n",
+        "{\"status\":\"ok\",\"items\":[{\"id\":1},{\"id\":2}]}\n",
+        "```\n\n",
+        "```jsonl preview layout=tree\n",
+        "{\"seq\":1,\"name\":\"first\"}\n\n{\"seq\":2,\"name\":\"second\"}\n",
+        "```\n\n",
+        "```xml preview layout=tree\n",
+        "<p:r xmlns:p=\"http://example.org/ns\" p:v=\"1\"><p:item>hello</p:item></p:r>\n",
+        "```\n\n",
+        "```csv title=\"Sales\" layout=tree source=full\n",
+        "Account,Total\nAlice,120\nBob,95\n",
+        "```\n\n",
+        "```yaml preview layout=source\n",
+        "env: prod\n",
+        "```\n",
+    );
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    for expected in [
+        "<figure class=\"spec-preview\"><figcaption>Response</figcaption>",
+        "<dt>Format</dt><dd>JSON</dd>",
+        "<summary>$/items</summary>",
+        "<dt>0/id</dt><dd>1</dd>",
+        "<details class=\"spec-source\"><summary>Original JSON</summary>",
+        "<code class=\"language-json\">",
+        "<summary>Line 1</summary>",
+        "<summary>Line 3</summary>",
+        "<summary>/{http://example.org/ns}r[1]/{http://example.org/ns}item[1]</summary>",
+        "<dt>text()[1]</dt><dd>hello</dd>",
+        "<figcaption>Sales</figcaption>",
+        "<summary>Row 1: Alice</summary>",
+        "<code class=\"language-csv\">",
+        "<code class=\"language-yaml\">env: prod",
+    ] {
+        assert!(
+            doc.html.contains(expected),
+            "missing {expected} in {}",
+            doc.html
+        );
+    }
+
+    let invalid = render(
+        "```json preview layout=bogus\n{\"a\":1}\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(invalid.diagnostics.len(), 1);
+    assert_eq!(
+        invalid.diagnostics[0].kind,
+        DiagnosticKind::InvalidStructuredPreview
+    );
+    assert!(invalid.html.contains("<pre><code class=\"language-json\">"));
+}

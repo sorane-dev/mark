@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use abnf::types::{Kind, Node, Repeat, TerminalValues};
 use railroad::{
@@ -9,7 +10,8 @@ use railroad::{
 };
 
 use crate::{
-    fence::{DiagramImage, attribute, render_image},
+    disclosure::{RenderConfig, render_source_only, source_label_for_lang},
+    fence::{DiagramImage, attribute, nonempty_attr, render_image},
     inline::escape,
 };
 
@@ -19,7 +21,21 @@ struct Rule {
     extensions: Vec<Node>,
 }
 
-pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
+pub(crate) fn render(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let layout_source = match attribute(attrs, "layout").as_deref() {
+        None | Some("diagram") => false,
+        Some("source") => true,
+        Some(_) => return Err("expected layout=diagram or source".into()),
+    };
+    let show_source = match attribute(attrs, "source").as_deref() {
+        None | Some("full") => true,
+        Some("none") => false,
+        Some(_) => return Err("expected source=full or none".into()),
+    };
     check_nesting(source)?;
     let mut input = source.to_owned();
     if !input.ends_with('\n') {
@@ -50,13 +66,24 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             Kind::Incremental => definition.extensions.push(rule.node().clone()),
         }
     }
-    let selection = attribute(attrs, "rule");
+    let selections: Option<Vec<String>> = attribute(attrs, "rule").map(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    });
+    if selections.as_ref().is_some_and(Vec::is_empty) {
+        return Err("no matching ABNF rule".into());
+    }
     let mut diagrams = Vec::new();
     let mut budget = 1_024;
     for rule in rules.into_iter().filter(|rule| {
-        selection
-            .as_ref()
-            .is_none_or(|selected| rule.name.eq_ignore_ascii_case(selected))
+        selections.as_ref().is_none_or(|selected| {
+            selected
+                .iter()
+                .any(|wanted| rule.name.eq_ignore_ascii_case(wanted))
+        })
     }) {
         let label = if rule.base.is_some() {
             rule.name
@@ -85,18 +112,63 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     if diagrams.is_empty() {
         return Err("no matching ABNF rule".into());
     }
+    if layout_source {
+        let title = nonempty_attr(attrs, "alt");
+        let config = RenderConfig {
+            prefix: "spec",
+            title: title.as_deref().unwrap_or("ABNF grammar"),
+            source,
+            source_lang: "abnf",
+            source_label: source_label_for_lang("abnf"),
+            include_source: true,
+        };
+        return Ok(render_source_only(&config));
+    }
     let grid = VerticalGrid::new(diagrams);
     if grid.width() > 2400 || grid.height() > 6000 {
         return Err("ABNF diagram is too large; select a rule with rule=".into());
     }
     let mut diagram = Diagram::with_default_css(grid);
-    diagram.add_css("svg.railroad { background: transparent; }");
+    let mut css = String::from("svg.railroad { background: transparent; }");
+    if let Some(theme) = theme {
+        let text_color = theme.color("text");
+        let accent = theme
+            .color("primary")
+            .or_else(|| theme.chart_colors().first().map(String::as_str))
+            .or(text_color);
+        let surface_subtle = theme.color("surface_subtle");
+        if let Some(color) = accent {
+            write!(
+                css,
+                " svg.railroad path, svg.railroad .annotation > path.annotation-direction {{ stroke: {color}; }}\
+                 svg.railroad rect, svg.railroad .annotation > path.annotation-marker, svg.railroad g.labeledbox > rect {{ stroke: {color}; }}\
+                 svg.railroad .continuation circle, svg.railroad .continuation-start circle, svg.railroad .continuation-end circle {{ fill: {color}; }}\
+                 svg.railroad text.comment {{ fill: {color}; }}"
+            )
+            .unwrap();
+        }
+        if let Some(fill) = surface_subtle {
+            write!(
+                css,
+                " svg.railroad rect, svg.railroad .annotation > path.annotation-marker {{ fill: {fill}; }}"
+            )
+            .unwrap();
+        }
+        if let Some(text) = text_color {
+            write!(css, " svg.railroad text {{ fill: {text}; }}").unwrap();
+        }
+    }
+    diagram.add_css(&css);
     let svg = diagram.to_string();
     let figure = render_image(source, "abnf", attrs, DiagramImage::Svg(svg))?;
-    Ok(format!(
-        "{figure}<details class=\"grammar-source\"><summary>ABNF source</summary><pre><code class=\"language-abnf\">{}</code></pre></details>\n",
-        escape(source)
-    ))
+    if show_source {
+        Ok(format!(
+            "{figure}<details class=\"grammar-source\"><summary>ABNF source</summary><pre tabindex=\"0\"><code class=\"language-abnf\">{}</code></pre></details>\n",
+            escape(source)
+        ))
+    } else {
+        Ok(figure)
+    }
 }
 
 fn track(node: &Node, budget: &mut usize) -> Result<Box<dyn Track>, String> {

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{borrow::Cow, fmt::Write, num::NonZeroU16, time::Duration};
+use std::{borrow::Cow, collections::BTreeMap, fmt::Write, num::NonZeroU16, time::Duration};
 
 use serde::Deserialize;
 use vt100::{Cell, Color, Parser, Screen};
 
 use crate::{
+    disclosure::{
+        RenderConfig, append_source_disclosure, parse_include_source, source_label_for_lang,
+    },
     fence::{attribute, nonempty_attr, uint_attr},
     inline::escape,
 };
@@ -17,6 +20,8 @@ struct Header {
     width: Option<u16>,
     height: Option<u16>,
     term: Option<Term>,
+    #[serde(default)]
+    env: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -25,8 +30,20 @@ struct Term {
     rows: u16,
 }
 
+struct TerminalMeta {
+    format: &'static str,
+    cols: u16,
+    rows: u16,
+    at_secs: Option<f64>,
+    duration_secs: Option<f64>,
+    shell: Option<String>,
+    term: Option<String>,
+}
+
 pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
-    let (parser, title) = if language == "asciicast" {
+    let include_source = parse_include_source(attrs)?;
+    let show_meta = attribute(attrs, "meta").as_deref() == Some("true");
+    let (parser, title, meta) = if language == "asciicast" {
         cast(source, attrs)?
     } else {
         let rows = uint_attr(attrs, "rows", 24, 0, u16::MAX as u32, || {
@@ -39,15 +56,64 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
         let mut parser = Parser::new(rows, cols, 0);
         let data = normalize_ansi(source);
         parser.process(data.as_bytes());
-        (parser, None)
+        let meta = TerminalMeta {
+            format: "ANSI",
+            cols: cols.get(),
+            rows: rows.get(),
+            at_secs: None,
+            duration_secs: None,
+            shell: None,
+            term: None,
+        };
+        (parser, None, meta)
     };
+    let resolved_title = nonempty_attr(attrs, "title").or(title);
     let mut html = String::from("<figure class=\"terminal-preview\">");
-    if let Some(title) = nonempty_attr(attrs, "title").or(title) {
-        write!(html, "<figcaption>{}</figcaption>", escape(&title)).unwrap();
+    if let Some(title) = resolved_title.as_deref() {
+        write!(html, "<figcaption>{}</figcaption>", escape(title)).unwrap();
+    }
+    if show_meta {
+        let mut parts = vec![
+            meta.format.to_owned(),
+            format!("{}×{}", meta.cols, meta.rows),
+        ];
+        if let Some(secs) = meta.at_secs {
+            parts.push(format!("at {secs:.1}s"));
+        } else if let Some(dur) = meta.duration_secs.filter(|dur| *dur > 0.0) {
+            parts.push(format!("duration {dur:.1}s"));
+        }
+        if let Some(shell) = meta.shell {
+            parts.push(format!("SHELL={shell}"));
+        }
+        if let Some(term) = meta.term {
+            parts.push(format!("TERM={term}"));
+        }
+        write!(
+            html,
+            "<p class=\"terminal-meta\">{}</p>",
+            escape(&parts.join(" · "))
+        )
+        .unwrap();
     }
     html.push_str("<pre><code>");
     screen_html(parser.screen(), &mut html);
-    html.push_str("</code></pre></figure>\n");
+    html.push_str("</code></pre>");
+    if include_source {
+        let config = RenderConfig {
+            prefix: "spec",
+            title: resolved_title.as_deref().unwrap_or("Terminal output"),
+            source,
+            source_lang: if language == "asciicast" {
+                "json"
+            } else {
+                "ansi"
+            },
+            source_label: source_label_for_lang(language),
+            include_source: true,
+        };
+        append_source_disclosure(&mut html, &config);
+    }
+    html.push_str("</figure>\n");
     Ok(html)
 }
 
@@ -91,7 +157,7 @@ fn size(rows: u16, cols: u16) -> Result<(NonZeroU16, NonZeroU16), &'static str> 
     }
 }
 
-fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>), String> {
+fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>, TerminalMeta), String> {
     let mut lines = source.lines();
     let header: Header = serde_json::from_str(lines.next().ok_or("missing asciicast header")?)
         .map_err(|error| format!("invalid asciicast header: {error}"))?;
@@ -150,7 +216,35 @@ fn cast(source: &str, attrs: &str) -> Result<(Parser, Option<String>), String> {
             _ => {}
         }
     }
-    Ok((parser, header.title))
+    let (final_rows, final_cols) = parser.screen().size();
+    let shell = header
+        .env
+        .as_ref()
+        .and_then(|env| env.get("SHELL"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let term = header
+        .env
+        .as_ref()
+        .and_then(|env| env.get("TERM"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let meta = TerminalMeta {
+        format: if header.version == 3 {
+            "asciicast v3"
+        } else {
+            "asciicast v2"
+        },
+        cols: final_cols.get(),
+        rows: final_rows.get(),
+        at_secs: at.map(|d| d.as_secs_f64()),
+        duration_secs: Some(elapsed.as_secs_f64()),
+        shell,
+        term,
+    };
+    Ok((parser, header.title, meta))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,6 +252,7 @@ struct Style {
     fg: u8,
     bg: u8,
     bold: bool,
+    dim: bool,
     italic: bool,
     underline: bool,
 }
@@ -166,6 +261,7 @@ const DEFAULT: Style = Style {
     fg: 16,
     bg: 17,
     bold: false,
+    dim: false,
     italic: false,
     underline: false,
 };
@@ -179,6 +275,7 @@ impl From<&Cell> for Style {
             fg,
             bg,
             bold: cell.bold(),
+            dim: cell.dim(),
             italic: cell.italic(),
             underline: cell.underline(),
         }
@@ -224,10 +321,11 @@ fn screen_html(screen: &Screen, html: &mut String) {
                 if next != DEFAULT {
                     write!(
                         html,
-                        "<span class=\"term-fg-{} term-bg-{}{}{}{}\">",
+                        "<span class=\"term-fg-{} term-bg-{}{}{}{}{}\">",
                         next.fg,
                         next.bg,
                         if next.bold { " term-bold" } else { "" },
+                        if next.dim { " term-dim" } else { "" },
                         if next.italic { " term-italic" } else { "" },
                         if next.underline {
                             " term-underline"
