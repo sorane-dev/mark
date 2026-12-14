@@ -32,7 +32,9 @@ const sample = [
 const editions = read("compatibility/editions.md");
 const academic = read("compatibility/academic.md");
 const revisions = read("compatibility/revisions.md");
+const dialects = read("compatibility/dialects.md");
 const cases = [
+  ["Docusaurus and Zenn manual", dialects],
   ["Accepted revisions", revisions],
   ["Academic citations", academic],
   ["Author-year citations", academic.replace("ieee", "apa")],
@@ -195,10 +197,12 @@ assert.deepEqual(JSON.parse(core.fence_requests_json(structuralEdit, read("revie
 const comparison = JSON.parse(await loader.renderJson(structuralEdit, read("review-options.json")));
 assert.equal(comparison.diagnostics[0].kind, "review_source");
 assert.match(comparison.html, /^<pre class="critic-source">/);
-const handoutRequests = JSON.parse(core.fence_requests_json(editions, options));
-assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
-assert.equal(handoutRequests[0].offset, Buffer.byteLength(editions.slice(0, editions.indexOf("```mermaid"))));
-assert.doesNotMatch(JSON.stringify(handoutRequests), /PRIVATE/);
+for (const source of [editions, dialects]) {
+  const handoutRequests = JSON.parse(core.fence_requests_json(source, options));
+  assert.deepEqual(handoutRequests.map((r) => r.module), ["diagrams"]);
+  assert.equal(handoutRequests[0].offset, Buffer.byteLength(source.slice(0, source.indexOf("```mermaid"))));
+  assert.doesNotMatch(JSON.stringify(handoutRequests), /PRIVATE/);
+}
 assert.throws(() => core.fence_requests_json(":::internal-only\nPRIVATE", options), /unclosed/);
 const docsIds = JSON.parse(await loader.renderJson(read("compatibility/docs-headings.md"), read("docs-options.json")));
 assert.deepEqual(docsIds.headings.slice(0, 3).map((h) => h.id), ["同じ見出し", "同じ見出し-1", "同じ見出し-2"]);
@@ -332,6 +336,7 @@ if (flags.includes("--browser")) {
     assert.match(failed.html, /diagram--mermaid/);
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 1);
     assert.equal(requests.filter((path) => path === wasmPath("diagrams")).length, 1);
+    assert.equal(await render(page, dialects, options), nativeJson(dialects));
     assert.equal(requests.length, 7);
 
     failMaps = false;

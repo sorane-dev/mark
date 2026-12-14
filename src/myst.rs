@@ -4,6 +4,7 @@ use std::{borrow::Cow, collections::HashSet};
 
 use crate::inline::safe_url;
 use crate::local_links::valid_label;
+use crate::publication::{code_ranges, container_name, literal};
 
 pub(crate) const FIGURE: &str = "sorane-myst-figure";
 pub(crate) const MATH: &str = "sorane-myst-math";
@@ -11,6 +12,13 @@ pub(crate) const MATH: &str = "sorane-myst-math";
 struct Line<'a> {
     offset: usize,
     text: &'a str,
+    in_code: bool,
+}
+
+impl Line<'_> {
+    fn marker(&self) -> Option<Fence<'_>> {
+        if self.in_code { None } else { fence(self.text) }
+    }
 }
 
 struct Fence<'a> {
@@ -37,16 +45,43 @@ fn fence(line: &str) -> Option<Fence<'_>> {
     })
 }
 
-fn directive(info: &str) -> Option<(&str, &str)> {
-    let (kind, argument) = info.strip_prefix('{')?.split_once('}')?;
-    Some((kind, argument.trim()))
+// Canonicalize only colon containers. A code fence named "tip" is a
+// source example, and MyST {caution} has its own, distinct severity.
+fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
+    if let Some(info) = open.info.strip_prefix('{') {
+        let (kind, argument) = info.split_once('}')?;
+        return (kind != "details").then_some((kind, argument.trim()));
+    }
+    if open.marker != b':' {
+        return None;
+    }
+    let name = open
+        .info
+        .split(|c: char| c.is_whitespace() || c == '[')
+        .next()?;
+    let tail = &open.info[name.len()..];
+    let title = if let Some(bracket) = tail.strip_prefix('[') {
+        bracket.strip_suffix(']')?.trim()
+    } else {
+        tail.trim()
+    };
+    let kind = match name.to_ascii_lowercase().as_str() {
+        "message" if tail.trim().eq_ignore_ascii_case("alert") => return Some(("caution", "")),
+        "message" | "info" | "note" => "note",
+        "tip" => "tip",
+        "warning" | "caution" => "warning",
+        "danger" => "caution",
+        "details" => "details",
+        _ => return None,
+    };
+    Some((kind, title))
 }
 
 fn closing(lines: &[Line<'_>], fence_style: &Fence<'_>) -> Option<usize> {
     let mut code = None::<(u8, usize)>;
     let mut colons = vec![fence_style.width];
     for (index, line) in lines.iter().enumerate() {
-        let Some(marker) = fence(line.text) else {
+        let Some(marker) = line.marker() else {
             continue;
         };
         if fence_style.marker != b':' {
@@ -64,7 +99,7 @@ fn closing(lines: &[Line<'_>], fence_style: &Fence<'_>) -> Option<usize> {
             }
         } else if marker.marker != b':' {
             code = Some((marker.marker, marker.width));
-        } else if directive(marker.info).is_some() {
+        } else if container_name(marker.info).is_some() {
             colons.push(marker.width);
         } else if marker.info.is_empty()
             && colons.last().is_some_and(|&width| marker.width >= width)
@@ -96,13 +131,13 @@ impl Output {
 
     fn lines(&mut self, mut lines: &[Line<'_>], prefix: &str, depth: usize) {
         while let Some((line, rest)) = lines.split_first() {
-            let Some(open) = fence(line.text) else {
+            let Some(open) = line.marker() else {
                 self.push(prefix, line.offset, false);
                 self.push(line.text, line.offset, true);
                 lines = rest;
                 continue;
             };
-            let parsed = directive(open.info);
+            let parsed = directive(&open);
             if open.marker == b':' && parsed.is_none() {
                 self.push(prefix, line.offset, false);
                 self.push(line.text, line.offset, true);
@@ -118,16 +153,31 @@ impl Output {
                 let body = &rest[..end];
                 let last = rest[end].offset;
                 match kind {
-                    "note" | "tip" | "important" | "warning" | "caution" | "hint" | "attention" => {
+                    "note" | "tip" | "important" | "warning" | "caution" | "hint" | "attention"
+                    | "details" => {
                         self.changed = true;
+                        let fold = if kind == "details" { "-" } else { "" };
+                        let in_header = open.info.starts_with('{') || kind == "details";
+                        let header = if in_header { argument } else { "" };
                         self.push(
                             &format!(
-                                "{prefix}\n{prefix}> [!{}] {argument}\n{prefix}>\n",
+                                "{prefix}\n{prefix}> [!{}]{fold} {header}\n{prefix}>\n",
                                 kind.to_ascii_uppercase()
                             ),
                             line.offset,
                             false,
                         );
+                        // Docs shows the alert kind followed by the optional
+                        // bold title, which can itself contain inline Markdown.
+                        if !in_header && !argument.is_empty() {
+                            self.push(&format!("{prefix}> **"), line.offset, false);
+                            self.push(
+                                argument,
+                                line.offset + line.text.rfind(argument).unwrap(),
+                                true,
+                            );
+                            self.push("**\n", line.offset, false);
+                        }
                         self.lines(body, &format!("{prefix}> "), depth + 1);
                         self.push(&format!("{prefix}\n"), last, false);
                         lines = &rest[block_len..];
@@ -199,18 +249,31 @@ impl Normalized<'_> {
 }
 
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
-    if !source.contains('{') {
+    let myst_fence = source.contains('{') && (source.contains("```") || source.contains("~~~"));
+    if !myst_fence && !source.contains(":::") {
         return Normalized {
             text: Cow::Borrowed(source),
             offsets: Vec::new(),
             generated_fences: HashSet::new(),
         };
     }
+    // In a list, the opening code fence can follow a bullet while the
+    // closing fence and example directives start at the left margin.
+    let code = if source.contains(['`', '~']) {
+        code_ranges(source)
+    } else {
+        Vec::new()
+    };
     let mut offset = 0;
     let lines = source
         .split_inclusive('\n')
         .map(|text| {
-            let line = Line { offset, text };
+            let at = offset + text.len() - text.trim_start_matches(' ').len();
+            let line = Line {
+                offset,
+                text,
+                in_code: literal(&code, at),
+            };
             offset += text.len();
             line
         })

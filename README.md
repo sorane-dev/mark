@@ -337,6 +337,37 @@ document, while page chrome and webfont delivery belong to the host.
   inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
   below the outer table.
 
+### Docusaurus and Zenn manuals
+
+Start a container on its own line and close it with at least as many colons.
+Use a longer delimiter around nested blocks. An alert keeps its label and
+shows an optional title in bold. Both `:::tip Save` and `:::tip[Save]` work.
+
+| Opening line | Default label |
+| --- | --- |
+| `:::info`, `:::note`, `:::message` | NOTE |
+| `:::tip` | TIP |
+| `:::warning`, `:::caution` | WARNING |
+| `:::danger`, `:::message alert` | CAUTION |
+
+MyST `:::{caution}` retains its CAUTION label. Use `:::details` with a
+plain-text title for a section the reader can expand. The contents are
+included in the HTML even when the section is closed. Apply the publication
+controls above to exclude private material.
+
+```markdown
+::::details Keyboard shortcuts
+:::tip[Save]
+Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save the current file.
+:::
+::::
+```
+
+Inline `<kbd>` pairs around plain text on one line produce keyboard labels
+such as `[Ctrl]+[S]` in the document, headings and table of contents. Mark
+generates the HTML from the escaped label. Tags with attributes, incomplete
+pairs and code examples stay literal.
+
 ### Prompts
 
 Use a `prompt` fence for plain text a reader can paste into an assistant.
@@ -515,9 +546,9 @@ fields. CSV and TSV count each header and data cell toward that limit.
   Unresolved terms produce a visible label and a diagnostic.
 - Inline `$…$`, display `$$…$$`, and `math`, `latex`, or `tex` fences render to
   MathML. Invalid formulas produce escaped source and a diagnostic.
-- Relative `.md` links become `.html`. Raw HTML is shown as text and unsafe URL
-  schemes are stripped while keeping the label. Markdown processing does not
-  read files or make network requests.
+- Relative `.md` links become `.html`. Apart from the keyboard notation above,
+  raw HTML is shown as text. Unsafe URL schemes are stripped while keeping
+  the label. Markdown processing does not read files or make network requests.
 - Recognized diagram and specification fences render using the Rust engines
   below. The document still contains their original source in its fence inventory.
 

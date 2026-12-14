@@ -245,12 +245,12 @@ impl Edits<'_> {
     }
 }
 
-fn literal(ranges: &[Range<usize>], offset: usize) -> bool {
+pub(crate) fn literal(ranges: &[Range<usize>], offset: usize) -> bool {
     let i = ranges.partition_point(|range| range.end <= offset);
     ranges.get(i).is_some_and(|r| r.contains(&offset))
 }
 
-fn code_ranges(source: &str) -> Vec<Range<usize>> {
+pub(crate) fn code_ranges(source: &str) -> Vec<Range<usize>> {
     render::parser(source)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
@@ -276,14 +276,22 @@ struct Container {
     action: Action,
 }
 
+// Balance even unfamiliar nested containers, but leave single-line
+// directives out of both the publication and admonition stacks.
+pub(crate) fn container_name(info: &str) -> Option<String> {
+    let name = info.split_whitespace().next()?.to_ascii_lowercase();
+    match name.as_str() {
+        "toc" | "bibliography" | "pagebreak" | "columnbreak" => None,
+        _ => Some(name),
+    }
+}
+
 impl Edition<'_> {
     fn action(&self, info: &str, at: usize, nested: bool) -> Result<Option<Action>, MetadataError> {
         use Action::*;
-        let name = info
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let Some(name) = container_name(info) else {
+            return Ok(None);
+        };
         Ok(Some(match name.as_str() {
             "notes" | "speaker-notes" => Replace(""),
             "handout" | "doc-only" => Unwrap,
@@ -292,8 +300,6 @@ impl Edition<'_> {
             "instructor-only" if self.student(at)? => Replace(""),
             "answer" if self.student(at)? => Replace(r"\[ 解答欄 \]"),
             "internal-only" | "redacted" | "answer" | "instructor-only" => Unwrap,
-            // Single-line directives do not own a closing delimiter.
-            "" | "toc" | "bibliography" | "pagebreak" | "columnbreak" => return Ok(None),
             // A nested admonition's terminator must not close a private section.
             _ if nested => Keep,
             _ => return Ok(None),

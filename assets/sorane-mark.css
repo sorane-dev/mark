@@ -33,6 +33,7 @@
 aside.callout, details.callout { border-inline-start: .25rem solid currentColor; padding-inline-start: 1rem; }
 .callout-title, .callout > summary { font-weight: bold; }
 .callout > summary { cursor: pointer; }
+:where(kbd) { font-family: var(--sm-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
 
 ins.critic, del.critic, .critic-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
 ins.critic { background: color-mix(in srgb, var(--sorane-added) 18%, transparent); }

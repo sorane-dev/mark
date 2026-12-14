@@ -9,6 +9,39 @@ const DELIMITERS: [char; 12] = ['@', '{', '}', '《', '》', '=', '+', '^', '~',
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
+// Fold only complete, attribute-free inline pairs around plain text. Code
+// events keep the key label opaque to extension matching, citations and links.
+pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec<SpannedEvent<'a>> {
+    let mut output: Vec<SpannedEvent<'a>> = Vec::new();
+    let mut open = None;
+    for (event, range) in events {
+        match &event {
+            Event::InlineHtml(tag) if tag.as_ref() == "<kbd>" => open = Some(output.len()),
+            Event::InlineHtml(tag) if tag.as_ref() == "</kbd>" => {
+                if let Some(index) = open.take() {
+                    let mut key = String::new();
+                    for (item, _) in &output[index + 1..] {
+                        if let Event::Text(value) = item {
+                            key.push_str(value);
+                        }
+                    }
+                    let key = key.trim();
+                    if !key.is_empty() {
+                        let start = output[index].1.start;
+                        output.truncate(index);
+                        output.push((Event::Code(format!("[{key}]").into()), start..range.end));
+                        continue;
+                    }
+                }
+            }
+            Event::Text(_) => {}
+            _ => open = None,
+        }
+        output.push((event, range));
+    }
+    output
+}
+
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",

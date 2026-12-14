@@ -37,6 +37,15 @@ pub(crate) fn parser(source: &str) -> Parser<'_> {
     Parser::new_ext(source, syntax)
 }
 
+fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
+    let events = parser(source).into_offset_iter();
+    if source.contains("<kbd>") {
+        crate::inline::keycaps(events)
+    } else {
+        events.collect()
+    }
+}
+
 type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
 
 pub(crate) fn document<'f>(
@@ -60,7 +69,7 @@ fn document_at_depth<'f>(
 ) -> Document {
     let normalized = crate::myst::normalize(&body.text);
     let source = normalized.text.as_ref();
-    let mut events: Vec<_> = parser(source).into_offset_iter().collect();
+    let mut events = document_events(source);
     if let Err(offset) = review.mark_events(&mut events, &normalized) {
         return Document {
             html: review.source_html(&body.text),
@@ -209,7 +218,7 @@ pub(crate) fn fence_requests(
 ) -> Result<Vec<FenceRequest>, MetadataError> {
     let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
     let normalized = crate::myst::normalize(&body.text);
-    let mut events: Vec<_> = parser(&normalized.text).into_offset_iter().collect();
+    let mut events = document_events(&normalized.text);
     if review.mark_events(&mut events, &normalized).is_err() {
         return Ok(Vec::new());
     }
@@ -622,6 +631,9 @@ impl<'a> Renderer<'a, '_> {
                             self.review.html(self.normalized.original(range.start)) =>
                 {
                     html(markup.to_owned())
+                }
+                Event::Code(key) if self.images.is_empty() && raw.starts_with("<kbd>") => {
+                    html(format!("<kbd>{}</kbd>", escape(key)))
                 }
                 Event::Code(code)
                     if self.images.is_empty()

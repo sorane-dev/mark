@@ -71,6 +71,19 @@ try {
     await expect(page.locator("main")).not.toContainText("PRIVATE");
     await expect(page.locator("main")).toContainText("配布資料");
   }, { audience: "external", manual_profile: "student" });
+  const dialects = await readFile("tests/fixtures/compatibility/dialects.md", "utf8");
+  await check("dialects.md", dialects, false, async page => {
+    await expect(page.locator("h1 kbd")).toHaveText(["[Ctrl]", "[S]"]);
+    await expect(page.locator(".table-of-contents a")).toHaveText("操作 [Ctrl]+[S]");
+    const details = page.locator('details[data-callout="details"]');
+    const alert = details.locator('[data-callout="caution"]');
+    await expect(alert).toBeHidden();
+    await details.locator("summary").click();
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText("本番データ");
+    await expect(details.locator(".diagram--mermaid img")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("PRIVATE");
+  });
   const revisions = await readFile("tests/fixtures/compatibility/revisions.md", "utf8");
   await check("revisions.md", revisions, true, async (page, file) => {
     await expect(page.locator("h1")).toHaveText("決定稿の手順");
