@@ -8,6 +8,8 @@ use oxmaid::{Diagram, RenderOptions, config::Value};
 use super::{DiagramImage, attribute, render_image};
 use crate::{ascii, bpmn, chart, structurizr};
 
+mod labels;
+
 pub(super) fn render(
     source: &str,
     language: &str,
@@ -118,7 +120,9 @@ fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String>
         .as_ref()
         .unwrap_or_else(|| DEFAULT_OPTIONS.get_or_init(RenderOptions::default));
 
-    let mut diagram = oxmaid::parse_with(source, options).map_err(|error| error.to_string())?;
+    let mut diagram = oxmaid::parse_with(source, options)
+        .or_else(|error| labels::retry(source, options).ok_or(error))
+        .map_err(|error| error.to_string())?;
     if let Some(t) = themed
         && let Some(config) = diagram_config_mut(&mut diagram)
     {

@@ -96,6 +96,13 @@ try {
     await expect(page.locator("table.sorane-spec tbody tr")).toHaveCount(2);
     await expect(page.locator(".spec-entry summary")).toHaveText(["DOC-01", "DOC-02"]);
   });
+  const mermaidLabels = await readFile("tests/fixtures/compatibility/mermaid-labels.md", "utf8");
+  await check("labels.md", mermaidLabels, false, async page => {
+    const images = page.locator(".diagram--mermaid img");
+    await expect(images).toHaveCount(4);
+    await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
+    await expect(page.locator("#notice")).toBeEmpty();
+  });
   const revisions = await readFile("tests/fixtures/compatibility/revisions.md", "utf8");
   await check("revisions.md", revisions, true, async (page, file) => {
     await expect(page.locator("h1")).toHaveText("決定稿の手順");

@@ -813,6 +813,13 @@ every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
 
+For Mermaid diagrams, Mark first parses the original source. If that fails,
+it can quote bare `x-axis` categories in `xychart` and `xychart-beta`, or
+bare `id` and `text` values in `requirementDiagram`. It also accepts plain
+Unicode node names in three-column `sankey` and `sankey-beta` CSV with
+finite, nonnegative weights. The fence inventory and `source=full` retain
+the original spelling.
+
 The default CLI and monolithic Wasm builds include the standard renderer
 modules and browser mockups. Use
 `--no-default-features --features standard-fences` for the compact CLI and

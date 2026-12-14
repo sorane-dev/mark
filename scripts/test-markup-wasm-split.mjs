@@ -34,9 +34,11 @@ const academic = read("compatibility/academic.md");
 const revisions = read("compatibility/revisions.md");
 const dialects = read("compatibility/dialects.md");
 const cards = read("compatibility/manual-cards.md");
+const mermaidLabels = read("compatibility/mermaid-labels.md");
 const cases = [
   ["Docusaurus and Zenn manual", dialects],
   ["Link card and standards lists", cards],
+  ["Mermaid labels", mermaidLabels],
   ["Accepted revisions", revisions],
   ["Academic citations", academic],
   ["Author-year citations", academic.replace("ieee", "apa")],
@@ -343,6 +345,7 @@ if (flags.includes("--browser")) {
     assert.equal(requests.filter((path) => path === wasmPath("maps")).length, 1);
     assert.equal(requests.filter((path) => path === wasmPath("diagrams")).length, 1);
     assert.equal(await render(page, dialects, options), nativeJson(dialects));
+    assert.equal(await render(page, mermaidLabels, options), nativeJson(mermaidLabels));
     assert.equal(requests.length, 7);
 
     failMaps = false;

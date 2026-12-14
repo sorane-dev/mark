@@ -1534,3 +1534,51 @@ fn terms_and_references_accept_record_lists_with_existing_table_limits() {
     assert!(render_fence(&over_limit, "terms").unwrap().is_err());
     assert!(render_fence("- id: T", "slo").unwrap().is_err());
 }
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn mermaid_retries_unicode_labels_before_layout_and_keeps_the_manuscript() {
+    let source = include_str!("fixtures/compatibility/mermaid-labels.md");
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert_eq!(doc.fences.len(), 4);
+    let svgs = support::decode_svgs(&doc.html);
+    assert_eq!(svgs.len(), 4);
+    for ((fence, svg), labels) in doc.fences.iter().zip(svgs).zip([
+        &["4月", "5月", "6月"][..],
+        &["受付前", "確認中", "受付済み"],
+        &["FORM-01", "受付番号を発行すること", "satisfies"],
+        &["受付\n16", "確認中\n2", "再確認, 必要\n1", "処理済み\n15"],
+    ]) {
+        assert!(source.contains(&fence.source));
+        let image = roxmltree::Document::parse(&svg).unwrap();
+        for label in labels {
+            assert!(
+                image
+                    .descendants()
+                    .any(|n| n.is_text() && n.text().unwrap().contains(label)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn label_retries_keep_invalid_mermaid_as_escaped_code() {
+    for invalid in [
+        "sankey\n受付,完了,2\n完了,受付,1",
+        "sankey-beta\n受付,完了,-2",
+        "sankey\n受付,完了,2件",
+        "sankey\n受付,完了,3,extra",
+        "sankey\n受付,<script>,3",
+        "xychart-beta\nx-axis [月,,水]\nbar [1,2,3]",
+        "xychart-beta\nx-axis [月,火]\nbar [a,b]",
+        "requirementDiagram\nrequirement sample {\nid: REQ-01\ntext: 未完",
+    ] {
+        assert!(
+            render_fence(invalid, "mermaid").unwrap().is_err(),
+            "{invalid}"
+        );
+    }
+}
