@@ -22,12 +22,37 @@ Ready-to-use, zero-dependency presets are bundled in
 
 ```sh
 sorane-render --theme assets/themes/dark.yaml --standalone page.md > page.html
+sorane-render --theme dark --standalone page.md > page.html
 ```
+
+Built-in presets can also be constructed programmatically without reading disk files via `Theme::light()` and `Theme::dark()`, or passed to `sorane-render` and `sorane-preview` using `--theme light` / `--theme dark`.
 
 The JSON output contains the normal document fields and `stylesheet.css` for a CSS
 asset. Link the theme stylesheet after the base CSS. With `--theme` alone the
 CLI emits the stylesheet inline before the themed fragment. `--fences-json`
 also accepts `--theme` for batch chart rendering.
+
+### Dual light/dark output (`--theme auto`)
+
+For static sites and standalone HTML pages that adapt automatically to OS color preferences or explicit `[data-theme="light"]` / `[data-theme="dark"]` toggles, use `Theme::dual_stylesheet(&light, &dark)`, `render_with_theme_pair`, or `render_standalone_with_theme_pair`:
+
+```sh
+sorane-render --theme auto --standalone page.md > page.html
+sorane-render --theme auto --theme-light light.yaml --theme-dark dark.yaml --standalone page.md > page.html
+```
+
+- **CSS variables and body**: `Theme::dual_stylesheet` emits `:where(.class)` rules for light mode, `@media (prefers-color-scheme: dark)` overrides (when no `[data-theme="light"]` attribute is active), and explicit `[data-theme="dark"]` overrides plus `color-scheme: light dark`. Standalone HTML mirrors these rules onto `body`.
+- **Automatic `<picture>` diagram switching**: When light and dark renders of a single-`<img>` diagram differ only in their image URI, the output merges them into `<picture><source media="(prefers-color-scheme: dark)" srcset="..."><img ...></picture>`. Theme-invariant blocks such as QR codes are emitted once without duplication, and non-image theme-dependent HTML falls back to `.sorane-dual-light` and `.sorane-dual-dark` containers toggled by [sorane-mark.css](../assets/sorane-mark.css).
+
+### Opt-in syntax highlighting
+
+Standard code blocks keep `<pre><code class="language-...">` output by default. Opt in to zero-dependency syntax highlighting (`<pre class="sorane-code">` with `<span class="hl-*">` tokens) by setting `RenderOptions.highlight_code = true` or passing `--highlight`:
+
+```sh
+sorane-render --highlight --theme auto --standalone page.md > page.html
+```
+
+Supported aliases cover `rust` (`rs`), `javascript`/`typescript` (`js`/`ts`/`jsx`/`tsx`), `python` (`py`), `go`, `c`/`cpp`/`java`, `sh`/`bash`/`zsh`, `json`/`jsonc`, `yaml`/`yml`, `toml`, `css`/`scss`, `html`/`xml`/`svg`, `sql`, and `diff`/`patch` (capped at 256 KiB per block, with full HTML escaping). Colors are controlled via `--sm-hl-*` custom properties in `sorane-mark.css` and `Theme::dual_stylesheet`.
 
 ### External color tokens
 
@@ -67,21 +92,22 @@ document, while page chrome and webfont delivery belong to the host.
 ## Extensibility, caching, and Web Component (`@sorane/mark`)
 
 - **Rust custom fences and cache**: implement `FenceRenderer` (or pass a
-  closure) and attach `MemoryFenceCache` (or a custom `FenceCache`) via
-  `RenderExtensions`:
-  - `render_with_extensions`, `render_with_theme_and_extensions`, and
-    `render_standalone_with_extensions`
+  closure) and attach `MemoryFenceCache`, `DiskFenceCache` (non-wasm persistent sharded cache),
+  or a custom `FenceCache` via `RenderExtensions`:
+  - `render_with_extensions`, `render_with_theme_and_extensions`,
+    `render_standalone_with_extensions`, `render_with_theme_pair_and_extensions`, and
+    `render_standalone_with_theme_pair_and_extensions`
   - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
     FNV-1a key covering crate version, theme fingerprint, fence info, and source.
 - **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
-  complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`).
+  complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`, `./themes/*`).
   `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, and `fenceHtml`
   accept `{ customFence, cache }` as an optional trailing `extensions` object.
 - **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
   Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
-  theming, supporting `value` / `audience` / `manual-profile` / `heading-ids` /
-  `critic-markup` / `theme-yaml` attributes and `<script type="text/markdown">`
-  children.
+  theming, supporting `value`, `audience`, `manual-profile`, `heading-ids`,
+  `critic-markup`, `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
+  `theme-yaml`, `highlight` attributes, and `<script type="text/markdown">` children.
 
 
 ## Split WebAssembly for previews

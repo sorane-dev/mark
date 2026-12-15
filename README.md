@@ -26,17 +26,20 @@ API documentation and runnable core examples can be generated locally with `carg
 
 ## Quick CLI, Preview, and LSP
 
-```sh
-# Render a Markdown file or batch directory
-cargo run --locked -p sorane-mark --bin sorane-render -- page.md
-cargo run --locked -p sorane-mark --bin sorane-render -- --theme assets/themes/dark.yaml --standalone --out-dir dist/ docs/
+Prebuilt archives for `sorane-render`, `sorane-preview`, and `sorane-lsp` (Linux, macOS, Windows) and the split `@sorane/mark` WebAssembly package are attached to tagged GitHub Releases alongside crates.io releases.
 
-# Lint files/directories and optionally emit SARIF 2.1.0
+```sh
+# Render a Markdown file or batch directory (shared defaults via sorane-mark.toml)
+cargo run --locked -p sorane-mark --bin sorane-render -- page.md
+cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --cache-dir .sorane-cache --out-dir dist/ docs/
+
+# Workspace lint across links/headings, auto-fix safe issues, and optionally emit SARIF 2.1.0
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint --deny-warnings docs/
+cargo run --locked -p sorane-mark --bin sorane-render -- --lint --fix docs/
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint-sarif docs/ > results.sarif
 
 # Live browser preview with background switcher (Auto / Light / Dark / Grid)
-cargo run --locked --features preview-server --bin sorane-preview -- --theme assets/themes/dark.yaml --watch examples/preview.md
+cargo run --locked --features preview-server --bin sorane-preview -- --theme auto --highlight --watch examples/preview.md
 
 # Stdio Language Server Protocol server (LSP 3.17)
 cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json

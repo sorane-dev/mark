@@ -10,6 +10,7 @@ repository = "https://github.com/sorane-dev/mark"
 readme = "README.md"
 keywords = ["markdown", "yaml", "toml", "mathml", "ruby"]
 categories = ["parser-implementations", "text-processing", "wasm"]
+exclude = ["fuzz/"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]
@@ -89,3 +90,7 @@ typst-svg = { version = "0.15.1", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4.4", features = ["wasm_js"], optional = true }
 wasm-bindgen = { version = "=0.2.128", optional = true }
+
+[[bench]]
+name = "render_bench"
+harness = false

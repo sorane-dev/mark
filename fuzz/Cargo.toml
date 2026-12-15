@@ -1,0 +1,28 @@
+[package]
+name = "sorane-mark-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.sorane-mark]
+path = ".."
+
+[[bin]]
+name = "render_and_lint"
+path = "fuzz_targets/render_and_lint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "highlight_and_theme"
+path = "fuzz_targets/highlight_and_theme.rs"
+test = false
+doc = false
+bench = false
