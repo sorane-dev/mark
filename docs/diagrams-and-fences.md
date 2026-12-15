@@ -1,0 +1,408 @@
+# Diagrams, Charts, and Specification Fences
+
+Back to [README](../README.md).
+
+## Diagrams and specification fences
+
+Put a diagram or specification directly inside a Markdown code fence.
+`alt="..."` sets the accessible name of a rendered image.
+
+````markdown
+```mermaid alt="申請から受付までの流れ"
+flowchart LR
+  A["申請"] --> B["受付"]
+```
+
+```plantuml alt="受付のやりとり"
+@startuml
+actor Applicant
+participant "窓口" as Desk
+Applicant -> Desk: 申請
+Desk --> Applicant: 受付番号
+@enduml
+```
+````
+
+| Fences | Output |
+| --- | --- |
+| `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4` | Static theme-styled diagrams (Mermaid, DOT, D2, C4; PlantUML via supported subset) supporting `caption=` and `source=full`. |
+| `bpmn`, `bpmn-yaml`, `structurizr` | BPMN 2.0 XML uses the first DI view (events, gateways, subprocesses, call activities, data/annotations, sequence/message/association flows). `bpmn-yaml` and `structurizr` JSON/DSL arrange workflows and C4 landscape, context, container, component, deployment, and dynamic views with theme colors, technology badges, containment boundaries, `caption=`, and `source=full`. |
+| `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql`, `cargo-metadata`, `go-mod-graph`, `package-lock`, `markdown-outline`, `json-mindmap` | Theme-styled charts, waveform diagrams, schema diagrams, and dependency/outline graphs supporting `caption=` and `source=full`. Add `diagram` to `sql-ddl`, `openapi`, `json-schema`, `json`, or `markdown` / `md` to render ER/class/mindmap SVGs instead of HTML or plain code. YAML and CSV `chart` fences support column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plots, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, `timeline`, `calendar`, `stat` / `kpi`, `chord`, `tree`, `graph`, `polar` / `radial-bar`, `parallel`, `theme-river` / `streamgraph`, and `wordcloud`, `null`/empty gaps, plus `type=`, `title=`, `subtitle=`, `x_title=`, `y_title=`, `unit=`, `legend=`, `smooth=`, and `values=`. |
+| `otel-trace preview`, `trace-waterfall` | Theme-colored OpenTelemetry distributed trace waterfall from OTLP JSON or compact YAML/JSON spans (`service=`, `width=`, `layout=svg \| tree \| table \| source`, `source=full`). |
+| `geojson`, `topojson` | Static Web Mercator maps of points, lines, and polygons with holes, `simplestyle-spec` feature properties, theme palettes, background geometry, readable labels, legend, `scale=true`, `north=true`, `attribution=` / `caption=`, and `source=full`. |
+| `gpx preview` | Route and track maps with waypoints (`labels=false`, `legend=true`, `scale=true`, `north=true`, `attribution=` / `caption=`, `source=full`), plus a themed elevation profile showing midpoint gridlines, ascent/descent gain/loss totals, and area shading. |
+| `icalendar preview` | Event tables for an explicit date range and display timezone, plus `layout=tree \| table \| source` and `source=full` with `STATUS` and `DESCRIPTION`. |
+| `jsoncanvas` | Theme-styled static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds, or `layout=svg \| tree \| table \| source`, `caption=`, and `source=full`. |
+| `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
+| `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
+| `abnf preview` | Theme-styled railroad SVG with `rule=RuleA,RuleB`, `layout=diagram \| source`, and `source=full \| none`. |
+| `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
+| `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
+| `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
+| `sarif preview` | SARIF 2.1.0 security findings and rule definitions (`view=findings \| rules \| all`, `level=`, `rule=`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `spdx preview` | SPDX 2.x SBOM packages, files, PURLs, and resolved relationships (`view=all \| packages \| files \| relationships`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `vex preview` | OpenVEX vulnerability exploitability statements (`status=`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `har preview`, `http-exchange preview` | HAR 1.2 recordings, structured YAML/JSON HTTP exchanges, and raw HTTP/1.1 transcripts (`method=`, `status=200 \| 2xx`, `headers=false`, `layout=tree \| table \| source`, `source=full`). |
+| `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
+| `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
+| `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
+| `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `packet`, `bitfield` | Static diagrams from text using the ASCII renderer (`caption=`, `source=full`; `svgbob` uses theme colors), plus themed bit-ruler, YAML/JSON, or compact bit-range `packet` / `bitfield` SVGs (`bits=`, `msb=`). |
+| `jwt preview`, `jwks preview` | Unverified static inspection of compact JWTs and JWKS documents with UTC timestamp formatting, security warnings (`alg=none`, missing `exp`), and automatic private/symmetric JWK parameter redaction (`redact=`, `kid=`, `kty=`, `use=`). |
+| `cron preview`, `crontab preview` | Crontab / YAML schedule validation, English summaries, and deterministic next UTC run timestamps (`from=`, `count=1..10`, `seconds=true`). |
+| `dotenv preview` / `env preview`, `ini preview`, `properties preview` | Configuration tables with automatic secret masking (`mask=false` to unmask, `prefix=`, `section=`). |
+| `prometheus preview`, `openmetrics preview` | Prometheus and OpenMetrics family and sample tables (`metric=`, `type=`). |
+| `json-patch preview`, `json-merge-patch preview` | RFC 6902 / RFC 7396 operation validation and in-memory target simulation (`op=`, `layout=tree \| table \| source \| json`). |
+| `github-actions preview`, `docker-compose preview` | CI workflow jobs/steps (including SHA pinning status) and Compose services, ports, volumes, and masked environments (`job=`, `service=`, `mask=`). |
+| `graphql preview` | Pure-Rust GraphQL schema SDL and executable operation preview (`type=`, `kind=`; bare `graphql` keeps rendering a class diagram). |
+| `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
+| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG with a transparent default canvas (`width` and `height` control the viewport, plus `caption=`). |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `transparent=none\|light\|white\|dark\|black`, `caption=`, `source=full`), a plain link, or a link card. |
+| `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
+| `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
+
+Generated diagrams, charts, maps, document previews, and unauthored browser/window
+mockup backgrounds use transparent canvases by default. Source-defined colors
+such as DOT's `bgcolor`, Typst's `page(fill: ...)`, and explicit CSS `body`
+backgrounds paint the canvas. QR symbols keep an opaque white quiet zone by
+default (`transparent=none`), or support `transparent=light` (`white`) to make
+light modules and the quiet zone transparent on bright surfaces and
+`transparent=dark` (`black`) to punch out dark modules transparently over dark
+surfaces. Raw `svg` fences keep their supplied fills.
+
+### Checking requirement references
+
+Use `check_traceability` in Rust, `check_traceability_json` in Wasm, or
+`checkTraceabilityJson` with the split loader. Supply the body of a
+`traceability` fence and a map from the path in each reference to its source text.
+For example, `adr/intake.md#ADR_014` checks an explicit heading ID in the
+selected Markdown, and `acceptance.feature#REQ_014` checks a tag on a Gherkin
+scenario or on its enclosing rule or feature. An empty `tests` array in
+the result identifies a requirement with no declared test.
+
+```sh
+sorane-render --check-traceability targets.json requirements.yaml
+```
+
+`targets.json` contains Markdown and Gherkin strings keyed by their exact
+paths. A path absent from the map reports `unchecked`. A supplied target
+can report `found`, `missing_fragment`, or `invalid_target`. Malformed
+references report `invalid_reference`. The checker uses only the supplied
+sources. The usual document renderer continues to display the declared
+references in the publication.
+
+### Link cards and standards lists
+
+A single URL in a `link` or `url` fence renders as a plain link. To show a
+card, supply a YAML mapping with `url` and optional `title` and `description`.
+The fence attribute `title=` takes precedence. Mark shows the destination
+and generates a QR code locally for absolute HTTP and HTTPS URLs that fit
+in a QR symbol. It never fetches the page.
+
+~~~markdown
+```link
+url: https://example.org/guide
+title: Application guide
+description: How to apply and check the status of a request
+```
+
+```terms
+- id: T-1
+  term: Receipt
+  definition: Confirmation that the application was received
+```
+~~~
+
+`terms` / `glossary` and `references` / `normative-refs` also accept a
+nonempty YAML or JSON list of records. Each field becomes a column in order
+of first appearance. Missing fields leave empty cells. Use `layout=tree` for
+expandable entries or `source=full` to include the original data.
+
+### Statistical, financial, hierarchy, and schedule charts
+
+Keep the existing `chart` fence and choose the data shape with `type`.
+
+| Type | Values |
+| --- | --- |
+| `scatter` | `[x, y]` pairs in each series |
+| `histogram` | Raw numeric samples and optional `bins` from 1 to 100 |
+| `heatmap` | Categories across columns and one named series per row |
+| `boxplot` | Categories with `[min, q1, median, q3, max]` in each series |
+| `waterfall` | `steps: [{ label, value, total }]` (or `categories` + `series` + `totals`) |
+| `funnel` | `steps`/`stages: [{ label, value }]` (or `categories` + `series`, optional `sort: ascending`) |
+| `sankey` | `links: [{ source, target, value }]` and optional `nodes: [{ name, color }]` |
+| `treemap`, `sunburst` | `items`/`tree: [{ name, value, children, color }]` (or `categories` + `series`) |
+| `gauge` | Single `value` (or 1–6 scalar series for multi-ring), optional `min`/`max`, `thresholds`, `unit` |
+| `bullet` | `bullets: [{ name, value, target, ranges, min, max }]` |
+| `candlestick`, `ohlc` | `candles: [{ label, open, high, low, close }]` (or `[open, close, low, high]` series) |
+| `gantt` | `tasks: [{ name, start, end, row, category, progress }]` using ISO dates or numbers (inside `chart`) |
+| `timeline` | `periods: [{ label, events, section, color }]` with natural automatic height |
+| `calendar` | `days: [{ date, value }]` with optional `start_date`, `end_date`, `min`, `max`, `thresholds` |
+| `stat`, `kpi` | `items`/`cards: [{ label, value, value_text, unit, delta, delta_label, sparkline }]` with `columns`, `sparkline_type` |
+| `chord` | Bidirectional `links: [{ source, target, value }]` and optional `nodes`, `link_gradient`, `link_opacity` |
+| `tree` | Nested `items`/`tree: [{ name, value, children, color }]` with `orient`, `layout`, `edge_shape` |
+| `graph` | Network `nodes: [{ name, value, category, color }]` and `links`, optional `layout: force \| circular` |
+| `polar`, `polar-bar`, `radial-bar` | Categories + series (supports `stacked-*`, `category_axis`, `round_cap`, `start_angle`) |
+| `parallel`, `parallel-coordinates` | Dimension names in `categories` and one numeric vector per record in `series` |
+| `theme-river`, `streamgraph` | Time steps in `categories` and non-negative flows in `series` |
+| `wordcloud`, `word-cloud` | `words: [{ name, value, category, color }]` (or `categories` + `series`) |
+
+- `otel-trace preview` and `trace-waterfall` accept OTLP JSON (`resourceSpans`)
+  or compact YAML/JSON (`spans: [{ id, parent, service, name, start_ms, duration_ms, status, attributes }]`).
+  They draw a hierarchical, theme-colored SVG waterfall with `service=`
+  filtering, `width=480..1600`, and `layout=svg | tree | table | source`.
+
+~~~markdown
+```chart alt="Processing time and request count"
+type: scatter
+title: Processing time and request count
+series:
+  - Service desk: [[10, 2], [15, 4], [20, 5]]
+```
+~~~
+
+### GPX, iCalendar, and JSON Canvas
+
+- For `gpx preview`, paste the GPX XML in the fence body. The default
+  `view=both` draws the route map and, when available, the elevation profile.
+  `view=map` and `view=profile` select one view. The profile uses cumulative
+  distance along each route or track segment and shows a break at missing
+  elevations or between segments. The map accepts `labels=false`,
+  `legend=true`, and `attribution="…"`.
+- For `icalendar preview`, use `from=YYYY-MM-DD to=YYYY-MM-DD` with an exclusive
+  end up to 366 days later. Set `timezone=Asia/Tokyo` or another time-zone
+  identifier to display timed events in that zone. UTC is the default.
+  Floating events retain their local clock and all-day events retain their
+  calendar dates. Recurrences honor excluded and added dates and event
+  overrides. Canceled, private, and confidential events are omitted from the
+  table. The fence renders up to 512 occurrences, and secondly or minutely
+  rules require an explicit `COUNT` of 512 or fewer.
+- For `jsoncanvas`, paste the JSON Canvas document in the body. The diagram
+  keeps the node stacking order and positions, edge sides, arrows, labels, and
+  resolved document theme colors. Markdown text nodes show their text and list
+  markers. File and link nodes show their reference labels, and group nodes show
+  their label and outline. Supports `layout=svg | tree | table | source`,
+  `caption="…"`, `source=full`, up to 256 nodes, and up to 512 edges.
+
+See the [shared publication fixture](../tests/fixtures/compatibility/data-publication.md)
+for complete examples. Failed previews keep their original fenced source.
+
+### RDF, terminal screens, and references
+
+- Turtle and N-Triples accept up to 512 triples and 512 KiB of expanded
+  triples or table markup, plus `layout=tree | table | source`, `source=full`,
+  and `title=…`. Use `base=…` to supply a base IRI for relative Turtle
+  identifiers. With `view=skos lang=ja`, the table and disclosure views show
+  preferred and alternative labels, notations, definitions, broader and
+  narrower hierarchy links, symmetric `related` concepts, and concept
+  schemes (`inScheme`, `topConceptOf`, `hasTopConcept`). Label selection tries
+  an exact language tag, then the primary language, then untagged text, then
+  the first available text.
+- ANSI accepts real ESC bytes and the written forms `\x1b` and `\u001b`.
+  Use `cols=… rows=…` to set the screen size. Asciicast accepts v2 and v3
+  recordings, honors resize events, and shows the visible screen after the
+  final event or at `at=SECONDS`. It displays up to 160 columns by 80 rows.
+  The stylesheet renders a fixed 16-color palette (plus `term-dim` styling),
+  with 256-color and RGB values mapped to the nearest palette color. Add
+  `meta=true` for a format/dimensions/duration/shell metadata summary and
+  `source=full` for a collapsed source copy.
+- `diff preview` / `patch preview` display a file/addition/deletion stats
+  summary (`stats=false` to hide) and support `layout=table | tree | source`
+  plus `source=full`. `vtt preview` / `webvtt preview` / `srt preview` fall back
+  to the WebVTT header title and support `speaker=…`, `ids=true` /
+  `chapters=true`, `<c.class>` highlight spans, `layout=table | tree | source`,
+  and `source=full`.
+- Use `bibtex preview` or `csl-json preview` in the first block after front
+  matter for a complete list. The Sorane numeric style shows up to 128 entries in input
+  order. Use `{{cite:Guide#12; Survey}}` for citation links and
+  `::: bibliography` to place the list. The list otherwise appears at the
+  end of the document, including uncited entries. Later bibliography
+  fences stay as source examples in this mode. See [Figure numbers and citations](editions-and-publication.md#figure-numbers-and-citations)
+  for first-use numbering and external sources.
+
+See [RDF, BibTeX and terminal examples](../tests/fixtures/compatibility/linked-data-and-references.md)
+and the [CSL-JSON example](../tests/fixtures/compatibility/csl-publication.md).
+
+### Grammars and machine-readable specifications
+
+- `abnf preview` renders RFC 5234 rules and RFC 7405 string literals as
+  a theme-styled railroad diagram. It joins incremental `=/` alternatives using
+  case-insensitive rule names and labels the repetition bounds. Use
+  `rule=RuleA,RuleB` to select one or more rules, `alt=…` to name the
+  diagram, `layout=diagram | source`, and `source=full | none` (the original
+  fence disclosure is shown by default). Groups and options are limited to
+  32 levels, and the diagram to 1,024 grammar nodes.
+- `asyncapi preview` reads AsyncAPI 3.0 or 3.1 in YAML or JSON. It shows
+  operation direction, channel address, message content type, payload and header
+  fields (including nested objects, arrays of objects, `allOf` composition,
+  constraints, and `format`), and examples. Select by `operation=…` or
+  `channel=…`, using the channel identifier or address. Local JSON Pointers
+  are expanded and unresolved references appear as text. The plain
+  `asyncapi` fence continues to render a generic specification table.
+- `table-schema preview` reads a Frictionless Table Schema descriptor.
+  It displays fields in declared order, including types, descriptions,
+  required status, field or table missing-value markers, and key mappings.
+- `cyclonedx preview` reads CycloneDX 1.6 or 1.7 JSON. Its default disclosure
+  view shows the BOM overview and expandable software, cryptography, and
+  dependency sections. A section with one record opens the record by default
+  when it is the only section. Use `view=components`, `view=crypto`, or
+  `view=dependencies` to filter the structured preview. In the disclosure view,
+  `source=full` adds a collapsed copy of the entire input JSON. `layout=json`
+  shows the input as code. Use `layout=table` for the tabular output. Inputs
+  may contain up to 256 KiB and 6,000 lines. Structured previews support
+  512 components and 2,048 displayed dependency edges.
+- `turtle preview view=shacl` displays SHACL Core shapes and paths as
+  tables. It groups properties by their owners and shows target declarations,
+  cardinality, selected constraints, and descriptions. Use `lang=…` to
+  select names and descriptions as in the SKOS table. Paths can include
+  sequences, alternatives, inverse links, and repetition. The tables
+  document the constraints in the fence for readers.
+- `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`,
+  `sql-ddl`, `asyncapi preview`, `table-schema preview`,
+  `turtle preview view=shacl`, and structured YAML/JSON specification blocks
+  default to `layout=table` and also accept `layout=tree` (responsive
+  disclosure view), `layout=source` (source code preview), and `source=full`
+  (appending a collapsed original source disclosure). `decision-table` supports
+  rule `annotation` / `note` and `description`; `traceability` supports
+  `status`, `owner`, `notes`, and `status=` filtering; `openapi` and
+  `json-schema` also expand formats, nullable/array types,
+  `oneOf`/`anyOf`/`allOf` combinators, nested objects, and schema constraints.
+- `sarif preview` reads SARIF 2.1.0 JSON logs up to 256 KiB and 6,000 lines.
+  It summarizes tool drivers and severity counts and shows findings and rule
+  metadata (`view=findings | rules | all`, `level=`, `rule=`, `layout=tree | table | source | json`,
+  `source=full`).
+- `spdx preview` reads SPDX 2.x JSON SBOMs up to 256 KiB and 6,000 lines,
+  showing document metadata, packages with PURLs, files, and ID-resolved
+  relationships (`view=all | packages | files | relationships`, `layout=tree | table | source | json`,
+  `source=full`).
+- `vex preview` reads OpenVEX JSON advisories (`affected`, `fixed`,
+  `not_affected`, `under_investigation`), with `status=` filtering, product
+  subcomponents, justifications, and `layout=tree | table | source | json`.
+- `har preview` and `http-exchange preview` show HTTP requests, statuses,
+  timings, headers (`headers=false` to omit), and body previews (`method=`,
+  `status=200 | 2xx`, `layout=tree | table | source`, `source=full`).
+  `http-exchange preview` accepts HAR 1.2 JSON, structured YAML/JSON
+  exchanges, or raw HTTP/1.1 transcripts.
+
+See the [shared specification fixture](../tests/fixtures/compatibility/semantic-publication.md).
+
+### Native Typst
+
+Build the CLI with `--features typst-preview`. Use `typst preview` for
+self-contained fragments, with optional `width=480` in points, `alt=…`,
+and `caption=…`. The compiler reads the fence and the approved fonts without
+network or source file access.
+`SORANE_TYPST_FONTS` adds build-host font files using the platform path
+separator, for example a CJK family used by `#set text(font: "…")`. The
+renderer accepts up to four pages sized at most 2400 × 2400 pt, within the
+shared 1 MiB image budget. The SVG embeds glyph outlines for the reader.
+Typst evaluates scripting expressions without a CPU or memory step limit, so
+hosts rendering untrusted `typst preview` blocks should isolate or time-bound
+compilation.
+
+Diagram fences are self-contained. Invalid input falls back to code and emits
+an `invalid_fence` diagnostic. The supported diagram syntax does not cover
+every Mermaid or PlantUML construct. PlantUML preprocessor directives and
+external `src=` inputs are rejected. The browser mockup is a static raster
+preview. Font availability can affect glyphs and line breaks.
+
+For Mermaid diagrams, Mark first parses the original source. If that fails,
+it can quote bare `x-axis` categories in `xychart` and `xychart-beta`, or
+bare `id` and `text` values in `requirementDiagram`. It also accepts plain
+Unicode node names in three-column `sankey` and `sankey-beta` CSV with
+finite, nonnegative weights. The fence inventory and `source=full` retain
+the original spelling.
+
+The Wasm diagram renderer reads the JavaScript clock for Mermaid Gantt
+charts. For reproducible output, use fixed task dates and `todayMarker off`.
+Flowchart symbols that normally omit text keep a visible label when the
+label differs from the node ID. Mark uses a circle for start, stop and
+junction symbols and a rectangle for fork, hourglass and bolt symbols in
+that case.
+
+The default CLI and monolithic Wasm builds include the standard renderer
+modules and browser mockups. Use
+`--no-default-features --features standard-fences` for the compact CLI and
+`--no-default-features --features wasm,standard-fences` for compact Wasm.
+The `standard-fences` feature enables all renderer modules except
+`browser-mockups`. Use `--no-default-features` alone for a core-only native
+build, or add individual feature names from the module table. A fence whose
+renderer is unavailable falls back to escaped source with an
+`invalid_fence` diagnostic.
+For further size reduction, Binaryen's `wasm-opt -Oz --strip-debug` can
+optimize the `*_bg.wasm` file emitted by `wasm-bindgen`.
+
+For static maps, use GeoJSON or TopoJSON longitude and latitude in degrees.
+The viewport fits the supplied geometry. Web Mercator clamps latitudes to
+±85.05112878°, and the largest gap between longitudes determines the map
+seam. Include a feature with `"properties":{"role":"basemap"}` to draw
+muted background geometry from the same fence. `properties.name` or
+`properties.title` supplies labels, and `simplestyle-spec` properties
+(`fill`, `fill-opacity`, `stroke`, `stroke-width`, `stroke-opacity`,
+`marker-color`, `marker-size`) style individual features on top of theme
+palettes. `labels=false` hides the visible labels, `legend=true` adds a
+geometry legend, `scale=true` draws a geodesic scale bar, `north=true` adds a
+north arrow, `attribution="…"` (or `caption="…"`) adds a caption below the image,
+and `source=full` appends a collapsed copy of the source. Map sources
+are limited to 2 MiB and 20,000 positions, counting both decoded and expanded
+TopoJSON arcs.
+
+With `operation=…`, OpenAPI shows the selected operation's parameters,
+request content and response content. OpenAPI and JSON Schema follow
+local JSON Pointer references up to 16 hops. Unresolved and external
+references remain visible as text.
+
+The Rust `render_fence(source, info)` API and Wasm `fence_html(source, info)`
+export take the same fence contents and info string. `sorane-render --fences-json`
+accepts an array of `{ "source": "...", "info": "..." }` objects and returns, in
+order, an `html` result, an `error`, or null fields for an unknown fence.
+
+To use the Rust fences in the Sites static build, install `sorane-render` from
+this crate or set `SORANE_MARKUP_BIN` to the built binary. In `sorane.yaml`:
+
+```yaml
+build:
+  diagrams:
+    enabled: true
+    native: true
+```
+
+`mermaid.mode: off` still disables Mermaid. With native fences enabled, diagrams
+are embedded as images during the build and pages need no diagram script.
+
+
+## Structured data previews
+
+`preview(source, PreviewFormat)` returns an HTML table and its format.
+The CLI takes `--format json|jsonl|yaml|toml|csv|tsv|xml`. The aliases
+`ndjson`, `yml`, and `tab` are also accepted. With `--json` it serializes
+the same result as the `preview_json(source, format)` Wasm export.
+
+Use a format name followed by `preview` to embed one of these tables in Markdown.
+An invalid preview falls back to escaped code and produces an
+`invalid_structured_preview` diagnostic. The usual language-only fence
+still renders as code.
+
+````markdown
+```json preview
+{"id": 9007199254740993, "label": "窓口"}
+```
+````
+
+- JSON preserves member order and number spelling. Paths start at `$` and use
+  JSON Pointer escaping. JSONL skips blank lines and prefixes each path with
+  the original one-based line number.
+- YAML uses the same parsing profile as front matter and accepts single
+  sequences and scalar roots. TOML follows the front matter value model.
+- CSV and TSV use the first record as the header and show the original text
+  values in each cell. Record widths must match the header.
+- XML displays elements, text, and attributes, with expanded namespace names
+  and sibling positions. DTD processing is disabled. XML names and values are
+  displayed as text.
+- Markdown structured preview fences also accept `title="…"`, `layout=table`
+  (default), `layout=tree` (collapsible disclosure view), `layout=source`
+  (source code view), and `source=full` (appending a collapsed copy of the
+  original input).
+
+The previews accept UTF-8 with an optional BOM. Each source is limited to
+1 MiB, the rendered HTML to 2 MiB, the tree to 32 levels, and the table to 1,000
+fields. CSV and TSV count each header and data cell toward that limit.

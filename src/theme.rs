@@ -82,6 +82,17 @@ struct Typography {
 
 impl Theme {
     /// Validate local YAML tokens. Size numbers have the same point-based interpretation as Docs.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::Theme;
+    ///
+    /// let theme = Theme::from_yaml("colors:\n  surface: '#f8fafc'\n  text: '#0f172a'\n")
+    ///     .expect("valid theme YAML");
+    /// assert_eq!(theme.color("surface"), Some("#f8fafc"));
+    /// assert!(!theme.is_dark());
+    /// ```
     pub fn from_yaml(yaml: &str) -> Result<Self, ThemeError> {
         Self::from_yaml_with_tokens(yaml, None)
     }
@@ -141,6 +152,7 @@ impl Theme {
         not(all(
             any(
                 feature = "diagrams",
+                feature = "plantuml",
                 feature = "maps",
                 feature = "grammars",
                 feature = "canvases"
@@ -263,8 +275,18 @@ impl Theme {
         self.properties.get(property).map(String::as_str)
     }
 
-    #[cfg_attr(not(feature = "diagrams"), allow(dead_code))]
-    pub(crate) fn is_dark(&self) -> bool {
+    /// Returns `true` when the resolved theme colors describe a dark surface or light ink.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::Theme;
+    ///
+    /// let dark = Theme::from_yaml("colors:\n  surface: '#0f172a'\n  text: '#f1f5f9'\n")
+    ///     .expect("valid dark theme");
+    /// assert!(dark.is_dark());
+    /// ```
+    pub fn is_dark(&self) -> bool {
         if let Some(luma) = self.color("surface").and_then(hex_luma) {
             return luma < 128.0;
         }
@@ -466,7 +488,6 @@ fn font(value: &str) -> Result<String, ThemeError> {
     Ok(result)
 }
 
-#[cfg_attr(not(feature = "diagrams"), allow(dead_code))]
 fn hex_luma(hex: &str) -> Option<f64> {
     let digits = hex.strip_prefix('#')?;
     if digits.len() != 6 || !digits.is_ascii() {

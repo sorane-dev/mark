@@ -1,27 +1,165 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use puml::ast::{PName, SName, SelectorChain, SelectorSegment, StatementKind};
+use puml::ast::{
+    DiagramKind, PName, SName, SelectorChain, SelectorSegment, Statement, StatementKind,
+};
+use puml::model::{FamilyStyle, NormalizedDocument};
+use puml::source::Span;
+use puml::theme::{MindMapDepthStyle, MindMapStyle};
 
 use super::{DiagramImage, render_image};
 
-pub(super) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
-    let svg = plantuml(source)?;
+pub(super) fn render(
+    source: &str,
+    language: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let svg = plantuml(source, theme)?;
     let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
     crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
     Ok(html)
 }
 
-pub(super) fn render_svg(source: &str) -> Result<String, String> {
-    plantuml(source)
+pub(super) fn render_svg(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
+    plantuml(source, theme)
 }
 
-fn plantuml(source: &str) -> Result<String, String> {
+struct PlantumlPalette<'a> {
+    ink: &'a str,
+    border: &'a str,
+    fill: &'a str,
+    note_fill: &'a str,
+    accent: &'a str,
+    muted_border: &'a str,
+}
+
+impl<'a> PlantumlPalette<'a> {
+    fn from_theme(theme: &'a crate::Theme) -> Self {
+        let dark = theme.is_dark();
+        Self {
+            ink: theme
+                .color("text")
+                .unwrap_or(if dark { "#f1f5f9" } else { "#0f172a" }),
+            border: theme
+                .color("primary")
+                .unwrap_or(if dark { "#60a5fa" } else { "#1e293b" }),
+            fill: theme
+                .color("surface_subtle")
+                .unwrap_or(if dark { "#1e293b" } else { "#f0f4f8" }),
+            note_fill: theme.color("surface_subtle").unwrap_or(if dark {
+                "#273449"
+            } else {
+                "#fef9c3"
+            }),
+            accent: theme
+                .chart_colors()
+                .first()
+                .map(String::as_str)
+                .or_else(|| theme.color("primary"))
+                .unwrap_or(if dark { "#60a5fa" } else { "#1d4ed8" }),
+            muted_border: theme
+                .color("text_muted")
+                .or_else(|| theme.color("primary"))
+                .unwrap_or(if dark { "#64748b" } else { "#94a3b8" }),
+        }
+    }
+
+    fn default_skinparams(&self, kind: DiagramKind) -> Vec<(&'static str, &str)> {
+        match kind {
+            DiagramKind::Sequence => vec![
+                ("arrowColor", self.ink),
+                ("messageLineColor", self.ink),
+                ("lifelineBorderColor", self.border),
+                ("participantBackgroundColor", self.fill),
+                ("participantBorderColor", self.border),
+                ("participantFontColor", self.ink),
+                ("noteBackgroundColor", self.note_fill),
+                ("noteBorderColor", self.border),
+                ("groupBackgroundColor", self.fill),
+                ("groupBorderColor", self.border),
+                ("sequenceGroupHeaderFontColor", self.ink),
+                ("referenceBackgroundColor", self.fill),
+                ("referenceBorderColor", self.border),
+            ],
+            DiagramKind::Class | DiagramKind::Object | DiagramKind::UseCase => vec![
+                ("backgroundColor", self.fill),
+                ("classHeaderBackgroundColor", self.fill),
+                ("borderColor", self.border),
+                ("fontColor", self.ink),
+                ("classMemberFontColor", self.ink),
+                ("arrowColor", self.ink),
+            ],
+            DiagramKind::Component | DiagramKind::Deployment => vec![
+                ("componentBackgroundColor", self.fill),
+                ("componentBorderColor", self.border),
+                ("interfaceBackgroundColor", self.note_fill),
+                ("componentFontColor", self.ink),
+                ("componentArrowColor", self.ink),
+            ],
+            DiagramKind::Activity => vec![
+                ("activityBackgroundColor", self.fill),
+                ("borderColor", self.border),
+                ("activityDiamondBackgroundColor", self.note_fill),
+                ("activityBarColor", self.border),
+                ("activityFontColor", self.ink),
+                ("activityArrowColor", self.ink),
+            ],
+            DiagramKind::State => vec![
+                ("stateBackgroundColor", self.fill),
+                ("stateBorderColor", self.border),
+                ("stateArrowColor", self.ink),
+                ("stateStartColor", self.border),
+                ("stateFontColor", self.ink),
+            ],
+            DiagramKind::Timing => vec![
+                ("timingAxisColor", self.ink),
+                ("timingGridColor", self.muted_border),
+                ("timingSignalBackgroundColor", self.fill),
+                ("timingSignalBorderColor", self.border),
+                ("timingArrowColor", self.accent),
+                ("timingFontColor", self.ink),
+            ],
+            DiagramKind::Chart => vec![
+                ("chartAxisColor", self.ink),
+                ("chartGridColor", self.muted_border),
+                ("chartSeriesColor", self.accent),
+                ("chartBarColor", self.accent),
+                ("chartLineColor", self.accent),
+                ("chartPieBorderColor", self.border),
+                ("chartFontColor", self.ink),
+            ],
+            DiagramKind::MindMap | DiagramKind::Wbs => vec![
+                ("arrowColor", self.ink),
+                ("participantBackgroundColor", self.fill),
+                ("participantBorderColor", self.border),
+                ("participantFontColor", self.ink),
+                ("groupBackgroundColor", self.fill),
+                ("groupBorderColor", self.border),
+                ("noteBackgroundColor", self.note_fill),
+                ("noteBorderColor", self.border),
+            ],
+            DiagramKind::Gantt | DiagramKind::Chronology | DiagramKind::Nwdiag => {
+                vec![("borderColor", self.border), ("fontColor", self.ink)]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn plantuml(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
     if source
         .lines()
         .any(|line| line.trim_start().starts_with('!'))
     {
         return Err("PlantUML preprocessor directives are disabled in Markdown fences".into());
     }
+    let active_theme = theme.filter(|t| {
+        t.color("primary").is_some()
+            || t.color("surface_subtle").is_some()
+            || t.color("text").is_some()
+            || t.is_dark()
+    });
     let (mut svg, explicit_background) = if is_specialized_source(source) {
         let svg = puml::render_source_to_svg(source).map_err(|error| error.message)?;
         let header = source.trim_start().lines().next().unwrap_or_default();
@@ -29,9 +167,49 @@ fn plantuml(source: &str) -> Result<String, String> {
             && header.to_ascii_lowercase().contains("background=");
         (svg, ditaa_bg)
     } else {
-        let document = puml::parse(source).map_err(|error| error.message)?;
+        let mut document = puml::parse(source).map_err(|error| error.message)?;
         let explicit = has_explicit_background(&document);
-        let model = puml::normalize_family(document).map_err(|error| error.message)?;
+        let has_user_theme = document
+            .statements
+            .iter()
+            .any(|statement| matches!(statement.kind, StatementKind::Theme(_)));
+        let palette = active_theme
+            .filter(|_| !has_user_theme)
+            .map(PlantumlPalette::from_theme);
+        if let Some(ref palette) = palette {
+            let injected = palette
+                .default_skinparams(document.kind)
+                .into_iter()
+                .map(|(key, value)| Statement {
+                    span: Span::default(),
+                    kind: StatementKind::SkinParam {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                    },
+                })
+                .collect::<Vec<_>>();
+            document.statements.splice(0..0, injected);
+        }
+        let mut model = puml::normalize_family(document).map_err(|error| error.message)?;
+        if let Some(ref palette) = palette
+            && let NormalizedDocument::Family(ref mut fam) = model
+            && matches!(fam.kind, DiagramKind::MindMap | DiagramKind::Wbs)
+        {
+            if fam.family_style.is_none() {
+                fam.family_style = Some(FamilyStyle::MindMap(MindMapStyle::default()));
+            }
+            if let Some(FamilyStyle::MindMap(ref mut ms)) = fam.family_style {
+                for depth in 0..=5 {
+                    ms.depth_styles
+                        .entry(depth)
+                        .or_insert_with(|| MindMapDepthStyle {
+                            background_color: Some(palette.fill.to_owned()),
+                            font_color: Some(palette.ink.to_owned()),
+                            border_color: Some(palette.border.to_owned()),
+                        });
+                }
+            }
+        }
         let pages = puml::render_svg_pages_from_model(&model);
         if pages.len() > 1 {
             return Err("multiple pages detected; use render_source_to_svgs or --multi".into());

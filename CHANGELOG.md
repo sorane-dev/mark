@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+- **Added:** Theme integration for PlantUML diagrams (adapting canvas/node/sequence styling while keeping transparent canvases and respecting explicit `skinparam`, `<style>`, and `!theme` directives), standalone `assets/themes/light.yaml` and `assets/themes/dark.yaml` presets, and `Theme::is_dark()`.
+- **Added:** `sorane-preview` theme options (`--theme`, `--theme-tokens-css`, `--theme-tokens-json`), shared `MemoryFenceCache` reuse across `--watch` reloads, and an interactive `Auto` / `Light` / `Dark` / `Grid` preview background switcher.
+- **Added:** Multi-file and recursive directory batch rendering in `sorane-render` with `--out-dir`, shared fence caching, and SARIF 2.1.0 lint output (`--lint-sarif`, `sorane_mark::sarif_log`).
+- **Added:** Workspace indexing, `workspace/symbol`, cross-file completion/definition/hover navigation, and `textDocument/codeAction` quick fixes in `sorane-lsp`.
+- **Changed:** Modularized `fence`, `chart`, and `lsp` internals into focused submodules; added runnable `--no-default-features`-compatible Rustdoc examples across core public APIs; split documentation into [docs/](README.md#documentation) and added Playwright visual transparency verification to CI.
+
+## [0.2.1] - 2026-12-15
+
+- **Changed:** Generated diagrams, charts, maps, canvases, and unauthored browser/window mockups render on transparent canvases by default.
+- **Added:** Configurable QR transparency modes (`transparent=none|light|dark`, plus `white` and `black` aliases), preserving an opaque white quiet zone by default (`none`) while allowing transparent light modules (`light`) or transparent dark module cutouts (`dark`).
+- **Added:** Host extension hooks (`FenceRenderer`, `FenceCache`, `MemoryFenceCache`, `RenderExtensions`, `fence_cache_key`) and split WebAssembly / `@sorane/mark` Web Component (`<sorane-mark>`).
+- **Added:** Section-aware document chunking (`chunk`), edition-filtered/variable-expanded Markdown export (`resolve_markdown`), and standalone printable HTML5 output (`render_standalone`, `standalone_html_from_document`).
+- **Added:** Read-only document analysis (`analyze`), publication quality linter (`lint`), and zero-dependency stdio language server (`sorane-lsp`).
+
+## [0.2.0] - 2026-12-14
+
+- **Added:** `BASE_CSS`, `CriticMarkup::Preserve`, and raw SVG fence rendering API (`render_fence` / `fence_html`).
+- **Added:** Complete `charts-rs` chart catalog (column, bar, line, area, pie, doughnut, radar, scatter, histogram, heatmap, box plot, waterfall, funnel, sankey, treemap, sunburst, gauge, bullet, candlestick, gantt, timeline, calendar, stat/KPI, chord, tree, graph, polar, parallel, streamgraph, wordcloud) plus source-format dependency/outline diagrams.
+- **Added:** OpenTelemetry trace waterfalls, GeoJSON/TopoJSON/GPX maps, iCalendar previews, JSON Canvas diagrams, RDF/SKOS/SHACL tables, ANSI/asciicast terminal snapshots, ABNF railroad diagrams, security/SBOM/API specification previews (`sarif`, `spdx`, `vex`, `cyclonedx`, `asyncapi`, `har`/`http-exchange`, `openapi`, `json-schema`, `gherkin`, `sql-ddl`), and packet/bitfield/config/CI previews.
+- **Added:** Front matter variable substitution (`vars`), requirement traceability checks (`check_traceability`), link cards with local QR generation, and standards tables.
+
+## [0.1.0] - 2026-12-13
+
+- **Added:** Initial release of `sorane-mark`, `sorane-render`, `sorane-preview`, and WebAssembly builds with strict YAML/TOML front matter metadata, document editions (`audience`, `manual_profile`), CriticMarkup, MathML, Ruby and emphasis marks, structured data previews, CommonMark 0.31.2 and upstream parser corpus regression runners.

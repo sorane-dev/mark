@@ -54,6 +54,26 @@ where
 }
 
 /// In-memory deterministic cache for rendered fence HTML.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{MemoryFenceCache, RenderExtensions, RenderOptions, render_with_extensions};
+///
+/// let md = "```qr\nhttps://example.org\n```\n";
+/// let mut cache = MemoryFenceCache::new();
+/// {
+///     let mut ext = RenderExtensions::new().with_cache(&mut cache);
+///     let _ = render_with_extensions(md, &RenderOptions::default(), &mut ext)?;
+/// }
+/// {
+///     let mut ext = RenderExtensions::new().with_cache(&mut cache);
+///     let _ = render_with_extensions(md, &RenderOptions::default(), &mut ext)?;
+/// }
+/// assert_eq!(cache.misses(), 1);
+/// assert_eq!(cache.hits(), 1);
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct MemoryFenceCache {
     entries: HashMap<String, String>,
@@ -181,6 +201,27 @@ fn hash_key_parts(theme_fp: u64, theme_tokens: Option<&str>, info: &str, source:
 }
 
 /// Custom fence renderers and optional fence cache supplied by a host.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{
+///     FenceContext, MemoryFenceCache, RenderExtensions, RenderOptions, render_with_extensions,
+/// };
+///
+/// let mut cache = MemoryFenceCache::new();
+/// let mut ext = RenderExtensions::new()
+///     .before_builtin(|ctx: &FenceContext<'_>| {
+///         (ctx.language == "callout")
+///             .then(|| Ok(format!("<aside>{}</aside>", ctx.source.trim())))
+///     })
+///     .with_cache(&mut cache);
+/// let doc = render_with_extensions("```callout\nNote\n```\n", &RenderOptions::default(), &mut ext)?;
+/// assert!(doc.html.contains("<aside>Note</aside>"));
+/// drop(ext);
+/// assert_eq!(cache.misses(), 1);
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 #[derive(Default)]
 pub struct RenderExtensions<'a> {
     before_builtin: Vec<Box<dyn FenceRenderer + 'a>>,

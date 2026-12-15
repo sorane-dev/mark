@@ -175,3 +175,90 @@ fn validates_accents_even_when_chart_is_set_and_styles_collapsible_callouts() {
         )
     );
 }
+
+#[test]
+fn standalone_light_and_dark_theme_presets_are_self_contained() {
+    let light = Theme::from_yaml(include_str!("../assets/themes/light.yaml")).unwrap();
+    let dark = Theme::from_yaml(include_str!("../assets/themes/dark.yaml")).unwrap();
+    assert!(!light.is_dark());
+    assert!(dark.is_dark());
+    assert!(light.chart_colors().len() >= 4);
+    assert!(dark.chart_colors().len() >= 4);
+
+    let themed = render_with_theme("# Dark\n\nBody\n", &RenderOptions::default(), &dark).unwrap();
+    assert!(themed.stylesheet.css.contains("--sm-surface: #0f172a;"));
+    assert!(themed.stylesheet.css.contains("--sm-text: #f1f5f9;"));
+    assert!(themed.document.html.contains(&themed.stylesheet.class_name));
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn plantuml_diagrams_follow_theme_keep_transparent_background_and_respect_overrides() {
+    use sorane_mark::{render_fence, render_fence_with_theme};
+
+    let dark = Theme::from_yaml(include_str!("../assets/themes/dark.yaml")).unwrap();
+    let empty_surface = Theme::from_yaml("colors:\n  surface: \"#ffffff\"\n").unwrap();
+
+    let seq = "Alice -> Bob: Hello";
+    assert_eq!(
+        render_fence_with_theme(seq, "plantuml", &empty_surface)
+            .unwrap()
+            .unwrap(),
+        render_fence(seq, "plantuml").unwrap().unwrap()
+    );
+
+    let cases = [
+        ("sequence", seq),
+        ("class", "class User {\n  +id: int\n}"),
+        ("state", "[*] --> Active\nActive --> [*]"),
+        ("activity", "start\n:Work;\nstop"),
+        (
+            "component",
+            "component API\ncomponent Worker\nAPI --> Worker",
+        ),
+        (
+            "timing",
+            "@startuml\nrobust \"DNS\" as D\n@0\nD is idle\n@100\nD is ok\n@enduml",
+        ),
+        ("mindmap", "@startmindmap\n* Root\n** Branch\n@endmindmap"),
+    ];
+    for (label, src) in cases {
+        let html = render_fence_with_theme(src, "plantuml", &dark)
+            .unwrap()
+            .unwrap();
+        support::assert_transparent_svg(&html, label);
+        let svg = support::decode_svg(&html).to_ascii_lowercase();
+        assert!(
+            svg.contains("#1e293b") || svg.contains("#f1f5f9") || svg.contains("#60a5fa"),
+            "{label}: themed PlantUML SVG missing dark palette colors: {svg}"
+        );
+    }
+
+    let explicit_participant = "skinparam participantBackgroundColor #abcdef\nAlice -> Bob: Hello";
+    let override_svg = support::decode_svg(
+        &render_fence_with_theme(explicit_participant, "plantuml", &dark)
+            .unwrap()
+            .unwrap(),
+    )
+    .to_ascii_lowercase();
+    assert!(
+        override_svg.contains("#abcdef"),
+        "user skinparam should override theme fill: {override_svg}"
+    );
+    assert!(
+        override_svg.contains("#f1f5f9"),
+        "unoverridden theme colors should still apply: {override_svg}"
+    );
+
+    let explicit_canvas = "skinparam backgroundColor #123456\nAlice -> Bob: Hello";
+    let canvas_svg = support::decode_svg(
+        &render_fence_with_theme(explicit_canvas, "plantuml", &dark)
+            .unwrap()
+            .unwrap(),
+    )
+    .to_ascii_lowercase();
+    assert!(
+        canvas_svg.contains("#123456"),
+        "explicit user canvas backgroundColor should be preserved: {canvas_svg}"
+    );
+}

@@ -436,3 +436,144 @@ fn cli_analyze_and_lint_flags_work_and_validate_conflicts() {
     assert!(!orphan_deny.status.success());
     assert!(String::from_utf8_lossy(&orphan_deny.stderr).contains("require --lint or --lint-json"));
 }
+
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_temp_dir(name: &str) -> TempDirGuard {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "sorane-mark-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDirGuard(dir)
+}
+
+#[test]
+fn sarif_log_formats_valid_sarif_2_1_0() {
+    let report = lint(
+        "# Title\n\n![](img.png)\n\n[broken](#missing)\n",
+        &RenderOptions::default(),
+        &LintOptions::default(),
+    )
+    .unwrap();
+    let sarif = sorane_mark::sarif_log(&[("docs/sample.md", &report)]);
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(
+        sarif["$schema"],
+        "https://json.schemastore.org/sarif-2.1.0.json"
+    );
+    assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "sorane-mark");
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap();
+    let rule_ids: Vec<&str> = rules.iter().filter_map(|r| r["id"].as_str()).collect();
+    assert_eq!(rule_ids, vec!["broken-fragment-link", "missing-image-alt"]);
+
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["ruleId"], "missing-image-alt");
+    assert_eq!(results[0]["level"], "warning");
+    assert_eq!(
+        results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "docs/sample.md"
+    );
+    assert_eq!(
+        results[0]["locations"][0]["physicalLocation"]["region"]["startLine"],
+        3
+    );
+    assert_eq!(results[1]["ruleId"], "broken-fragment-link");
+    assert_eq!(results[1]["level"], "error");
+}
+
+#[test]
+fn cli_batch_directory_lint_json_and_sarif() {
+    let temp = make_temp_dir("batch-lint");
+    let root = &temp.0;
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join(".git/ignored.md"), "# Ignored\n\n[x](#bad)\n").unwrap();
+    std::fs::write(root.join("a.md"), "# Top\n\n![](hero.png)\n").unwrap();
+    std::fs::write(root.join("sub/b.md"), "# Sub\n\n[bad](#nope)\n").unwrap();
+
+    let root_str = root.to_str().unwrap();
+
+    // --lint directory: warnings + errors across files, skipping .git.
+    let lint_out = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint", root_str])
+        .output()
+        .unwrap();
+    assert!(!lint_out.status.success());
+    let text = String::from_utf8(lint_out.stdout).unwrap();
+    assert!(!text.contains(".git"), "{text}");
+    assert!(
+        text.contains("a.md:3:1 warning [missing-image-alt]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("sub/b.md:3:1 error [broken-fragment-link]"),
+        "{text}"
+    );
+
+    // --lint-json aggregates counts per file and overall.
+    let json_out = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint-json", root_str])
+        .output()
+        .unwrap();
+    assert!(!json_out.status.success());
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(parsed["summary"]["files"], 2);
+    assert_eq!(parsed["summary"]["warnings"], 1);
+    assert_eq!(parsed["summary"]["errors"], 1);
+    assert_eq!(parsed["files"].as_array().unwrap().len(), 2);
+
+    // --lint-sarif across multiple explicit files & stdin.
+    let sarif_out = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint-sarif", root_str])
+        .output()
+        .unwrap();
+    assert!(!sarif_out.status.success());
+    let sarif: Value = serde_json::from_slice(&sarif_out.stdout).unwrap();
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["results"].as_array().unwrap().len(), 2);
+
+    let stdin_sarif = run_cli(&["--lint-sarif", "-"], "# Clean\n\nOk.\n");
+    assert!(stdin_sarif.status.success());
+    let stdin_json: Value = serde_json::from_slice(&stdin_sarif.stdout).unwrap();
+    assert_eq!(
+        stdin_json["runs"][0]["results"].as_array().unwrap().len(),
+        0
+    );
+
+    // Passing warning-only file succeeds without --deny-warnings, fails with it.
+    let a_str = root.join("a.md");
+    let a_str = a_str.to_str().unwrap();
+    let warn_ok = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint-sarif", a_str])
+        .output()
+        .unwrap();
+    assert!(warn_ok.status.success());
+    let warn_denied = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint-sarif", "--deny-warnings", a_str])
+        .output()
+        .unwrap();
+    assert!(!warn_denied.status.success());
+
+    // Conflicts
+    let bad_out_dir = run_cli(&["--lint", "--out-dir", root_str, a_str], "");
+    assert!(!bad_out_dir.status.success());
+    let bad_multi_stdin = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--lint", a_str, "-"])
+        .output()
+        .unwrap();
+    assert!(!bad_multi_stdin.status.success());
+}

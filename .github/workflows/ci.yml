@@ -32,6 +32,8 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --all-features --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --no-default-features
       - name: Run regressions and conformance corpora
         run: |
           cargo test --locked --all-features
@@ -45,6 +47,7 @@ jobs:
         run: |
           cargo build --locked --features preview-server --bin sorane-preview
           node scripts/test-preview.mjs
+          node scripts/test-visual-transparency.mjs
       - name: Compare native and Wasm output in Node and Chrome
         run: |
           cargo build --locked -p sorane-mark --bin sorane-render

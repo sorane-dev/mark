@@ -12,7 +12,7 @@ const binary = process.argv[2] ?? "target/debug/sorane-preview";
 const browser = await chromium.launch();
 const dir = await mkdtemp(join(tmpdir(), "sorane-preview-"));
 
-async function check(name, content, watch, test, options) {
+async function check(name, content, watch, test, options, extraArgs = []) {
   const file = join(dir, name);
   await writeFile(file, content);
   const args = watch ? ["--watch", "--zed-file"] : ["--", file];
@@ -21,7 +21,7 @@ async function check(name, content, watch, test, options) {
     await writeFile(path, JSON.stringify(options));
     args.unshift("--options", path);
   }
-  const server = spawn(binary, ["--no-open", ...args], {
+  const server = spawn(binary, ["--no-open", ...extraArgs, ...args], {
     env: { ...process.env, ZED_FILE: file },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -144,6 +144,18 @@ try {
     await page.reload();
     await expect(page.locator("table")).toContainText("東京");
   });
+  await check("dark-puml.md", "# Dark\n\n```plantuml\nAlice -> Bob: ping\n```\n", false, async page => {
+    await expect(page.locator("html")).toHaveAttribute("data-theme-dark", "true");
+    const img = page.locator(".diagram--plantuml img");
+    await expect(img).toBeVisible();
+    await img.evaluate(el => el.decode());
+    for (const [label, expectedBg] of [["Light", "light"], ["Dark", "dark"], ["Grid", "grid"], ["Auto", "auto"]]) {
+      const btn = page.getByRole("button", { name: label });
+      await btn.click();
+      await expect(page.locator("html")).toHaveAttribute("data-bg", expectedBg);
+      await expect(btn).toHaveAttribute("aria-pressed", "true");
+    }
+  }, undefined, ["--theme", "assets/themes/dark.yaml"]);
   console.log("Preview watch, error recovery and snapshot passed");
 } finally {
   await browser.close();

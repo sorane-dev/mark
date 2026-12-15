@@ -175,6 +175,17 @@ impl LintReport {
 }
 
 /// Lint a Markdown document without altering `render()` behavior.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{LintOptions, RenderOptions, lint};
+///
+/// let report = lint("# Top\n\n### Skipped\n", &RenderOptions::default(), &LintOptions::default())
+///     .expect("valid input");
+/// assert!(report.has_warnings());
+/// assert_eq!(report.issues[0].rule, "heading-level-skip");
+/// ```
 pub fn lint(
     source: &str,
     render_options: &RenderOptions,
@@ -215,6 +226,89 @@ pub fn lint(
     }
 
     Ok(LintReport { issues, summary })
+}
+
+/// Format one or more `(uri, LintReport)` results as a SARIF 2.1.0 JSON log.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{LintOptions, RenderOptions, lint, sarif_log};
+///
+/// let report = lint("# Top\n\n### Skipped\n", &RenderOptions::default(), &LintOptions::default())
+///     .expect("valid input");
+/// let sarif = sarif_log(&[("docs/guide.md", &report)]);
+/// assert_eq!(sarif["version"], "2.1.0");
+/// ```
+pub fn sarif_log(reports: &[(&str, &LintReport)]) -> serde_json::Value {
+    let mut seen_rules = std::collections::BTreeSet::new();
+    let mut results = Vec::new();
+    for &(uri, report) in reports {
+        for issue in &report.issues {
+            seen_rules.insert(issue.rule.as_str());
+            let level = match issue.severity {
+                LintSeverity::Error => "error",
+                LintSeverity::Warning => "warning",
+                LintSeverity::Info => "note",
+            };
+            results.push(serde_json::json!({
+                "ruleId": issue.rule,
+                "level": level,
+                "message": { "text": issue.message },
+                "locations": [{
+                    "physicalLocation": {
+                        "artifactLocation": { "uri": uri },
+                        "region": {
+                            "startLine": issue.line.max(1),
+                            "startColumn": issue.column.max(1)
+                        }
+                    }
+                }]
+            }));
+        }
+    }
+    let rules: Vec<serde_json::Value> = seen_rules
+        .into_iter()
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "shortDescription": { "text": rule_description(id) }
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "sorane-mark",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "informationUri": "https://github.com/sorane-dev/mark",
+                    "rules": rules
+                }
+            },
+            "results": results
+        }]
+    })
+}
+
+fn rule_description(rule: &str) -> &str {
+    match rule {
+        "heading-level-skip" => "Heading level skipped one or more levels",
+        "duplicate-heading" => "Duplicate heading text within the selected edition",
+        "broken-fragment-link" => "Document fragment link target does not exist",
+        "unused-footnote" => "Footnote is defined but never referenced",
+        "render-diagnostic" => "Renderer diagnostic emitted while processing document",
+        "missing-image-alt" => "Image or figure directive is missing alt text",
+        "missing-diagram-alt" => "Visual diagram or specification fence is missing alt text",
+        "empty-link-text" => "Markdown link has empty accessible link text",
+        "generic-link-text" => "Markdown link uses generic non-descriptive text",
+        "empty-table-header" => "Table header cell is empty",
+        "draft-marker" => "Draft or internal marker appears in external edition",
+        "potential-secret" => "Potential secret or credential exposed in external edition",
+        _ => rule,
+    }
 }
 
 fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError> {

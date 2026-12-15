@@ -46,6 +46,20 @@ impl Default for ResolveOptions {
 }
 
 /// Export the edition-selected, CriticMarkup-applied, variable-expanded Markdown.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, ResolveOptions, resolve_markdown};
+///
+/// let md = resolve_markdown(
+///     "---\nvars:\n  product: soraneMark\n---\n\nHello {{vars.product}}.\n",
+///     &RenderOptions::default(),
+///     &ResolveOptions::default(),
+/// )?;
+/// assert_eq!(md.trim(), "Hello soraneMark.");
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn resolve_markdown(
     source: &str,
     options: &RenderOptions,
@@ -177,6 +191,22 @@ impl Default for StandaloneOptions {
 }
 
 /// Render a Markdown document into a complete standalone HTML5 document with embedded CSS.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, StandaloneOptions, render_standalone};
+///
+/// let html = render_standalone(
+///     "# Release Notes\n\nBody text.\n",
+///     &RenderOptions::default(),
+///     None,
+///     &StandaloneOptions::default(),
+/// )?;
+/// assert!(html.starts_with("<!DOCTYPE html>"));
+/// assert!(html.contains("<title>Release Notes</title>"));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn render_standalone(
     source: &str,
     options: &RenderOptions,

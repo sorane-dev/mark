@@ -216,6 +216,17 @@ pub(crate) struct AnalysisContext<'a> {
 }
 
 /// Analyze a Markdown document without rendering fence payloads.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, analyze};
+///
+/// let analysis = analyze("## 手続 {#apply}\n\n[Top](#apply)", &RenderOptions::default())?;
+/// assert_eq!(analysis.headings[0].id, "apply");
+/// assert_eq!(analysis.links.len(), 1);
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn analyze(source: &str, options: &RenderOptions) -> Result<DocumentAnalysis, MetadataError> {
     analyze_internal(source, options).map(|ctx| ctx.analysis)
 }

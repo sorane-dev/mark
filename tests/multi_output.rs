@@ -351,3 +351,137 @@ fn cli_multi_output_flags_work_and_reject_conflicts() {
     let conflict = run_cli(&["--standalone", "--json", "-"], source);
     assert!(!conflict.status.success());
 }
+
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_temp_dir(name: &str) -> TempDirGuard {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "sorane-mark-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    TempDirGuard(dir)
+}
+
+#[test]
+fn cli_batch_export_to_out_dir_and_chunks() {
+    let temp = make_temp_dir("batch-export");
+    let src_dir = temp.0.join("docs");
+    std::fs::create_dir_all(src_dir.join(".git")).unwrap();
+    std::fs::create_dir_all(src_dir.join("nested")).unwrap();
+    std::fs::write(src_dir.join(".git/skip.md"), "# Skip\n").unwrap();
+    std::fs::write(
+        src_dir.join("intro.md"),
+        "---\ntitle: Intro\n---\n\n# Intro\n\n```qr\nhttps://sorane.dev\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src_dir.join("nested/guide.md"),
+        "---\ntitle: Guide\n---\n\n# Guide\n\n:::internal-only\nSECRET\n:::\n\n```qr\nhttps://sorane.dev\n```\n",
+    )
+    .unwrap();
+
+    let src_str = src_dir.to_str().unwrap();
+
+    // 1. Batch --chunks-json to stdout.
+    let chunks_stdout = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--chunks-json", src_str])
+        .output()
+        .unwrap();
+    assert!(
+        chunks_stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chunks_stdout.stderr)
+    );
+    let chunks_json: Value = serde_json::from_slice(&chunks_stdout.stdout).unwrap();
+    let files = chunks_json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files[0]["path"].as_str().unwrap().ends_with("intro.md"));
+    assert!(
+        files[1]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("nested/guide.md")
+    );
+
+    // 2. Batch --chunks-json --out-dir.
+    let out_chunks = temp.0.join("out-chunks");
+    let chunks_dir = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args([
+            "--chunks-json",
+            "--out-dir",
+            out_chunks.to_str().unwrap(),
+            src_str,
+        ])
+        .output()
+        .unwrap();
+    assert!(chunks_dir.status.success());
+    assert!(out_chunks.join("intro.chunks.json").is_file());
+    assert!(out_chunks.join("nested/guide.chunks.json").is_file());
+    assert!(!out_chunks.join(".git").exists());
+
+    // 3. Batch --standalone --theme dark.yaml --out-dir.
+    let out_html = temp.0.join("out-html");
+    let dark_theme = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes/dark.yaml");
+    let html_dir = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args([
+            "--standalone",
+            "--theme",
+            dark_theme.to_str().unwrap(),
+            "--out-dir",
+            out_html.to_str().unwrap(),
+            src_str,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        html_dir.status.success(),
+        "{}",
+        String::from_utf8_lossy(&html_dir.stderr)
+    );
+    let intro_html = std::fs::read_to_string(out_html.join("intro.html")).unwrap();
+    let guide_html = std::fs::read_to_string(out_html.join("nested/guide.html")).unwrap();
+    assert!(intro_html.starts_with("<!DOCTYPE html>"));
+    assert!(intro_html.contains("--sm-surface: #0f172a;"));
+    assert!(guide_html.contains("Guide"));
+    assert!(!guide_html.contains("SECRET"));
+
+    // 4. Batch --resolved-markdown --out-dir.
+    let out_md = temp.0.join("out-md");
+    let md_dir = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args([
+            "--resolved-markdown",
+            "--out-dir",
+            out_md.to_str().unwrap(),
+            src_str,
+        ])
+        .output()
+        .unwrap();
+    assert!(md_dir.status.success());
+    let resolved_guide = std::fs::read_to_string(out_md.join("nested/guide.md")).unwrap();
+    assert!(!resolved_guide.contains("SECRET"));
+    assert!(resolved_guide.contains("# Guide"));
+
+    // 5. Reject missing --out-dir for directory standalone export or --out-dir with stdin.
+    let missing_out = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args(["--standalone", src_str])
+        .output()
+        .unwrap();
+    assert!(!missing_out.status.success());
+
+    let stdin_out_dir = run_cli(
+        &["--standalone", "--out-dir", out_html.to_str().unwrap(), "-"],
+        "# Hi\n",
+    );
+    assert!(!stdin_out_dir.status.success());
+}

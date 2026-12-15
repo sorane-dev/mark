@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod actions;
+mod helpers;
 mod protocol;
 mod server;
+mod symbols;
 mod utf16;
+mod workspace;
 
 use std::{
     env,

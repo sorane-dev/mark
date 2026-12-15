@@ -84,6 +84,7 @@ pub use fence::{
 };
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
+    sarif_log,
 };
 pub use output::{
     ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,
@@ -217,6 +218,17 @@ pub enum DiagnosticKind {
 
 /// Render a document. Invalid metadata or publication controls fail the document. Unsupported
 /// math and unresolved glossary links fall back to readable text in the HTML.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, render};
+///
+/// let doc = render("# 案内 {#intro}\n\n{申請|しんせい}の流れ", &RenderOptions::default())?;
+/// assert_eq!(doc.headings[0].id, "intro");
+/// assert!(doc.html.contains("<ruby>申請<rt>しんせい</rt></ruby>"));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn render(source: &str, options: &RenderOptions) -> Result<Document, MetadataError> {
     render::document(source, options, &mut |_, source, info| {
         render_fence(source, info)
@@ -224,6 +236,19 @@ pub fn render(source: &str, options: &RenderOptions) -> Result<Document, Metadat
 }
 
 /// Render using a theme explicitly supplied by the host.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, Theme, render_with_theme};
+///
+/// let theme = Theme::from_yaml("colors:\n  surface: '#ffffff'\n  text: '#192937'\n")
+///     .expect("valid theme");
+/// let themed = render_with_theme("# 概要", &RenderOptions::default(), &theme)?;
+/// assert!(themed.document.html.contains(&themed.stylesheet.class_name));
+/// assert!(themed.stylesheet.css.contains("#ffffff"));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn render_with_theme(
     source: &str,
     options: &RenderOptions,
@@ -236,6 +261,20 @@ pub fn render_with_theme(
 }
 
 /// Render a document using host-supplied custom fence renderers and/or cache.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{FenceContext, RenderExtensions, RenderOptions, render_with_extensions};
+///
+/// let mut ext = RenderExtensions::new().before_builtin(|ctx: &FenceContext<'_>| {
+///     (ctx.language == "badge")
+///         .then(|| Ok(format!("<span class=\"badge\">{}</span>", ctx.source.trim())))
+/// });
+/// let doc = render_with_extensions("```badge\nNEW\n```\n", &RenderOptions::default(), &mut ext)?;
+/// assert!(doc.html.contains("<span class=\"badge\">NEW</span>"));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn render_with_extensions(
     source: &str,
     options: &RenderOptions,
@@ -260,6 +299,29 @@ pub fn render_with_theme_and_extensions(
 }
 
 /// Render standalone printable HTML5 using host-supplied extensions and optional theme.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{
+///     MemoryFenceCache, RenderExtensions, RenderOptions, StandaloneOptions,
+///     render_standalone_with_extensions,
+/// };
+///
+/// let mut cache = MemoryFenceCache::new();
+/// let mut ext = RenderExtensions::new().with_cache(&mut cache);
+/// let html = render_standalone_with_extensions(
+///     "```qr\nhttps://example.org\n```\n",
+///     &RenderOptions::default(),
+///     None,
+///     &StandaloneOptions::default(),
+///     &mut ext,
+/// )?;
+/// assert!(html.starts_with("<!DOCTYPE html>"));
+/// drop(ext);
+/// assert_eq!(cache.misses(), 1);
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn render_standalone_with_extensions(
     source: &str,
     options: &RenderOptions,
@@ -680,6 +742,7 @@ mod wasm {
     /// Render a fence with the resolved color tokens produced by the core module.
     #[cfg(any(
         feature = "diagrams",
+        feature = "plantuml",
         feature = "maps",
         feature = "grammars",
         feature = "canvases"
