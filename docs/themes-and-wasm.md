@@ -123,7 +123,7 @@ on error. `previewJson(source, format)` uses the core module.
 | `references` | BibTeX and CSL-JSON bibliographies |
 | `grammars` | ABNF and regular expression (`regex preview`) railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, HAR / HTTP exchanges, Gherkin, SQL DDL, decision tables, DMN, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files and other specification previews |
+| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, HAR / HTTP exchanges, Gherkin, SQL DDL, decision tables, DMN, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for
