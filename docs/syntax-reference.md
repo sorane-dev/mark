@@ -1,0 +1,84 @@
+# Syntax Quick Reference
+
+Back to [README](../README.md).
+
+This cheatsheet summarizes all Markdown extensions, inline/block annotations,
+and fenced renderers supported by `sorane-mark`. See [Editions, Publication Markup, and References](editions-and-publication.md)
+and [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md) for full details and edge cases,
+and [examples/README.md](../examples/README.md) for runnable sample documents.
+
+## Front matter metadata
+
+- YAML: wrap a single mapping with `---` … `---` (or `---` … `...`). Strict indentation, YAML 1.2 Core booleans (`off`/`yes` stay strings), no aliases/merges/duplicate keys/custom tags.
+- TOML: wrap a single table with `+++` … `+++`. Finite floats required; dates/times become strings.
+
+| Key | Purpose | Example |
+| --- | --- | --- |
+| `audience` | Visibility edition (`external` default, or `internal`) | `audience: internal` |
+| `manual_profile` | Manual target (`student` default, or `instructor`) | `manual_profile: instructor` |
+| `vars` | Reusable single-line values expanded as `{{vars.k}}` or `{{k}}` | `vars: { release: "0.3.0" }` |
+| `lang` | Explicit cross-reference language (`ja` / `en`) | `lang: ja` |
+| `citation_style` | Inline citation format (`ieee` default, `apa`, `sist02`) | `citation_style: apa` |
+| `bibliography` | External host bibliography key (`.bib`, `.bibtex`, `.json`) | `bibliography: refs.bib` |
+| `x-ibis-blocks` | Tone/title overrides for GitHub-style callouts | `x-ibis-blocks: ...` |
+
+## Inline markup
+
+| Feature | Syntax | Notes |
+| --- | --- | --- |
+| Ruby | `{漢字\|かんじ}`, `漢字《かんじ》`, `｜親文字《よみ》` | Escapes `\|` inside pipe tables |
+| Emphasis dots | `《《傍点》》`, `[傍点]{.em}` | Emits `.sorane-emphasis` (`text-emphasis: filled dot`) |
+| Tate-chu-yoko | `[25]{.tcy}` | Emits `.sorane-tcy` (`text-combine-upright: all`) |
+| Highlight / Underline | `==highlight==`, `++underline++` | Core inline spans |
+| Super / Subscript | `^sup^`, `~sub~` | Core inline spans (`~~strike~~` remains strikethrough) |
+| Keyboard keys | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | Renders escaped `[Ctrl]+[S]` labels safely |
+| Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML |
+| Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
+| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:` |
+| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id` | Forward references supported |
+| Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
+| Citations | `[@knuth1984, p. 99; @guide]`, `{{cite:Tanaka:1041#12–15}}` | Resolves from inline `bib`/`bibtex`/`csl-json` or host `bibliographies` |
+| Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
+| CriticMarkup | `{++ins++}`, `{--del--}`, `{~~old~>new~~}`, `{>>comment<<}`, `{==mark==}` | Optional `author: text`; controlled by host `RenderOptions::critic_markup` |
+
+## Block & edition containers
+
+| Block syntax | Output / Effect |
+| --- | --- |
+| `:::internal-only` … `:::` | Included only when `audience` is `internal` |
+| `:::redacted` … `:::` | Replaced with `[REDACTED]` when `audience` is `external` |
+| `:::answer` … `:::` | Replaced with `[ 解答欄 ]` when `manual_profile` is `student` |
+| `:::instructor-only` … `:::` | Included only when `manual_profile` is `instructor` |
+| `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` |
+| `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
+| `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
+| `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |
+| ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives and `{ref}` role |
+| `(label)=` before heading | MyST explicit heading label target |
+| `[TOC]` or `::: toc` | Table of contents linked to heading IDs |
+| `::: bibliography` | Manual bibliography placement (default: end of document) |
+| Table spans | Trailing `<!-- colspan:2 -->`, `<!-- vmerge:start -->`, `<!-- vmerge:continue -->`, `<!-- nested-table -->` |
+
+## Fenced blocks quick index
+
+Most specification, config, legal, infrastructure, and structured-data renderers require an explicit `preview` (or `diagram`) token on the fence info line so plain language fences (such as ```` ```regex ```` or ```` ```k8s ````) stay ordinary syntax-highlighted code blocks.
+
+### Shared attributes
+
+- `layout=table | tree | source | json | diagram | svg | provision` (supported values vary by fence)
+- `source=full` (append collapsible original source disclosure) or `source=none` (grammars)
+- `title="..."` (custom table/figure title), `alt="..."` (accessible SVG/PNG text), `caption="..."` (visual figure caption)
+- `mask=false` (reveal automatically masked secrets/sensitive values where supported)
+
+### By domain
+
+| Category | Bare fence (renders directly) | Opt-in fence (`preview` / `diagram` required) |
+| --- | --- | --- |
+| **Diagrams & Charts** | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4`, `bpmn`, `bpmn-yaml`, `structurizr`, `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql`, `cargo-metadata`, `go-mod-graph`, `package-lock`, `markdown-outline`, `json-mindmap`, `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `trace-waterfall`, `packet`, `bitfield` | `otel-trace preview`; `sql-ddl diagram`, `openapi diagram`, `json-schema diagram`, `json diagram`, `markdown diagram` / `md diagram` |
+| **Maps, Time & Graph** | `geojson`, `topojson`, `jsoncanvas` | `gpx preview`, `icalendar preview`, `turtle preview` / `ttl preview`, `ntriples preview` (`view=skos \| shacl`) |
+| **Terminals & Text** | `prompt` | `ansi preview`, `asciicast preview`, `diff preview` / `patch preview`, `vtt preview` / `webvtt preview`, `srt preview`, `bibtex preview`, `csl-json preview`, `typst preview` |
+| **Legal & Grammars** | `amendment`, `law-diff` | `egov-law preview`, `law-provision preview`, `abnf preview`, `regex preview` |
+| **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview` |
+| **Server, Containers & Web Crawl** | — | `dockerfile preview` / `containerfile preview`, `systemd preview` / `systemd-unit preview`, `nginx preview`, `robots preview` / `robots-txt preview`, `sitemap preview` |
+| **APIs, SBOM, Config & Telemetry** | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` | `asyncapi preview`, `table-schema preview`, `cyclonedx preview`, `sarif preview`, `spdx preview`, `vex preview`, `har preview`, `http-exchange preview`, `jwt preview`, `jwks preview`, `cron preview` / `crontab preview`, `dotenv preview` / `env preview`, `ini preview`, `properties preview`, `prometheus preview` / `openmetrics preview`, `json-patch preview`, `json-merge-patch preview`, `github-actions preview`, `docker-compose preview`, `graphql preview`, `rss preview`, `atom preview` |
+| **Structured Data & Core Media** | `browser`, `window` (`browser html`), `svg`, `qr` / `qrcode`, `link` / `url`, `csv`, `tsv` | `json preview`, `jsonl preview` / `ndjson preview`, `yaml preview` / `yml preview`, `toml preview`, `csv preview`, `tsv preview` / `tab preview`, `xml preview` |

@@ -596,6 +596,7 @@ pub(crate) fn explicit_alt_text(source: &str, language: &str, attrs: &str) -> Op
     })
 }
 
+#[allow(clippy::needless_bool)]
 pub(crate) fn is_renderer_enabled(info: &str) -> bool {
     let Some((language, attrs)) = fence_info(info) else {
         return true;
@@ -603,6 +604,7 @@ pub(crate) fn is_renderer_enabled(info: &str) -> bool {
     if let Some(module) = FenceModule::for_parts(language, attrs) {
         return module.is_enabled();
     }
+    // cfg!(feature = "typst-preview") expands to false when the feature is disabled.
     if language == "typst" && attrs.split_whitespace().next() == Some("preview") {
         return cfg!(all(feature = "typst-preview", not(target_arch = "wasm32")));
     }
