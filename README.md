@@ -190,6 +190,22 @@ to override rule severities (`"off"`, `"info"`, `"warning"`, `"error"`), toggle
 | `draft-marker` | `warning` | Prose `TODO` / `FIXME` / `TBD` / `WIP` / `XXX` / `社内限` etc. in `external` editions |
 | `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions |
 
+#### Language server (`sorane-lsp`)
+
+Build or run the stdio Language Server Protocol (LSP 3.17, UTF-16 positions)
+binary with the `lsp` feature:
+
+```sh
+cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
+```
+
+`sorane-lsp` accepts `--options FILE` (`RenderOptions`), `--lint-config FILE`
+(`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` settings.
+It provides live `publishDiagnostics`, nested `documentSymbol` outlines,
+`completion` (`#` headings/labels, `@` cross-references, `[[term:` glossary
+entries, `[[` notes, `[@` citations, `{{` front-matter variables),
+`definition`, and `hover`.
+
 ## Front matter variables
 
 Put reusable values in the `vars` mapping in YAML or TOML front matter.

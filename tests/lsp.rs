@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#![cfg(feature = "lsp")]
+
+use std::{
+    io::{BufRead, BufReader, BufWriter, Write},
+    process::{Command, Stdio},
+};
+
+use serde_json::{Value, json};
+
+fn send_msg(writer: &mut impl Write, value: &Value) {
+    let body = serde_json::to_vec(value).unwrap();
+    write!(writer, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+    writer.write_all(&body).unwrap();
+    writer.flush().unwrap();
+}
+
+fn read_msg(reader: &mut impl BufRead) -> Value {
+    let mut content_length = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "unexpected EOF from sorane-lsp");
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = trimmed.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_length = Some(val.trim().parse::<usize>().unwrap());
+        }
+    }
+    let len = content_length.expect("Content-Length header");
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).unwrap();
+    serde_json::from_slice(&buf).unwrap()
+}
+
+fn find_pos(text: &str, needle: &str) -> Value {
+    let offset = text.find(needle).expect("needle in test document");
+    let before = &text[..offset];
+    let line = before.bytes().filter(|&b| b == b'\n').count();
+    let line_start = before.rfind('\n').map_or(0, |p| p + 1);
+    let character: usize = text[line_start..offset].chars().map(char::len_utf16).sum();
+    json!({ "line": line, "character": character })
+}
+
+fn find_pos_after(text: &str, needle: &str) -> Value {
+    let offset = text.rfind(needle).expect("needle in test document") + needle.len();
+    let before = &text[..offset];
+    let line = before.bytes().filter(|&b| b == b'\n').count();
+    let line_start = before.rfind('\n').map_or(0, |p| p + 1);
+    let character: usize = text[line_start..offset].chars().map(char::len_utf16).sum();
+    json!({ "line": line, "character": character })
+}
+
+#[test]
+fn lsp_full_lifecycle_diagnostics_symbols_completions_definition_and_hover() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    // 1. initialize + initialized
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "initializationOptions": {
+                    "options": {
+                        "bibliographies": {
+                            "library.bib": "@book{knuth1984, title={The TeXbook}, author={Knuth, Donald}, year={1984}}"
+                        },
+                        "glossary": {
+                            "receipt": {
+                                "title": "受付票",
+                                "href": "/glossary/receipt",
+                                "description": "窓口で発行される番号札"
+                            }
+                        },
+                        "note_links": {
+                            "guide": {
+                                "href": "/guide.html",
+                                "headings": {}
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(init_resp["id"], 1);
+    assert_eq!(
+        init_resp["result"]["capabilities"]["positionEncoding"],
+        "utf-16"
+    );
+    assert_eq!(
+        init_resp["result"]["capabilities"]["documentSymbolProvider"],
+        true
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "initialized",
+            "params": {}
+        }),
+    );
+
+    // 2. didOpen with Japanese Markdown, vars, crossref, glossary, footnote, and lint issues.
+    let uri = "file:///doc/sample.md";
+    let doc = concat!(
+        "---\n",
+        "title: 手続き案内\n",
+        "bibliography: library.bib\n",
+        "vars:\n",
+        "  release:\n",
+        "    version: \"2.1\"\n",
+        "---\n\n",
+        "# 全体概要\n\n",
+        "## 手続 {#apply}\n\n",
+        "版 {{vars.release.version}} の案内🦀です。[[term:receipt]] と [詳細](#apply) と [欠損](#missing) と @fig:flow と [@knuth1984] と [^n1]。\n\n",
+        "構成図 {#fig:flow}\n\n",
+        "![](no-alt.png)\n\n",
+        "TODO: あとで消す\n\n",
+        "[^n1]: 窓口の受付時間は平日9時です。\n\n",
+        "補完1: [x](#\n",
+        "補完2: @\n",
+        "補完3: [[term:\n",
+        "補完4: {{vars.\n",
+        "補完5: [@\n",
+        "補完6: [[\n",
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": doc
+                }
+            }
+        }),
+    );
+    let diag_notif = read_msg(&mut reader);
+    assert_eq!(diag_notif["method"], "textDocument/publishDiagnostics");
+    assert_eq!(diag_notif["params"]["uri"], uri);
+    let diags = diag_notif["params"]["diagnostics"].as_array().unwrap();
+    let codes: Vec<&str> = diags.iter().filter_map(|d| d["code"].as_str()).collect();
+    assert!(codes.contains(&"broken-fragment-link"), "{diags:?}");
+    assert!(codes.contains(&"missing-image-alt"), "{diags:?}");
+    assert!(codes.contains(&"draft-marker"), "{diags:?}");
+
+    // Check UTF-16 range for draft-marker ("TODO").
+    let todo_diag = diags.iter().find(|d| d["code"] == "draft-marker").unwrap();
+    assert_eq!(todo_diag["range"]["start"], find_pos(doc, "TODO"));
+
+    // 3. documentSymbol (nested h1 -> h2)
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/documentSymbol",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+    );
+    let sym_resp = read_msg(&mut reader);
+    assert_eq!(sym_resp["id"], 2);
+    let symbols = sym_resp["result"].as_array().unwrap();
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0]["name"], "全体概要");
+    assert_eq!(symbols[0]["detail"], "#全体概要");
+    assert_eq!(symbols[0]["children"].as_array().unwrap().len(), 1);
+    assert_eq!(symbols[0]["children"][0]["name"], "手続");
+    assert_eq!(symbols[0]["children"][0]["detail"], "#apply");
+
+    // 4. completions: fragment, crossref, term, vars, citation, wiki note
+    for (req_id, trigger, expected_label) in [
+        (3, "](#", "apply"),
+        (4, "補完2: @", "fig:flow"),
+        (5, "[[term:", "receipt"),
+        (6, "{{vars.", "vars.release.version"),
+        (7, "補完5: [@", "knuth1984"),
+        (8, "補完6: [[", "guide"),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "textDocument/completion",
+                "params": {
+                    "textDocument": { "uri": uri },
+                    "position": find_pos_after(doc, trigger)
+                }
+            }),
+        );
+        let resp = read_msg(&mut reader);
+        assert_eq!(resp["id"], req_id);
+        let labels: Vec<&str> = resp["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&expected_label),
+            "trigger {trigger:?} missing {expected_label:?} in {labels:?}"
+        );
+    }
+
+    // 5. definition jumps: #apply, @fig:flow, [^n1], {{vars.release.version}}
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "(#apply)")
+            }
+        }),
+    );
+    let def_apply = read_msg(&mut reader);
+    assert_eq!(
+        def_apply["result"]["range"]["start"],
+        find_pos(doc, "## 手続 {#apply}")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "@fig:flow")
+            }
+        }),
+    );
+    let def_fig = read_msg(&mut reader);
+    assert_eq!(
+        def_fig["result"]["range"]["start"],
+        find_pos(doc, "構成図 {#fig:flow}")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "[^n1]。")
+            }
+        }),
+    );
+    let def_fn = read_msg(&mut reader);
+    assert_eq!(
+        def_fn["result"]["range"]["start"],
+        find_pos(doc, "[^n1]: 窓口")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "vars.release.version")
+            }
+        }),
+    );
+    let def_var = read_msg(&mut reader);
+    assert_eq!(
+        def_var["result"]["range"]["start"],
+        find_pos(doc, "version: \"2.1\"")
+    );
+
+    // 6. hover: [[term:receipt]], {{vars.release.version}}, #apply
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "[[term:receipt]]")
+            }
+        }),
+    );
+    let hover_term = read_msg(&mut reader);
+    assert!(
+        hover_term["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("受付票")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "vars.release.version")
+            }
+        }),
+    );
+    let hover_var = read_msg(&mut reader);
+    assert!(
+        hover_var["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("2.1")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": find_pos(doc, "(#apply)")
+            }
+        }),
+    );
+    let hover_link = read_msg(&mut reader);
+    assert!(
+        hover_link["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("手続")
+    );
+
+    // 7. didChange clears fixed issues
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": "# 完了\n\n問題のない本文です。\n" }]
+            }
+        }),
+    );
+    let clean_diag = read_msg(&mut reader);
+    assert_eq!(clean_diag["params"]["diagnostics"], json!([]));
+
+    // 8. didClose emits empty diagnostics
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+    );
+    let close_diag = read_msg(&mut reader);
+    assert_eq!(close_diag["params"]["diagnostics"], json!([]));
+
+    // 9. shutdown + exit
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "shutdown",
+            "params": null
+        }),
+    );
+    let shutdown_resp = read_msg(&mut reader);
+    assert_eq!(shutdown_resp["id"], 16);
+    assert_eq!(shutdown_resp["result"], Value::Null);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "exit",
+            "params": null
+        }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
