@@ -34,6 +34,7 @@ jobs:
           cargo clippy --locked --all-features --all-targets -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --no-default-features
+          node scripts/test-wasm-package-meta.mjs
       - name: Run regressions and conformance corpora
         run: |
           cargo test --locked --all-features

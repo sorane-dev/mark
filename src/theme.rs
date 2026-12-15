@@ -322,10 +322,7 @@ impl Theme {
 
     /// Generate a deterministic, document-scoped stylesheet.
     pub fn stylesheet(&self) -> ThemeStylesheet {
-        let mut declarations = String::new();
-        for (property, value) in &self.properties {
-            writeln!(declarations, "  --sm-{property}: {value};").unwrap();
-        }
+        let declarations = self.css_declarations();
         // Stable FNV-1a over the CSS variables. The identifier provides CSS scoping, not authentication.
         let id = declarations
             .bytes()
@@ -334,7 +331,40 @@ impl Theme {
             });
         let class_name = format!("sorane-theme-{id:016x}");
         let scope = format!(":where(.{class_name})");
-        let mut css = format!("{scope} {{\n{declarations}");
+        let mut css = String::new();
+        self.write_scoped_rules(&mut css, &declarations, &scope, "", None);
+        ThemeStylesheet { class_name, css }
+    }
+
+    fn css_declarations(&self) -> String {
+        let mut declarations = String::new();
+        for (property, value) in &self.properties {
+            writeln!(declarations, "  --sm-{property}: {value};").unwrap();
+        }
+        declarations
+    }
+
+    fn write_scoped_rules(
+        &self,
+        css: &mut String,
+        declarations: &str,
+        scope: &str,
+        indent: &str,
+        extra_vars: Option<&[(&str, &str)]>,
+    ) {
+        writeln!(css, "{indent}{scope} {{").unwrap();
+        if indent.is_empty() {
+            css.push_str(declarations);
+        } else {
+            for line in declarations.lines() {
+                writeln!(css, "{indent}{line}").unwrap();
+            }
+        }
+        if let Some(vars) = extra_vars {
+            for (name, value) in vars {
+                writeln!(css, "{indent}  {name}: {value};").unwrap();
+            }
+        }
         for (key, property) in [
             ("surface", "background-color"),
             ("text", "color"),
@@ -343,10 +373,10 @@ impl Theme {
             ("line-height", "line-height"),
         ] {
             if self.properties.contains_key(key) {
-                writeln!(css, "  {property}: var(--sm-{key});").unwrap();
+                writeln!(css, "{indent}  {property}: var(--sm-{key});").unwrap();
             }
         }
-        css.push_str("}\n");
+        writeln!(css, "{indent}}}").unwrap();
         for (key, selector, property) in [
             ("link", "a", "color"),
             ("link-visited", "a:visited", "color"),
@@ -376,7 +406,11 @@ impl Theme {
             ("size-h6", "h6", "font-size"),
         ] {
             if self.properties.contains_key(key) {
-                writeln!(css, "{scope} {selector} {{ {property}: var(--sm-{key}); }}").unwrap();
+                writeln!(
+                    css,
+                    "{indent}{scope} {selector} {{ {property}: var(--sm-{key}); }}"
+                )
+                .unwrap();
             }
         }
         for (key, selector) in [
@@ -389,7 +423,7 @@ impl Theme {
             if self.properties.contains_key(key) {
                 writeln!(
                     css,
-                    "{scope} aside{selector}, {scope} details{selector} {{ border-inline-start-color: var(--sm-{key}); }}"
+                    "{indent}{scope} aside{selector}, {indent}{scope} details{selector} {{ border-inline-start-color: var(--sm-{key}); }}"
                 )
                 .unwrap();
             }
@@ -397,14 +431,14 @@ impl Theme {
         if self.properties.contains_key("success") {
             writeln!(
                 css,
-                "{scope} .patch-stat-added {{ color: var(--sm-success); }}"
+                "{indent}{scope} .patch-stat-added {{ color: var(--sm-success); }}"
             )
             .unwrap();
         }
         if self.properties.contains_key("danger") {
             writeln!(
                 css,
-                "{scope} .patch-stat-removed {{ color: var(--sm-danger); }}"
+                "{indent}{scope} .patch-stat-removed {{ color: var(--sm-danger); }}"
             )
             .unwrap();
         }
@@ -413,15 +447,108 @@ impl Theme {
         {
             writeln!(
                 css,
-                "{scope} .terminal-preview pre {{ background-color: var(--term-17); color: var(--term-16); }}"
+                "{indent}{scope} .terminal-preview pre {{ background-color: var(--term-17); color: var(--term-16); }}"
             )
             .unwrap();
             writeln!(
                 css,
-                "{scope} .terminal-preview pre code {{ background-color: transparent; color: inherit; }}"
+                "{indent}{scope} .terminal-preview pre code {{ background-color: transparent; color: inherit; }}"
             )
             .unwrap();
         }
+    }
+
+    /// Built-in light document theme preset (`assets/themes/light.yaml`).
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::Theme;
+    ///
+    /// let light = Theme::light();
+    /// assert!(!light.is_dark());
+    /// ```
+    pub fn light() -> Self {
+        Self::from_yaml(include_str!("../assets/themes/light.yaml"))
+            .expect("built-in light theme preset is valid")
+    }
+
+    /// Built-in dark document theme preset (`assets/themes/dark.yaml`).
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::Theme;
+    ///
+    /// let dark = Theme::dark();
+    /// assert!(dark.is_dark());
+    /// ```
+    pub fn dark() -> Self {
+        Self::from_yaml(include_str!("../assets/themes/dark.yaml"))
+            .expect("built-in dark theme preset is valid")
+    }
+
+    /// Build a dual light/dark stylesheet scoped to a deterministic wrapper class.
+    ///
+    /// The returned stylesheet applies `light` by default, switches to `dark` under
+    /// `@media (prefers-color-scheme: dark)` unless `[data-theme="light"]` is present on
+    /// the root or an ancestor, and switches to `dark` whenever `[data-theme="dark"]` is set.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::Theme;
+    ///
+    /// let sheet = Theme::dual_stylesheet(&Theme::light(), &Theme::dark());
+    /// assert!(sheet.class_name.starts_with("sorane-theme-"));
+    /// assert!(sheet.css.contains("prefers-color-scheme: dark"));
+    /// assert!(sheet.css.contains("data-theme=\"dark\""));
+    /// ```
+    pub fn dual_stylesheet(light: &Theme, dark: &Theme) -> ThemeStylesheet {
+        const DARK_HL_VARS: &[(&str, &str)] = &[
+            ("--sm-hl-kw", "#c084fc"),
+            ("--sm-hl-ty", "#38bdf8"),
+            ("--sm-hl-str", "#86efac"),
+            ("--sm-hl-num", "#fbbf24"),
+            ("--sm-hl-cm", "#94a3b8"),
+            ("--sm-hl-fn", "#93c5fd"),
+            ("--sm-hl-attr", "#5eead4"),
+            ("--sm-hl-tag", "#fda4af"),
+            ("--sm-hl-add", "#86efac"),
+            ("--sm-hl-add-bg", "rgba(74, 222, 128, .15)"),
+            ("--sm-hl-del", "#fca5a5"),
+            ("--sm-hl-del-bg", "rgba(248, 113, 113, .15)"),
+            ("--sm-hl-hdr", "#7dd3fc"),
+        ];
+
+        let light_decls = light.css_declarations();
+        let dark_decls = dark.css_declarations();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in light_decls
+            .as_bytes()
+            .iter()
+            .chain(b"\0")
+            .chain(dark_decls.as_bytes())
+        {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+        let class_name = format!("sorane-theme-{hash:016x}");
+        let light_scope = format!(":where(.{class_name})");
+        let auto_scope = format!(
+            ":where(.{class_name}:not([data-theme=\"light\"], [data-theme=\"light\"] .{class_name}))"
+        );
+        let forced_scope = format!(
+            ":where(.{class_name}[data-theme=\"dark\"], [data-theme=\"dark\"] .{class_name}:not([data-theme=\"light\"]))"
+        );
+
+        let mut css = String::with_capacity(light_decls.len() + dark_decls.len() * 2 + 1024);
+        writeln!(css, "{light_scope} {{ color-scheme: light dark; }}").unwrap();
+        light.write_scoped_rules(&mut css, &light_decls, &light_scope, "", None);
+        css.push_str("@media (prefers-color-scheme: dark) {\n");
+        dark.write_scoped_rules(&mut css, &dark_decls, &auto_scope, "  ", Some(DARK_HL_VARS));
+        css.push_str("}\n");
+        dark.write_scoped_rules(&mut css, &dark_decls, &forced_scope, "", Some(DARK_HL_VARS));
         ThemeStylesheet { class_name, css }
     }
 }
@@ -529,5 +656,44 @@ mod tests {
             "x".repeat(65 * 1024)
         );
         assert!(Theme::from_chart_tokens_json(&oversized).is_err());
+    }
+
+    #[test]
+    fn built_in_presets_and_dual_stylesheet_work() {
+        let light = Theme::light();
+        let dark = Theme::dark();
+        assert!(!light.is_dark());
+        assert!(dark.is_dark());
+        let dual = Theme::dual_stylesheet(&light, &dark);
+        assert!(dual.class_name.starts_with("sorane-theme-"));
+        assert!(dual.css.contains("color-scheme: light dark;"));
+        let (_, dark_section) = dual
+            .css
+            .split_once("@media (prefers-color-scheme: dark)")
+            .expect("contains dark media query");
+        let (auto_section, forced_section) = dark_section
+            .split_once("[data-theme=\"dark\"]")
+            .expect("contains forced data-theme=dark block");
+        assert!(auto_section.contains("--sm-surface: #0f172a;"));
+        assert!(auto_section.contains("[data-theme=\"light\"]"));
+        assert!(auto_section.contains(":is(pre,code)"));
+        assert!(forced_section.contains("--sm-surface: #0f172a;"));
+        assert!(forced_section.contains(":is(pre,code)"));
+        assert!(dual.css.contains("#ffffff"));
+
+        let custom_dark = Theme::from_yaml(
+            "colors:\n  surface: '#111827'\n  text: '#f9fafb'\ntypography:\n  heading_font_family: Noto Sans JP\n",
+        )
+        .unwrap();
+        let custom_dual = Theme::dual_stylesheet(&light, &custom_dark);
+        let (_, custom_dark_section) = custom_dual
+            .css
+            .split_once("@media (prefers-color-scheme: dark)")
+            .expect("contains dark media query");
+        let (custom_auto, custom_forced) = custom_dark_section
+            .split_once("[data-theme=\"dark\"]")
+            .expect("contains forced data-theme=dark block");
+        assert!(custom_auto.contains(":is(h1,h2,h3,h4,h5,h6)"));
+        assert!(custom_forced.contains(":is(h1,h2,h3,h4,h5,h6)"));
     }
 }

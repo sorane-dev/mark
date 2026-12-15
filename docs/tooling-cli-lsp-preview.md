@@ -43,16 +43,44 @@ for Japanese composition and fence styles.
   `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
 - **Batch export (`--out-dir DIR`)**: `sorane-render` can export whole directories
   or file lists to `--out-dir` with `--standalone`, `--chunks-json`,
-  `--resolved-markdown`, or default/themed HTML, sharing a `MemoryFenceCache`
-  across rendered files.
+  `--resolved-markdown`, or default/themed HTML, reusing rendered fences via an
+  in-memory cache or persistent `--cache-dir DIR` (`DiskFenceCache`).
 
 ```sh
 sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
 sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
 sorane-render --standalone --theme assets/themes/dads.yaml \
   --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css \
-  --out-dir dist/ docs/
+  --cache-dir .sorane-cache --highlight --out-dir dist/ docs/
 ```
+
+`sorane-render` accepts `--highlight`, `--theme auto|light|dark|FILE`,
+`--theme-light FILE`, `--theme-dark FILE`, `--cache-dir DIR`, and `--no-cache`.
+JSON document outputs (`--json`) and `Document.diagnostics` include optional human-readable
+`Diagnostic.message` details across renderers, citations, and split Wasm modules.
+
+
+## Project configuration (`sorane-mark.toml`)
+
+`sorane-render`, `sorane-preview`, and `sorane-lsp` automatically search ancestor directories
+for `sorane-mark.toml` (or `.sorane-mark.toml`) unless `--no-config` is passed, or read an
+explicit file via `--config FILE`. CLI flags always override config defaults.
+
+```toml
+theme = "auto"
+# theme_light = "themes/light.yaml"
+# theme_dark = "themes/dark.yaml"
+cache_dir = ".sorane-cache"
+
+[options]
+heading_ids = "docs"
+highlight_code = true
+
+[lint]
+broken_relative_link = "error"
+```
+
+In Rust hosts, parse repository configuration purely with `ProjectConfig::from_toml`.
 
 
 ## Indexing the selected body
@@ -75,13 +103,14 @@ Inserted placeholders and separators have no source span. In Rust,
 ## Document analysis and linting
 
 Use `analyze(source, &options)` and `lint(source, &options, &lint_options)` in
-Rust, `analyze_json` / `lint_json` in Wasm, or `analyzeJson` / `lintJson` in the
-split loader to inspect document structure and check publication quality without
-altering CommonMark rendering.
+Rust, `analyze_json` / `lint_json` in Wasm, `lint_workspace` / `fix_lint`, or
+`analyzeJson` / `lintJson` in the split loader to inspect document structure and
+check publication quality without altering CommonMark rendering.
 
 ```sh
 sorane-render --analyze-json --options tests/fixtures/docs-options.json page.md
 sorane-render --lint --deny-warnings --options tests/fixtures/docs-options.json docs/
+sorane-render --lint --fix docs/
 sorane-render --lint-json --lint-config lint.json page.md
 sorane-render --lint-sarif --deny-warnings docs/ > results.sarif
 ```
@@ -89,8 +118,13 @@ sorane-render --lint-sarif --deny-warnings docs/ > results.sarif
 `--lint`, `--lint-json`, and `--lint-sarif` (SARIF 2.1.0, backed by
 `sorane_mark::sarif_log`) accept single files, `-` for stdin, or multiple
 files/directories (recursively traversing `.md` / `.markdown` files while
-skipping hidden directories, `target`, and `node_modules`). They exit non-zero
-on error-level issues (and on warnings when `--deny-warnings` is set).
+skipping hidden directories, `target`, and `node_modules`). Passing multiple
+files or directories runs cross-file workspace validation (`lint_workspace`),
+checking relative `.md` targets and cross-file `#heading` fragments
+(`broken-relative-link`). Passing `--fix` (`fix_lint`) applies safe,
+non-destructive edits (`heading-level-skip`, `duplicate-heading`,
+`broken-fragment-link`, `missing-image-alt`, `missing-diagram-alt`). Linting exits
+non-zero on remaining error-level issues (and on warnings when `--deny-warnings` is set).
 `--lint-config FILE` accepts JSON `LintOptions` to override rule severities
 (`"off"`, `"info"`, `"warning"`, `"error"`), toggle `include_render_diagnostics` /
 `check_fences`, or add `custom_secret_patterns`.
@@ -100,6 +134,7 @@ on error-level issues (and on warnings when `--deny-warnings` is set).
 | `heading-level-skip` | `warning` | Heading level jumps such as `h2` to `h4` |
 | `duplicate-heading` | `warning` | Repeated heading text in the selected edition |
 | `broken-fragment-link` | `error` | Document `#fragment` links with no matching heading, label, footnote, or citation ID |
+| `broken-relative-link` | `error` | Cross-file relative `.md` targets and cross-file `#fragment` anchors |
 | `unused-footnote` | `warning` | Footnote definitions without references |
 | `render-diagnostic` | per kind | Renderer diagnostics (`InvalidFence`, `UnsafeUrl`, `UnresolvedReference`, etc.) |
 | `missing-image-alt` | `warning` | Images or MyST `{figure}` directives missing `alt` text |
@@ -120,8 +155,8 @@ binary with the `lsp` feature:
 cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
 ```
 
-`sorane-lsp` accepts `--options FILE` (`RenderOptions`), `--lint-config FILE`
-(`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
+`sorane-lsp` accepts `--config FILE | --no-config`, `--options FILE` (`RenderOptions`),
+`--lint-config FILE` (`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
 `workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
 roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
 with live overlays for unsaved editor buffers. It provides live
@@ -171,12 +206,12 @@ Only saved changes to the selected file are tracked.
 
 JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
 Other extensions default to Markdown. The preview uses the bundled CSS and optionally applies
-`--theme FILE` alongside `--theme-tokens-css FILE` or `--theme-tokens-json FILE`
-(for example `--theme assets/themes/dark.yaml`). It reads an optional
-`--options FILE` once at startup. Under `--watch`, unchanged diagram and fence
-blocks are reused via `MemoryFenceCache`. The preview header includes an `Auto` /
-`Light` / `Dark` / `Grid` background switcher to inspect transparent SVG and
-PNG assets across surfaces. It serves no neighboring files and only loads
+`--theme auto|light|dark|FILE` alongside `--theme-tokens-css FILE` or `--theme-tokens-json FILE`
+(for example `--theme assets/themes/dark.yaml` or `--theme auto`), `--highlight`,
+`--config FILE | --no-config`, and `--cache-dir DIR | --no-cache`. Under `--watch`,
+unchanged diagram and fence blocks are reused via `MemoryFenceCache` backed optionally by `DiskFenceCache`.
+The preview header includes an `Auto` / `Light` / `Dark` / `Grid` background switcher to inspect
+transparent SVG and PNG assets across surfaces. It serves no neighboring files and only loads
 embedded data images.
 
 To run the browser regression after building the binary, use `npm ci`,
@@ -194,6 +229,12 @@ CommonMark policy differences are recorded by case and output fingerprint.
 The metadata tests compare decoded values and validate both invalid inputs and
 the crate's narrower metadata rules.
 
+- **Fuzz and property robustness**: `tests/fuzz_robustness.rs` runs deterministic
+  adversarial inputs and XSS invariants as part of `cargo test`; `fuzz/` provides
+  standalone `cargo-fuzz` targets (`render_and_lint`, `highlight_and_theme`).
+- **Benchmarks**: `benches/render_bench.rs` runs a zero-dependency benchmark table via
+  `cargo bench --locked --all-features --bench render_bench` (or `--bench render_bench -- --quick` for a smoke pass).
+
 CI compares native and Node Wasm JSON, including structured previews, metadata
 errors, and JSON options errors. It renders the Japanese reference, structured
 previews, and a mixed diagram document with Wasm in Chromium under a strict CSP.
@@ -205,6 +246,7 @@ This repository checks that the crate archive builds independently.
 
 ```sh
 cargo test --locked --all-features
+cargo bench --locked --all-features --bench render_bench -- --quick
 scripts/test-markup-commonmark.sh
 scripts/test-markup-corpora.sh
 cargo package --locked -p sorane-mark --all-features
@@ -223,7 +265,11 @@ The authored Rust tests run offline once their dependencies have been fetched.
 ## Releases
 
 Update the version in `Cargo.toml` and refresh `Cargo.lock`. After CI passes
-on `main`, push the matching tag, for example `v0.1.1`. The publish workflow
-checks the tag and the successful CI run for its commit, then publishes using
-crates.io Trusted Publishing. Run the workflow manually from `main` to verify
-its authentication without releasing a version.
+on `main`, push the matching tag, for example `v0.1.1`. The [publish workflow](../.github/workflows/publish.yml)
+checks the tag and the successful CI run for its commit, then publishes the crate using
+crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
+builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp` across
+Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
+`@sorane/mark` Wasm tarball and `SHA256SUMS.txt` on GitHub Releases (with opt-in npm Trusted Publishing
+when `ENABLE_NPM_PUBLISH` is set). Run workflows manually from `main` to verify builds
+without cutting a release tag.

@@ -288,21 +288,32 @@ pub(crate) fn standalone_html_parts(
         });
 
     let body_override = theme_css.and_then(|css_text| {
-        let surface =
-            extract_theme_var(css_text, "--sm-surface").and_then(crate::theme::color_literal);
-        let text = extract_theme_var(css_text, "--sm-text").and_then(crate::theme::color_literal);
-        let mut decls = String::new();
-        if let Some(bg) = surface {
-            decls.push_str("background: ");
-            decls.push_str(&bg);
-            decls.push_str("; ");
+        if let Some((light_part, dark_part)) =
+            css_text.split_once("@media (prefers-color-scheme: dark)")
+        {
+            let mut css = String::new();
+            let light_decls = body_color_decls(light_part);
+            if light_decls.is_empty() {
+                css.push_str("body { color-scheme: light dark; }\n");
+            } else {
+                css.push_str("body { color-scheme: light dark; ");
+                css.push_str(&light_decls);
+                css.push_str("}\n");
+            }
+            let dark_decls = body_color_decls(dark_part);
+            if !dark_decls.is_empty() {
+                css.push_str("@media (prefers-color-scheme: dark) {\n  html:not([data-theme=\"light\"]) body:not([data-theme=\"light\"]) { ");
+                css.push_str(&dark_decls);
+                css.push_str("}\n}\n");
+                css.push_str("html[data-theme=\"dark\"] body:not([data-theme=\"light\"]), body[data-theme=\"dark\"] { ");
+                css.push_str(&dark_decls);
+                css.push_str("}\n");
+            }
+            Some(css)
+        } else {
+            let decls = body_color_decls(css_text);
+            (!decls.is_empty()).then(|| format!("body {{ {decls}}}\n"))
         }
-        if let Some(fg) = text {
-            decls.push_str("color: ");
-            decls.push_str(&fg);
-            decls.push_str("; ");
-        }
-        (!decls.is_empty()).then(|| format!("body {{ {decls}}}\n"))
     });
 
     let mut css = String::with_capacity(
@@ -342,6 +353,24 @@ pub(crate) fn standalone_html_parts(
         css,
         html
     )
+}
+
+fn body_color_decls(theme_css: &str) -> String {
+    let surface =
+        extract_theme_var(theme_css, "--sm-surface").and_then(crate::theme::color_literal);
+    let text = extract_theme_var(theme_css, "--sm-text").and_then(crate::theme::color_literal);
+    let mut decls = String::new();
+    if let Some(bg) = surface {
+        decls.push_str("background: ");
+        decls.push_str(&bg);
+        decls.push_str("; ");
+    }
+    if let Some(fg) = text {
+        decls.push_str("color: ");
+        decls.push_str(&fg);
+        decls.push_str("; ");
+    }
+    decls
 }
 
 fn extract_theme_var<'a>(theme_css: &'a str, name: &str) -> Option<&'a str> {

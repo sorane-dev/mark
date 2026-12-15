@@ -1,0 +1,205 @@
+name: Release soraneMark
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify release tag and main CI
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install 1.96.0 --profile minimal && rustup override set 1.96.0
+      - name: Read crate version and verify tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sorane-mark") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            if [[ "${{ github.repository }}" != "sorane-dev/mark" ]]; then
+              echo "::error::Tag releases must run in sorane-dev/mark"
+              exit 1
+            fi
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::Release tag must match Cargo.toml (expected v$version, got $GITHUB_REF_NAME)"
+              exit 1
+            fi
+            commit=$(git rev-parse HEAD)
+            tested_commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+              --event push --branch main --commit "$commit" --status success --limit 1 \
+              --json headSha --jq '.[0].headSha // empty')
+            if [[ "$tested_commit" != "$commit" ]]; then
+              echo "::error::The tagged commit requires a successful CI run on main"
+              exit 1
+            fi
+          fi
+
+  build-binaries:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-14
+            ext: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-14
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust target
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target "${{ matrix.target }}"
+          rustup override set 1.96.0
+      - name: Build CLI, preview, and LSP binaries
+        shell: bash
+        run: |
+          cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
+          cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
+          cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
+      - name: Package release archive
+        shell: bash
+        run: |
+          version="${{ needs.verify.outputs.version }}"
+          target="${{ matrix.target }}"
+          stage="$RUNNER_TEMP/stage/sorane-mark-${version}-${target}"
+          mkdir -p "$stage/themes" "$RUNNER_TEMP/artifacts"
+          exe=""
+          if [[ "$target" == *windows* ]]; then
+            exe=".exe"
+          fi
+          cp "target/${target}/release/sorane-render${exe}" "$stage/"
+          cp "target/${target}/release/sorane-preview${exe}" "$stage/"
+          cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
+          cp README.md LICENSE-MIT LICENSE-APACHE assets/sorane-mark.css "$stage/"
+          cp assets/themes/*.yaml "$stage/themes/"
+          archive="$RUNNER_TEMP/artifacts/sorane-mark-${version}-${target}.${{ matrix.ext }}"
+          if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
+            tar -C "$RUNNER_TEMP/stage" -czf "$archive" "sorane-mark-${version}-${target}"
+          else
+            (cd "$RUNNER_TEMP/stage" && 7z a -tzip "$archive" "sorane-mark-${version}-${target}")
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: ${{ runner.temp }}/artifacts/sorane-mark-*
+
+  build-wasm:
+    name: Build @sorane/mark npm/Wasm package
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "23"
+      - name: Install Rust and wasm-bindgen
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.96.0
+          cargo install --locked wasm-bindgen-cli --version 0.2.128
+      - name: Verify Wasm package metadata and build split bundle
+        run: |
+          node scripts/test-wasm-package-meta.mjs
+          wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
+          mkdir -p "$RUNNER_TEMP/wasm-pack"
+          (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+          version="${{ needs.verify.outputs.version }}"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}-wasm.tar.gz" sorane-mark-wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-package
+          path: |
+            ${{ runner.temp }}/wasm-pack/*.tgz
+            ${{ runner.temp }}/wasm-pack/sorane-mark-*-wasm.tar.gz
+
+  release:
+    name: Publish GitHub Release assets
+    needs: [verify, build-binaries, build-wasm]
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'sorane-dev/mark'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums and upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum sorane-mark-* > SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* SHA256SUMS.txt
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* SHA256SUMS.txt
+          fi
+
+  publish-npm:
+    name: Publish @sorane/mark to npm
+    needs: [release, build-wasm]
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'sorane-dev/mark' &&
+      vars.ENABLE_NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "23"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-package
+          path: dist
+      - name: Publish @sorane/mark with provenance
+        run: npm publish --provenance --access public dist/*.tgz

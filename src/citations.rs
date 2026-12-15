@@ -133,7 +133,7 @@ impl Plan {
 
     pub(crate) fn load(
         self,
-        mut render: impl FnMut(&Input) -> Option<String>,
+        mut render: impl FnMut(&Input) -> Option<Result<String, crate::FenceError>>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Citations {
         let mut result = Citations {
@@ -146,13 +146,32 @@ impl Plan {
             diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::InvalidBibliography,
                 offset: 0,
+                message: Some(
+                    "referenced bibliography file is missing from RenderOptions.bibliographies"
+                        .into(),
+                ),
             });
         }
         let mut records = HashMap::new();
         let mut order = self.cited;
         for input in self.inputs {
-            let Some(entries) = render(&input).and_then(|html| bibliography::read_rendered(&html))
-            else {
+            let rendered = match render(&input) {
+                Some(Ok(html)) => bibliography::read_rendered(&html),
+                Some(Err(err)) => {
+                    diagnostics.push(Diagnostic {
+                        kind: if input.external {
+                            DiagnosticKind::InvalidBibliography
+                        } else {
+                            DiagnosticKind::InvalidFence
+                        },
+                        offset: input.offset,
+                        message: Some(err.to_string()),
+                    });
+                    continue;
+                }
+                None => None,
+            };
+            let Some(entries) = rendered else {
                 diagnostics.push(Diagnostic {
                     kind: if input.external {
                         DiagnosticKind::InvalidBibliography
@@ -160,6 +179,7 @@ impl Plan {
                         DiagnosticKind::InvalidFence
                     },
                     offset: input.offset,
+                    message: Some("bibliography source produced no entries".into()),
                 });
                 continue;
             };
@@ -172,10 +192,11 @@ impl Plan {
             for entry in entries {
                 let id = entry.id.clone();
                 if records.insert(id.clone(), Some(entry)).is_some() {
-                    records.insert(id, None);
+                    records.insert(id.clone(), None);
                     diagnostics.push(Diagnostic {
                         kind: DiagnosticKind::InvalidBibliography,
                         offset: input.offset,
+                        message: Some(format!("duplicate bibliography entry {id:?}")),
                     });
                 }
             }
