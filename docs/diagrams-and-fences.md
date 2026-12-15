@@ -296,6 +296,28 @@ and the [CSL-JSON example](../tests/fixtures/compatibility/csl-publication.md).
 
 See the [shared specification fixture](../tests/fixtures/compatibility/semantic-publication.md).
 
+### Legal, regex, infrastructure, security, and operations previews
+
+Domain-specific specification and diagram previews render deterministically in pure Rust (with bounded inputs and DTD processing disabled on XML) and keep bare code blocks untouched unless explicitly opted in:
+
+- **Legal & Amendment (`amendment` / `law-diff`, `egov-law preview` / `law-provision preview`)**:
+  - `amendment` / `law-diff` accept YAML or JSON comparison lists (`article`, `before`, `after`, optional `note`) and bilingual aliases, emitting grapheme-level `<ins>` / `<del>` diffs. Japanese prose defaults to `order=after-first` (改正案先頭) while English defaults to `order=before-first` (`diff=false` disables inline diff tags; `layout=table | tree | source`, `source=full`).
+  - `egov-law preview` and `law-provision preview` format DTD-safe e-Gov Law XML and structured YAML/JSON provisions with hanging-indent typography, `article=` selection (`1`, `2-4`), and `layout=provision | table | tree | source`.
+- **Regular expressions (`regex preview`)**: Parses bounded regular expressions (including `/pattern/flags`, named groups `(?P<name>...)` / `(?<name>...)`, lookarounds, backreferences, and character classes) into themed railroad SVGs (`render_fence_svg` supported, `layout=diagram | source`, `source=full | none`).
+- **Infrastructure & Security (`tfplan preview`, `k8s preview`, `csp preview`, `dns preview`)**:
+  - `tfplan preview` / `terraform-plan preview` summarize Terraform plan JSON/YAML (`resource_changes`, `output_changes`), attribute diffs, `replace_paths`, `(known after apply)`, and automatically mask sensitive values unless `mask=false` (`action=`, `noop=true`, `layout=table | tree | source | json`).
+  - `k8s preview` / `kubernetes preview` flatten multi-document YAML/JSON and `List` manifests, inspect container images/ports/resource limits/RBAC/Secrets, mask sensitive values by default (`mask=false` to unmask), and report warnings such as `:latest`/untagged images, `privileged`, `runAsUser=0`, missing resource limits, and wildcard RBAC (`kind=`, `namespace=`).
+  - `csp preview` inspects `Content-Security-Policy:` and `Content-Security-Policy-Report-Only:` policies, classifying directives and flagging duplicates, unquoted keywords (`self`, `unsafe-inline`), `'unsafe-inline'` with/without nonce/hash/strict-dynamic, `'unsafe-eval'`, permissive sources (`*`, `http:`, `data:`), `frame-ancestors` ignored in Report-Only headers, and missing `default-src` / `object-src` / `base-uri` / `frame-ancestors` (`directive=`).
+  - `dns preview` / `zonefile preview` parse RFC 1035 / BIND master zones (`$ORIGIN`, `$TTL`, multiline `( ... )`, quoted chunks, inherited owners; rejecting `$INCLUDE`), decode `SOA`, validate `A`/`AAAA`/`MX`/`SRV`/`CAA`, and audit SPF > 10 DNS lookup limits, `+all`, `DMARC`/`DKIM` tags, and `CNAME` apex/coexistence conflicts (`type=`, `name=`).
+- **Servers, Containers & Web Crawl (`dockerfile preview`, `systemd preview`, `nginx preview`, `robots preview`, `sitemap preview`)**:
+  - `dockerfile preview` / `containerfile preview` handle `# escape=`, continuations, and BuildKit heredocs, mask `ENV`/`ARG` secrets (`mask=false` to unmask), and flag unpinned base images, final-stage root execution, remote `ADD`, `curl|sh` pipelines, deprecated `MAINTAINER`, and missing `HEALTHCHECK` (`stage=`).
+  - `systemd preview` / `systemd-unit preview` parse `[Section]` units with repeated keys and continuations, mask sensitive `Environment=` assignments (`mask=false` to unmask), and audit `[Service]` hardening (`User=`, `DynamicUser=`, `NoNewPrivileges=`, `ProtectSystem=`, `PrivateTmp=`, `ExecStart=` absolute paths, `Restart=`; `section=`).
+  - `nginx preview` parse nested `http`/`server`/`location`/`upstream` blocks and flag `autoindex on`, legacy `ssl_protocols`, `server_tokens`, prefix `location` + trailing-slash `alias` path traversal hazards, child `add_header` overrides, and plaintext external `proxy_pass` (`server=`).
+  - `robots preview` / `robots-txt preview` group consecutive RFC 9309 `User-agent:` blocks, extract sitemaps, and audit full-site `Disallow: /`, duplicate agent groups, orphan rules, `Crawl-delay`, and non-absolute Sitemap URLs (`agent=`).
+  - `sitemap preview` validate DTD-safe XML `<urlset>` / `<sitemapindex>` documents and audit plaintext `http://` URLs, duplicate `<loc>`, multiple hosts, invalid `<priority>`, and invalid `<changefreq>` (`limit=1..500`, `host=`).
+
+See [examples/domain-fences.md](../examples/domain-fences.md) and the [domain compatibility fixture](../tests/fixtures/compatibility/domain-fences.md).
+
 ### Native Typst
 
 Build the CLI with `--features typst-preview`. Use `typst preview` for

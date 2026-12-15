@@ -834,3 +834,162 @@ fn lsp_workspace_cross_file_navigation_symbols_and_code_actions() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+#[test]
+fn lsp_provides_fence_language_attribute_completions_and_hover() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("sorane-lsp-fence-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = LspTempDir(dir.clone());
+    let doc_path = dir.join("ops.md");
+    let initial = concat!(
+        "# Operations Runbook\n\n",
+        "```tf\n",
+        "```\n\n",
+        "```k8s preview \n",
+        "```\n\n",
+        "```nginx preview\n",
+        "server { listen 80; }\n",
+        "```\n",
+    );
+    std::fs::write(&doc_path, initial).unwrap();
+    let doc_uri = path_to_uri(&doc_path);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "rootUri": path_to_uri(&dir),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init = read_msg(&mut reader);
+    let triggers = init["result"]["capabilities"]["completionProvider"]["triggerCharacters"]
+        .as_array()
+        .unwrap();
+    assert!(triggers.contains(&json!("`")));
+    assert!(triggers.contains(&json!("=")));
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": doc_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": initial
+                }
+            }
+        }),
+    );
+    let _diag = read_msg(&mut reader);
+
+    // 1. Typing ```tf completes tfplan preview
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": { "line": 2, "character": 5 }
+            }
+        }),
+    );
+    let tf_comp = read_msg(&mut reader);
+    let tf_labels: Vec<&str> = tf_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert!(tf_labels.contains(&"tfplan preview"), "{tf_labels:?}");
+
+    // 2. Typing ```k8s preview  completes attribute options
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": { "line": 5, "character": 15 }
+            }
+        }),
+    );
+    let k8s_comp = read_msg(&mut reader);
+    let k8s_labels: Vec<&str> = k8s_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    for expected in [
+        "kind=",
+        "namespace=",
+        "mask=false",
+        "layout=tree",
+        "source=full",
+    ] {
+        assert!(
+            k8s_labels.contains(&expected),
+            "missing {expected} in {k8s_labels:?}"
+        );
+    }
+
+    // 3. Hovering on ```nginx preview returns fence docs
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": find_pos(initial, "nginx preview")
+            }
+        }),
+    );
+    let hover = read_msg(&mut reader);
+    let hover_val = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(hover_val.contains("Nginx"), "{hover_val}");
+    assert!(hover_val.contains("server="), "{hover_val}");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 5, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}

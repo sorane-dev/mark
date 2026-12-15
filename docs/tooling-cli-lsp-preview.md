@@ -163,8 +163,9 @@ with live overlays for unsaved editor buffers. It provides live
 `publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
 `workspace/symbol` search, same-file and cross-file `completion` (`#` headings/labels,
 `@` cross-references, `[[term:` glossary entries, `[[` / `[[note#` workspace notes,
-`](` / `](path#` relative links, `[@` citations, `{{` front-matter variables),
-`definition` and `hover` across workspace files, and `textDocument/codeAction`
+`](` / `](path#` relative links, `[@` citations, `{{` front-matter variables,
+```` ``` ```` fence languages and fence attributes),
+`definition` and `hover` across workspace files and fence headers, and `textDocument/codeAction`
 (`quickfix`) edits for lint issues (`heading-level-skip`, `duplicate-heading`,
 `broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
 `missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
@@ -172,7 +173,7 @@ with live overlays for unsaved editor buffers. It provides live
 
 ## Live browser preview
 
-Open [examples/preview.md](../examples/preview.md) in Zed from this checkout.
+Open [examples/preview.md](../examples/preview.md) (or [examples/domain-fences.md](../examples/domain-fences.md) for the domain fence showcase) in Zed from this checkout.
 Run `task: spawn` and choose **soraneMark: Preview**. The [project task](../.zed/tasks.json)
 runs Cargo from the worktree root and reads the active file path from
 `ZED_FILE`. Save the file to update the browser. Stop the task with Ctrl+C
