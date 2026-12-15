@@ -260,6 +260,28 @@ impl Theme {
         self.properties.get(property).map(String::as_str)
     }
 
+    /// Deterministic 64-bit fingerprint of the theme's resolved tokens and palette.
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash = 0xcbf29ce484222325_u64;
+        let mut feed = |bytes: &[u8]| {
+            for &byte in &(bytes.len() as u64).to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+            for &byte in bytes {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        };
+        for (property, value) in &self.properties {
+            feed(property.as_bytes());
+            feed(value.as_bytes());
+        }
+        feed(b"chart");
+        for color in &self.chart_colors {
+            feed(color.as_bytes());
+        }
+        hash
+    }
+
     /// Generate a deterministic, document-scoped stylesheet.
     pub fn stylesheet(&self) -> ThemeStylesheet {
         let mut declarations = String::new();

@@ -297,6 +297,41 @@ await assert.rejects(loader.fenceHtml("not a graph", "mermaid"), /mermaid fence/
 assert.match(await loader.previewJson("value\n123", "csv"), /123/);
 assert.match(await loader.fenceHtml("@@ -1 +1 @@\n-before\n+after\n", "diff preview"), /<ins>\+after<\/ins>/);
 await assert.rejects(loader.fenceHtml("WEBVTT\n\n", "vtt preview"), /no subtitle cues/);
+
+const multiDoc = "---\ntitle: 案内\nvars:\n  env: prod\n---\n\n# 概要\n\n{{vars.env}} の確認。\n\n:::internal-only\nSECRET\n:::\n";
+const chunks = JSON.parse(await loader.chunksJson(multiDoc));
+assert.equal(chunks.chunks.length, 1);
+assert.ok(!chunks.chunks[0].text.includes("SECRET"));
+const resolved = await loader.resolveMarkdown(multiDoc);
+assert.match(resolved, /prod の確認/);
+assert.ok(!resolved.includes("SECRET"));
+const standalone = await loader.renderStandaloneHtml(multiDoc, undefined, undefined, themeYaml, themeTokens);
+assert.match(standalone, /^<!DOCTYPE html>/);
+assert.match(standalone, /@media print/);
+
+const cache = new Map();
+let customCalls = 0;
+const customSource = "```widget\nhello\n```\n\n```widget\nhello\n```\n";
+const customExt = {
+  cache,
+  customFence(req) {
+    if (req.language !== "widget") return null;
+    customCalls++;
+    return `<div class="widget">${req.source.trim()}</div>`;
+  },
+};
+const keyA = await loader.fenceCacheKey("hello\n", "widget");
+const keyB = await loader.fenceCacheKey("hello\n", "widget");
+assert.equal(keyA, keyB);
+assert.equal(keyA.length, 32);
+const customRendered = JSON.parse(await loader.renderJson(customSource, undefined, customExt));
+assert.match(customRendered.html, /<div class="widget">hello<\/div>/);
+assert.ok(customCalls >= 1 && customCalls <= 2);
+const callsBeforeCacheHit = customCalls;
+const customCached = JSON.parse(await loader.renderJson(customSource, undefined, customExt));
+assert.equal(customCached.html, customRendered.html);
+assert.equal(customCalls, callsBeforeCacheHit);
+await import(pathToFileURL(resolve(directory, "element.mjs")));
 const mapsOnly = await import(pathToFileURL(resolve(directory, "maps/sorane_mark.js")));
 assert.equal(mapsOnly.render_json, undefined);
 assert.equal(mapsOnly.fence_html("https://example.org", "link"), undefined);

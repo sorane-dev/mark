@@ -228,6 +228,25 @@ sorane-render --standalone --theme assets/themes/dads.yaml \
   --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css page.md
 ```
 
+### Extensibility, caching, and Web Component (`@sorane/mark`)
+
+- **Rust custom fences and cache**: implement `FenceRenderer` (or pass a
+  closure) and attach `MemoryFenceCache` (or a custom `FenceCache`) via
+  `RenderExtensions`:
+  - `render_with_extensions`, `render_with_theme_and_extensions`, and
+    `render_standalone_with_extensions`
+  - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
+    FNV-1a key covering crate version, theme fingerprint, fence info, and source.
+- **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
+  complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`).
+  `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, and `fenceHtml`
+  accept `{ customFence, cache }` as an optional trailing `extensions` object.
+- **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
+  Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
+  theming, supporting `value` / `audience` / `manual-profile` / `heading-ids` /
+  `critic-markup` / `theme-yaml` attributes and `<script type="text/markdown">`
+  children.
+
 ## Front matter variables
 
 Put reusable values in the `vars` mapping in YAML or TOML front matter.
