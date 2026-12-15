@@ -5,6 +5,57 @@ import { renderJson, renderThemedJson } from "./loader.mjs";
 const BaseElement = globalThis.HTMLElement ?? class {};
 const CSS_URL = new URL("./sorane-mark.css", import.meta.url).href;
 
+const BUILTIN_THEMES = {
+  light: `name: light
+colors:
+  primary: "#0f5ea8"
+  secondary: "#1e3a5f"
+  surface: "#ffffff"
+  surface_subtle: "#f1f5f9"
+  text: "#0f172a"
+  text_muted: "#475569"
+  link: "#0f5ea8"
+  visited_link: "#6d28d9"
+  info: "#0284c7"
+  success: "#15803d"
+  warning: "#b45309"
+  danger: "#b91c1c"
+  code_text: "#0f172a"
+  code_background: "#f1f5f9"
+  chart:
+    - "#0f5ea8"
+    - "#0d9488"
+    - "#d97706"
+    - "#7c3aed"
+    - "#dc2626"
+    - "#0284c7"
+`,
+  dark: `name: dark
+colors:
+  primary: "#60a5fa"
+  secondary: "#93c5fd"
+  surface: "#0f172a"
+  surface_subtle: "#1e293b"
+  text: "#f1f5f9"
+  text_muted: "#94a3b8"
+  link: "#60a5fa"
+  visited_link: "#c084fc"
+  info: "#38bdf8"
+  success: "#4ade80"
+  warning: "#fbbf24"
+  danger: "#f87171"
+  code_text: "#e2e8f0"
+  code_background: "#1e293b"
+  chart:
+    - "#60a5fa"
+    - "#34d399"
+    - "#fbbf24"
+    - "#c084fc"
+    - "#f87171"
+    - "#38bdf8"
+`,
+};
+
 export class SoraneMarkElement extends BaseElement {
   static get observedAttributes() {
     return [
@@ -13,20 +64,26 @@ export class SoraneMarkElement extends BaseElement {
       "manual-profile",
       "heading-ids",
       "critic-markup",
+      "theme",
       "theme-yaml",
+      "highlight",
     ];
   }
 
   #markdown = null;
   #options = null;
+  #theme = null;
   #themeYaml = null;
   #themeTokens = null;
+  #highlight = null;
   #extensions = null;
   #document = null;
   #seq = 0;
   #container = null;
   #themeSheet = null;
   #fallbackStyle = null;
+  #mediaQuery = null;
+  #onMediaChange = null;
 
   constructor() {
     super();
@@ -59,6 +116,16 @@ export class SoraneMarkElement extends BaseElement {
     void this.render();
   }
 
+  get theme() {
+    return this.#theme;
+  }
+
+  set theme(value) {
+    this.#theme = value == null ? null : String(value);
+    this.#syncMediaListener();
+    void this.render();
+  }
+
   get themeYaml() {
     return this.#themeYaml;
   }
@@ -77,6 +144,15 @@ export class SoraneMarkElement extends BaseElement {
     void this.render();
   }
 
+  get highlight() {
+    return this.#highlight;
+  }
+
+  set highlight(value) {
+    this.#highlight = value == null ? null : Boolean(value);
+    void this.render();
+  }
+
   get extensions() {
     return this.#extensions;
   }
@@ -91,10 +167,16 @@ export class SoraneMarkElement extends BaseElement {
   }
 
   connectedCallback() {
+    this.#syncMediaListener();
     void this.render();
   }
 
+  disconnectedCallback() {
+    this.#syncMediaListener();
+  }
+
   attributeChangedCallback() {
+    this.#syncMediaListener();
     if (this.isConnected) {
       void this.render();
     }
@@ -132,14 +214,78 @@ export class SoraneMarkElement extends BaseElement {
         }
       }
     }
+    if (!("highlight_code" in merged)) {
+      if (this.#highlight !== null) {
+        merged.highlight_code = this.#highlight;
+      } else if (typeof this.hasAttribute === "function" && this.hasAttribute("highlight")) {
+        merged.highlight_code = this.getAttribute("highlight") !== "false";
+      }
+    }
     return Object.keys(merged).length ? JSON.stringify(merged) : undefined;
   }
 
-  #effectiveThemeYaml() {
-    if (this.#themeYaml !== null) {
-      return this.#themeYaml;
+  #effectiveThemeMode() {
+    const raw = this.#theme
+      ?? (typeof this.getAttribute === "function" ? this.getAttribute("theme") : null);
+    if (raw == null) return null;
+    const normalized = String(raw).trim().toLowerCase();
+    return (normalized === "light" || normalized === "dark" || normalized === "auto")
+      ? normalized
+      : null;
+  }
+
+  #prefersDark() {
+    return Boolean(globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  }
+
+  #syncMediaListener() {
+    const wantListen = Boolean(this.isConnected) && this.#effectiveThemeMode() === "auto";
+    if (wantListen && !this.#mediaQuery && typeof globalThis.matchMedia === "function") {
+      const mq = globalThis.matchMedia("(prefers-color-scheme: dark)");
+      const handler = () => {
+        if (this.isConnected) {
+          void this.render();
+        }
+      };
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", handler);
+      } else if (typeof mq.addListener === "function") {
+        mq.addListener(handler);
+      }
+      this.#mediaQuery = mq;
+      this.#onMediaChange = handler;
+    } else if (!wantListen && this.#mediaQuery && this.#onMediaChange) {
+      if (typeof this.#mediaQuery.removeEventListener === "function") {
+        this.#mediaQuery.removeEventListener("change", this.#onMediaChange);
+      } else if (typeof this.#mediaQuery.removeListener === "function") {
+        this.#mediaQuery.removeListener(this.#onMediaChange);
+      }
+      this.#mediaQuery = null;
+      this.#onMediaChange = null;
     }
-    return typeof this.getAttribute === "function" ? this.getAttribute("theme-yaml") : null;
+  }
+
+  #effectiveTheme() {
+    const explicitYaml = this.#themeYaml
+      ?? (typeof this.getAttribute === "function" ? this.getAttribute("theme-yaml") : null);
+    if (explicitYaml !== null) {
+      return { yaml: explicitYaml, dataTheme: null };
+    }
+    const mode = this.#effectiveThemeMode();
+    if (mode === "light") {
+      return { yaml: BUILTIN_THEMES.light, dataTheme: "light" };
+    }
+    if (mode === "dark") {
+      return { yaml: BUILTIN_THEMES.dark, dataTheme: "dark" };
+    }
+    if (mode === "auto") {
+      const dark = this.#prefersDark();
+      return {
+        yaml: dark ? BUILTIN_THEMES.dark : BUILTIN_THEMES.light,
+        dataTheme: dark ? "dark" : "light",
+      };
+    }
+    return { yaml: null, dataTheme: null };
   }
 
   #applyThemeCss(css) {
@@ -176,7 +322,7 @@ export class SoraneMarkElement extends BaseElement {
     const seq = ++this.#seq;
     const source = this.#sourceMarkdown();
     const optionsJson = this.#effectiveOptionsJson();
-    const themeYaml = this.#effectiveThemeYaml();
+    const { yaml: themeYaml, dataTheme } = this.#effectiveTheme();
 
     try {
       const json = (themeYaml !== null || this.#themeTokens !== null)
@@ -196,6 +342,11 @@ export class SoraneMarkElement extends BaseElement {
       const doc = JSON.parse(json);
       this.#document = doc;
       if (this.#container) {
+        if (dataTheme) {
+          this.#container.setAttribute("data-theme", dataTheme);
+        } else {
+          this.#container.removeAttribute("data-theme");
+        }
         this.#applyThemeCss(doc.stylesheet?.css ?? null);
         this.#container.innerHTML = doc.html ?? "";
       }

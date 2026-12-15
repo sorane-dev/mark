@@ -22,6 +22,10 @@ for module in diagrams maps plantuml specifications browser-mockups calendars ca
   build_module "$module" "wasm-fences,$module"
 done
 
+mkdir -p "$scratch/themes"
+cp "$crate/assets/themes/light.yaml" "$crate/assets/themes/dark.yaml" \
+  "$crate/assets/themes/dads.yaml" "$crate/assets/themes/carbon.yaml" \
+  "$scratch/themes/"
 cp "$crate/wasm/loader.mjs" "$crate/wasm/loader.d.mts" \
   "$crate/wasm/element.mjs" "$crate/wasm/element.d.mts" \
   "$crate/assets/sorane-mark.css" "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
@@ -49,7 +53,8 @@ cat > "$scratch/package.json" <<EOF
       "types": "./element.d.mts",
       "import": "./element.mjs"
     },
-    "./css": "./sorane-mark.css"
+    "./css": "./sorane-mark.css",
+    "./themes/*": "./themes/*"
   }
 }
 EOF

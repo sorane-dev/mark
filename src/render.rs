@@ -595,6 +595,7 @@ impl<'a> Renderer<'a, '_> {
                         .position(|(event, _)| *event == Event::End(TagEnd::CodeBlock))
                         .expect("balanced fence");
                     let mut rendered = None;
+                    let mut fence_failed = false;
                     if let CodeBlockKind::Fenced(info) = kind {
                         let content: String = tail[..end]
                             .iter()
@@ -638,6 +639,7 @@ impl<'a> Renderer<'a, '_> {
                             match result {
                                 Ok(markup) => rendered = Some(markup),
                                 Err(err) => {
+                                    fence_failed = true;
                                     let kind = if crate::fence::structured_preview_format(info)
                                         .is_some()
                                     {
@@ -652,6 +654,21 @@ impl<'a> Renderer<'a, '_> {
                                     );
                                 }
                             }
+                        }
+                        if rendered.is_none()
+                            && !fence_failed
+                            && self.options.highlight_code
+                            && !language.is_empty()
+                            && language != crate::bibliography::LEGACY
+                            && !academic
+                            && !generated_myst
+                            && let Some(highlighted) =
+                                crate::highlight::highlight_code(language, &content)
+                        {
+                            let lang_escaped = crate::inline::escape(language);
+                            rendered = Some(format!(
+                                "<pre class=\"sorane-code\"><code class=\"language-{lang_escaped}\">{highlighted}</code></pre>\n"
+                            ));
                         }
                         self.document.fences.push(match language {
                             crate::myst::FIGURE

@@ -78,6 +78,21 @@ impl ProjectConfig {
                 "theme_tokens_css / theme_tokens_json require theme to be set".into(),
             ));
         }
+        if config.theme.as_deref() == Some("auto")
+            && (config.theme_tokens_css.is_some() || config.theme_tokens_json.is_some())
+        {
+            return Err(ConfigError(
+                "theme = \"auto\" cannot be combined with theme_tokens_css or theme_tokens_json"
+                    .into(),
+            ));
+        }
+        if (config.theme_light.is_some() || config.theme_dark.is_some())
+            && config.theme.as_deref().is_some_and(|t| t != "auto")
+        {
+            return Err(ConfigError(
+                "theme_light and theme_dark require theme = \"auto\" or omitting theme".into(),
+            ));
+        }
         Ok(config)
     }
 }

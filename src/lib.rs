@@ -34,6 +34,7 @@ mod ext;
 mod fence;
 #[cfg(feature = "grammars")]
 mod grammar;
+mod highlight;
 mod inline;
 mod lint;
 mod lint_fix;
@@ -143,6 +144,9 @@ pub struct RenderOptions {
     pub note_links: BTreeMap<String, NoteLink>,
     /// Published image URLs keyed by the source-relative attachment path.
     pub image_links: BTreeMap<String, String>,
+    /// Apply lightweight built-in syntax highlighting (`<span class="hl-*">`) to plain fenced code blocks.
+    #[serde(default)]
+    pub highlight_code: bool,
 }
 
 /// A published note and the anchors of its headings.
@@ -356,6 +360,112 @@ pub fn render_standalone_with_extensions(
     }
 }
 
+/// Render a document with dual light/dark stylesheets and automatic diagram `<picture>` switching.
+///
+/// Theme-independent fences are emitted once without duplication. Diagrams whose single-`<img>`
+/// markup differs only in `src` become a `<picture>` element with a `(prefers-color-scheme: dark)`
+/// `<source>`, while other theme-dependent fence HTML falls back to `.sorane-dual-light` and
+/// `.sorane-dual-dark` containers.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{RenderOptions, Theme, render_with_theme_pair};
+///
+/// let themed = render_with_theme_pair(
+///     "# Dual Theme\n\nBody text.\n",
+///     &RenderOptions::default(),
+///     &Theme::light(),
+///     &Theme::dark(),
+/// )?;
+/// assert!(themed.stylesheet.css.contains("prefers-color-scheme: dark"));
+/// assert!(themed.document.html.contains(&themed.stylesheet.class_name));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
+pub fn render_with_theme_pair(
+    source: &str,
+    options: &RenderOptions,
+    light: &Theme,
+    dark: &Theme,
+) -> Result<ThemedDocument, MetadataError> {
+    let document = render::document(source, options, &mut |_, fence_source, info| {
+        combine_dual_fence(
+            render_fence_with_theme(fence_source, info, light),
+            render_fence_with_theme(fence_source, info, dark),
+        )
+    })?;
+    Ok(dual_theme_document(document, light, dark))
+}
+
+/// Render a dual-theme document using host-supplied custom fence renderers and/or cache.
+pub fn render_with_theme_pair_and_extensions(
+    source: &str,
+    options: &RenderOptions,
+    light: &Theme,
+    dark: &Theme,
+    extensions: &mut RenderExtensions<'_>,
+) -> Result<ThemedDocument, MetadataError> {
+    let document = render::document(source, options, &mut |offset, fence_source, info| {
+        combine_dual_fence(
+            extensions.resolve(offset, fence_source, info, Some(light)),
+            extensions.resolve(offset, fence_source, info, Some(dark)),
+        )
+    })?;
+    Ok(dual_theme_document(document, light, dark))
+}
+
+/// Render standalone printable HTML5 using a dual light/dark theme pair.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{
+///     RenderOptions, StandaloneOptions, Theme, render_standalone_with_theme_pair,
+/// };
+///
+/// let html = render_standalone_with_theme_pair(
+///     "# Dual Standalone\n\nBody text.\n",
+///     &RenderOptions::default(),
+///     &Theme::light(),
+///     &Theme::dark(),
+///     &StandaloneOptions::default(),
+/// )?;
+/// assert!(html.starts_with("<!DOCTYPE html>"));
+/// assert!(html.contains("@media (prefers-color-scheme: dark)"));
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
+pub fn render_standalone_with_theme_pair(
+    source: &str,
+    options: &RenderOptions,
+    light: &Theme,
+    dark: &Theme,
+    standalone: &StandaloneOptions,
+) -> Result<String, MetadataError> {
+    let themed = render_with_theme_pair(source, options, light, dark)?;
+    Ok(standalone_html_from_document(
+        &themed.document,
+        Some(&themed.stylesheet),
+        standalone,
+    ))
+}
+
+/// Render standalone printable HTML5 with a dual light/dark theme pair and custom extensions.
+pub fn render_standalone_with_theme_pair_and_extensions(
+    source: &str,
+    options: &RenderOptions,
+    light: &Theme,
+    dark: &Theme,
+    standalone: &StandaloneOptions,
+    extensions: &mut RenderExtensions<'_>,
+) -> Result<String, MetadataError> {
+    let themed = render_with_theme_pair_and_extensions(source, options, light, dark, extensions)?;
+    Ok(standalone_html_from_document(
+        &themed.document,
+        Some(&themed.stylesheet),
+        standalone,
+    ))
+}
+
 fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
     let stylesheet = theme.stylesheet();
     document.html = format!(
@@ -366,6 +476,115 @@ fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
         document,
         stylesheet,
     }
+}
+
+fn dual_theme_document(mut document: Document, light: &Theme, dark: &Theme) -> ThemedDocument {
+    let stylesheet = Theme::dual_stylesheet(light, dark);
+    document.html = format!(
+        "<div class=\"{}\">\n{}</div>\n",
+        stylesheet.class_name, document.html
+    );
+    ThemedDocument {
+        document,
+        stylesheet,
+    }
+}
+
+fn combine_dual_fence(
+    light: Option<Result<String, FenceError>>,
+    dark: Option<Result<String, FenceError>>,
+) -> Option<Result<String, FenceError>> {
+    match (light, dark) {
+        (None, None) => None,
+        (Some(Err(err)), _) | (_, Some(Err(err))) => Some(Err(err)),
+        (Some(Ok(light_html)), Some(Ok(dark_html))) => {
+            if light_html == dark_html {
+                Some(Ok(light_html))
+            } else {
+                Some(Ok(merge_dual_picture(&light_html, &dark_html).unwrap_or_else(
+                    || {
+                        format!(
+                            "<div class=\"sorane-dual-light\">{light_html}</div>\n<div class=\"sorane-dual-dark\">{dark_html}</div>\n"
+                        )
+                    },
+                )))
+            }
+        }
+        (Some(Ok(html)), None) => Some(Ok(format!(
+            "<div class=\"sorane-dual-light\">{html}</div>\n"
+        ))),
+        (None, Some(Ok(html))) => Some(Ok(format!(
+            "<div class=\"sorane-dual-dark\">{html}</div>\n"
+        ))),
+    }
+}
+
+fn merge_dual_picture(light_html: &str, dark_html: &str) -> Option<String> {
+    let l_start = light_html.find("<img ")?;
+    let l_end = find_tag_end(light_html, l_start)?;
+    let prefix = &light_html[..l_start];
+    let suffix = &light_html[l_end..];
+    if suffix.contains("<img ") {
+        return None;
+    }
+
+    let d_start = dark_html.find("<img ")?;
+    let d_end = find_tag_end(dark_html, d_start)?;
+    if dark_html[d_end..].contains("<img ") {
+        return None;
+    }
+    if prefix != &dark_html[..d_start] || suffix != &dark_html[d_end..] {
+        return None;
+    }
+
+    let light_img = &light_html[l_start..l_end];
+    let dark_img = &dark_html[d_start..d_end];
+    let light_src = extract_img_src(light_img)?;
+    let dark_src = extract_img_src(dark_img)?;
+    if light_src == dark_src
+        || dark_src.is_empty()
+        || dark_src.contains(char::is_whitespace)
+        || dark_src.ends_with(',')
+    {
+        return None;
+    }
+    Some(format!(
+        "{prefix}<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark_src}\">{light_img}</picture>{suffix}"
+    ))
+}
+
+fn find_tag_end(html: &str, start: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (offset, byte) in html.as_bytes()[start..].iter().copied().enumerate() {
+        match quote {
+            Some(q) if byte == q => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None if byte == b'>' => return Some(start + offset + 1),
+            None => {}
+        }
+    }
+    None
+}
+
+fn extract_img_src(tag: &str) -> Option<&str> {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if bytes[j..].starts_with(b"src=\"") {
+                let value_start = j + 5;
+                let value_end = bytes[value_start..].iter().position(|&b| b == b'"')?;
+                return Some(&tag[value_start..value_start + value_end]);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 #[cfg(all(feature = "wasm-fences", target_arch = "wasm32"))]

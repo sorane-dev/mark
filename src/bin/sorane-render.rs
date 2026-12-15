@@ -19,11 +19,13 @@ use sorane_mark::{
     RenderExtensions, RenderOptions, ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource,
     analyze, chunk, fix_lint, lint, lint_workspace_with_known_paths, preview, render, render_fence,
     render_fence_with_theme, render_standalone, render_standalone_with_extensions,
-    render_with_extensions, render_with_theme, render_with_theme_and_extensions, resolve_markdown,
-    sarif_log, select_body,
+    render_standalone_with_theme_pair, render_standalone_with_theme_pair_and_extensions,
+    render_with_extensions, render_with_theme, render_with_theme_and_extensions,
+    render_with_theme_pair, render_with_theme_pair_and_extensions, resolve_markdown, sarif_log,
+    select_body,
 };
 
-const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE]\n                     [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]";
+const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -322,7 +324,10 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut format = None;
     let mut cli_options: Option<RenderOptions> = None;
     let mut has_options = false;
+    let mut highlight = false;
     let mut theme_file: Option<PathBuf> = None;
+    let mut theme_light_file: Option<PathBuf> = None;
+    let mut theme_dark_file: Option<PathBuf> = None;
     let mut token_file = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut inputs: Vec<OsString> = Vec::new();
@@ -330,7 +335,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--config FILE | --no-config] [--options FILE] [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--options FILE] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -364,6 +369,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             Some("--keep-front-matter") => keep_front_matter = true,
             Some("--standalone") => standalone = true,
             Some("--no-print-styles") => no_print_styles = true,
+            Some("--highlight") => highlight = true,
             Some("--config") => {
                 config_file = Some(PathBuf::from(
                     args.next().ok_or("--config requires a file")?,
@@ -408,6 +414,16 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             }
             Some("--theme") => {
                 theme_file = Some(PathBuf::from(args.next().ok_or("--theme requires a file")?));
+            }
+            Some("--theme-light") => {
+                theme_light_file = Some(PathBuf::from(
+                    args.next().ok_or("--theme-light requires a file")?,
+                ));
+            }
+            Some("--theme-dark") => {
+                theme_dark_file = Some(PathBuf::from(
+                    args.next().ok_or("--theme-dark requires a file")?,
+                ));
             }
             Some(flag @ ("--theme-tokens-css" | "--theme-tokens-json")) => {
                 if token_file.is_some() {
@@ -474,7 +490,31 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         );
     }
 
-    let has_theme = theme_file.is_some() || token_file.is_some();
+    let is_auto_spec = |p: &Path| p.to_str() == Some("auto") && !p.exists();
+    if (theme_light_file.is_some() || theme_dark_file.is_some())
+        && theme_file.as_deref().is_some_and(&is_auto_spec)
+        && token_file.is_some()
+    {
+        return Err("external theme tokens cannot be combined with --theme auto".into());
+    }
+    if (theme_light_file.is_some() || theme_dark_file.is_some())
+        && theme_file.as_deref().is_some_and(|p| !is_auto_spec(p))
+    {
+        return Err(
+            "--theme-light and --theme-dark cannot be combined with a single --theme".into(),
+        );
+    }
+    if (theme_light_file.is_some() || theme_dark_file.is_some()) && token_file.is_some() {
+        return Err("external theme tokens require a single --theme FILE".into());
+    }
+    if highlight && (format.is_some() || fences_json) {
+        return Err("--highlight applies to Markdown documents only".into());
+    }
+
+    let has_theme = theme_file.is_some()
+        || theme_light_file.is_some()
+        || theme_dark_file.is_some()
+        || token_file.is_some();
     let start_dir = inputs
         .iter()
         .find(|p| *p != "-")
@@ -485,9 +525,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         project_config::load_project_config(config_file.as_deref(), no_config, &start_dir)
             .map_err(|err| -> Box<dyn Error> { err })?;
     let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
-    let options = cli_options
+    let mut options = cli_options
         .or_else(|| cfg_ref.and_then(|c| c.options.clone()))
         .unwrap_or_default();
+    if highlight {
+        options.highlight_code = true;
+    }
     let base_standalone = cfg_ref
         .and_then(|c| c.standalone.clone())
         .unwrap_or_default();
@@ -573,7 +616,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if theme_file.is_none() && token_file.is_some() {
         return Err("external theme tokens require --theme".into());
     }
-    if theme_file.is_some() && format.is_some() {
+    if (theme_file.is_some() || theme_light_file.is_some() || theme_dark_file.is_some())
+        && format.is_some()
+    {
         return Err("--theme applies to Markdown documents or fences".into());
     }
     let allow_config_theme = !linting
@@ -582,49 +627,16 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         && !chunks_json
         && !resolved_markdown
         && format.is_none();
-    let (eff_theme_file, eff_token_file): (Option<PathBuf>, Option<(bool, PathBuf)>) =
-        match theme_file {
-            Some(file) => (Some(file), token_file),
-            None if allow_config_theme => match loaded_cfg.as_ref().and_then(|loaded| {
-                loaded
-                    .config
-                    .theme
-                    .as_deref()
-                    .map(|t| (loaded, loaded.resolve_path(t)))
-            }) {
-                Some((loaded, theme_path)) => {
-                    let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
-                        Some((true, loaded.resolve_path(css)))
-                    } else {
-                        loaded
-                            .config
-                            .theme_tokens_json
-                            .as_deref()
-                            .map(|json| (false, loaded.resolve_path(json)))
-                    };
-                    (Some(theme_path), tokens)
-                }
-                None => (None, None),
-            },
-            None => (None, None),
-        };
-    let theme = match (eff_theme_file, eff_token_file) {
-        (Some(file), tokens) => {
-            let yaml = fs::read_to_string(file)?;
-            let tokens = tokens
-                .map(|(css, file)| fs::read_to_string(file).map(|text| (css, text)))
-                .transpose()?;
-            let input = tokens.as_ref().map(|(css, text)| {
-                if *css {
-                    ThemeTokenSource::Css(text)
-                } else {
-                    ThemeTokenSource::Dtcg(text)
-                }
-            });
-            Some(Theme::from_yaml_with_tokens(&yaml, input)?)
-        }
-        (None, _) => None,
-    };
+    let theme = resolve_loaded_theme(
+        theme_file,
+        theme_light_file,
+        theme_dark_file,
+        token_file,
+        allow_config_theme.then_some(loaded_cfg.as_ref()).flatten(),
+    )?;
+    if fences_json && matches!(theme, LoadedTheme::Dual { .. }) {
+        return Err("--fences-json does not support dual themes".into());
+    }
     let lint_options: LintOptions = match lint_config {
         Some(file) => serde_json::from_str(&fs::read_to_string(file)?)?,
         None => cfg_ref.and_then(|c| c.lint.clone()).unwrap_or_default(),
@@ -804,28 +816,71 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     ..base_standalone.clone()
                 };
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                render_standalone_with_extensions(
-                    &source,
-                    &options,
-                    theme.as_ref(),
-                    &standalone_options,
-                    &mut extensions,
-                )
+                match &theme {
+                    LoadedTheme::Single(theme) => render_standalone_with_extensions(
+                        &source,
+                        &options,
+                        Some(theme),
+                        &standalone_options,
+                        &mut extensions,
+                    ),
+                    LoadedTheme::Dual { light, dark } => {
+                        render_standalone_with_theme_pair_and_extensions(
+                            &source,
+                            &options,
+                            light,
+                            dark,
+                            &standalone_options,
+                            &mut extensions,
+                        )
+                    }
+                    LoadedTheme::None => render_standalone_with_extensions(
+                        &source,
+                        &options,
+                        None,
+                        &standalone_options,
+                        &mut extensions,
+                    ),
+                }
                 .map_err(|err| format!("{}: {err}", item.display_path))?
-            } else if let Some(ref theme) = theme {
-                let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                let result =
-                    render_with_theme_and_extensions(&source, &options, theme, &mut extensions)
-                        .map_err(|err| format!("{}: {err}", item.display_path))?;
-                format!(
-                    "<style>\n{}</style>\n{}",
-                    result.stylesheet.css, result.document.html
-                )
             } else {
-                let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                let doc = render_with_extensions(&source, &options, &mut extensions)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?;
-                doc.html
+                match &theme {
+                    LoadedTheme::Single(theme) => {
+                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+                        let result = render_with_theme_and_extensions(
+                            &source,
+                            &options,
+                            theme,
+                            &mut extensions,
+                        )
+                        .map_err(|err| format!("{}: {err}", item.display_path))?;
+                        format!(
+                            "<style>\n{}</style>\n{}",
+                            result.stylesheet.css, result.document.html
+                        )
+                    }
+                    LoadedTheme::Dual { light, dark } => {
+                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+                        let result = render_with_theme_pair_and_extensions(
+                            &source,
+                            &options,
+                            light,
+                            dark,
+                            &mut extensions,
+                        )
+                        .map_err(|err| format!("{}: {err}", item.display_path))?;
+                        format!(
+                            "<style>\n{}</style>\n{}",
+                            result.stylesheet.css, result.document.html
+                        )
+                    }
+                    LoadedTheme::None => {
+                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+                        let doc = render_with_extensions(&source, &options, &mut extensions)
+                            .map_err(|err| format!("{}: {err}", item.display_path))?;
+                        doc.html
+                    }
+                }
             };
             write_batch_file(out_dir, rel_dest, &rendered)?;
         }
@@ -873,10 +928,20 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             },
             ..base_standalone
         };
-        print!(
-            "{}",
-            render_standalone(&source, &options, theme.as_ref(), &standalone_options)?
-        );
+        let html = match &theme {
+            LoadedTheme::Single(theme) => {
+                render_standalone(&source, &options, Some(theme), &standalone_options)?
+            }
+            LoadedTheme::Dual { light, dark } => render_standalone_with_theme_pair(
+                &source,
+                &options,
+                light,
+                dark,
+                &standalone_options,
+            )?,
+            LoadedTheme::None => render_standalone(&source, &options, None, &standalone_options)?,
+        };
+        print!("{html}");
     } else if linting {
         let report = if fix_mode {
             let file = single_input
@@ -916,8 +981,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             .iter()
             .map(|fence| {
                 let output = match &theme {
-                    Some(theme) => render_fence_with_theme(&fence.source, &fence.info, theme),
-                    None => render_fence(&fence.source, &fence.info),
+                    LoadedTheme::Single(theme) => {
+                        render_fence_with_theme(&fence.source, &fence.info, theme)
+                    }
+                    LoadedTheme::None | LoadedTheme::Dual { .. } => {
+                        render_fence(&fence.source, &fence.info)
+                    }
                 };
                 match output.transpose() {
                     Ok(html) => FenceOutput { html, error: None },
@@ -936,25 +1005,168 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         } else {
             print!("{}", result.html);
         }
-    } else if let Some(theme) = theme {
-        let result = render_with_theme(&source, &options, &theme)?;
-        if json {
-            println!("{}", serde_json::to_string(&result)?);
-        } else {
-            print!(
-                "<style>\n{}</style>\n{}",
-                result.stylesheet.css, result.document.html
-            );
-        }
     } else {
-        let document = render(&source, &options)?;
-        if json {
-            println!("{}", serde_json::to_string(&document)?);
-        } else {
-            print!("{}", document.html);
+        match theme {
+            LoadedTheme::Single(theme) => {
+                let result = render_with_theme(&source, &options, &theme)?;
+                if json {
+                    println!("{}", serde_json::to_string(&result)?);
+                } else {
+                    print!(
+                        "<style>\n{}</style>\n{}",
+                        result.stylesheet.css, result.document.html
+                    );
+                }
+            }
+            LoadedTheme::Dual { light, dark } => {
+                let result = render_with_theme_pair(&source, &options, &light, &dark)?;
+                if json {
+                    println!("{}", serde_json::to_string(&result)?);
+                } else {
+                    print!(
+                        "<style>\n{}</style>\n{}",
+                        result.stylesheet.css, result.document.html
+                    );
+                }
+            }
+            LoadedTheme::None => {
+                let document = render(&source, &options)?;
+                if json {
+                    println!("{}", serde_json::to_string(&document)?);
+                } else {
+                    print!("{}", document.html);
+                }
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+enum LoadedTheme {
+    None,
+    Single(Theme),
+    Dual { light: Theme, dark: Theme },
+}
+
+fn resolve_config_theme_spec(loaded: &project_config::LoadedProjectConfig, raw: &str) -> PathBuf {
+    let resolved = loaded.resolve_path(raw);
+    if !resolved.exists() && matches!(raw, "light" | "dark" | "auto") {
+        PathBuf::from(raw)
+    } else {
+        resolved
+    }
+}
+
+fn load_single_theme(
+    spec: &Path,
+    token_file: Option<(bool, PathBuf)>,
+) -> Result<Theme, Box<dyn Error>> {
+    if !spec.exists() {
+        match spec.to_str() {
+            Some("light") => {
+                if token_file.is_some() {
+                    return Err(
+                        "external theme tokens cannot be combined with built-in \"light\" preset"
+                            .into(),
+                    );
+                }
+                return Ok(Theme::light());
+            }
+            Some("dark") => {
+                if token_file.is_some() {
+                    return Err(
+                        "external theme tokens cannot be combined with built-in \"dark\" preset"
+                            .into(),
+                    );
+                }
+                return Ok(Theme::dark());
+            }
+            _ => {}
+        }
+    }
+    let yaml = fs::read_to_string(spec)?;
+    let tokens = token_file
+        .map(|(css, file)| fs::read_to_string(file).map(|text| (css, text)))
+        .transpose()?;
+    let input = tokens.as_ref().map(|(css, text)| {
+        if *css {
+            ThemeTokenSource::Css(text)
+        } else {
+            ThemeTokenSource::Dtcg(text)
+        }
+    });
+    Ok(Theme::from_yaml_with_tokens(&yaml, input)?)
+}
+
+fn resolve_loaded_theme(
+    theme_file: Option<PathBuf>,
+    theme_light_file: Option<PathBuf>,
+    theme_dark_file: Option<PathBuf>,
+    token_file: Option<(bool, PathBuf)>,
+    loaded_cfg: Option<&project_config::LoadedProjectConfig>,
+) -> Result<LoadedTheme, Box<dyn Error>> {
+    let is_auto = theme_file
+        .as_deref()
+        .is_some_and(|p| p.to_str() == Some("auto") && !p.exists());
+    if is_auto || theme_light_file.is_some() || theme_dark_file.is_some() {
+        if token_file.is_some() {
+            return Err("external theme tokens cannot be combined with dual themes".into());
+        }
+        let cfg_light = loaded_cfg.and_then(|c| {
+            c.config
+                .theme_light
+                .as_deref()
+                .map(|r| resolve_config_theme_spec(c, r))
+        });
+        let cfg_dark = loaded_cfg.and_then(|c| {
+            c.config
+                .theme_dark
+                .as_deref()
+                .map(|r| resolve_config_theme_spec(c, r))
+        });
+        let light = match theme_light_file.or(cfg_light) {
+            Some(spec) => load_single_theme(&spec, None)?,
+            None => Theme::light(),
+        };
+        let dark = match theme_dark_file.or(cfg_dark) {
+            Some(spec) => load_single_theme(&spec, None)?,
+            None => Theme::dark(),
+        };
+        return Ok(LoadedTheme::Dual { light, dark });
+    }
+    if let Some(spec) = theme_file {
+        return Ok(LoadedTheme::Single(load_single_theme(&spec, token_file)?));
+    }
+    if let Some(loaded) = loaded_cfg {
+        if loaded.config.theme.as_deref() == Some("auto")
+            || loaded.config.theme_light.is_some()
+            || loaded.config.theme_dark.is_some()
+        {
+            let light = match loaded.config.theme_light.as_deref() {
+                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw), None)?,
+                None => Theme::light(),
+            };
+            let dark = match loaded.config.theme_dark.as_deref() {
+                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw), None)?,
+                None => Theme::dark(),
+            };
+            return Ok(LoadedTheme::Dual { light, dark });
+        }
+        if let Some(raw) = loaded.config.theme.as_deref() {
+            let spec = resolve_config_theme_spec(loaded, raw);
+            let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
+                Some((true, loaded.resolve_path(css)))
+            } else {
+                loaded
+                    .config
+                    .theme_tokens_json
+                    .as_deref()
+                    .map(|json| (false, loaded.resolve_path(json)))
+            };
+            return Ok(LoadedTheme::Single(load_single_theme(&spec, tokens)?));
+        }
+    }
+    Ok(LoadedTheme::None)
 }
 
 fn traceability(
