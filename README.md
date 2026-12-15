@@ -166,14 +166,19 @@ altering CommonMark rendering.
 
 ```sh
 sorane-render --analyze-json --options tests/fixtures/docs-options.json page.md
-sorane-render --lint --deny-warnings --options tests/fixtures/docs-options.json page.md
+sorane-render --lint --deny-warnings --options tests/fixtures/docs-options.json docs/
 sorane-render --lint-json --lint-config lint.json page.md
+sorane-render --lint-sarif --deny-warnings docs/ > results.sarif
 ```
 
-`--lint` and `--lint-json` exit non-zero on error-level issues (and on warnings
-when `--deny-warnings` is set). `--lint-config FILE` accepts JSON `LintOptions`
-to override rule severities (`"off"`, `"info"`, `"warning"`, `"error"`), toggle
-`include_render_diagnostics` / `check_fences`, or add `custom_secret_patterns`.
+`--lint`, `--lint-json`, and `--lint-sarif` (SARIF 2.1.0, backed by
+`sorane_mark::sarif_log`) accept single files, `-` for stdin, or multiple
+files/directories (recursively traversing `.md` / `.markdown` files while
+skipping hidden directories, `target`, and `node_modules`). They exit non-zero
+on error-level issues (and on warnings when `--deny-warnings` is set).
+`--lint-config FILE` accepts JSON `LintOptions` to override rule severities
+(`"off"`, `"info"`, `"warning"`, `"error"`), toggle `include_render_diagnostics` /
+`check_fences`, or add `custom_secret_patterns`.
 
 | Rule | Default | Checks |
 | --- | --- | --- |
@@ -200,11 +205,18 @@ cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/d
 ```
 
 `sorane-lsp` accepts `--options FILE` (`RenderOptions`), `--lint-config FILE`
-(`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` settings.
-It provides live `publishDiagnostics`, nested `documentSymbol` outlines,
-`completion` (`#` headings/labels, `@` cross-references, `[[term:` glossary
-entries, `[[` notes, `[@` citations, `{{` front-matter variables),
-`definition`, and `hover`.
+(`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
+`workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
+roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
+with live overlays for unsaved editor buffers. It provides live
+`publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
+`workspace/symbol` search, same-file and cross-file `completion` (`#` headings/labels,
+`@` cross-references, `[[term:` glossary entries, `[[` / `[[note#` workspace notes,
+`](` / `](path#` relative links, `[@` citations, `{{` front-matter variables),
+`definition` and `hover` across workspace files, and `textDocument/codeAction`
+(`quickfix`) edits for lint issues (`heading-level-skip`, `duplicate-heading`,
+`broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
+`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
 
 ### Multi-output exports (chunks, resolved Markdown, standalone HTML)
 
@@ -220,12 +232,17 @@ entries, `[[` notes, `[@` citations, `{{` front-matter variables),
   and `standalone_html_from_document` (Wasm `render_standalone_html` /
   `renderStandaloneHtml`) emit a complete `<!DOCTYPE html>` document bundling
   `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
+- **Batch export (`--out-dir DIR`)**: `sorane-render` can export whole directories
+  or file lists to `--out-dir` with `--standalone`, `--chunks-json`,
+  `--resolved-markdown`, or default/themed HTML, sharing a `MemoryFenceCache`
+  across rendered files.
 
 ```sh
 sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
 sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
 sorane-render --standalone --theme assets/themes/dads.yaml \
-  --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css page.md
+  --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css \
+  --out-dir dist/ docs/
 ```
 
 ### Extensibility, caching, and Web Component (`@sorane/mark`)

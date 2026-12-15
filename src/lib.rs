@@ -84,6 +84,7 @@ pub use fence::{
 };
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
+    sarif_log,
 };
 pub use output::{
     ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,

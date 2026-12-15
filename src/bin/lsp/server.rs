@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
     process::ExitCode,
     sync::LazyLock,
 };
@@ -10,11 +11,17 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sorane_mark::{
-    DocumentAnalysis, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions, TextSpan,
-    analyze, lint,
+    DocumentAnalysis, LabelKind, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions,
+    TextSpan, analyze, lint,
 };
 
-use super::utf16::{Position, Range, Utf16Index};
+use super::{
+    actions,
+    utf16::{Position, Range, Utf16Index},
+    workspace::{
+        WorkspaceDoc, WorkspaceIndex, doc_title, percent_decode, relative_path_between, uri_to_path,
+    },
+};
 
 static BYTE_OFFSET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bbyte (\d+)\b").expect("byte offset pattern"));
@@ -35,6 +42,7 @@ pub(crate) struct Server {
     render_options: RenderOptions,
     lint_options: LintOptions,
     documents: HashMap<String, String>,
+    workspace: WorkspaceIndex,
     shutting_down: bool,
     pub(crate) exit_code: Option<ExitCode>,
 }
@@ -45,6 +53,7 @@ impl Server {
             render_options,
             lint_options,
             documents: HashMap::new(),
+            workspace: WorkspaceIndex::new(),
             shutting_down: false,
             exit_code: None,
         }
@@ -62,6 +71,8 @@ impl Server {
                 if let Some(init_opts) = params.get("initializationOptions") {
                     self.apply_settings(init_opts);
                 }
+                let roots = extract_initialize_roots(&params);
+                self.workspace.set_roots(roots, &self.render_options);
                 let result = json!({
                     "capabilities": {
                         "positionEncoding": "utf-16",
@@ -71,11 +82,15 @@ impl Server {
                             "save": { "includeText": false }
                         },
                         "documentSymbolProvider": true,
+                        "workspaceSymbolProvider": true,
                         "completionProvider": {
-                            "triggerCharacters": ["#", "@", "[", "{", ":"]
+                            "triggerCharacters": ["#", "@", "[", "{", ":", "/", "("]
                         },
                         "definitionProvider": true,
-                        "hoverProvider": true
+                        "hoverProvider": true,
+                        "codeActionProvider": {
+                            "codeActionKinds": ["quickfix"]
+                        }
                     },
                     "serverInfo": {
                         "name": "sorane-lsp",
@@ -102,10 +117,24 @@ impl Server {
                     let target = settings.get("soraneMark").unwrap_or(settings);
                     self.apply_settings(target);
                 }
+                self.workspace.reanalyze_all(&self.render_options);
                 self.documents
                     .iter()
                     .map(|(uri, text)| self.publish_diagnostics(uri, text))
                     .collect()
+            }
+            "workspace/didChangeWorkspaceFolders" => {
+                if let Some(event) = params.get("event") {
+                    let added = parse_folder_paths(event.get("added"));
+                    let removed = parse_folder_paths(event.get("removed"));
+                    self.workspace.apply_folder_changes(
+                        added,
+                        removed,
+                        &self.documents,
+                        &self.render_options,
+                    );
+                }
+                Vec::new()
             }
             "textDocument/didOpen" => {
                 let Some(doc) = params.get("textDocument") else {
@@ -118,6 +147,7 @@ impl Server {
                     return Vec::new();
                 };
                 self.documents.insert(uri.to_owned(), text.to_owned());
+                self.workspace.upsert_open(uri, text, &self.render_options);
                 vec![self.publish_diagnostics(uri, text)]
             }
             "textDocument/didChange" => {
@@ -138,6 +168,7 @@ impl Server {
                     return Vec::new();
                 };
                 self.documents.insert(uri.to_owned(), text.to_owned());
+                self.workspace.upsert_open(uri, text, &self.render_options);
                 vec![self.publish_diagnostics(uri, text)]
             }
             "textDocument/didSave" => {
@@ -150,6 +181,7 @@ impl Server {
                 };
                 if let Some(text) = params.get("text").and_then(Value::as_str) {
                     self.documents.insert(uri.to_owned(), text.to_owned());
+                    self.workspace.upsert_open(uri, text, &self.render_options);
                 }
                 match self.documents.get(uri) {
                     Some(text) => vec![self.publish_diagnostics(uri, text)],
@@ -165,6 +197,7 @@ impl Server {
                     return Vec::new();
                 };
                 self.documents.remove(uri);
+                self.workspace.on_close(uri, &self.render_options);
                 vec![json!({
                     "jsonrpc": "2.0",
                     "method": "textDocument/publishDiagnostics",
@@ -189,6 +222,14 @@ impl Server {
                     .unwrap_or_default();
                 respond(id, json!(symbols))
             }
+            "workspace/symbol" => {
+                let query = params
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let symbols = self.workspace_symbols(query);
+                respond(id, json!(symbols))
+            }
             "textDocument/completion" => {
                 let Some((uri, position)) = text_doc_position(&params) else {
                     return invalid_params(id, "missing textDocument.uri or position");
@@ -196,7 +237,7 @@ impl Server {
                 let items = self
                     .documents
                     .get(uri)
-                    .map(|text| self.completions(text, position))
+                    .map(|text| self.completions(uri, text, position))
                     .unwrap_or_default();
                 respond(id, json!(items))
             }
@@ -217,8 +258,28 @@ impl Server {
                 let hover = self
                     .documents
                     .get(uri)
-                    .and_then(|text| self.hover(text, position));
+                    .and_then(|text| self.hover(uri, text, position));
                 respond(id, hover.unwrap_or(Value::Null))
+            }
+            "textDocument/codeAction" => {
+                let Some((uri, range, only)) = code_action_params(&params) else {
+                    return invalid_params(id, "missing textDocument.uri or range");
+                };
+                let items = self
+                    .documents
+                    .get(uri)
+                    .map(|text| {
+                        actions::code_actions(
+                            uri,
+                            text,
+                            range,
+                            only.as_deref(),
+                            &self.render_options,
+                            &self.lint_options,
+                        )
+                    })
+                    .unwrap_or_default();
+                respond(id, json!(items))
             }
             _ => {
                 if let Some(id) = id {
@@ -375,7 +436,67 @@ impl Server {
         roots.into_iter().map(Node::into_value).collect()
     }
 
-    fn completions(&self, text: &str, position: Position) -> Vec<Value> {
+    fn workspace_symbols(&self, raw_query: &str) -> Vec<Value> {
+        let query = raw_query.trim().to_lowercase();
+        let mut items = Vec::new();
+        for doc in self.workspace.docs() {
+            let Some(analysis) = &doc.analysis else {
+                continue;
+            };
+            let index = Utf16Index::new(&doc.text);
+            for heading in &analysis.headings {
+                let name = if heading.text.trim().is_empty() {
+                    format!("#{}", heading.id)
+                } else {
+                    heading.text.clone()
+                };
+                if query.is_empty()
+                    || name.to_lowercase().contains(&query)
+                    || heading.id.to_lowercase().contains(&query)
+                {
+                    items.push(json!({
+                        "name": name,
+                        "kind": 15,
+                        "containerName": doc.rel_path,
+                        "location": {
+                            "uri": doc.uri,
+                            "range": index.span_to_range(heading.span.start, heading.span.end)
+                        }
+                    }));
+                    if items.len() >= 500 {
+                        return items;
+                    }
+                }
+            }
+            for label in &analysis.labels {
+                if label.kind == LabelKind::Heading
+                    && analysis
+                        .headings
+                        .iter()
+                        .any(|h| h.span.start == label.span.start && h.span.end == label.span.end)
+                {
+                    continue;
+                }
+                if query.is_empty() || label.id.to_lowercase().contains(&query) {
+                    items.push(json!({
+                        "name": label.id,
+                        "kind": 18,
+                        "containerName": doc.rel_path,
+                        "location": {
+                            "uri": doc.uri,
+                            "range": index.span_to_range(label.span.start, label.span.end)
+                        }
+                    }));
+                    if items.len() >= 500 {
+                        return items;
+                    }
+                }
+            }
+        }
+        items
+    }
+
+    fn completions(&self, uri: &str, text: &str, position: Position) -> Vec<Value> {
         let index = Utf16Index::new(text);
         let cursor = index.position_to_byte(position);
         let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
@@ -405,43 +526,65 @@ impl Server {
             || is_unclosed_prefix(prefix, "[[#", &["]]", "|"])
         {
             let mut items = Vec::new();
-            let mut seen = HashSet::new();
             if let Some(analysis) = &analysis {
-                for heading in &analysis.headings {
-                    if seen.insert(heading.id.clone()) {
-                        items.push(json!({
-                            "label": heading.id,
-                            "kind": 18,
-                            "detail": format!("h{}: {}", heading.level, heading.text)
-                        }));
-                    }
-                }
-                for label in &analysis.labels {
-                    if seen.insert(label.id.clone()) {
-                        items.push(json!({
-                            "label": label.id,
-                            "kind": 18,
-                            "detail": "label"
-                        }));
-                    }
-                }
+                collect_anchor_completions(analysis, None, &mut items);
             }
             return items;
         }
 
-        if is_unclosed_prefix(prefix, "[[", &["]]", "|", "#"]) {
-            return self
-                .render_options
-                .note_links
-                .iter()
-                .map(|(key, note)| {
-                    json!({
+        if let Some(wiki_pos) = prefix.rfind("[[") {
+            let tail = &prefix[wiki_pos + 2..];
+            if !tail.contains("]]") && !tail.contains('|') {
+                if let Some((raw_note, _)) = tail.split_once('#') {
+                    let note = raw_note.trim();
+                    let mut items = Vec::new();
+                    if let Some(target_doc) = self.workspace.resolve_wikilink(uri, note)
+                        && let Some(target_analysis) = &target_doc.analysis
+                    {
+                        collect_anchor_completions(
+                            target_analysis,
+                            Some(&target_doc.rel_path),
+                            &mut items,
+                        );
+                    }
+                    if let Some(note_link) = self.render_options.note_links.get(note) {
+                        for (heading, id) in &note_link.headings {
+                            items.push(json!({
+                                "label": id,
+                                "kind": 18,
+                                "detail": format!("{}: {}", note_link.href, heading)
+                            }));
+                        }
+                    }
+                    return items;
+                }
+
+                let mut items = Vec::new();
+                let mut seen = HashSet::new();
+                for (key, note) in &self.render_options.note_links {
+                    seen.insert(key.clone());
+                    items.push(json!({
                         "label": key,
                         "kind": 17,
                         "detail": note.href
-                    })
-                })
-                .collect();
+                    }));
+                }
+                for doc in self.workspace.docs() {
+                    if doc.uri == uri || !seen.insert(doc.rel_stem.clone()) {
+                        continue;
+                    }
+                    let mut item = json!({
+                        "label": doc.rel_stem,
+                        "kind": 17,
+                        "detail": doc.rel_path
+                    });
+                    if let Some(title) = doc_title(doc) {
+                        item["documentation"] = json!(title);
+                    }
+                    items.push(item);
+                }
+                return items;
+            }
         }
 
         if let Some(var_start) = prefix.rfind("{{")
@@ -509,6 +652,53 @@ impl Server {
             return items;
         }
 
+        if is_unclosed_prefix(prefix, "](", &[")", " ", "\t"])
+            && let Some(link_open) = prefix.rfind("](")
+        {
+            let tail = &prefix[link_open + 2..];
+            if let Some((raw_path, _)) = tail.split_once('#') {
+                let mut items = Vec::new();
+                if let Some(target_doc) = self.workspace.resolve_relative_link(uri, raw_path)
+                    && let Some(target_analysis) = &target_doc.analysis
+                {
+                    collect_anchor_completions(
+                        target_analysis,
+                        Some(&target_doc.rel_path),
+                        &mut items,
+                    );
+                }
+                return items;
+            }
+            if !tail.contains("://") && !tail.starts_with("mailto:") {
+                let current_dir = self
+                    .workspace
+                    .get(uri)
+                    .and_then(|d| d.path.as_ref())
+                    .and_then(|p| p.parent().map(PathBuf::from))
+                    .or_else(|| uri_to_path(uri).and_then(|p| p.parent().map(PathBuf::from)));
+                let mut items = Vec::new();
+                for doc in self.workspace.docs() {
+                    if doc.uri == uri {
+                        continue;
+                    }
+                    let rel = match (&current_dir, &doc.path) {
+                        (Some(from_dir), Some(to_file)) => relative_path_between(from_dir, to_file),
+                        _ => doc.rel_path.clone(),
+                    };
+                    let mut item = json!({
+                        "label": rel,
+                        "kind": 17,
+                        "detail": doc.rel_path
+                    });
+                    if let Some(title) = doc_title(doc) {
+                        item["documentation"] = json!(title);
+                    }
+                    items.push(item);
+                }
+                return items;
+            }
+        }
+
         Vec::new()
     }
 
@@ -522,28 +712,56 @@ impl Server {
             .iter()
             .find(|l| span_contains(&l.span, cursor))
         {
-            let target_span = match link.kind {
+            match link.kind {
                 LinkKind::Markdown => {
-                    let frag = link.target.strip_prefix('#')?;
-                    if frag.is_empty() {
-                        return None;
+                    if let Some(frag) = link.target.strip_prefix('#') {
+                        if frag.is_empty() {
+                            return None;
+                        }
+                        let target_span = find_anchor_span(&analysis, frag)?;
+                        return Some(json!({
+                            "uri": uri,
+                            "range": index.span_to_range(target_span.start, target_span.end)
+                        }));
                     }
-                    find_anchor_span(&analysis, frag)?
+                    let target_doc = self.workspace.resolve_relative_link(uri, &link.target)?;
+                    let frag = link
+                        .target
+                        .split_once('#')
+                        .map(|(_, f)| f)
+                        .filter(|f| !f.is_empty());
+                    return Some(doc_target_location(target_doc, frag));
                 }
-                LinkKind::WikiHeading => analysis
-                    .headings
-                    .iter()
-                    .find(|h| h.id == link.target || h.text.eq_ignore_ascii_case(&link.target))
-                    .map(|h| h.span.clone())?,
+                LinkKind::WikiHeading => {
+                    let target_span = analysis
+                        .headings
+                        .iter()
+                        .find(|h| h.id == link.target || h.text.eq_ignore_ascii_case(&link.target))
+                        .map(|h| h.span.clone())?;
+                    return Some(json!({
+                        "uri": uri,
+                        "range": index.span_to_range(target_span.start, target_span.end)
+                    }));
+                }
+                LinkKind::WikiNote => {
+                    let (note_part, frag) = link
+                        .target
+                        .split_once('#')
+                        .map_or((link.target.as_str(), None), |(n, f)| {
+                            (n, (!f.is_empty()).then_some(f))
+                        });
+                    let target_doc = self.workspace.resolve_wikilink(uri, note_part)?;
+                    return Some(doc_target_location(target_doc, frag));
+                }
                 LinkKind::CrossRef | LinkKind::MystRef => {
-                    find_anchor_span(&analysis, &link.target)?
+                    let target_span = find_anchor_span(&analysis, &link.target)?;
+                    return Some(json!({
+                        "uri": uri,
+                        "range": index.span_to_range(target_span.start, target_span.end)
+                    }));
                 }
                 _ => return None,
-            };
-            return Some(json!({
-                "uri": uri,
-                "range": index.span_to_range(target_span.start, target_span.end)
-            }));
+            }
         }
 
         for footnote in &analysis.footnotes {
@@ -577,7 +795,7 @@ impl Server {
         None
     }
 
-    fn hover(&self, text: &str, position: Position) -> Option<Value> {
+    fn hover(&self, uri: &str, text: &str, position: Position) -> Option<Value> {
         let index = Utf16Index::new(text);
         let cursor = index.position_to_byte(position);
         let analysis = analyze(text, &self.render_options).ok()?;
@@ -601,11 +819,20 @@ impl Server {
                     None => format!("Unknown glossary term: `{}`", link.target),
                 },
                 LinkKind::Markdown => {
-                    let frag = link.target.strip_prefix('#')?;
-                    if frag.is_empty() {
-                        return None;
+                    if let Some(frag) = link.target.strip_prefix('#') {
+                        if frag.is_empty() {
+                            return None;
+                        }
+                        describe_anchor(&analysis, frag)?
+                    } else {
+                        let target_doc = self.workspace.resolve_relative_link(uri, &link.target)?;
+                        let frag = link
+                            .target
+                            .split_once('#')
+                            .map(|(_, f)| f)
+                            .filter(|f| !f.is_empty());
+                        describe_workspace_target(target_doc, frag)
                     }
-                    describe_anchor(&analysis, frag)?
                 }
                 LinkKind::WikiHeading => analysis
                     .headings
@@ -617,6 +844,16 @@ impl Server {
                             h.level, h.text, h.id, h.span.line
                         )
                     })?,
+                LinkKind::WikiNote => {
+                    let (note_part, frag) = link
+                        .target
+                        .split_once('#')
+                        .map_or((link.target.as_str(), None), |(n, f)| {
+                            (n, (!f.is_empty()).then_some(f))
+                        });
+                    let target_doc = self.workspace.resolve_wikilink(uri, note_part)?;
+                    describe_workspace_target(target_doc, frag)
+                }
                 LinkKind::CrossRef | LinkKind::MystRef => describe_anchor(&analysis, &link.target)?,
                 LinkKind::Citation => {
                     let known = self.collect_citation_keys(Some(&analysis));
@@ -990,30 +1227,159 @@ fn describe_anchor(analysis: &DocumentAnalysis, raw_target: &str) -> Option<Stri
     None
 }
 
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
+fn extract_initialize_roots(params: &Value) -> Vec<PathBuf> {
+    if let Some(folders) = params.get("workspaceFolders").and_then(Value::as_array) {
+        let paths: Vec<PathBuf> = folders
+            .iter()
+            .filter_map(|folder| folder.get("uri").and_then(Value::as_str))
+            .filter_map(uri_to_path)
+            .collect();
+        if !paths.is_empty() {
+            return paths;
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+    if let Some(root_path) = params
+        .get("rootUri")
+        .and_then(Value::as_str)
+        .and_then(uri_to_path)
+    {
+        return vec![root_path];
+    }
+    if let Some(root_path) = params.get("rootPath").and_then(Value::as_str) {
+        return vec![PathBuf::from(root_path)];
+    }
+    Vec::new()
 }
 
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
+fn parse_folder_paths(value: Option<&Value>) -> Vec<PathBuf> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("uri").and_then(Value::as_str))
+                .filter_map(uri_to_path)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn code_action_params(params: &Value) -> Option<(&str, Range, Option<Vec<String>>)> {
+    let uri = params
+        .get("textDocument")
+        .and_then(|d| d.get("uri"))
+        .and_then(Value::as_str)?;
+    let range = serde_json::from_value(params.get("range")?.clone()).ok()?;
+    let only = params
+        .get("context")
+        .and_then(|c| c.get("only"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        });
+    Some((uri, range, only))
+}
+
+fn collect_anchor_completions(
+    analysis: &DocumentAnalysis,
+    file_prefix: Option<&str>,
+    items: &mut Vec<Value>,
+) {
+    let mut seen = HashSet::new();
+    for heading in &analysis.headings {
+        if seen.insert(heading.id.clone()) {
+            let detail = match file_prefix {
+                Some(path) => format!("{path}: h{}: {}", heading.level, heading.text),
+                None => format!("h{}: {}", heading.level, heading.text),
+            };
+            items.push(json!({
+                "label": heading.id,
+                "kind": 18,
+                "detail": detail
+            }));
+        }
     }
+    for label in &analysis.labels {
+        if seen.insert(label.id.clone()) {
+            let detail = match file_prefix {
+                Some(path) => format!("{path}: label"),
+                None => "label".to_owned(),
+            };
+            items.push(json!({
+                "label": label.id,
+                "kind": 18,
+                "detail": detail
+            }));
+        }
+    }
+}
+
+fn find_workspace_anchor(analysis: &DocumentAnalysis, frag: &str) -> Option<TextSpan> {
+    find_anchor_span(analysis, frag).or_else(|| {
+        let decoded = percent_decode(frag);
+        analysis
+            .headings
+            .iter()
+            .find(|h| h.text.eq_ignore_ascii_case(frag) || h.text.eq_ignore_ascii_case(&decoded))
+            .map(|h| h.span.clone())
+    })
+}
+
+fn doc_target_location(doc: &WorkspaceDoc, frag: Option<&str>) -> Value {
+    let range = if let Some(frag) = frag
+        && let Some(analysis) = &doc.analysis
+        && let Some(span) = find_workspace_anchor(analysis, frag)
+    {
+        Utf16Index::new(&doc.text).span_to_range(span.start, span.end)
+    } else {
+        Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 0,
+            },
+        }
+    };
+    json!({
+        "uri": doc.uri,
+        "range": range
+    })
+}
+
+fn describe_workspace_target(doc: &WorkspaceDoc, frag: Option<&str>) -> String {
+    let title = doc_title(doc);
+    let mut md = match title {
+        Some(title) => format!("**{title}** (`{}`)", doc.rel_path),
+        None => format!("`{}`", doc.rel_path),
+    };
+    if let Some(frag) = frag {
+        let detail = doc.analysis.as_ref().and_then(|analysis| {
+            describe_anchor(analysis, frag).or_else(|| {
+                let decoded = percent_decode(frag);
+                analysis
+                    .headings
+                    .iter()
+                    .find(|h| {
+                        h.text.eq_ignore_ascii_case(frag) || h.text.eq_ignore_ascii_case(&decoded)
+                    })
+                    .map(|h| {
+                        format!(
+                            "**Heading (h{})**: {} (`#{}`)\n\nLine {}",
+                            h.level, h.text, h.id, h.span.line
+                        )
+                    })
+            })
+        });
+        match detail {
+            Some(info) => md.push_str(&format!("\n\n{info}")),
+            None => md.push_str(&format!("\n\nTarget fragment: `#{frag}`")),
+        }
+    }
+    md
 }

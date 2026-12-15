@@ -415,3 +415,422 @@ fn lsp_full_lifecycle_diagnostics_symbols_completions_definition_and_hover() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+struct LspTempDir(std::path::PathBuf);
+
+impl Drop for LspTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn path_to_uri(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    if raw.starts_with('/') {
+        format!("file://{raw}")
+    } else {
+        format!("file:///{raw}")
+    }
+}
+
+#[test]
+fn lsp_workspace_cross_file_navigation_symbols_and_code_actions() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("sorane-lsp-ws-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::create_dir_all(dir.join("guides")).unwrap();
+    let _guard = LspTempDir(dir.clone());
+
+    std::fs::write(dir.join(".git/secret.md"), "# Secret Git Heading\n").unwrap();
+    let index_path = dir.join("index.md");
+    let guide_path = dir.join("guides/setup.md");
+
+    let index_text = concat!(
+        "# Portal Home {#home}\n\n",
+        "Read [Guide](guides/setup.md#install) or [[guides/setup#verify]].\n\n",
+        "C1: [[\n",
+        "C2: [[guides/setup#\n",
+        "C3: [g](\n",
+        "C4: [g](guides/setup.md#\n",
+    );
+    let guide_text = concat!(
+        "---\n",
+        "title: Setup Guide\n",
+        "---\n\n",
+        "# Setup Guide\n\n",
+        "## Install Steps {#install}\n\n",
+        "## Verify {#verify}\n\n",
+        "Architecture {#fig:arch}\n",
+    );
+    std::fs::write(&index_path, index_text).unwrap();
+    std::fs::write(&guide_path, guide_text).unwrap();
+
+    let index_uri = path_to_uri(&index_path);
+    let guide_uri = path_to_uri(&guide_path);
+    let root_uri = path_to_uri(&dir);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    // 1. initialize with rootUri
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "rootUri": root_uri
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(
+        init_resp["result"]["capabilities"]["workspaceSymbolProvider"],
+        true
+    );
+    assert_eq!(
+        init_resp["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    // 2. workspace/symbol finds indexed headings/labels and excludes .git
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "workspace/symbol",
+            "params": { "query": "" }
+        }),
+    );
+    let ws_all = read_msg(&mut reader);
+    let sym_names: Vec<&str> = ws_all["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert!(sym_names.contains(&"Portal Home"), "{sym_names:?}");
+    assert!(sym_names.contains(&"Install Steps"), "{sym_names:?}");
+    assert!(sym_names.contains(&"fig:arch"), "{sym_names:?}");
+    assert!(!sym_names.contains(&"Secret Git Heading"), "{sym_names:?}");
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "workspace/symbol",
+            "params": { "query": "install" }
+        }),
+    );
+    let ws_filtered = read_msg(&mut reader);
+    let filtered = ws_filtered["result"].as_array().unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0]["location"]["uri"], guide_uri);
+
+    // 3. Open index.md and test cross-file completions, definition, and hover
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": index_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": index_text
+                }
+            }
+        }),
+    );
+    let _diag = read_msg(&mut reader);
+
+    for (req_id, trigger, expected) in [
+        (4, "C1: [[", "guides/setup"),
+        (5, "C2: [[guides/setup#", "install"),
+        (6, "C3: [g](", "guides/setup.md"),
+        (7, "C4: [g](guides/setup.md#", "verify"),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "textDocument/completion",
+                "params": {
+                    "textDocument": { "uri": index_uri },
+                    "position": find_pos_after(index_text, trigger)
+                }
+            }),
+        );
+        let resp = read_msg(&mut reader);
+        let labels: Vec<&str> = resp["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&expected),
+            "trigger {trigger:?} missing {expected:?} in {labels:?}"
+        );
+    }
+
+    // Cross-file definition for [Guide](guides/setup.md#install)
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": index_uri },
+                "position": find_pos(index_text, "guides/setup.md#install")
+            }
+        }),
+    );
+    let def_md = read_msg(&mut reader);
+    assert_eq!(def_md["result"]["uri"], guide_uri);
+    assert_eq!(
+        def_md["result"]["range"]["start"],
+        find_pos(guide_text, "## Install Steps")
+    );
+
+    // Cross-file definition and hover for [[guides/setup#verify]]
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": index_uri },
+                "position": find_pos(index_text, "guides/setup#verify")
+            }
+        }),
+    );
+    let def_wiki = read_msg(&mut reader);
+    assert_eq!(def_wiki["result"]["uri"], guide_uri);
+    assert_eq!(
+        def_wiki["result"]["range"]["start"],
+        find_pos(guide_text, "## Verify")
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": index_uri },
+                "position": find_pos(index_text, "guides/setup#verify")
+            }
+        }),
+    );
+    let hover_wiki = read_msg(&mut reader);
+    let hover_md = hover_wiki["result"]["contents"]["value"].as_str().unwrap();
+    assert!(hover_md.contains("Setup Guide"), "{hover_md}");
+    assert!(hover_md.contains("Verify"), "{hover_md}");
+
+    // 4. Live unsaved didChange in guides/setup.md immediately reflects in cross-file completion
+    let updated_guide = format!("{guide_text}\n## Live Unsaved {{#live-sec}}\n");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": guide_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": guide_text
+                }
+            }
+        }),
+    );
+    let _guide_diag1 = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": guide_uri, "version": 2 },
+                "contentChanges": [{ "text": updated_guide }]
+            }
+        }),
+    );
+    let _guide_diag2 = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": index_uri },
+                "position": find_pos_after(index_text, "C2: [[guides/setup#")
+            }
+        }),
+    );
+    let live_comp = read_msg(&mut reader);
+    let live_labels: Vec<&str> = live_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert!(live_labels.contains(&"live-sec"), "{live_labels:?}");
+
+    // 5. Code Actions / Quick Fixes across lint rules
+    let fixable_uri = path_to_uri(&dir.join("fixme.md"));
+    let fixable_doc = concat!(
+        "# Top {#top}\n\n",
+        "### Skipped\n\n",
+        "![](hero-banner.png)\n\n",
+        "```mermaid\nflowchart LR\n  A-->B\n```\n\n",
+        "[](#top)\n\n",
+        "[Bad](#topp)\n\n",
+        "TODO: remove me\n\n",
+        "token AKIAIOSFODNN7EXAMPLE\n\n",
+        "[^unused]: dead footnote\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": fixable_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": fixable_doc
+                }
+            }
+        }),
+    );
+    let _fix_diag = read_msg(&mut reader);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": fixable_uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 30, "character": 0 }
+                },
+                "context": {
+                    "diagnostics": [],
+                    "only": ["quickfix"]
+                }
+            }
+        }),
+    );
+    let actions_resp = read_msg(&mut reader);
+    let actions = actions_resp["result"].as_array().unwrap();
+    let titles: Vec<&str> = actions.iter().filter_map(|a| a["title"].as_str()).collect();
+    for expected in [
+        "Change heading level to h2",
+        "Add alt text \"hero banner\"",
+        "Add alt attribute for `mermaid` fence",
+        "Add link text \"Top\"",
+        "Replace with \"#top\"",
+        "Wrap line in :::internal-only container",
+        "Remove draft marker",
+        "Redact secret with [redacted: ...]",
+        "Remove unused footnote definition",
+    ] {
+        assert!(
+            titles.contains(&expected),
+            "missing quickfix {expected:?} in {titles:?}"
+        );
+    }
+
+    // Verify specific quickfix edits: heading-level-skip and secret redaction
+    let skip_action = actions
+        .iter()
+        .find(|a| a["title"] == "Change heading level to h2")
+        .unwrap();
+    assert_eq!(skip_action["isPreferred"], true);
+    let skip_edit = &skip_action["edit"]["changes"][&fixable_uri][0];
+    assert_eq!(skip_edit["newText"], "##");
+    assert_eq!(
+        skip_edit["range"]["start"],
+        find_pos(fixable_doc, "### Skipped")
+    );
+
+    let secret_action = actions
+        .iter()
+        .find(|a| a["title"] == "Redact secret with [redacted: ...]")
+        .unwrap();
+    let secret_edit = &secret_action["edit"]["changes"][&fixable_uri][0];
+    assert_eq!(secret_edit["newText"], "[redacted: AKIAIOSFODNN7EXAMPLE]");
+
+    // Single-line range filter returns only overlapping issue actions
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": fixable_uri },
+                "range": {
+                    "start": find_pos(fixable_doc, "### Skipped"),
+                    "end": find_pos(fixable_doc, "### Skipped")
+                }
+            }
+        }),
+    );
+    let scoped = read_msg(&mut reader);
+    let scoped_titles: Vec<&str> = scoped["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["title"].as_str())
+        .collect();
+    assert_eq!(scoped_titles, vec!["Change heading level to h2"]);
+
+    // shutdown + exit
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "shutdown",
+            "params": null
+        }),
+    );
+    let shutdown_resp = read_msg(&mut reader);
+    assert_eq!(shutdown_resp["result"], Value::Null);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
