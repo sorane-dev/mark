@@ -411,6 +411,10 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
     })
 }
 
+pub(crate) fn front_matter_end(source: &str) -> Result<usize, MetadataError> {
+    metadata::front_matter(source).map(|(_, start)| start)
+}
+
 pub(crate) fn effective_edition(
     metadata: Option<&Metadata>,
     options: &RenderOptions,

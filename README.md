@@ -206,6 +206,28 @@ It provides live `publishDiagnostics`, nested `documentSymbol` outlines,
 entries, `[[` notes, `[@` citations, `{{` front-matter variables),
 `definition`, and `hover`.
 
+### Multi-output exports (chunks, resolved Markdown, standalone HTML)
+
+- **Edition-safe chunking**: `chunk(source, &options, &chunk_options)` (Wasm
+  `chunks_json` / `chunksJson`) splits the selected edition into section-aware
+  chunks with `heading_path` breadcrumbs, clean plain text, `TextSpan` source
+  mapping, and optional `max_chars` block-boundary splitting. Private blocks such
+  as `:::internal-only` and `[redacted: ...]` are excluded before chunking.
+- **Resolved Markdown**: `resolve_markdown(source, &options, &resolve_options)`
+  (Wasm `resolve_markdown` / `resolveMarkdown`) emits edition-filtered,
+  CriticMarkup-applied, variable-expanded Markdown.
+- **Standalone printable HTML**: `render_standalone(source, &options, theme, &standalone_options)`
+  and `standalone_html_from_document` (Wasm `render_standalone_html` /
+  `renderStandaloneHtml`) emit a complete `<!DOCTYPE html>` document bundling
+  `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
+
+```sh
+sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
+sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
+sorane-render --standalone --theme assets/themes/dads.yaml \
+  --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css page.md
+```
+
 ## Front matter variables
 
 Put reusable values in the `vars` mapping in YAML or TOML front matter.
