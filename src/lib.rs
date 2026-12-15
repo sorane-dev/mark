@@ -29,6 +29,7 @@ mod chunk;
 mod citations;
 mod crossrefs;
 mod disclosure;
+mod ext;
 mod fence;
 #[cfg(feature = "grammars")]
 mod grammar;
@@ -74,6 +75,9 @@ pub use analyze::{
     analyze,
 };
 pub use chunk::{ChunkOptions, DocumentChunk, DocumentChunks, chunk};
+pub use ext::{
+    FenceCache, FenceContext, FenceRenderer, MemoryFenceCache, RenderExtensions, fence_cache_key,
+};
 pub use fence::{
     FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
@@ -229,6 +233,54 @@ pub fn render_with_theme(
         render_fence_with_theme(source, info, theme)
     })?;
     Ok(theme_document(document, theme))
+}
+
+/// Render a document using host-supplied custom fence renderers and/or cache.
+pub fn render_with_extensions(
+    source: &str,
+    options: &RenderOptions,
+    extensions: &mut RenderExtensions<'_>,
+) -> Result<Document, MetadataError> {
+    render::document(source, options, &mut |offset, source, info| {
+        extensions.resolve(offset, source, info, None)
+    })
+}
+
+/// Render a themed document using host-supplied custom fence renderers and/or cache.
+pub fn render_with_theme_and_extensions(
+    source: &str,
+    options: &RenderOptions,
+    theme: &Theme,
+    extensions: &mut RenderExtensions<'_>,
+) -> Result<ThemedDocument, MetadataError> {
+    let document = render::document(source, options, &mut |offset, source, info| {
+        extensions.resolve(offset, source, info, Some(theme))
+    })?;
+    Ok(theme_document(document, theme))
+}
+
+/// Render standalone printable HTML5 using host-supplied extensions and optional theme.
+pub fn render_standalone_with_extensions(
+    source: &str,
+    options: &RenderOptions,
+    theme: Option<&Theme>,
+    standalone: &StandaloneOptions,
+    extensions: &mut RenderExtensions<'_>,
+) -> Result<String, MetadataError> {
+    match theme {
+        Some(theme) => {
+            let themed = render_with_theme_and_extensions(source, options, theme, extensions)?;
+            Ok(standalone_html_from_document(
+                &themed.document,
+                Some(&themed.stylesheet),
+                standalone,
+            ))
+        }
+        None => {
+            let document = render_with_extensions(source, options, extensions)?;
+            Ok(standalone_html_from_document(&document, None, standalone))
+        }
+    }
 }
 
 fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
@@ -539,6 +591,27 @@ mod wasm {
             serde_json::to_string(&requests).map_err(|error| JsError::new(&error.to_string()))
         }
 
+        /// Collect all fenced blocks (module-backed and plain) for custom JS fence hooks.
+        #[wasm_bindgen]
+        pub fn all_fence_requests_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let requests = crate::render::all_fence_requests(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&requests).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Compute a deterministic cache key for a fence and optional theme token JSON.
+        #[wasm_bindgen]
+        pub fn fence_cache_key(
+            source: &str,
+            info: &str,
+            theme_tokens_json: Option<String>,
+        ) -> String {
+            crate::ext::fence_cache_key_with_tokens(source, info, theme_tokens_json.as_deref())
+        }
+
         /// Render a document with HTML produced by trusted, matching fence modules.
         #[wasm_bindgen]
         pub fn render_with_fences_json(
@@ -559,8 +632,18 @@ mod wasm {
             let mut results: HashMap<usize, Option<String>> = serde_json::from_str(results_json)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             crate::render::document(source, &options, &mut |offset, source, info| {
-                if FenceModule::for_info(info).is_some() {
-                    return Some(results.remove(&offset).flatten().ok_or_else(|| FenceError {
+                if let Some(entry) = results.remove(&offset) {
+                    if let Some(html) = entry {
+                        return Some(Ok(html));
+                    }
+                    if FenceModule::for_info(info).is_some() {
+                        return Some(Err(FenceError {
+                            language: info.split_whitespace().next().unwrap_or_default().into(),
+                            message: "fence module did not render the source".into(),
+                        }));
+                    }
+                } else if FenceModule::for_info(info).is_some() {
+                    return Some(Err(FenceError {
                         language: info.split_whitespace().next().unwrap_or_default().into(),
                         message: "fence module did not render the source".into(),
                     }));

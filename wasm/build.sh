@@ -23,7 +23,35 @@ for module in diagrams maps plantuml specifications browser-mockups calendars ca
 done
 
 cp "$crate/wasm/loader.mjs" "$crate/wasm/loader.d.mts" \
+  "$crate/wasm/element.mjs" "$crate/wasm/element.d.mts" \
   "$crate/assets/sorane-mark.css" "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
-printf '%s\n' '{"type":"module"}' > "$scratch/package.json"
+version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$crate/Cargo.toml" | head -n 1)
+cat > "$scratch/package.json" <<EOF
+{
+  "name": "@sorane/mark",
+  "version": "${version:-0.2.0}",
+  "description": "WebAssembly Markdown renderer with Sorane extensions and split diagram modules",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./loader.mjs",
+  "types": "./loader.d.mts",
+  "exports": {
+    ".": {
+      "types": "./loader.d.mts",
+      "import": "./loader.mjs"
+    },
+    "./loader": {
+      "types": "./loader.d.mts",
+      "import": "./loader.mjs"
+    },
+    "./element": {
+      "types": "./element.d.mts",
+      "import": "./element.mjs"
+    },
+    "./css": "./sorane-mark.css"
+  }
+}
+EOF
 mkdir -p "$output"
 cp -R "$scratch/." "$output/"

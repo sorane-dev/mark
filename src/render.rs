@@ -269,6 +269,89 @@ pub(crate) fn fence_requests(
     Ok(requests)
 }
 
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub(crate) struct AllFenceRequest {
+    offset: usize,
+    module: Option<&'static str>,
+    language: String,
+    info: String,
+    source: String,
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn all_fence_requests(
+    source: &str,
+    options: &RenderOptions,
+) -> Result<Vec<AllFenceRequest>, MetadataError> {
+    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
+    let normalized = crate::myst::normalize(&body.text);
+    let mut events = document_events(&normalized.text);
+    if review.mark_events(&mut events, &normalized).is_err() {
+        return Ok(Vec::new());
+    }
+    let plan = Plan::new(
+        &events,
+        &normalized.text,
+        metadata.as_ref(),
+        options,
+        |offset| body.original(normalized.original(offset)),
+    );
+    let mut requests: Vec<_> = plan
+        .inputs
+        .into_iter()
+        .map(|input| {
+            let language = input
+                .info
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            AllFenceRequest {
+                offset: input.offset,
+                module: Some(crate::fence::FenceModule::References.name()),
+                language,
+                info: input.info,
+                source: input.source,
+            }
+        })
+        .collect();
+    let norm_source = normalized.text.as_ref();
+    let mut events = events.into_iter();
+    while let Some((event, range)) = events.next() {
+        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
+            continue;
+        };
+        let mut content = String::new();
+        for (event, _) in events.by_ref() {
+            match event {
+                Event::Text(text) => content.push_str(&text),
+                Event::End(TagEnd::CodeBlock) => break,
+                _ => {}
+            }
+        }
+        let language = info.split_whitespace().next().unwrap_or_default();
+        let generated_myst = normalized.is_generated_fence(range.start);
+        if (generated_myst && matches!(language, crate::myst::FIGURE | crate::myst::MATH))
+            || matches!(language, "math" | "latex" | "tex")
+            || crate::bibliography::is_academic_fence(language)
+            || (language == crate::bibliography::LEGACY
+                && norm_source[..range.start].trim().is_empty())
+        {
+            continue;
+        }
+        requests.push(AllFenceRequest {
+            offset: body.original(normalized.original(range.start)),
+            module: crate::fence::FenceModule::for_info(&info).map(crate::fence::FenceModule::name),
+            language: language.to_owned(),
+            info: info.into_string(),
+            source: content,
+        });
+    }
+    requests.sort_by_key(|request| request.offset);
+    Ok(requests)
+}
+
 struct Renderer<'a, 'f> {
     source: &'a str,
     body: &'a SelectedBody<'a>,

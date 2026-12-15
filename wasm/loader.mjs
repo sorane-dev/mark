@@ -75,30 +75,75 @@ export async function checkTraceabilityJson(source, targetsJson, optionsJson) {
   return specifications.check_traceability_json(source, targetsJson, optionsJson);
 }
 
-/** Same JSON as the synchronous Rust renderer, with renderer loads on demand. */
-export async function renderJson(source, optionsJson) {
+/** Compute a deterministic cache key for a fence and optional theme tokens JSON. */
+export async function fenceCacheKey(source, info, themeTokensJson) {
   const core = await load("core");
-  const results = await renderFences(core, source, optionsJson);
+  return core.fence_cache_key(source, info, themeTokensJson);
+}
+
+/** Same JSON as the synchronous Rust renderer, with renderer loads on demand. */
+export async function renderJson(source, optionsJson, extensions) {
+  const core = await load("core");
+  const results = await renderFences(core, source, optionsJson, undefined, extensions);
   return results === undefined ? core.render_json(source, optionsJson)
     : core.render_with_fences_json(source, results, optionsJson);
 }
 
-async function renderFences(core, source, optionsJson, diagramTokens) {
-  const requests = JSON.parse(core.fence_requests_json(source, optionsJson));
+async function renderFences(core, source, optionsJson, diagramTokens, extensions) {
+  const hasCustom = typeof extensions?.customFence === "function";
+  const requests = JSON.parse(
+    hasCustom
+      ? core.all_fence_requests_json(source, optionsJson)
+      : core.fence_requests_json(source, optionsJson),
+  );
   if (!requests.length) return undefined;
 
-  const results = await Promise.all(requests.map(async (request) => {
+  const cache = extensions?.cache;
+  const entries = (await Promise.all(requests.map(async (request) => {
+    const language = request.language ?? request.info.split(/\s+/, 1)[0] ?? "";
+    const key = cache ? core.fence_cache_key(request.source, request.info, diagramTokens ?? undefined) : undefined;
+    if (key !== undefined) {
+      const cached = cache.get(key);
+      if (typeof cached === "string") {
+        return [request.offset, cached];
+      }
+    }
+    if (hasCustom) {
+      try {
+        const customHtml = await extensions.customFence({
+          offset: request.offset,
+          language,
+          info: request.info,
+          source: request.source,
+          module: request.module ?? null,
+          themeTokens: diagramTokens,
+        });
+        if (typeof customHtml === "string") {
+          if (key !== undefined) cache.set(key, customHtml);
+          return [request.offset, customHtml];
+        }
+      } catch {
+        return request.module ? [request.offset, null] : null;
+      }
+    }
+    if (!request.module) {
+      return null;
+    }
     try {
       const module = await load(request.module);
       const html = diagramTokens && typeof module.themed_fence_html === "function"
         ? module.themed_fence_html(request.source, request.info, diagramTokens)
         : module.fence_html(request.source, request.info);
+      if (typeof html === "string" && key !== undefined) {
+        cache.set(key, html);
+      }
       return [request.offset, html ?? null];
     } catch {
       return [request.offset, null];
     }
-  }));
-  return JSON.stringify(Object.fromEntries(results));
+  }))).filter((entry) => entry !== null);
+
+  return entries.length ? JSON.stringify(Object.fromEntries(entries)) : undefined;
 }
 
 function createTheme(core, themeYaml, themeTokens) {
@@ -113,11 +158,11 @@ function createTheme(core, themeYaml, themeTokens) {
 }
 
 /** Render a document with a host-supplied theme and its scoped stylesheet. */
-export async function renderThemedJson(source, themeYaml, themeTokens, optionsJson) {
+export async function renderThemedJson(source, themeYaml, themeTokens, optionsJson, extensions) {
   const core = await load("core");
   const theme = createTheme(core, themeYaml, themeTokens);
   try {
-    const results = await renderFences(core, source, optionsJson, theme.fence_tokens_json());
+    const results = await renderFences(core, source, optionsJson, theme.fence_tokens_json(), extensions);
     return theme.render_with_fences_json(source, results ?? "{}", optionsJson);
   } finally {
     theme.free();
@@ -125,27 +170,60 @@ export async function renderThemedJson(source, themeYaml, themeTokens, optionsJs
 }
 
 /** Render a standalone fence with the same diagnostics as the synchronous API. */
-export async function fenceHtml(source, info, themeYaml, themeTokens) {
+export async function fenceHtml(source, info, themeYaml, themeTokens, extensions) {
   const core = await load("core");
   const name = core.fence_module(info);
-  const module = name ? await load(name) : core;
-  if (themeYaml == null && themeTokens == null) {
-    return module.fence_html(source, info);
+  const cache = extensions?.cache;
+  const hasCustom = typeof extensions?.customFence === "function";
+
+  let tokensJson;
+  let theme = null;
+  if (themeYaml != null || themeTokens != null) {
+    theme = createTheme(core, themeYaml ?? "", themeTokens);
+    tokensJson = theme.fence_tokens_json();
   }
-  const theme = createTheme(core, themeYaml ?? "", themeTokens);
+
   try {
-    if (!name) {
-      return theme.fence_html(source, info);
-    }
-    if (typeof module.themed_fence_html === "function") {
-      const tokens = theme.fence_tokens_json();
-      if (tokens) {
-        return module.themed_fence_html(source, info, tokens);
+    const key = cache ? core.fence_cache_key(source, info, tokensJson ?? undefined) : undefined;
+    if (key !== undefined) {
+      const cached = cache.get(key);
+      if (typeof cached === "string") {
+        return cached;
       }
     }
-    return module.fence_html(source, info);
+    if (hasCustom) {
+      const language = info.trim().split(/\s+/, 1)[0] ?? "";
+      const customHtml = await extensions.customFence({
+        offset: 0,
+        language,
+        info,
+        source,
+        module: name ?? null,
+        themeTokens: tokensJson,
+      });
+      if (typeof customHtml === "string") {
+        if (key !== undefined) cache.set(key, customHtml);
+        return customHtml;
+      }
+    }
+
+    const module = name ? await load(name) : core;
+    let html;
+    if (!theme) {
+      html = module.fence_html(source, info);
+    } else if (!name) {
+      html = theme.fence_html(source, info);
+    } else if (typeof module.themed_fence_html === "function" && tokensJson) {
+      html = module.themed_fence_html(source, info, tokensJson);
+    } else {
+      html = module.fence_html(source, info);
+    }
+    if (typeof html === "string" && key !== undefined) {
+      cache.set(key, html);
+    }
+    return html;
   } finally {
-    theme.free();
+    theme?.free();
   }
 }
 
@@ -162,11 +240,12 @@ export async function renderStandaloneHtml(
   standaloneOptionsJson,
   themeYaml,
   themeTokens,
+  extensions,
 ) {
   const core = await load("core");
   const documentJson = (themeYaml != null || themeTokens != null)
-    ? await renderThemedJson(source, themeYaml ?? "", themeTokens, optionsJson)
-    : await renderJson(source, optionsJson);
+    ? await renderThemedJson(source, themeYaml ?? "", themeTokens, optionsJson, extensions)
+    : await renderJson(source, optionsJson, extensions);
   const parsed = JSON.parse(documentJson);
   return core.wrap_standalone_html(documentJson, parsed.stylesheet?.css, standaloneOptionsJson);
 }
