@@ -585,3 +585,362 @@ fn dns_preview_parses_zonefile_multiline_soa_spf_dmarc_and_cname_conflicts() {
         DiagnosticKind::InvalidFence
     );
 }
+
+#[test]
+fn dockerfile_preview_parses_multistage_masks_secrets_and_audits_security() {
+    let source = concat!(
+        "```dockerfile preview source=full\n",
+        "# escape=`\n",
+        "FROM ubuntu:latest AS builder\n",
+        "ARG API_TOKEN=tok_secret_value\n",
+        "ENV DB_PASSWORD=\"super_secret_pw\"\n",
+        "RUN <<EOF\n",
+        "FROM ignored-heredoc-line\n",
+        "echo building\n",
+        "EOF\n",
+        "ADD https://example.org/tool.tar.gz /tmp/\n",
+        "RUN curl -sSL https://example.org/install.sh | sh\n",
+        "MAINTAINER old@example.org\n",
+        "FROM alpine:3.20 AS runtime\n",
+        "EXPOSE 8080\n",
+        "CMD [\"/bin/app\"]\n",
+        "```\n",
+    );
+
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("Dockerfile"));
+    assert!(doc.html.contains("#1 (builder)"));
+    assert!(doc.html.contains("#2 (runtime)"));
+    assert!(doc.html.contains("Unpinned base image"));
+    assert!(doc.html.contains("Remote ADD without checksum"));
+    assert!(
+        doc.html
+            .contains("Pipes remote download directly into shell")
+    );
+    assert!(doc.html.contains("Deprecated MAINTAINER"));
+    assert!(doc.html.contains("Final stage runs as root"));
+    assert!(
+        doc.html
+            .contains("No HEALTHCHECK instruction in final stage")
+    );
+    assert!(doc.html.contains("********"));
+    let preview_only = doc
+        .html
+        .split("<details class=\"spec-source\"")
+        .next()
+        .unwrap();
+    assert!(!preview_only.contains("tok_secret_value"));
+    assert!(!preview_only.contains("super_secret_pw"));
+    assert!(!preview_only.contains("ignored-heredoc-line"));
+    assert!(doc.html.contains("Original Dockerfile"));
+
+    let unmasked = source.replace(
+        "```dockerfile preview source=full",
+        "```containerfile preview mask=false stage=runtime layout=tree",
+    );
+    let unmasked_doc = render(&unmasked, &RenderOptions::default()).unwrap();
+    assert!(unmasked_doc.html.contains("Containerfile"));
+    assert!(unmasked_doc.html.contains("#2 (runtime)"));
+    assert!(
+        !unmasked_doc
+            .html
+            .contains("<summary>#1 (builder)</summary>")
+    );
+
+    let bare = render(
+        "```dockerfile\nFROM alpine:3.20\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(bare.html.contains("<code class=\"language-dockerfile\">"));
+
+    let bad = render(
+        "```dockerfile preview\nUNKNOWN_CMD foo\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(bad.diagnostics.len(), 1);
+    assert_eq!(bad.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+}
+
+#[test]
+fn systemd_preview_parses_repeated_keys_masks_env_and_audits_hardening() {
+    let source = concat!(
+        "```systemd preview source=full\n",
+        "[Unit]\n",
+        "Description=Example API daemon\n",
+        "After=network.target\n",
+        "\n",
+        "[Service]\n",
+        "Environment=APP_ENV=prod \"API_SECRET=very_secret_token\"\n",
+        "ExecStart=relative/bin/server \\\n",
+        "  --port 8080\n",
+        "\n",
+        "[Install]\n",
+        "WantedBy=multi-user.target\n",
+        "```\n",
+    );
+
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("Example API daemon"));
+    assert!(doc.html.contains("Service runs as root"));
+    assert!(doc.html.contains("Missing NoNewPrivileges=true"));
+    assert!(
+        doc.html
+            .contains("ProtectSystem is not set to strict or full")
+    );
+    assert!(doc.html.contains("Missing PrivateTmp=true"));
+    assert!(
+        doc.html
+            .contains("ExecStart must use an absolute executable path")
+    );
+    assert!(doc.html.contains("Inline secret in Environment="));
+    assert!(doc.html.contains("********"));
+    let preview_only = doc
+        .html
+        .split("<details class=\"spec-source\"")
+        .next()
+        .unwrap();
+    assert!(!preview_only.contains("very_secret_token"));
+    assert!(doc.html.contains("Original systemd unit"));
+
+    let filtered = source.replace(
+        "```systemd preview source=full",
+        "```systemd-unit preview mask=false section=Service layout=tree",
+    );
+    let filtered_doc = render(&filtered, &RenderOptions::default()).unwrap();
+    assert!(filtered_doc.html.contains("class=\"spec-preview\""));
+    assert!(filtered_doc.html.contains("very_secret_token"));
+
+    let bare = render(
+        "```systemd\n[Unit]\nDescription=Raw\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(bare.html.contains("<code class=\"language-systemd\">"));
+
+    let bad = render(
+        "```systemd preview\nKeyWithoutSection=1\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(bad.diagnostics.len(), 1);
+    assert_eq!(bad.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+}
+
+#[test]
+fn nginx_preview_parses_blocks_and_flags_alias_traversal_and_legacy_tls() {
+    let source = concat!(
+        "```nginx preview source=full\n",
+        "http {\n",
+        "    upstream backend {\n",
+        "        server 10.0.0.1:8080;\n",
+        "    }\n",
+        "    server {\n",
+        "        listen 443 ssl;\n",
+        "        server_name app.example.com;\n",
+        "        ssl_protocols TLSv1 TLSv1.2;\n",
+        "        add_header X-Frame-Options DENY;\n",
+        "        location /static {\n",
+        "            alias /var/www/static/;\n",
+        "            autoindex on;\n",
+        "            add_header Cache-Control no-store;\n",
+        "        }\n",
+        "        location /api/ {\n",
+        "            proxy_pass http://internal.api.example:8080;\n",
+        "        }\n",
+        "    }\n",
+        "    server {\n",
+        "        listen 80;\n",
+        "        server_name docs.example.com;\n",
+        "        location / { return 200 ok; }\n",
+        "    }\n",
+        "}\n",
+        "```\n",
+    );
+
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("Nginx configuration"));
+    assert!(doc.html.contains("Legacy TLS/SSL protocol enabled"));
+    assert!(doc.html.contains(
+        "location without trailing '/' paired with alias ending in '/' enables path traversal"
+    ));
+    assert!(
+        doc.html
+            .contains("Directory listing enabled (autoindex on)")
+    );
+    assert!(
+        doc.html
+            .contains("location add_header overrides all parent add_header directives")
+    );
+    assert!(doc.html.contains("Upstream proxy_pass uses plaintext HTTP"));
+    assert!(doc.html.contains("Original Nginx configuration"));
+
+    let filtered = source.replace(
+        "```nginx preview source=full",
+        "```nginx preview server=docs layout=tree",
+    );
+    let filtered_doc = render(&filtered, &RenderOptions::default()).unwrap();
+    assert!(filtered_doc.html.contains("docs.example.com"));
+    assert!(
+        !filtered_doc
+            .html
+            .contains("<summary>app.example.com</summary>")
+    );
+
+    let bare = render(
+        "```nginx\nserver { listen 80; }\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(bare.html.contains("<code class=\"language-nginx\">"));
+
+    let bad = render(
+        "```nginx preview\nserver { listen 80;\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(bad.diagnostics.len(), 1);
+    assert_eq!(bad.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+}
+
+#[test]
+fn robots_preview_groups_agents_sitemaps_and_audits_rules() {
+    let source = concat!(
+        "```robots preview source=full\n",
+        "# Shared group for search engines\n",
+        "User-agent: Googlebot\n",
+        "User-agent: Bingbot\n",
+        "Disallow: /private/\n",
+        "Crawl-delay: 5\n",
+        "\n",
+        "User-agent: *\n",
+        "Disallow: /\n",
+        "\n",
+        "User-agent: Googlebot\n",
+        "Disallow: /tmp/\n",
+        "\n",
+        "Sitemap: /relative-sitemap.xml\n",
+        "Sitemap: https://example.org/sitemap.xml\n",
+        "```\n",
+    );
+
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("robots.txt"));
+    assert!(doc.html.contains("Googlebot, Bingbot"));
+    assert!(
+        doc.html
+            .contains("Blocks all crawlers from the entire site")
+    );
+    assert!(doc.html.contains("Duplicate User-agent group"));
+    assert!(doc.html.contains("Crawl-delay is non-standard"));
+    assert!(
+        doc.html
+            .contains("Sitemap URL '/relative-sitemap.xml' must be absolute")
+    );
+    assert!(doc.html.contains("Original robots.txt"));
+
+    let filtered = source.replace(
+        "```robots preview source=full",
+        "```robots-txt preview agent=Bingbot layout=tree",
+    );
+    let filtered_doc = render(&filtered, &RenderOptions::default()).unwrap();
+    assert!(filtered_doc.html.contains("Googlebot, Bingbot"));
+    assert!(!filtered_doc.html.contains("Disallow: /<"));
+
+    let bare = render(
+        "```robots\nUser-agent: *\nDisallow:\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(bare.html.contains("<code class=\"language-robots\">"));
+
+    let bad = render(
+        "```robots preview\n# empty\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(bad.diagnostics.len(), 1);
+    assert_eq!(bad.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+}
+
+#[test]
+fn sitemap_preview_renders_urlset_and_index_and_rejects_dtd() {
+    let urlset = concat!(
+        "```sitemap preview source=full\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+        "  <url>\n",
+        "    <loc>https://example.org/</loc>\n",
+        "    <lastmod>2026-12-15</lastmod>\n",
+        "    <changefreq>daily</changefreq>\n",
+        "    <priority>1.0</priority>\n",
+        "  </url>\n",
+        "  <url>\n",
+        "    <loc>http://other.example.net/old</loc>\n",
+        "    <changefreq>sometimes</changefreq>\n",
+        "    <priority>2.5</priority>\n",
+        "  </url>\n",
+        "  <url>\n",
+        "    <loc>https://example.org/</loc>\n",
+        "  </url>\n",
+        "</urlset>\n",
+        "```\n",
+    );
+
+    let doc = render(urlset, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("XML Sitemap"));
+    assert!(doc.html.contains("Non-HTTPS URL in sitemap"));
+    assert!(doc.html.contains("Duplicate &lt;loc&gt; entry"));
+    assert!(doc.html.contains("Multiple hosts in single sitemap"));
+    assert!(
+        doc.html
+            .contains("Unexpected &lt;changefreq&gt; value 'sometimes'")
+    );
+    assert!(
+        doc.html
+            .contains("Sitemap &lt;priority&gt; '2.5' must be between 0.0 and 1.0")
+    );
+    assert!(doc.html.contains("Original XML sitemap"));
+
+    let index = render(
+        "```sitemap preview host=cdn layout=tree\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><sitemap><loc>https://cdn.example.org/s1.xml</loc><lastmod>2026-12-15</lastmod></sitemap><sitemap><loc>https://www.example.org/s2.xml</loc></sitemap></sitemapindex>\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(index.html.contains("XML Sitemap Index"));
+    assert!(index.html.contains("https://cdn.example.org/s1.xml"));
+    assert!(!index.html.contains("https://www.example.org/s2.xml"));
+
+    let dtd = render(
+        "```sitemap preview\n<!DOCTYPE urlset><urlset><url><loc>https://example.org/</loc></url></urlset>\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(dtd.diagnostics.len(), 1);
+    assert_eq!(dtd.diagnostics[0].kind, DiagnosticKind::InvalidFence);
+}
+
+#[test]
+fn domain_fences_compatibility_fixture_renders_without_diagnostics() {
+    let fixture = include_str!("fixtures/compatibility/domain-fences.md");
+    let doc = render(fixture, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("class=\"amendment-preview\""));
+    assert!(doc.html.contains("class=\"law-preview\""));
+    assert!(doc.html.contains("class=\"diagram diagram--regex\""));
+    assert!(doc.html.contains("Terraform plan (v1.9.5)"));
+    assert!(doc.html.contains("Kubernetes manifests"));
+    assert!(doc.html.contains("Content Security Policy"));
+    assert!(doc.html.contains("DNS zone (example.org.)"));
+    assert!(doc.html.contains("Dockerfile"));
+    assert!(doc.html.contains("Sorane worker"));
+    assert!(doc.html.contains("Nginx configuration"));
+    assert!(doc.html.contains("robots.txt"));
+    assert!(doc.html.contains("XML Sitemap"));
+}

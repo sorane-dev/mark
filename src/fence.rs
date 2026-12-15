@@ -182,7 +182,8 @@ impl FenceModule {
             | "prometheus" | "openmetrics" | "json-patch" | "json-merge-patch"
             | "github-actions" | "docker-compose" | "rss" | "atom" | "egov-law"
             | "law-provision" | "tfplan" | "terraform-plan" | "k8s" | "kubernetes" | "csp"
-            | "dns" | "zonefile"
+            | "dns" | "zonefile" | "dockerfile" | "containerfile" | "systemd" | "systemd-unit"
+            | "nginx" | "robots" | "robots-txt" | "sitemap"
                 if preview =>
             {
                 Self::Specifications
@@ -413,6 +414,8 @@ fn module_input_limit(module: FenceModule, language: &str) -> InputLimit {
             | "kubernetes"
             | "dns"
             | "zonefile"
+            | "nginx"
+            | "sitemap"
     ) {
         InputLimit::LargeSpec
     } else {

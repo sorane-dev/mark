@@ -18,6 +18,7 @@ mod cyclonedx;
 mod decision;
 mod devops;
 mod dns;
+mod dockerfile;
 mod feed;
 mod gherkin;
 mod graphql;
@@ -27,9 +28,13 @@ mod jwt;
 mod k8s;
 mod law;
 mod metrics;
+mod nginx;
 mod openapi;
+mod robots;
 mod sarif;
+mod sitemap;
 mod spdx;
+mod systemd;
 mod table_schema;
 mod tfplan;
 pub(crate) mod traceability;
@@ -77,6 +82,11 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "k8s" | "kubernetes" => k8s::render(source, attrs),
         "csp" => csp::render(source, attrs),
         "dns" | "zonefile" => dns::render(source, attrs),
+        "dockerfile" | "containerfile" => dockerfile::render(source, language, attrs),
+        "systemd" | "systemd-unit" => systemd::render(source, attrs),
+        "nginx" => nginx::render(source, attrs),
+        "robots" | "robots-txt" => robots::render(source, attrs),
+        "sitemap" => sitemap::render(source, attrs),
         _ => catalog::catalog(source, language, attrs),
     }
 }

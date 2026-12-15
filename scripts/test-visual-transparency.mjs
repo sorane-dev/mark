@@ -52,6 +52,14 @@ https://example.org
 https://example.org
 \`\`\`
 
+\`\`\`abnf preview alt="ABNF"
+greeting = "hi" 1*DIGIT
+\`\`\`
+
+\`\`\`regex preview alt="Regex"
+/^(?P<id>[a-z]+)-(?:\\d{2})$/i
+\`\`\`
+
 \`\`\`browser html width=240 height=120 alt="Mockup"
 <p>Hello</p>
 \`\`\`
@@ -150,7 +158,7 @@ try {
     await expect(page.locator("html")).toHaveAttribute("data-bg", "auto");
     assert.equal((await bodyStyles(page)).backgroundColor, "rgb(15, 23, 42)");
 
-    for (const alt of ["Flow", "Sequence", "Sales", "Roadmap", "Light Transparent QR"]) {
+    for (const alt of ["Flow", "Sequence", "Sales", "Roadmap", "ABNF", "Regex", "Light Transparent QR"]) {
       const stats = await inspectImage(page, page.locator(`img[alt="${alt}"]`));
       assertTransparentCanvas(stats, `dark/${alt}`);
     }
@@ -201,7 +209,7 @@ try {
     await expect(page.locator("html")).toHaveAttribute("data-theme-dark", "false");
     assert.equal((await bodyStyles(page)).backgroundColor, "rgb(255, 255, 255)");
 
-    for (const alt of ["Flow", "Sequence", "Roadmap", "Light Transparent QR"]) {
+    for (const alt of ["Flow", "Sequence", "Roadmap", "ABNF", "Regex", "Light Transparent QR"]) {
       const stats = await inspectImage(page, page.locator(`img[alt="${alt}"]`));
       assertTransparentCanvas(stats, `light/${alt}`);
     }
