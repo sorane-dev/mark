@@ -175,6 +175,17 @@ impl LintReport {
 }
 
 /// Lint a Markdown document without altering `render()` behavior.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{LintOptions, RenderOptions, lint};
+///
+/// let report = lint("# Top\n\n### Skipped\n", &RenderOptions::default(), &LintOptions::default())
+///     .expect("valid input");
+/// assert!(report.has_warnings());
+/// assert_eq!(report.issues[0].rule, "heading-level-skip");
+/// ```
 pub fn lint(
     source: &str,
     render_options: &RenderOptions,
@@ -218,6 +229,17 @@ pub fn lint(
 }
 
 /// Format one or more `(uri, LintReport)` results as a SARIF 2.1.0 JSON log.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{LintOptions, RenderOptions, lint, sarif_log};
+///
+/// let report = lint("# Top\n\n### Skipped\n", &RenderOptions::default(), &LintOptions::default())
+///     .expect("valid input");
+/// let sarif = sarif_log(&[("docs/guide.md", &report)]);
+/// assert_eq!(sarif["version"], "2.1.0");
+/// ```
 pub fn sarif_log(reports: &[(&str, &LintReport)]) -> serde_json::Value {
     let mut seen_rules = std::collections::BTreeSet::new();
     let mut results = Vec::new();

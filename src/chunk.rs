@@ -69,6 +69,17 @@ struct Section {
 }
 
 /// Split the selected document edition into section-aware, size-bounded chunks.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{ChunkOptions, RenderOptions, chunk};
+///
+/// let doc_chunks = chunk("# Title {#title}\n\nBody.", &RenderOptions::default(), &ChunkOptions::default())?;
+/// assert_eq!(doc_chunks.chunks.len(), 1);
+/// assert_eq!(doc_chunks.chunks[0].id, "title");
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
 pub fn chunk(
     source: &str,
     options: &RenderOptions,

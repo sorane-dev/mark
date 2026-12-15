@@ -1,0 +1,329 @@
+# Editions, Publication Markup, and References
+
+Back to [README](../README.md).
+
+## Front matter metadata
+
+`parse_metadata` reads a standalone YAML or TOML mapping using the same rules as
+front matter. For a Markdown document, start with `---` for YAML or `+++` for
+TOML and close the block with the same delimiter on its own line. YAML also accepts
+`...` as its closing delimiter. A line within
+a TOML multiline string belongs to that value. A block with a delimiter-looking
+line inside a value requires an actual closing delimiter outside the string.
+Malformed delimited metadata is an error. An opening with no delimiter-looking
+closing line remains part of the Markdown. UTF-8 BOM and CRLF are supported.
+
+YAML uses strict indentation and YAML 1.2 Core boolean spellings. Values such
+as `off` and `yes` stay strings, as in existing Sites settings. Metadata uses a
+single mapping. YAML aliases, duplicate keys, merges, and custom tags are
+rejected. TOML dates and times become strings in the structured result, and
+non-finite floats are rejected.
+
+
+## Document editions
+
+For a public handout, pin the audience and training profile in the host. Pass
+this JSON to `sorane-render --options public.json page.md`,
+`sorane-preview --options public.json --watch page.md` or the Wasm renderer.
+
+```json
+{ "audience": "external", "manual_profile": "student" }
+```
+
+An explicit host setting overrides the corresponding front matter key. Otherwise
+Mark reads the key from YAML or TOML. When both are absent Mark defaults to
+`external` and `student`. Set `audience: internal` and `manual_profile: instructor`
+to see both sets of restricted material. Public builds that accept author-supplied
+front matter should always pass the public settings explicitly.
+
+| Markdown | External or student edition | Internal or instructor edition |
+| --- | --- | --- |
+| `:::internal-only` | Omit | Include the body |
+| `:::redacted` or `[redacted: text]` | Show `[REDACTED]` | Include the body or text |
+| `:::answer` | Show `[ 解答欄 ]` | Include the answer |
+| `:::instructor-only` | Omit | Include the body |
+
+The first two rows use `audience`, the last two use `manual_profile`. Put the
+container opener and closing `:::` on their own lines. Inline redactions must
+close on the same line. Normal code examples remain literal. Wrap an entire
+code fence in a restricted container to hide its source. An unclosed control
+or an unknown profile needed by a control fails rendering with a byte offset.
+
+Mark renders the handout. It includes `:::handout` and `:::doc-only` bodies,
+omits `:::notes` and `:::speaker-notes`, and drops presenter comments starting
+a line in Marp decks. See the [handout example](../tests/fixtures/compatibility/editions.md).
+
+Selection happens before building the table of contents, collecting headings
+and fences, or requesting split Wasm modules. Front matter remains in the JSON
+result. Keep private data out of metadata and publish only the selected output.
+Hosts that separately index the original source or submit standalone fences
+must apply the same selection themselves.
+
+### Tracked changes and comments
+
+The default publication accepts CriticMarkup edits. Set `critic_markup` in
+the host's JSON options or `RenderOptions::critic_markup` in Rust. This is a
+host-only choice. Front matter such as `track_changes: true` cannot enable
+review output.
+
+| Source | `accept` (default) | `reject` | `review` |
+| --- | --- | --- | --- |
+| `{++担当: 追記++}` | 追記 | Omit | Insertion with author |
+| `{--旧文--}` | Omit | 旧文 | Deletion |
+| `{~~旧~>新~~}` | 新 | 旧 | Deletion followed by insertion |
+| `{>>担当: 要確認<<}` | Omit | Omit | Comment with author |
+| `{==注目==}` | 注目 | 注目 | Highlight |
+
+For insertions, deletions and comments, separate an optional author from the
+text with a colon and a space. Times like `10:30` and URLs keep their colons.
+Use a code span or a fenced code block for literal examples. Code and math
+are left alone. Changes may span lines and nest up to 32 levels. An unclosed
+change or a substitution without exactly one `~>` stops rendering and
+selection with the original UTF-8 byte position.
+
+```sh
+sorane-render tests/fixtures/compatibility/revisions.md
+sorane-render --options tests/fixtures/reject-options.json tests/fixtures/compatibility/revisions.md
+sorane-preview --options tests/fixtures/review-options.json --watch tests/fixtures/compatibility/revisions.md
+```
+
+Use `accept` or `reject` for publishing and indexing. Mark applies audience
+restrictions before selecting revisions and checks the resulting Markdown
+again for newly exposed restrictions. Only the selected text contributes to
+headings, citations, diagrams and search results.
+
+**Review output includes earlier text, authors and comments.** In this mode
+`select_body` returns the visible manuscript with its CriticMarkup intact.
+The HTML preview shows changed content as escaped text, including any Markdown
+syntax inside it. If a change occurs in a structural position such as a link
+destination, the preview shows the annotated Markdown source for the whole
+document, reports `review_source` and skips all fence renderers.
+
+
+## Front matter variables
+
+Put reusable values in the `vars` mapping in YAML or TOML front matter.
+For example, `vars: { release: { version: "2.1" } }` supplies
+`{{vars.release.version}}` and `{{release.version}}` in the Markdown body.
+Mark substitutes single-line strings, numbers and booleans, including in
+fence bodies. Unknown keys and escaped placeholders stay literal. Values
+are inserted once as Markdown or fence source. Mark checks public-content
+restrictions again after expansion. Substituted bytes have no source span.
+An expansion that inserts more than 1 MiB produces an error.
+
+## Heading IDs
+
+The default `heading_ids: "sites"` preserves published Sites URLs. For a Docs
+manuscript, use [docs-options.json](../tests/fixtures/docs-options.json) with
+`--options`, or set `RenderOptions::heading_ids` to `HeadingIds::Docs` in Rust.
+The Docs profile keeps Unicode letters, numbers, combining marks and underscores.
+Each ASCII space becomes a hyphen. Explicit targets take precedence in both
+profiles. Mark uses `section` for an otherwise empty ID and reserves footnote IDs.
+
+| Heading sequence | Sites | Docs |
+| --- | --- | --- |
+| Three headings named 受付 | `受付`, `受付-2`, `受付-3` | `受付`, `受付-1`, `受付-2` |
+| A - B | `a-b` | `a---b` |
+| Über Cafe | `ber-cafe` | `über-cafe` |
+
+Choose the same profile for preview, publishing, and indexing. Check existing
+fragment links before switching a published site. A link to `#受付-2` goes to
+different headings in the two profiles. Use explicit IDs for permanent links.
+
+## Figure numbers and citations
+
+In the [academic example](../tests/fixtures/compatibility/academic.md),
+`@fig:flow` links to `システム構成図 {#fig:flow}`. Labels at the end of a
+paragraph or on a heading may use `fig:`, `tbl:`, `eq:` or `sec:` followed by
+ASCII letters, digits, underscores or hyphens. Each kind has its own counter.
+Section headings keep their titles. Use `lang: ja` for Japanese labels and
+`lang: en` for English. Without a language, Mark checks the selected source
+for kana or kanji. References can precede their targets. Missing or ambiguous
+targets retain the reference text and produce `unresolved_reference` or
+`duplicate_label` diagnostics with original UTF-8 offsets.
+
+With the `references` feature, a citation such as `[@knuth1984, p. 99; @guide]`
+activates plain `bib`, `bibtex` and `csl-json` fences anywhere in the selected
+document. Keys may contain ASCII letters, digits, `_`, `-` and `.`. The list
+includes cited entries in first-use order. Insert `::: bibliography` in its
+own paragraph to place it manually. Otherwise Mark adds a References heading
+and list at the end. Code, link labels, image descriptions, math and escaped
+examples do not activate citation processing.
+
+| Front matter | Inline example |
+| --- | --- |
+| `citation_style: ieee` (default) | `[1, p. 99]` |
+| `citation_style: apa` | `(Knuth, 1984, p. 99)` |
+| `citation_style: sist02` | `1), p. 99` |
+
+These are Docs-compatible inline conventions. Sorane's bundled CSL styles
+format the entries. To supply an external source, set `bibliography: library.bib`
+and pass its contents in `RenderOptions.bibliographies` or the CLI options JSON.
+
+```json
+{
+  "bibliographies": {
+    "library.bib": "@book{guide, title={Reading guide}, author={Smith, Kim}, year={2004}}"
+  }
+}
+```
+
+The host controls which files are available. Mark looks up the exact key
+(`.bib` or `.bibtex` for BibTeX, `.json` for CSL-JSON) without opening files
+or fetching URLs. A missing or invalid host source reports
+`invalid_bibliography` at the start of the document. Conflicting keys across
+sources get no link. Unknown keys in a declared bibliography produce
+`unresolved_citation`. The original inline fences remain in `Document.fences`.
+A leading `bibtex preview` or `csl-json preview` explicitly selects the
+source-order list, including uncited records.
+
+
+## Publication markup
+
+- MyST code and colon fences support `{figure}`, `{math}` and admonitions such
+  as `{note}` and `{warning}`. Figures support alt text, fixed dimensions,
+  alignment and a Markdown caption. A unique label on a figure, formula or
+  heading is a target for `{ref}` with explicit link text.
+- Obsidian `[[Note#Heading|Link text]]` and `![[images/chart.png|120x80]]`
+  accept URLs supplied by the host. Set `note_links` using lowercase note names
+  or paths without a final `.md`. Each note has an `href` and a `headings` map
+  from heading names or IDs to their published fragments. Set `image_links`
+  using the attachment paths written in the source. Unresolved links and images
+  remain visible as Markdown text.
+- GFM table cells support `colspan`, `vmerge:start`, `vmerge:continue` and
+  `nested-table` comments. Within a nested-table comment, write `<br>` between
+  inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
+  below the outer table.
+
+### Docusaurus and Zenn manuals
+
+Start a container on its own line and close it with at least as many colons.
+Use a longer delimiter around nested blocks. An alert keeps its label and
+shows an optional title in bold. Both `:::tip Save` and `:::tip[Save]` work.
+
+| Opening line | Default label |
+| --- | --- |
+| `:::info`, `:::note`, `:::message` | NOTE |
+| `:::tip` | TIP |
+| `:::warning`, `:::caution` | WARNING |
+| `:::danger`, `:::message alert` | CAUTION |
+
+MyST `:::{caution}` retains its CAUTION label. Use `:::details` with a
+plain-text title for a section the reader can expand. The contents are
+included in the HTML even when the section is closed. Apply the publication
+controls above to exclude private material.
+
+```markdown
+::::details Keyboard shortcuts
+:::tip[Save]
+Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save the current file.
+:::
+::::
+```
+
+Inline `<kbd>` pairs around plain text on one line produce keyboard labels
+such as `[Ctrl]+[S]` in the document, headings and table of contents. Mark
+generates the HTML from the escaped label. Tags with attributes, incomplete
+pairs and code examples stay literal.
+
+### Prompts
+
+Use a `prompt` fence for plain text a reader can paste into an assistant.
+The optional `title="…"` labels the block. The renderer preserves the text and
+escapes HTML. A host can offer a copy button on the rendered block.
+
+~~~markdown
+```prompt title="Compare two TLS observations"
+List the negotiated key exchange group and the server authentication signature
+for each connection. Mark any field that is missing from the output.
+```
+~~~
+
+### Patch and subtitle previews
+
+Use the `preview` flag to publish a unified patch or a text transcript.
+Each fence accepts an optional `title="…"`.
+
+~~~markdown
+```diff preview title="Reception guide"
+--- old.txt
++++ new.txt
+@@ -1 +1 @@
+-Bring your receipt.
++Bring your reception number.
+```
+
+```vtt preview title="Reception desk"
+WEBVTT
+
+00:01.000 --> 00:04.500
+<v Clerk>Please keep your reception number.</v>
+```
+~~~
+
+- `diff preview` and `patch preview` show unified hunks with separate old
+  and new line numbers. Git file headers, metadata such as renames, and
+  missing final newlines are shown. Combined merge diffs and Git binary
+  patch payloads fall back to fenced source.
+- `vtt preview` (also `webvtt preview`) and `srt preview` produce selectable
+  text with time ranges, line breaks, and basic cue formatting. WebVTT voice
+  names are shown as text. WebVTT style, region, and placement instructions
+  apply to video playback and are skipped for the transcript.
+
+These previews use the core Rust module and work with
+`--no-default-features`. In Sites builds, enable native fences and supply
+`sorane-render` to publish the HTML. A normal language fence without
+`preview` stays a code block.
+
+Format references include [Git patch format](https://git-scm.com/docs/diff-format#_generating_patch_text_with_p),
+[WebVTT](https://www.w3.org/TR/webvtt/), and the
+[Library of Congress description of SRT](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml).
+
+
+## Syntax and rendering
+
+- CommonMark blocks and inlines, plus pipe tables with alignment, task lists,
+  strikethrough, and named footnotes with return links.
+- Explicit heading IDs such as `## 手続 {#apply}` and stable, unique generated
+  IDs. The heading inventory is in document order.
+- A MyST heading label such as `(review)=` on its own line immediately before
+  a heading supplies its ID. An explicit heading ID takes precedence.
+  `{ref}` with a code-span argument such as `手続の案内 <review>` links to the
+  heading, including forward references. Obsidian-style
+  `[[#申請の流れ|手順]]` links by heading ID or title within the document.
+  Unresolved references and references to duplicated explicit labels retain
+  their source.
+- GFM tables accept the Docs suffix markers `<!-- colspan:2 -->` and
+  `<!-- vmerge:start -->` / `<!-- vmerge:continue -->`. The cells covered by
+  a merge must be empty. Vertical continuations must match the start column
+  and width within the same HTML row group.
+- A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
+  linked to those heading IDs, including headings following the marker.
+- To read old manuscripts with a leading `word-bibliography` fence, build
+  with `--features legacy-word-bibliography`. This optional importer is
+  excluded from the default, compact and split builds. Without it, Mark
+  omits the leading metadata from HTML, reports `invalid_bibliography` and
+  retains the source in `Document.fences`. For migration, use a leading
+  `csl-json preview` block with the old tags as entry IDs.
+  Citations such as `{{cite:Tanaka:1041#12–15}}`
+  link to numbered entries in `::: bibliography` or `::: bibliography 1041`.
+  Without a marker, the list follows the document when a citation resolves.
+  Numbers follow source order, and locale suffixes use the same numeric style.
+- Ruby using `{漢字|かんじ}`, `漢字《かんじ》`, or `｜親文字《よみ》`. Escape a pipe as
+  `\|` inside a pipe table. `==highlight==`, `++underline++`, `^superscript^`, and
+  `~subscript~` are also supported.
+- `[25]{.tcy}` combines characters in vertical text. `《《傍点》》` and
+  `[傍点]{.em}` add emphasis dots. Sites supplies CSS for the generated
+  `.sorane-tcy` and `.sorane-emphasis` spans. Standalone consumers can style
+  them with `text-combine-upright: all` and `text-emphasis: filled dot`.
+- Callouts using `> [!WARNING] Title`, including `+` and `-` for disclosure
+  state. `x-ibis-blocks` in the front matter can supply a title and tone.
+- `[[term:id]]` and `[[term:id|label]]` resolve against a supplied glossary.
+  Unresolved terms produce a visible label and a diagnostic.
+- Inline `$…$`, display `$$…$$`, and `math`, `latex`, or `tex` fences render to
+  MathML. Invalid formulas produce escaped source and a diagnostic.
+- Relative `.md` links become `.html`. Apart from the keyboard notation above,
+  raw HTML is shown as text. Unsafe URL schemes are stripped while keeping
+  the label. Markdown processing does not read files or make network requests.
+- Recognized diagram and specification fences render using the Rust engines
+  below. The document still contains their original source in its fence inventory.
