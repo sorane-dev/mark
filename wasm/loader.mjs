@@ -57,6 +57,18 @@ export async function lintJson(source, optionsJson, lintOptionsJson) {
   return core.lint_json(source, optionsJson, lintOptionsJson);
 }
 
+/** Split the selected document edition into structured chunks using the core module alone. */
+export async function chunksJson(source, optionsJson, chunkOptionsJson) {
+  const core = await load("core");
+  return core.chunks_json(source, optionsJson, chunkOptionsJson);
+}
+
+/** Export edition-filtered, variable-expanded Markdown using the core module alone. */
+export async function resolveMarkdown(source, optionsJson, resolveOptionsJson) {
+  const core = await load("core");
+  return core.resolve_markdown(source, optionsJson, resolveOptionsJson);
+}
+
 /** Check a traceability fence against explicit Markdown and Gherkin sources. */
 export async function checkTraceabilityJson(source, targetsJson, optionsJson) {
   const specifications = await load("specifications");
@@ -141,4 +153,20 @@ export async function fenceHtml(source, info, themeYaml, themeTokens) {
 export async function previewJson(source, format) {
   const core = await load("core");
   return core.preview_json(source, format);
+}
+
+/** Render a standalone HTML5 document with lazy-loaded fence modules and optional theme. */
+export async function renderStandaloneHtml(
+  source,
+  optionsJson,
+  standaloneOptionsJson,
+  themeYaml,
+  themeTokens,
+) {
+  const core = await load("core");
+  const documentJson = (themeYaml != null || themeTokens != null)
+    ? await renderThemedJson(source, themeYaml ?? "", themeTokens, optionsJson)
+    : await renderJson(source, optionsJson);
+  const parsed = JSON.parse(documentJson);
+  return core.wrap_standalone_html(documentJson, parsed.stylesheet?.css, standaloneOptionsJson);
 }

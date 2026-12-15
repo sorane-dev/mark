@@ -25,6 +25,7 @@ mod calendar;
 mod canvas;
 #[cfg(feature = "diagrams")]
 mod chart;
+mod chunk;
 mod citations;
 mod crossrefs;
 mod disclosure;
@@ -39,6 +40,7 @@ mod map;
 mod metadata;
 mod myst;
 mod notes;
+mod output;
 mod patch;
 mod preview;
 mod publication;
@@ -71,12 +73,17 @@ pub use analyze::{
     AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, LabelKind, LinkKind, TextSpan,
     analyze,
 };
+pub use chunk::{ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use fence::{
     FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
 };
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
+};
+pub use output::{
+    ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,
+    standalone_html_from_document,
 };
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
@@ -321,6 +328,119 @@ mod wasm {
             serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
         }
 
+        /// Split the selected document edition into structured chunks as JSON.
+        #[wasm_bindgen]
+        pub fn chunks_json(
+            source: &str,
+            options_json: Option<String>,
+            chunk_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let chunk_options = match chunk_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::ChunkOptions::default(),
+            };
+            let chunks = crate::chunk(source, &options(options_json)?, &chunk_options)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&chunks).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Export edition-filtered, variable-expanded Markdown.
+        #[wasm_bindgen]
+        pub fn resolve_markdown(
+            source: &str,
+            options_json: Option<String>,
+            resolve_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let resolve_options = match resolve_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::ResolveOptions::default(),
+            };
+            crate::resolve_markdown(source, &options(options_json)?, &resolve_options)
+                .map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Render a complete standalone HTML5 document with embedded CSS.
+        #[wasm_bindgen]
+        pub fn render_standalone_html(
+            source: &str,
+            options_json: Option<String>,
+            standalone_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let standalone = parse_standalone_options(standalone_options_json)?;
+            crate::render_standalone(source, &options(options_json)?, None, &standalone)
+                .map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Wrap an already rendered JSON document (e.g. from split Wasm) into standalone HTML5.
+        #[wasm_bindgen]
+        pub fn wrap_standalone_html(
+            document_json: &str,
+            theme_css: Option<String>,
+            standalone_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            #[derive(serde::Deserialize)]
+            struct DocView {
+                html: String,
+                #[serde(default)]
+                metadata: Option<MetaView>,
+                #[serde(default)]
+                headings: Vec<HeadingView>,
+            }
+            #[derive(serde::Deserialize)]
+            struct MetaView {
+                #[serde(default)]
+                values: std::collections::BTreeMap<String, serde_json::Value>,
+            }
+            #[derive(serde::Deserialize)]
+            struct HeadingView {
+                #[serde(default)]
+                level: u8,
+                #[serde(default)]
+                id: String,
+                #[serde(default)]
+                text: String,
+            }
+
+            let doc: DocView = serde_json::from_str(document_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let standalone = parse_standalone_options(standalone_options_json)?;
+            let metadata = doc.metadata.map(|m| crate::Metadata {
+                format: crate::MetadataFormat::Yaml,
+                values: m.values,
+            });
+            let headings: Vec<crate::Heading> = doc
+                .headings
+                .into_iter()
+                .map(|h| crate::Heading {
+                    level: h.level,
+                    id: h.id,
+                    text: h.text,
+                })
+                .collect();
+            Ok(crate::output::standalone_html_parts(
+                &doc.html,
+                metadata.as_ref(),
+                &headings,
+                theme_css.as_deref(),
+                &standalone,
+            ))
+        }
+
+        fn parse_standalone_options(
+            standalone_options_json: Option<String>,
+        ) -> Result<crate::StandaloneOptions, JsError> {
+            match standalone_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
+                }
+                None => Ok(crate::StandaloneOptions::default()),
+            }
+        }
+
         /// A validated theme shared by stylesheet generation and lazy fence modules.
         #[wasm_bindgen]
         pub struct CompiledTheme(Theme);
@@ -388,6 +508,23 @@ mod wasm {
                 let document = document_with_fences(source, results_json, options_json)?;
                 let result = crate::theme_document(document, &self.0);
                 serde_json::to_string(&result).map_err(|error| JsError::new(&error.to_string()))
+            }
+
+            /// Render a complete standalone HTML5 document styled with this compiled theme.
+            pub fn render_standalone_html(
+                &self,
+                source: &str,
+                options_json: Option<String>,
+                standalone_options_json: Option<String>,
+            ) -> Result<String, JsError> {
+                let standalone = parse_standalone_options(standalone_options_json)?;
+                crate::render_standalone(
+                    source,
+                    &options(options_json)?,
+                    Some(&self.0),
+                    &standalone,
+                )
+                .map_err(|error| JsError::new(&error.to_string()))
             }
         }
 

@@ -210,6 +210,7 @@ pub(crate) struct AnalysisContext<'a> {
     pub(crate) analysis: DocumentAnalysis,
     pub(crate) line_index: LineIndex<'a>,
     pub(crate) body: SelectedBody<'a>,
+    pub(crate) heading_body_starts: Vec<usize>,
     pub(crate) prose_segments: Vec<ProseSegment>,
     pub(crate) extra_anchors: HashSet<String>,
 }
@@ -247,6 +248,7 @@ pub(crate) fn analyze_internal<'a>(
             },
             line_index,
             body,
+            heading_body_starts: Vec::new(),
             prose_segments: Vec::new(),
             extra_anchors: HashSet::new(),
         });
@@ -264,6 +266,7 @@ pub(crate) fn analyze_internal<'a>(
     anchors.explicit.extend(crossrefs.ids().cloned());
 
     let mut headings = Vec::new();
+    let mut heading_body_starts = Vec::new();
     let mut labels = Vec::new();
     let mut links = Vec::new();
     let mut images = Vec::new();
@@ -338,6 +341,7 @@ pub(crate) fn analyze_internal<'a>(
                     text = format!("{label}: {text}");
                 }
                 let resolved_id = anchors.next(requested, &text);
+                heading_body_starts.push(normalized.original(range.start).min(body.text.len()));
                 headings.push(AnalyzedHeading {
                     level: *level as u8,
                     id: resolved_id,
@@ -717,6 +721,7 @@ pub(crate) fn analyze_internal<'a>(
         },
         line_index,
         body,
+        heading_body_starts,
         prose_segments,
         extra_anchors,
     })
