@@ -148,8 +148,12 @@ fn render_inner(
     if grid.width() > 2400 || grid.height() > 6000 {
         return Err("ABNF diagram is too large; select a rule with rule=".into());
     }
-    let mut diagram = Diagram::with_default_css(grid);
-    let mut css = String::from("svg.railroad { background: transparent; }");
+    let mut diagram = Diagram::new(grid);
+    let mut css = String::from("svg.railroad { background: transparent; }\n");
+    let default_body = railroad::DEFAULT_CSS
+        .split_once('}')
+        .map_or(railroad::DEFAULT_CSS, |(_, rest)| rest.trim_start());
+    css.push_str(default_body);
     if let Some(theme) = theme {
         let text_color = theme.color("text");
         let accent = theme
@@ -160,7 +164,7 @@ fn render_inner(
         if let Some(color) = accent {
             write!(
                 css,
-                " svg.railroad path, svg.railroad .annotation > path.annotation-direction {{ stroke: {color}; }}\
+                "\nsvg.railroad path, svg.railroad .annotation > path.annotation-direction {{ stroke: {color}; }}\
                  svg.railroad rect, svg.railroad .annotation > path.annotation-marker, svg.railroad g.labeledbox > rect {{ stroke: {color}; }}\
                  svg.railroad .continuation circle, svg.railroad .continuation-start circle, svg.railroad .continuation-end circle {{ fill: {color}; }}\
                  svg.railroad text.comment {{ fill: {color}; }}"
@@ -170,12 +174,12 @@ fn render_inner(
         if let Some(fill) = surface_subtle {
             write!(
                 css,
-                " svg.railroad rect, svg.railroad .annotation > path.annotation-marker {{ fill: {fill}; }}"
+                "\nsvg.railroad rect, svg.railroad .annotation > path.annotation-marker {{ fill: {fill}; }}"
             )
             .unwrap();
         }
         if let Some(text) = text_color {
-            write!(css, " svg.railroad text {{ fill: {text}; }}").unwrap();
+            write!(css, "\nsvg.railroad text {{ fill: {text}; }}").unwrap();
         }
     }
     diagram.add_css(&css);

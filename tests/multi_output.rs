@@ -267,6 +267,21 @@ fn render_standalone_builds_complete_html_with_print_styles_and_theme() {
     assert!(themed.contains("<html lang=\"en-US\">"));
     assert!(themed.contains("<title>Custom</title>"));
     assert!(themed.contains("#1d4ed8"));
+
+    let dark_theme =
+        Theme::from_yaml("colors:\n  surface: \"#0f172a\"\n  text: \"#f8fafc\"\n").unwrap();
+    let dark_standalone = render_standalone(
+        en_doc,
+        &RenderOptions::default(),
+        Some(&dark_theme),
+        &StandaloneOptions::default(),
+    )
+    .unwrap();
+    let body_pos = dark_standalone
+        .find("body { background: #0f172a; color: #f8fafc; }")
+        .expect("dark body override");
+    let print_pos = dark_standalone.find("@media print").expect("print rules");
+    assert!(body_pos < print_pos, "{dark_standalone}");
 }
 
 #[test]

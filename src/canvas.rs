@@ -160,8 +160,9 @@ fn render_inner(
     let edge_fallback = theme.and_then(|t| t.color("primary")).unwrap_or("#46596d");
     let border_fallback = theme.and_then(|t| t.color("primary")).unwrap_or("#64748b");
     let card_fill = theme
-        .and_then(|t| t.color("surface_subtle"))
+        .and_then(|t| t.color("surface_subtle").or_else(|| t.color("surface")))
         .unwrap_or("#fff");
+    let halo = theme.and_then(|t| t.color("surface"));
     let ink = theme.and_then(|t| t.color("text")).unwrap_or("#182435");
 
     let mut edge_ids = HashSet::new();
@@ -316,7 +317,7 @@ fn render_inner(
         node.render(&mut svg, index, border_fallback, card_fill, ink)?;
     }
     for edge in &prepared_edges {
-        render_prepared_edge(&mut svg, edge, ink, card_fill);
+        render_prepared_edge(&mut svg, edge, ink, halo);
     }
     svg.push_str("</svg>");
     if svg_only {
@@ -523,7 +524,7 @@ fn facing(from: &Node, to: &Node) -> Side {
     }
 }
 
-fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>, ink: &str, halo: &str) {
+fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>, ink: &str, halo: Option<&str>) {
     let start_marker = if edge.from_arrow {
         format!(" marker-start=\"url(#{})\"", edge.marker_id)
     } else {
@@ -541,9 +542,12 @@ fn render_prepared_edge(svg: &mut String, edge: &PreparedEdge<'_>, ink: &str, ha
     )
     .unwrap();
     if let Some(label) = edge.label {
+        let halo_attr = halo
+            .map(|h| format!(" stroke=\"{h}\" stroke-width=\"3\" paint-order=\"stroke\""))
+            .unwrap_or_default();
         write!(
             svg,
-            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="{ink}" stroke="{halo}" stroke-width="3" paint-order="stroke">{}</text>"##,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="sans-serif" font-size="13" fill="{ink}"{halo_attr}>{}</text>"##,
             edge.mx,
             edge.my,
             escape(label)

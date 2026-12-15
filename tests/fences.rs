@@ -21,17 +21,7 @@ fn generated_diagrams_use_transparent_canvases_and_keep_explicit_fills() {
     }) {
         let image =
             support::decode_svg(&render_fence(&fence.source, &fence.info).unwrap().unwrap());
-        let document = roxmltree::Document::parse(&image).unwrap();
-        let root = document.root_element();
-        assert!(
-            !root.children().any(|node| {
-                node.has_tag_name("rect")
-                    && node.attribute("width") == root.attribute("width")
-                    && node.attribute("height") == root.attribute("height")
-            }),
-            "{}",
-            fence.language
-        );
+        support::assert_transparent_svg_raw(&image, &fence.language);
     }
 
     let image = |source: &str, info: &str| {
@@ -1697,4 +1687,328 @@ fn render_fence_svg_returns_raw_svg_for_svg_fences_and_none_for_others() {
         )
         .is_none()
     );
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn plantuml_chronology_timing_salt_scale_and_style_preserve_transparency() {
+    let chronology = support::decode_svg(
+        &render_fence(
+            "@startchronology\n2026-01-01 : Launch\n2026-06-01 : GA\n@endchronology",
+            "plantuml",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&chronology, "plantuml chronology");
+
+    let timing = support::decode_svg(
+        &render_fence(
+            "@startuml\nrobust \"Web\" as W\nconcise \"DB\" as D\n@0\nW is Idle\nD is Off\n@100\nW is Busy\nD is On\n@enduml",
+            "plantuml",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&timing, "plantuml timing");
+
+    let salt_scaled = support::decode_svg(
+        &render_fence(
+            "@startsalt\nscale 1.5\n{\n  Login | \"user\"\n}\n@endsalt",
+            "plantuml",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&salt_scaled, "plantuml salt+scale");
+    assert!(
+        !salt_scaled.contains(r#"data-salt-style="canvas""#),
+        "{salt_scaled}"
+    );
+
+    let nested_style = support::decode_svg(
+        &render_fence(
+            "@startuml\n<style>\nstateDiagram {\n  note {\n    BackgroundColor #fef3c7\n  }\n}\n</style>\n[*] --> Idle\nnote right of Idle : Wait\n@enduml",
+            "plantuml",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&nested_style, "plantuml nested style note bg");
+
+    let root_style = support::decode_svg(
+        &render_fence(
+            "@startuml\n<style>\nsequenceDiagram {\n  BackgroundColor #e8ddba\n}\n</style>\nAlice -> Bob: Hello\n@enduml",
+            "plantuml",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert!(
+        root_style.contains(r##"fill="#e8ddba""##),
+        "expected explicit sequenceDiagram <style> background preserved: {root_style}"
+    );
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn mermaid_zenuml_and_state_composite_handle_transparent_and_dark_themes() {
+    use sorane_mark::{Theme, render_fence_with_theme};
+
+    let zenuml = support::decode_svg(
+        &render_fence("zenuml\n    title Demo\n    Alice->Bob: Hello", "mermaid")
+            .unwrap()
+            .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&zenuml, "mermaid zenuml");
+    assert!(zenuml.contains("participant-box"), "{zenuml}");
+
+    let explicit_zenuml = support::decode_svg(
+        &render_fence(
+            "---\nconfig:\n  themeVariables:\n    backgroundColor: '#e8ddba'\n---\nzenuml\n    Alice->Bob: Hello",
+            "mermaid",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert!(
+        explicit_zenuml.contains(".zenuml .frame-border-inner { fill: #e8ddba;"),
+        "{explicit_zenuml}"
+    );
+
+    let dark = Theme::from_yaml(
+        "colors:\n  surface: '#0f172a'\n  surface_subtle: '#1e293b'\n  text: '#f8fafc'\n  primary: '#38bdf8'\n",
+    )
+    .unwrap();
+    let state = support::decode_svg(
+        &render_fence_with_theme(
+            "stateDiagram-v2\n    state Composite {\n        [*] --> Inner\n    }",
+            "mermaid",
+            &dark,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&state, "dark themed mermaid state composite");
+    assert!(state.contains("#1e293b"), "{state}");
+}
+
+#[cfg(feature = "grammars")]
+#[test]
+fn abnf_preview_renders_single_transparent_style_without_beige_fallback() {
+    let svg = support::decode_svg(
+        &render_fence("rule = \"ok\" / \"err\"", "abnf preview")
+            .unwrap()
+            .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&svg, "abnf preview");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert_eq!(
+        doc.descendants()
+            .filter(|n| n.has_tag_name("style"))
+            .count(),
+        1,
+        "{svg}"
+    );
+    assert!(svg.contains("background: transparent"), "{svg}");
+    assert!(!svg.contains("hsl(30, 20%, 95%)"), "{svg}");
+    assert!(!svg.contains("linear-gradient"), "{svg}");
+}
+
+#[cfg(feature = "browser-mockups")]
+#[test]
+fn browser_mockups_omit_unauthored_background_while_keeping_authored_fills() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sorane_mark::{Theme, render_fence_with_theme};
+
+    let decode_png = |html: &str| {
+        let b64 = html
+            .split("data:image/png;base64,")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let bytes = STANDARD.decode(b64).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(bytes[25], 6, "expected RGBA PNG color_type=6");
+        bytes
+    };
+
+    let unauthored = decode_png(
+        &render_fence("<main>hi</main>", "browser html width=160 height=120")
+            .unwrap()
+            .unwrap(),
+    );
+    let explicit_transparent = decode_png(
+        &render_fence(
+            "<style>body{background:transparent}</style><main>hi</main>",
+            "browser html width=160 height=120",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert_eq!(unauthored, explicit_transparent);
+
+    let white_bg = decode_png(
+        &render_fence(
+            "<style>body{background:#fff}</style><main>hi</main>",
+            "browser html width=160 height=120",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert_ne!(unauthored, white_bg);
+
+    let authored_bg = decode_png(
+        &render_fence(
+            "<style>body{background:#f0f9ff}</style><main>hi</main>",
+            "browser html width=160 height=120",
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert_ne!(unauthored, authored_bg);
+
+    let dark = Theme::from_yaml(
+        "colors:\n  surface: '#0f172a'\n  surface_subtle: '#1e293b'\n  text: '#f8fafc'\n  primary: '#38bdf8'\n",
+    )
+    .unwrap();
+    let plain_unthemed = decode_png(
+        &render_fence("https://example.org\nHello", "browser width=200 height=140")
+            .unwrap()
+            .unwrap(),
+    );
+    let plain_dark = decode_png(
+        &render_fence_with_theme(
+            "https://example.org\nHello",
+            "browser width=200 height=140",
+            &dark,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    assert_ne!(plain_unthemed, plain_dark);
+}
+
+#[cfg(all(feature = "diagrams", feature = "maps", feature = "canvases"))]
+#[test]
+fn dark_theme_diagrams_charts_maps_and_canvases_omit_white_assumptions() {
+    use sorane_mark::{Theme, render_fence_with_theme};
+
+    let dark = Theme::from_yaml(
+        r##"
+colors:
+  surface: "#0f172a"
+  surface_subtle: "#1e293b"
+  text: "#f8fafc"
+  primary: "#38bdf8"
+  chart: ["#38bdf8", "#34d399", "#fbbf24"]
+"##,
+    )
+    .unwrap();
+
+    let dot = render_fence_with_theme("digraph { A -> B [label=\"edge\"] }", "dot", &dark)
+        .unwrap()
+        .unwrap();
+    support::assert_transparent_svg(&dot, "dark dot");
+    let dot_svg = support::decode_svg(&dot);
+    assert!(!dot_svg.contains("fill=\"#FFF\""), "{dot_svg}");
+
+    let d2 = render_fence_with_theme("a -> b: hi", "d2", &dark)
+        .unwrap()
+        .unwrap();
+    support::assert_transparent_svg(&d2, "dark d2");
+    let d2_svg = support::decode_svg(&d2);
+    assert!(!d2_svg.contains("fill=\"#FFF\""), "{d2_svg}");
+
+    let column = render_fence_with_theme(
+        "type: column\ntitle: Dark\ncategories: [A, B]\nseries:\n  - { name: S1, values: [10, 20] }\n",
+        "chart",
+        &dark,
+    )
+    .unwrap()
+    .unwrap();
+    support::assert_transparent_svg(&column, "dark column chart");
+    let column_svg = support::decode_svg(&column);
+    assert!(
+        column_svg.contains("#F8FAFC") || column_svg.contains("#f8fafc"),
+        "{column_svg}"
+    );
+
+    let timeline_chart = render_fence_with_theme(
+        "type: timeline\ntitle: Roadmap\nperiods:\n  - { label: Alpha, start: 2026-01-01, end: 2026-03-31 }\n",
+        "chart",
+        &dark,
+    )
+    .unwrap()
+    .unwrap();
+    support::assert_transparent_svg(&timeline_chart, "dark timeline chart");
+
+    let bpmn_xml = concat!(
+        r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" "#,
+        r#"xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" "#,
+        r#"xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" "#,
+        r#"xmlns:di="http://www.omg.org/spec/DD/20100524/DI">"#,
+        r#"<process id="p"><startEvent id="s" name="Start"><messageEventDefinition/></startEvent>"#,
+        r#"<exclusiveGateway id="g"/><sequenceFlow id="f" sourceRef="s" targetRef="g" name="go"/></process>"#,
+        r#"<bpmndi:BPMNDiagram><bpmndi:BPMNPlane bpmnElement="p">"#,
+        r#"<bpmndi:BPMNShape bpmnElement="s"><dc:Bounds x="10" y="20" width="36" height="36"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="g"><dc:Bounds x="100" y="16" width="44" height="44"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="f"><di:waypoint x="46" y="38"/><di:waypoint x="100" y="38"/></bpmndi:BPMNEdge>"#,
+        r#"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>"#,
+    );
+    let unthemed_bpmn = support::decode_svg(&render_fence(bpmn_xml, "bpmn").unwrap().unwrap());
+    assert!(!unthemed_bpmn.contains("fill=\"white\""), "{unthemed_bpmn}");
+    assert!(
+        !unthemed_bpmn.contains("stroke=\"#ffffff\""),
+        "{unthemed_bpmn}"
+    );
+    let dark_bpmn = support::decode_svg(
+        &render_fence_with_theme(bpmn_xml, "bpmn", &dark)
+            .unwrap()
+            .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&dark_bpmn, "dark bpmn");
+    assert!(dark_bpmn.contains("#1e293b"), "{dark_bpmn}");
+    assert!(dark_bpmn.contains("#0f172a"), "{dark_bpmn}");
+    assert!(!dark_bpmn.contains("#fef3c7"), "{dark_bpmn}");
+
+    let canvas = support::decode_svg(
+        &render_fence_with_theme(
+            r#"{"nodes":[{"id":"a","type":"text","text":"A","x":0,"y":0,"width":80,"height":40},{"id":"b","type":"text","text":"B","x":160,"y":0,"width":80,"height":40}],"edges":[{"id":"e1","fromNode":"a","toNode":"b","label":"go"}]}"#,
+            "jsoncanvas",
+            &dark,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&canvas, "dark jsoncanvas");
+    assert!(canvas.contains("stroke=\"#0f172a\""), "{canvas}");
+    assert!(canvas.contains("fill=\"#1e293b\""), "{canvas}");
+
+    let geojson = support::decode_svg(
+        &render_fence_with_theme(
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Spot"},"geometry":{"type":"Point","coordinates":[139.75,35.68]}}]}"#,
+            "geojson scale=true north=true legend=true",
+            &dark,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&geojson, "dark geojson");
+    assert!(geojson.contains("fill=\"#f8fafc\""), "{geojson}");
+    assert!(geojson.contains("stroke=\"#0f172a\""), "{geojson}");
+
+    let gpx = support::decode_svg(
+        &render_fence_with_theme(
+            r#"<gpx version="1.1"><trk><name>Route</name><trkseg><trkpt lat="35.6" lon="139.7"><ele>40</ele></trkpt><trkpt lat="35.7" lon="139.8"><ele>60</ele></trkpt></trkseg></trk></gpx>"#,
+            "gpx preview view=profile",
+            &dark,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    support::assert_transparent_svg_raw(&gpx, "dark gpx profile");
+    assert!(gpx.contains("fill=\"#f8fafc\""), "{gpx}");
 }

@@ -525,7 +525,7 @@ mod wasm {
                 if !chart.is_empty() {
                     colors.insert("chart".into(), serde_json::json!(chart));
                 }
-                for role in ["text", "primary", "surface_subtle"] {
+                for role in ["surface", "text", "primary", "surface_subtle"] {
                     if let Some(value) = self.0.color(role) {
                         colors.insert(role.into(), serde_json::Value::String(value.to_owned()));
                     }

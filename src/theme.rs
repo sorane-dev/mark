@@ -163,6 +163,8 @@ impl Theme {
             #[serde(default)]
             chart: Vec<Value>,
             #[serde(default)]
+            surface: Option<Value>,
+            #[serde(default)]
             text: Option<Value>,
             #[serde(default)]
             primary: Option<Value>,
@@ -182,6 +184,7 @@ impl Theme {
             .collect::<Result<Vec<_>, _>>()?;
         let mut properties = BTreeMap::new();
         for (key, property, raw) in [
+            ("surface", "surface", tokens.colors.surface.as_ref()),
             ("text", "text", tokens.colors.text.as_ref()),
             ("primary", "primary", tokens.colors.primary.as_ref()),
             (
@@ -258,6 +261,19 @@ impl Theme {
     pub fn color(&self, role: &str) -> Option<&str> {
         let (_, property) = COLORS.iter().find(|&&(key, _)| key == role)?;
         self.properties.get(property).map(String::as_str)
+    }
+
+    #[cfg_attr(not(feature = "diagrams"), allow(dead_code))]
+    pub(crate) fn is_dark(&self) -> bool {
+        if let Some(luma) = self.color("surface").and_then(hex_luma) {
+            return luma < 128.0;
+        }
+        if let Some(luma) = self.color("surface_subtle").and_then(hex_luma) {
+            return luma < 128.0;
+        }
+        self.color("text")
+            .and_then(hex_luma)
+            .is_some_and(|luma| luma >= 128.0)
     }
 
     /// Deterministic 64-bit fingerprint of the theme's resolved tokens and palette.
@@ -450,6 +466,18 @@ fn font(value: &str) -> Result<String, ThemeError> {
     Ok(result)
 }
 
+#[cfg_attr(not(feature = "diagrams"), allow(dead_code))]
+fn hex_luma(hex: &str) -> Option<f64> {
+    let digits = hex.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.is_ascii() {
+        return None;
+    }
+    let r = f64::from(u8::from_str_radix(&digits[0..2], 16).ok()?);
+    let g = f64::from(u8::from_str_radix(&digits[2..4], 16).ok()?);
+    let b = f64::from(u8::from_str_radix(&digits[4..6], 16).ok()?);
+    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::Theme;
@@ -457,13 +485,15 @@ mod tests {
     #[test]
     fn from_chart_tokens_json_parses_valid_and_rejects_invalid() {
         let theme = Theme::from_chart_tokens_json(
-            r##"{"colors":{"chart":["#123456","#abcdef"],"text":"#111827","primary":"#2563eb","surface_subtle":"#f3f4f6"}}"##,
+            r##"{"colors":{"chart":["#123456","#abcdef"],"surface":"#0f172a","text":"#f8fafc","primary":"#2563eb","surface_subtle":"#1e293b"}}"##,
         )
         .unwrap();
         assert_eq!(theme.chart_colors(), ["#123456", "#abcdef"]);
-        assert_eq!(theme.color("text"), Some("#111827"));
+        assert_eq!(theme.color("surface"), Some("#0f172a"));
+        assert_eq!(theme.color("text"), Some("#f8fafc"));
         assert_eq!(theme.color("primary"), Some("#2563eb"));
-        assert_eq!(theme.color("surface_subtle"), Some("#f3f4f6"));
+        assert_eq!(theme.color("surface_subtle"), Some("#1e293b"));
+        assert!(theme.is_dark());
         assert!(
             Theme::from_chart_tokens_json(r##"{"colors":{"chart":["not-a-color"]}}"##).is_err()
         );

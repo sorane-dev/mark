@@ -204,6 +204,7 @@ fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String>
             }
             insert_if_absent(vars, "primaryColor", subtle);
             insert_if_absent(vars, "clusterBkg", subtle);
+            insert_if_absent(vars, "compositeBackground", subtle);
         } else if let Some(primary) = t.color("primary") {
             insert_if_absent(vars, "primaryColor", primary);
         }
@@ -254,12 +255,116 @@ fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String>
             map_value(group).insert("backgroundColor".into(), Value::Str("transparent".into()));
         }
     }
-    let svg = diagram.to_svg(options);
+    let zenuml_background = if let Diagram::ZenUml(zen) = &diagram {
+        let explicit = zen
+            .sequence
+            .config
+            .raw
+            .as_ref()
+            .and_then(|raw| raw.get("themeVariables"))
+            .and_then(|vars| {
+                vars.get("zenuml")
+                    .and_then(|group| group.get("backgroundColor"))
+                    .or_else(|| {
+                        vars.get("sequence")
+                            .and_then(|group| group.get("backgroundColor"))
+                    })
+                    .or_else(|| vars.get("backgroundColor"))
+                    .or_else(|| vars.get("background"))
+            })
+            .and_then(|value| match value {
+                Value::Str(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+                _ => None,
+            });
+        Some(explicit)
+    } else {
+        None
+    };
+
+    let mut svg = diagram.to_svg(options);
+    if let Some(explicit_bg) = zenuml_background {
+        svg = normalize_zenuml_svg(svg, explicit_bg.as_deref(), themed);
+    }
     Ok(if super::validate_svg(&svg).is_err() {
         normalize_svg(svg)
     } else {
         svg
     })
+}
+
+fn normalize_zenuml_svg(
+    mut svg: String,
+    explicit_bg: Option<&str>,
+    themed: Option<&crate::Theme>,
+) -> String {
+    let border = themed.and_then(|t| t.color("primary")).unwrap_or("#666");
+    let box_fill = themed
+        .and_then(|t| t.color("surface_subtle"))
+        .unwrap_or("#fff");
+    let frame_fill = match explicit_bg {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("transparent") {
+                "none".to_owned()
+            } else {
+                crate::theme::color_literal(trimmed).unwrap_or_else(|| "none".to_owned())
+            }
+        }
+        None => "none".to_owned(),
+    };
+
+    let outer_rule = ".zenuml .frame-border-outer { fill: #666; }";
+    let inner_rule = ".zenuml .frame-border-inner, .zenuml .participant-box { fill: #fff; }";
+    let outer_replacement = ".zenuml .frame-border-outer { fill: none; }";
+    let inner_replacement = format!(
+        ".zenuml .frame-border-inner {{ fill: {frame_fill}; stroke: {border}; stroke-width: 1; }}\n.zenuml .participant-box {{ fill: {box_fill}; }}"
+    );
+
+    let replaced_outer = svg.contains(outer_rule);
+    if replaced_outer {
+        svg = svg.replacen(outer_rule, outer_replacement, 1);
+    }
+    let replaced_inner = svg.contains(inner_rule);
+    if replaced_inner {
+        svg = svg.replacen(inner_rule, &inner_replacement, 1);
+    }
+
+    let mut extra_css = String::new();
+    if !replaced_outer {
+        extra_css.push('\n');
+        extra_css.push_str(outer_replacement);
+    }
+    if !replaced_inner {
+        extra_css.push('\n');
+        extra_css.push_str(&inner_replacement);
+    }
+    if let Some(t) = themed {
+        use std::fmt::Write as _;
+        if let Some(ink) = t.color("text") {
+            let _ = write!(
+                extra_css,
+                "\n.zenuml, .zenuml .seq-number {{ color: {ink}; fill: {ink}; }}\n\
+                 .zenuml .participant-icon, .zenuml .message-line, .zenuml .return-line {{ stroke: {ink}; }}\n\
+                 .zenuml .arrow-head {{ fill: {ink}; stroke: {ink}; }}"
+            );
+        }
+        if let Some(primary) = t.color("primary") {
+            let _ = write!(
+                extra_css,
+                "\n.zenuml .frame-header-line, .zenuml .lifeline, .zenuml .participant-box, \
+                 .zenuml .fragment-border, .zenuml .group-outline, .zenuml .occurrence {{ stroke: {primary}; }}"
+            );
+        }
+        if let Some(subtle) = t.color("surface_subtle") {
+            let _ = write!(extra_css, "\n.zenuml .occurrence {{ fill: {subtle}; }}");
+        }
+    }
+    if !extra_css.is_empty()
+        && let Some(pos) = svg.find("</style>")
+    {
+        svg.insert_str(pos, &extra_css);
+    }
+    svg
 }
 
 fn diagram_config_mut(diagram: &mut Diagram) -> Option<&mut oxmaid::config::DiagramConfig> {

@@ -45,8 +45,10 @@ pub(crate) fn render_diagram(
             if !t.chart_colors().is_empty()
                 || t.color("text").is_some()
                 || t.color("primary").is_some()
-                || t.color("surface_subtle").is_some() =>
+                || t.color("surface_subtle").is_some()
+                || t.is_dark() =>
         {
+            let dark = t.is_dark();
             let mut hash = 0xcbf2_9ce4_8422_2325_u64;
             let mut mix = |tag: &str, value: &str| {
                 for b in tag.bytes() {
@@ -58,6 +60,9 @@ pub(crate) fn render_diagram(
                 }
                 hash = (hash ^ u64::from(b';')).wrapping_mul(0x0100_0000_01b3);
             };
+            if dark {
+                mix("mode", "dark");
+            }
             for c in t.chart_colors() {
                 mix("chart", c);
             }
@@ -67,7 +72,12 @@ pub(crate) fn render_diagram(
                 }
             }
             let name = format!("sorane-mark-t-{hash:016x}");
-            let mut custom = (*charts_rs::get_theme(charts_rs::THEME_LIGHT)).clone();
+            let base_theme = if dark {
+                charts_rs::THEME_DARK
+            } else {
+                charts_rs::THEME_LIGHT
+            };
+            let mut custom = (*charts_rs::get_theme(base_theme)).clone();
             custom.background_color.a = 0;
             if !t.chart_colors().is_empty() {
                 custom.series.colors = t
@@ -224,6 +234,20 @@ pub(super) struct ChartCommon {
     pub(super) theme_primary: Option<Color>,
     pub(super) theme_text: Option<Color>,
     pub(super) theme_surface_subtle: Option<Color>,
+    pub(super) is_dark: bool,
+}
+
+impl ChartCommon {
+    pub(super) fn y_axis_text(&self) -> Option<Color> {
+        self.theme_text.or_else(|| {
+            self.is_dark.then(|| {
+                charts_rs::get_theme(charts_rs::THEME_DARK)
+                    .y_axis
+                    .font
+                    .color
+            })
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -321,11 +345,25 @@ pub(super) fn apply_common_base(base: &mut charts_rs::ChartBase, common: ChartCo
     if !common.x_title.is_empty() {
         base.x_axis.title = common.x_title;
     }
+    if common.is_dark {
+        let dark = charts_rs::get_theme(charts_rs::THEME_DARK);
+        base.is_light = false;
+        base.title.font.color = dark.title.font.color;
+        base.sub_title.font.color = dark.sub_title.font.color;
+        base.legend.font.color = dark.legend.font.color;
+        base.x_axis.font.color = dark.x_axis.font.color;
+        base.x_axis.stroke_color = dark.x_axis.stroke_color;
+        base.grid.stroke_color = dark.grid.stroke_color;
+        base.series.label.font.color = dark.series.label.font.color;
+    }
     if let Some(ink) = common.theme_text {
         base.title.font.color = ink;
         base.sub_title.font.color = ink;
         base.legend.font.color = ink;
         base.x_axis.font.color = ink;
+        if common.is_dark {
+            base.series.label.font.color = ink;
+        }
     }
     if common.legend_show.is_some() {
         base.legend.show = common.legend_show;
@@ -539,6 +577,7 @@ pub(crate) fn render(
         theme_primary: theme_color("primary"),
         theme_text: theme_color("text"),
         theme_surface_subtle: theme_color("surface_subtle"),
+        is_dark: theme.is_some_and(crate::Theme::is_dark),
     };
 
     if extended::is_extended_kind(&common.kind) {
@@ -637,7 +676,7 @@ pub(crate) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             return draw!(plot);
         }
@@ -663,7 +702,7 @@ pub(crate) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             return draw!(plot);
         }
@@ -711,7 +750,7 @@ pub(crate) fn render(
             common.y_min,
             common.y_max,
             common.y_formatter.as_deref(),
-            common.theme_text,
+            common.y_axis_text(),
         );
         return draw!(plot);
     }
@@ -804,7 +843,7 @@ pub(crate) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }
@@ -816,7 +855,7 @@ pub(crate) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }
@@ -830,7 +869,7 @@ pub(crate) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }
