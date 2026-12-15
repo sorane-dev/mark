@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-16
 
 - **Added:** Legal and regular expression domain fences: `amendment` / `law-diff` comparison tables (新旧対照表) with grapheme-level `<ins>`/`<del>` diffs and Japanese `after-first` column ordering; DTD-safe `egov-law preview` / `law-provision preview` XML & YAML/JSON legal provisions with `article=` filtering and hanging-indent typography; and `regex preview` bounded pure-Rust railroad SVG diagrams.
 - **Added:** Infrastructure, security, container, and web crawl preview fences: `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview`, `dockerfile preview` / `containerfile preview`, `systemd preview` / `systemd-unit preview`, `nginx preview`, `robots preview` / `robots-txt preview`, and `sitemap preview`, with automatic secret masking and static operational/security audits.
