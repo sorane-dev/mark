@@ -54,6 +54,7 @@ mod publication;
 mod rdf;
 mod references;
 mod render;
+mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
 #[cfg(feature = "diagrams")]
@@ -104,6 +105,10 @@ pub use output::{
 };
 pub use policy::{
     PolicyItem, format_policies_plain_text, parse_policy_fence, parse_policy_refs_fence,
+};
+pub use sheet::{
+    SheetBanner, SheetCol, SheetPanel, SheetRow, SheetSpec, format_sheet_plain_text,
+    parse_sheet_fence,
 };
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.

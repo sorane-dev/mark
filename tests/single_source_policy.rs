@@ -436,5 +436,55 @@ fn toc_depth_and_section_directive_work_with_editions() {
         &Default::default(),
     )
     .unwrap();
-    assert!(md.contains("::: section break=next-page orientation=landscape columns=2 page_number=1"));
+    assert!(
+        md.contains("::: section break=next-page orientation=landscape columns=2 page_number=1")
+    );
+}
+
+#[test]
+fn sheet_fence_renders_html_and_expands_into_rag_chunks() {
+    let source = concat!(
+        "# 概要シート\n\n",
+        "```sheet\n",
+        "legend_frame: 重点計画（全体像）\n",
+        "banner:\n",
+        "  text: デジタル社会の実現に向けて\n",
+        "  sub: 官民協働で推進\n",
+        "rows:\n",
+        "  - arrow_between: true\n",
+        "    cols:\n",
+        "      - title: 国民向けサービス\n",
+        "        badge: Pillar 1\n",
+        "        items:\n",
+        "          - マイナンバーカード利活用拡大\n",
+        "      - title: 行政システム\n",
+        "        badge: Pillar 2\n",
+        "        items:\n",
+        "          - ガバメントクラウド移行\n",
+        "notes:\n",
+        "  - ※ 令和8年度末までに対応。\n",
+        "```\n",
+    );
+    let doc = render(source, &RenderOptions::default()).unwrap();
+    assert!(doc.html.contains("sorane-sheet"), "{}", doc.html);
+    assert!(doc.html.contains("重点計画（全体像）"), "{}", doc.html);
+    assert!(
+        doc.html.contains("デジタル社会の実現に向けて"),
+        "{}",
+        doc.html
+    );
+
+    let out = chunk(
+        source,
+        &RenderOptions::default(),
+        &ChunkOptions {
+            expand_structured_fences: true,
+            ..ChunkOptions::default()
+        },
+    )
+    .unwrap();
+    let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
+    assert!(joined.contains("[概要シート]"), "{joined}");
+    assert!(joined.contains("ガバメントクラウド移行"), "{joined}");
+    assert!(joined.contains("令和8年度末までに対応"), "{joined}");
 }

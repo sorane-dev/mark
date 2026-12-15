@@ -581,3 +581,42 @@ pre.sorane-code code {
   margin: 0;
   padding-inline-start: 1.25rem;
 }
+.sorane-sheet {
+  margin-block: 1rem;
+  font-size: .92em;
+}
+.sorane-sheet-frame {
+  border: 1.5px solid var(--sm-primary, var(--sorane-rule));
+  border-radius: var(--sm-radius-md, 6px);
+  padding: .8rem 1rem;
+}
+.sorane-sheet-frame-title {
+  display: inline-block;
+  font-weight: 700;
+  margin-bottom: .4rem;
+}
+.sorane-sheet-banner {
+  padding: .45rem .75rem;
+  border-radius: 4px;
+  background: var(--sorane-wash);
+  border-inline-start: 4px solid var(--sm-primary, var(--sorane-rule));
+  margin-bottom: .6rem;
+}
+.sorane-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: .65rem;
+  margin-bottom: .6rem;
+}
+.sorane-sheet-card {
+  border: 1px solid var(--sorane-rule);
+  border-radius: 4px;
+  padding: .55rem .75rem;
+}
+.sorane-sheet-card-header {
+  margin-bottom: .35rem;
+}
+.sorane-sheet-notes, .sorane-sheet-note {
+  font-size: .88em;
+  margin-top: .35rem;
+}

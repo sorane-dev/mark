@@ -811,6 +811,10 @@ fn expand_fence_text(
         }
         "roadmap" | "gantt" => format_roadmap_plain_text(source),
         "arch" | "c4" => format_arch_plain_text(source),
+        "sheet" | "overview-sheet" | "policy-sheet" => {
+            let spec = crate::sheet::parse_sheet_fence(source).ok()?;
+            Some(crate::sheet::format_sheet_plain_text(&spec))
+        }
         _ => None,
     }
 }
