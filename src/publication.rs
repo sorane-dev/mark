@@ -305,7 +305,7 @@ pub(crate) fn container_name(info: &str) -> Option<String> {
     }
     let name = trimmed.split_whitespace().next()?.to_ascii_lowercase();
     match name.as_str() {
-        "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" => None,
+        "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section" => None,
         _ => Some(name),
     }
 }

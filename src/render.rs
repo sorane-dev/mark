@@ -183,19 +183,25 @@ fn document_at_depth<'f>(
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
     if !renderer.toc_positions.is_empty() {
-        let mut toc =
-            String::from("<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>");
-        for heading in &renderer.document.headings {
-            toc.push_str(&format!(
-                "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
-                heading.level,
-                escape(&heading.id),
-                escape(&heading.text)
-            ));
-        }
-        toc.push_str("</ul></nav>\n");
-        for pos in renderer.toc_positions {
-            renderer.output[pos] = html(toc.clone());
+        for (pos, max_depth) in renderer.toc_positions {
+            let mut toc = String::from(
+                "<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>",
+            );
+            for heading in renderer
+                .document
+                .headings
+                .iter()
+                .filter(|h| h.level <= max_depth)
+            {
+                toc.push_str(&format!(
+                    "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
+                    heading.level,
+                    escape(&heading.id),
+                    escape(&heading.text)
+                ));
+            }
+            toc.push_str("</ul></nav>\n");
+            renderer.output[pos] = html(toc);
         }
     }
     renderer.notes.link_back(&mut renderer.output);
@@ -380,7 +386,7 @@ struct Renderer<'a, 'f> {
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
-    toc_positions: Vec<usize>,
+    toc_positions: Vec<(usize, u8)>,
     in_table: bool,
     table_depth: usize,
     math: Option<LatexToMathML>,
@@ -416,7 +422,8 @@ impl<'a> Renderer<'a, '_> {
                     events = &tail[2..];
                     continue;
                 }
-                Event::Start(Tag::Paragraph) if matches!(raw.trim(), "[TOC]" | "::: toc") => {
+                Event::Start(Tag::Paragraph) if parse_toc_directive(raw.trim()).is_some() => {
+                    let max_depth = parse_toc_directive(raw.trim()).unwrap_or(6);
                     let Some(end) = tail
                         .iter()
                         .position(|(event, _)| *event == Event::End(TagEnd::Paragraph))
@@ -424,7 +431,7 @@ impl<'a> Renderer<'a, '_> {
                         self.output.push(event.clone());
                         continue;
                     };
-                    self.toc_positions.push(self.output.len());
+                    self.toc_positions.push((self.output.len(), max_depth));
                     self.output.push(html(String::new()));
                     events = &tail[end + 1..];
                     continue;
@@ -1038,6 +1045,29 @@ impl<'a> Renderer<'a, '_> {
             message,
         });
     }
+}
+
+fn parse_toc_directive(trimmed: &str) -> Option<u8> {
+    if matches!(trimmed, "[TOC]" | "::: toc") {
+        return Some(6);
+    }
+    let rest = trimmed.strip_prefix("::: toc").or_else(|| {
+        trimmed
+            .strip_prefix("[TOC")
+            .and_then(|s| s.strip_suffix(']'))
+    })?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    for tok in rest.split_whitespace() {
+        if let Some(val) = tok.strip_prefix("depth=")
+            && let Ok(d) = val.parse::<u8>()
+            && (1..=6).contains(&d)
+        {
+            return Some(d);
+        }
+    }
+    Some(6)
 }
 
 fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {

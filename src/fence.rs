@@ -618,10 +618,8 @@ pub(crate) fn is_renderer_enabled(info: &str) -> bool {
     if let Some(module) = FenceModule::for_parts(language, attrs) {
         return module.is_enabled();
     }
-    if language == "typst" && attrs.split_whitespace().next() == Some("preview") {
-        return cfg!(all(feature = "typst-preview", not(target_arch = "wasm32")));
-    }
-    true
+    !(language == "typst" && attrs.split_whitespace().next() == Some("preview"))
+        || cfg!(all(feature = "typst-preview", not(target_arch = "wasm32")))
 }
 
 pub(crate) fn is_visual_fence(info: &str) -> bool {

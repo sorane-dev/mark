@@ -403,3 +403,38 @@ fn cli_supports_target_vars_include_dir_and_chunks_jsonl() {
     assert!(text.contains("マイナポータル登録者数"), "{text}");
     assert!(!stdout.contains("スライド用"), "{stdout}");
 }
+
+#[test]
+fn toc_depth_and_section_directive_work_with_editions() {
+    let source = concat!(
+        "::: toc depth=2\n\n",
+        "# 章1\n\n",
+        "## 節1\n\n",
+        "### 項1\n\n",
+        ":::only[doc]\n",
+        "::: section break=next-page orientation=landscape columns=2 page_number=1\n",
+        "横2段組。\n",
+        ":::\n",
+    );
+    let doc = render(
+        source,
+        &RenderOptions {
+            targets: vec!["doc".into()],
+            ..RenderOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(doc.html.contains("toc-level-1"));
+    assert!(doc.html.contains("toc-level-2"));
+    assert!(!doc.html.contains("toc-level-3"));
+    let md = resolve_markdown(
+        source,
+        &RenderOptions {
+            targets: vec!["doc".into()],
+            ..RenderOptions::default()
+        },
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(md.contains("::: section break=next-page orientation=landscape columns=2 page_number=1"));
+}
