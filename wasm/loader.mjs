@@ -122,8 +122,10 @@ async function renderFences(core, source, optionsJson, diagramTokens, extensions
           if (key !== undefined) cache.set(key, customHtml);
           return [request.offset, customHtml];
         }
-      } catch {
-        return request.module ? [request.offset, null] : null;
+      } catch (error) {
+        return request.module
+          ? [request.offset, { error: error?.message ?? String(error) }]
+          : null;
       }
     }
     if (!request.module) {
@@ -138,8 +140,8 @@ async function renderFences(core, source, optionsJson, diagramTokens, extensions
         cache.set(key, html);
       }
       return [request.offset, html ?? null];
-    } catch {
-      return [request.offset, null];
+    } catch (error) {
+      return [request.offset, { error: error?.message ?? String(error) }];
     }
   }))).filter((entry) => entry !== null);
 

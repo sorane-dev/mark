@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "shared/project_config.rs"]
+mod project_config;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "preview/server.rs"]
 mod server;
 

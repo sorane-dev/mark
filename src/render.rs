@@ -79,6 +79,9 @@ fn document_at_depth<'f>(
             diagnostics: vec![Diagnostic {
                 kind: DiagnosticKind::ReviewSource,
                 offset,
+                message: Some(
+                    "CriticMarkup change in structural position forced source review".into(),
+                ),
             }],
         };
     }
@@ -87,7 +90,7 @@ fn document_at_depth<'f>(
         body.original(normalized.original(offset))
     })
     .load(
-        |input| fences(input.offset, &input.source, &input.info)?.ok(),
+        |input| fences(input.offset, &input.source, &input.info),
         &mut diagnostics,
     );
     let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
@@ -132,7 +135,11 @@ fn document_at_depth<'f>(
         fences,
     };
     for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
-        renderer.diagnostic(DiagnosticKind::DuplicateLabel, offset);
+        renderer.diagnostic_with_message(
+            DiagnosticKind::DuplicateLabel,
+            offset,
+            "duplicate cross-reference label",
+        );
     }
     renderer.emit(&events);
     if renderer.citations.auto_heading
@@ -166,6 +173,7 @@ fn document_at_depth<'f>(
         renderer.document.diagnostics.push(Diagnostic {
             kind: DiagnosticKind::UnsafeUrl,
             offset,
+            message: Some("unsafe URL scheme stripped".into()),
         });
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
@@ -424,7 +432,11 @@ impl<'a> Renderer<'a, '_> {
                             {
                                 let (markup, unresolved) = self.citations.format(raw, true);
                                 if unresolved {
-                                    self.diagnostic(DiagnosticKind::UnresolvedCitation, offset);
+                                    self.diagnostic_with_message(
+                                        DiagnosticKind::UnresolvedCitation,
+                                        offset,
+                                        format!("unresolved citation {raw}"),
+                                    );
                                 }
                                 html(markup)
                             }
@@ -433,7 +445,11 @@ impl<'a> Renderer<'a, '_> {
                                 if let Some(label) = self.crossrefs.label(id) {
                                     html(format!("<a href=\"#{id}\">{label}</a>"))
                                 } else {
-                                    self.diagnostic(DiagnosticKind::UnresolvedReference, offset);
+                                    self.diagnostic_with_message(
+                                        DiagnosticKind::UnresolvedReference,
+                                        offset,
+                                        format!("unresolved cross-reference {raw}"),
+                                    );
                                     span.event()
                                 }
                             }
@@ -447,7 +463,11 @@ impl<'a> Renderer<'a, '_> {
                                 match local_links::wiki_image(raw, self.options) {
                                     WikiImage::Resolved(image) => image,
                                     WikiImage::UnsafeUrl => {
-                                        self.diagnostic(DiagnosticKind::UnsafeUrl, offset);
+                                        self.diagnostic_with_message(
+                                            DiagnosticKind::UnsafeUrl,
+                                            offset,
+                                            "unsafe URL scheme stripped",
+                                        );
                                         span.event()
                                     }
                                     WikiImage::Unresolved => {
@@ -597,7 +617,11 @@ impl<'a> Renderer<'a, '_> {
                             // as a code example if the importer is absent or fails.
                             self.bibliography = crate::bibliography::read_legacy(&content);
                             if self.bibliography.is_none() {
-                                self.diagnostic(DiagnosticKind::InvalidBibliography, range.start);
+                                self.diagnostic_with_message(
+                                    DiagnosticKind::InvalidBibliography,
+                                    range.start,
+                                    "legacy word-bibliography block could not be parsed",
+                                );
                             }
                             rendered = Some(String::new());
                         } else if generated_myst
@@ -613,7 +637,7 @@ impl<'a> Renderer<'a, '_> {
                         {
                             match result {
                                 Ok(markup) => rendered = Some(markup),
-                                Err(_) => {
+                                Err(err) => {
                                     let kind = if crate::fence::structured_preview_format(info)
                                         .is_some()
                                     {
@@ -621,7 +645,11 @@ impl<'a> Renderer<'a, '_> {
                                     } else {
                                         DiagnosticKind::InvalidFence
                                     };
-                                    self.diagnostic(kind, range.start);
+                                    self.diagnostic_with_message(
+                                        kind,
+                                        range.start,
+                                        err.to_string(),
+                                    );
                                 }
                             }
                         }
@@ -676,7 +704,11 @@ impl<'a> Renderer<'a, '_> {
                             id: id.clone(),
                         })
                     } else {
-                        self.diagnostic(DiagnosticKind::UnsafeUrl, range.start);
+                        self.diagnostic_with_message(
+                            DiagnosticKind::UnsafeUrl,
+                            range.start,
+                            "unsafe URL scheme stripped",
+                        );
                         html("<span>".into())
                     }
                 }
@@ -693,7 +725,11 @@ impl<'a> Renderer<'a, '_> {
                     if safe {
                         event.clone()
                     } else {
-                        self.diagnostic(DiagnosticKind::UnsafeUrl, range.start);
+                        self.diagnostic_with_message(
+                            DiagnosticKind::UnsafeUrl,
+                            range.start,
+                            "unsafe URL scheme stripped",
+                        );
                         html("<span>".into())
                     }
                 }
@@ -744,7 +780,11 @@ impl<'a> Renderer<'a, '_> {
                 Event::Start(Tag::FootnoteDefinition(label)) => {
                     let (event, duplicate) = self.notes.start_definition(label);
                     if duplicate {
-                        self.diagnostic(DiagnosticKind::DuplicateFootnote, range.start);
+                        self.diagnostic_with_message(
+                            DiagnosticKind::DuplicateFootnote,
+                            range.start,
+                            format!("duplicate footnote definition [^{label}]"),
+                        );
                     }
                     event
                 }
@@ -779,7 +819,7 @@ impl<'a> Renderer<'a, '_> {
             Review::default(),
         );
         for diagnostic in document.diagnostics {
-            self.diagnostic(diagnostic.kind, offset);
+            self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
         }
         Some(document.html)
     }
@@ -804,7 +844,11 @@ impl<'a> Renderer<'a, '_> {
         let src = match self.options.image_links.get(src) {
             Some(url) if crate::inline::safe_url(url, true) => url.as_str(),
             Some(_) => {
-                self.diagnostic(DiagnosticKind::UnsafeUrl, offset);
+                self.diagnostic_with_message(
+                    DiagnosticKind::UnsafeUrl,
+                    offset,
+                    "unsafe URL scheme stripped",
+                );
                 src
             }
             None => src,
@@ -845,7 +889,7 @@ impl<'a> Renderer<'a, '_> {
                     Review::default(),
                 );
                 for diagnostic in document.diagnostics {
-                    self.diagnostic(diagnostic.kind, offset);
+                    self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
                 }
                 document.html
             } else {
@@ -867,8 +911,8 @@ impl<'a> Renderer<'a, '_> {
         });
         match converter.convert_with_local_state(source.trim(), display) {
             Ok(converted) => converted.mathml,
-            Err(_) => {
-                self.diagnostic(DiagnosticKind::InvalidMath, offset);
+            Err(err) => {
+                self.diagnostic_with_message(DiagnosticKind::InvalidMath, offset, err.to_string());
                 let delimiter = if display == MathDisplay::Inline {
                     "$"
                 } else {
@@ -892,14 +936,19 @@ impl<'a> Renderer<'a, '_> {
                 escape(entry.description.as_deref().unwrap_or(&entry.title)),
             )),
             entry => {
-                self.diagnostic(
-                    if entry.is_some() {
-                        DiagnosticKind::UnsafeUrl
-                    } else {
-                        DiagnosticKind::UnknownTerm
-                    },
-                    offset,
-                );
+                if entry.is_some() {
+                    self.diagnostic_with_message(
+                        DiagnosticKind::UnsafeUrl,
+                        offset,
+                        "unsafe URL scheme stripped",
+                    );
+                } else {
+                    self.diagnostic_with_message(
+                        DiagnosticKind::UnknownTerm,
+                        offset,
+                        format!("unknown glossary term {:?}", term.id),
+                    );
+                }
                 html(format!(
                     "<span class=\"glossary-term-unresolved\" data-sorane-term=\"{term_id}\">{label}</span>"
                 ))
@@ -907,10 +956,25 @@ impl<'a> Renderer<'a, '_> {
         }
     }
 
-    fn diagnostic(&mut self, kind: DiagnosticKind, offset: usize) {
+    fn diagnostic_with_message(
+        &mut self,
+        kind: DiagnosticKind,
+        offset: usize,
+        message: impl Into<String>,
+    ) {
+        self.diagnostic_propagated(kind, offset, Some(message.into()));
+    }
+
+    fn diagnostic_propagated(
+        &mut self,
+        kind: DiagnosticKind,
+        offset: usize,
+        message: Option<String>,
+    ) {
         self.document.diagnostics.push(Diagnostic {
             kind,
             offset: self.original(offset),
+            message,
         });
     }
 }

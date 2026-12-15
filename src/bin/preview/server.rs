@@ -16,7 +16,8 @@ use std::{
 use tiny_http::{Header, Method, Response, Server};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
-const USAGE: &str = "Usage: sorane-preview [--watch] [--no-open] [--options FILE]
+const USAGE: &str =
+    "Usage: sorane-preview [--watch] [--no-open] [--config FILE | --no-config] [--options FILE]
                       [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
                       ([--] FILE | --zed-file)
 Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes.";
@@ -26,6 +27,8 @@ struct CliArgs {
     watch: bool,
     launch: bool,
     input: PathBuf,
+    config_file: Option<PathBuf>,
+    no_config: bool,
     options_file: Option<PathBuf>,
     theme_file: Option<PathBuf>,
     token_file: Option<(bool, PathBuf)>,
@@ -45,6 +48,8 @@ where
     let mut launch = true;
     let mut input = None;
     let mut flags = true;
+    let mut config_file = None;
+    let mut no_config = false;
     let mut options_file = None;
     let mut theme_file = None;
     let mut token_file = None;
@@ -55,6 +60,12 @@ where
             Some("--zed-file") if input.is_none() => {
                 input = Some(PathBuf::from(zed_file.clone().ok_or("ZED_FILE is unset")?));
             }
+            Some("--config") if config_file.is_none() => {
+                config_file = Some(PathBuf::from(
+                    iter.next().ok_or("--config requires a file")?,
+                ));
+            }
+            Some("--no-config") => no_config = true,
             Some("--options") if options_file.is_none() => {
                 options_file = Some(PathBuf::from(iter.next().ok_or(USAGE)?));
             }
@@ -76,6 +87,9 @@ where
             _ => return Err(USAGE.into()),
         }
     }
+    if config_file.is_some() && no_config {
+        return Err("--config and --no-config cannot be used together".into());
+    }
     if theme_file.is_none() && token_file.is_some() {
         return Err("external theme tokens require --theme".into());
     }
@@ -84,6 +98,8 @@ where
         watch,
         launch,
         input,
+        config_file,
+        no_config,
         options_file,
         theme_file,
         token_file,
@@ -148,7 +164,10 @@ fn render_file(
     let warnings = doc
         .diagnostics
         .iter()
-        .map(|d| format!("{:?} (byte {})", d.kind, d.offset))
+        .map(|d| match d.message.as_deref() {
+            Some(msg) if !msg.is_empty() => format!("{:?} (byte {}): {msg}", d.kind, d.offset),
+            _ => format!("{:?} (byte {})", d.kind, d.offset),
+        })
         .collect::<Vec<_>>()
         .join(", ");
     Ok((doc.html, warnings))
@@ -272,11 +291,47 @@ pub fn run() -> Result<()> {
     if !fs::metadata(&parsed.input)?.is_file() {
         return Err("expected a regular file".into());
     }
+    let start_dir = parsed
+        .input
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let loaded_cfg = crate::project_config::load_project_config(
+        parsed.config_file.as_deref(),
+        parsed.no_config,
+        start_dir,
+    )?;
+    let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
     let options = match parsed.options_file {
         Some(ref path) => serde_json::from_slice(&fs::read(path)?)?,
-        None => RenderOptions::default(),
+        None => cfg_ref.and_then(|c| c.options.clone()).unwrap_or_default(),
     };
-    let theme = load_theme(parsed.theme_file.as_deref(), parsed.token_file.as_ref())?;
+    let (eff_theme, eff_tokens): (Option<PathBuf>, Option<(bool, PathBuf)>) =
+        match parsed.theme_file {
+            Some(path) => (Some(path), parsed.token_file),
+            None => match loaded_cfg.as_ref().and_then(|loaded| {
+                loaded
+                    .config
+                    .theme
+                    .as_deref()
+                    .map(|t| (loaded, loaded.resolve_path(t)))
+            }) {
+                Some((loaded, theme_path)) => {
+                    let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
+                        Some((true, loaded.resolve_path(css)))
+                    } else {
+                        loaded
+                            .config
+                            .theme_tokens_json
+                            .as_deref()
+                            .map(|json| (false, loaded.resolve_path(json)))
+                    };
+                    (Some(theme_path), tokens)
+                }
+                None => (None, None),
+            },
+        };
+    let theme = load_theme(eff_theme.as_deref(), eff_tokens.as_ref())?;
     let mut snapshot = Snapshot::new();
     snapshot.update(&parsed.input, &options, theme.as_ref());
     let server = Server::http("127.0.0.1:0")?;
@@ -370,6 +425,8 @@ mod tests {
                 watch: true,
                 launch: false,
                 input: PathBuf::from("doc.md"),
+                config_file: None,
+                no_config: false,
                 options_file: None,
                 theme_file: Some(PathBuf::from("assets/themes/dads.yaml")),
                 token_file: Some((true, PathBuf::from("tokens.css"))),
@@ -393,6 +450,8 @@ mod tests {
                 watch: false,
                 launch: true,
                 input: PathBuf::from("note.md"),
+                config_file: None,
+                no_config: false,
                 options_file: None,
                 theme_file: Some(PathBuf::from("theme.yaml")),
                 token_file: Some((false, PathBuf::from("tokens.json"))),

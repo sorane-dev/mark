@@ -11,15 +11,19 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+#[path = "shared/project_config.rs"]
+mod project_config;
+
 use sorane_mark::{
-    ChunkOptions, LintOptions, LintReport, LintSummary, MemoryFenceCache, PreviewFormat,
+    ChunkOptions, LinkKind, LintOptions, LintReport, LintSummary, MemoryFenceCache, PreviewFormat,
     RenderExtensions, RenderOptions, ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource,
-    analyze, chunk, lint, preview, render, render_fence, render_fence_with_theme,
-    render_standalone, render_standalone_with_extensions, render_with_extensions,
-    render_with_theme, render_with_theme_and_extensions, resolve_markdown, sarif_log, select_body,
+    analyze, chunk, fix_lint, lint, lint_workspace_with_known_paths, preview, render, render_fence,
+    render_fence_with_theme, render_standalone, render_standalone_with_extensions,
+    render_with_extensions, render_with_theme, render_with_theme_and_extensions, resolve_markdown,
+    sarif_log, select_body,
 };
 
-const USAGE: &str = "Usage: sorane-render [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE]\n                     [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]";
+const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE]\n                     [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]";
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -210,6 +214,89 @@ fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box
     Ok(())
 }
 
+fn normalize_ws_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let is_abs = replaced.starts_with('/');
+    let mut stack: Vec<&str> = Vec::new();
+    for part in replaced.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if let Some(&top) = stack.last()
+                    && top != ".."
+                {
+                    stack.pop();
+                } else if !is_abs {
+                    stack.push("..");
+                }
+            }
+            _ => stack.push(part),
+        }
+    }
+    let joined = stack.join("/");
+    if is_abs { format!("/{joined}") } else { joined }
+}
+
+fn resolve_ws_path(from_file: &str, rel_target: &str) -> String {
+    let norm_from = normalize_ws_path(from_file);
+    let replaced = rel_target.trim().replace('\\', "/");
+    if replaced.starts_with('/') {
+        return normalize_ws_path(&replaced);
+    }
+    let base_dir = match norm_from.rfind('/') {
+        Some(pos) => &norm_from[..pos],
+        None => "",
+    };
+    if base_dir.is_empty() {
+        normalize_ws_path(&replaced)
+    } else {
+        normalize_ws_path(&format!("{base_dir}/{replaced}"))
+    }
+}
+
+fn collect_existing_markdown_targets(
+    entries: &[(String, PathBuf, String)],
+    options: &RenderOptions,
+) -> Result<HashSet<String>, Box<dyn Error>> {
+    let mut existing = HashSet::new();
+    for (display_path, fs_path, source) in entries {
+        let analysis = analyze(source, options)?;
+        let parent = fs_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        for link in &analysis.links {
+            if link.kind != LinkKind::Markdown {
+                continue;
+            }
+            let trimmed = link.target.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let before_hash = trimmed.split_once('#').map_or(trimmed, |(p, _)| p);
+            let path_part = before_hash
+                .split_once('?')
+                .map_or(before_hash, |(p, _)| p)
+                .trim();
+            if path_part.is_empty() {
+                continue;
+            }
+            let before_slash = path_part.split('/').next().unwrap_or("");
+            if before_slash.contains(':') {
+                continue;
+            }
+            let lower = path_part.to_ascii_lowercase();
+            if !(lower.ends_with(".md") || lower.ends_with(".markdown")) {
+                continue;
+            }
+            if parent.join(path_part).is_file() {
+                existing.insert(resolve_ws_path(display_path, path_part));
+            }
+        }
+    }
+    Ok(existing)
+}
+
 fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut json = false;
@@ -223,16 +310,19 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut keep_front_matter = false;
     let mut standalone = false;
     let mut no_print_styles = false;
+    let mut config_file: Option<PathBuf> = None;
+    let mut no_config = false;
     let mut lint_mode = false;
     let mut lint_json = false;
     let mut lint_sarif = false;
+    let mut fix_mode = false;
     let mut deny_warnings = false;
     let mut lint_config = None;
     let mut trace_targets = None;
     let mut format = None;
-    let mut options = RenderOptions::default();
+    let mut cli_options: Option<RenderOptions> = None;
     let mut has_options = false;
-    let mut theme_file = None;
+    let mut theme_file: Option<PathBuf> = None;
     let mut token_file = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut inputs: Vec<OsString> = Vec::new();
@@ -240,7 +330,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--options FILE] [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--lint-config FILE] [--deny-warnings] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--config FILE | --no-config] [--options FILE] [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -274,9 +364,16 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             Some("--keep-front-matter") => keep_front_matter = true,
             Some("--standalone") => standalone = true,
             Some("--no-print-styles") => no_print_styles = true,
+            Some("--config") => {
+                config_file = Some(PathBuf::from(
+                    args.next().ok_or("--config requires a file")?,
+                ));
+            }
+            Some("--no-config") => no_config = true,
             Some("--lint") => lint_mode = true,
             Some("--lint-json") => lint_json = true,
             Some("--lint-sarif") => lint_sarif = true,
+            Some("--fix") => fix_mode = true,
             Some("--deny-warnings") => deny_warnings = true,
             Some("--lint-config") => {
                 lint_config = Some(args.next().ok_or("--lint-config requires a file")?);
@@ -306,15 +403,17 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             }
             Some("--options") => {
                 let file = args.next().ok_or("--options requires a file")?;
-                options = serde_json::from_str(&fs::read_to_string(file)?)?;
+                cli_options = Some(serde_json::from_str(&fs::read_to_string(file)?)?);
                 has_options = true;
             }
-            Some("--theme") => theme_file = Some(args.next().ok_or("--theme requires a file")?),
+            Some("--theme") => {
+                theme_file = Some(PathBuf::from(args.next().ok_or("--theme requires a file")?));
+            }
             Some(flag @ ("--theme-tokens-css" | "--theme-tokens-json")) => {
                 if token_file.is_some() {
                     return Err("pass only one external theme token file".into());
                 }
-                let file = args.next().ok_or("theme token option requires a file")?;
+                let file = PathBuf::from(args.next().ok_or("theme token option requires a file")?);
                 token_file = Some((flag == "--theme-tokens-css", file));
             }
             Some(flag) if flag.starts_with('-') && flag != "-" => {
@@ -328,11 +427,20 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return Err("pass either --lint or --lint-json (or --lint-sarif)".into());
     }
     let linting = lint_mode_count > 0;
+    if config_file.is_some() && no_config {
+        return Err("--config and --no-config cannot be used together".into());
+    }
     if (lint_config.is_some() || deny_warnings) && !linting {
         return Err(
             "--lint-config and --deny-warnings require --lint or --lint-json (or --lint-sarif)"
                 .into(),
         );
+    }
+    if fix_mode && !linting {
+        return Err("--fix requires --lint, --lint-json, or --lint-sarif".into());
+    }
+    if fix_mode && (inputs.is_empty() || inputs.iter().any(|p| p == "-")) {
+        return Err("--fix requires file or directory paths (cannot modify stdin)".into());
     }
     if (max_chunk_chars.is_some() || max_heading_level.is_some()) && !chunks_json {
         return Err("--max-chunk-chars and --max-heading-level require --chunks-json".into());
@@ -367,6 +475,23 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     }
 
     let has_theme = theme_file.is_some() || token_file.is_some();
+    let start_dir = inputs
+        .iter()
+        .find(|p| *p != "-")
+        .map(PathBuf::from)
+        .or_else(|| out_dir.clone())
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let loaded_cfg =
+        project_config::load_project_config(config_file.as_deref(), no_config, &start_dir)
+            .map_err(|err| -> Box<dyn Error> { err })?;
+    let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
+    let options = cli_options
+        .or_else(|| cfg_ref.and_then(|c| c.options.clone()))
+        .unwrap_or_default();
+    let base_standalone = cfg_ref
+        .and_then(|c| c.standalone.clone())
+        .unwrap_or_default();
+
     if let Some(targets) = trace_targets {
         if inputs.len() > 1 {
             return Err("--check-traceability takes a single input file".into());
@@ -445,11 +570,45 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return Err("--fences-json cannot be combined with --format or --options".into());
     }
 
-    let theme = match (theme_file, token_file) {
-        (None, Some(_)) => return Err("external theme tokens require --theme".into()),
-        (Some(_), _) if format.is_some() => {
-            return Err("--theme applies to Markdown documents or fences".into());
-        }
+    if theme_file.is_none() && token_file.is_some() {
+        return Err("external theme tokens require --theme".into());
+    }
+    if theme_file.is_some() && format.is_some() {
+        return Err("--theme applies to Markdown documents or fences".into());
+    }
+    let allow_config_theme = !linting
+        && !select_json
+        && !analyze_json
+        && !chunks_json
+        && !resolved_markdown
+        && format.is_none();
+    let (eff_theme_file, eff_token_file): (Option<PathBuf>, Option<(bool, PathBuf)>) =
+        match theme_file {
+            Some(file) => (Some(file), token_file),
+            None if allow_config_theme => match loaded_cfg.as_ref().and_then(|loaded| {
+                loaded
+                    .config
+                    .theme
+                    .as_deref()
+                    .map(|t| (loaded, loaded.resolve_path(t)))
+            }) {
+                Some((loaded, theme_path)) => {
+                    let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
+                        Some((true, loaded.resolve_path(css)))
+                    } else {
+                        loaded
+                            .config
+                            .theme_tokens_json
+                            .as_deref()
+                            .map(|json| (false, loaded.resolve_path(json)))
+                    };
+                    (Some(theme_path), tokens)
+                }
+                None => (None, None),
+            },
+            None => (None, None),
+        };
+    let theme = match (eff_theme_file, eff_token_file) {
         (Some(file), tokens) => {
             let yaml = fs::read_to_string(file)?;
             let tokens = tokens
@@ -464,11 +623,11 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             });
             Some(Theme::from_yaml_with_tokens(&yaml, input)?)
         }
-        (None, None) => None,
+        (None, _) => None,
     };
     let lint_options: LintOptions = match lint_config {
         Some(file) => serde_json::from_str(&fs::read_to_string(file)?)?,
-        None => LintOptions::default(),
+        None => cfg_ref.and_then(|c| c.lint.clone()).unwrap_or_default(),
     };
 
     let is_batch = out_dir.is_some()
@@ -484,56 +643,81 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         }
         let batch_inputs = collect_inputs(&inputs)?;
         if linting {
-            let mut results: Vec<(String, LintReport)> = Vec::with_capacity(batch_inputs.len());
-            let mut total_errors = 0usize;
-            let mut total_warnings = 0usize;
-            let mut total_infos = 0usize;
+            let mut file_entries: Vec<(String, PathBuf, String)> =
+                Vec::with_capacity(batch_inputs.len());
             for item in &batch_inputs {
-                let source = fs::read_to_string(&item.path)
+                let mut source = fs::read_to_string(&item.path)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                let report = lint(&source, &options, &lint_options)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?;
-                total_errors += report.summary.errors;
-                total_warnings += report.summary.warnings;
-                total_infos += report.summary.infos;
-                results.push((item.display_path.clone(), report));
+                if fix_mode {
+                    let fixed = fix_lint(&source, &options, &lint_options)
+                        .map_err(|err| format!("{}: {err}", item.display_path))?;
+                    if !fixed.applied.is_empty() {
+                        fs::write(&item.path, &fixed.source)
+                            .map_err(|err| format!("{}: {err}", item.display_path))?;
+                        eprintln!(
+                            "Fixed {} issue(s) in {}",
+                            fixed.applied.len(),
+                            item.display_path
+                        );
+                        source = fixed.source;
+                    }
+                }
+                file_entries.push((item.display_path.clone(), item.path.clone(), source));
             }
+            let existing_paths = collect_existing_markdown_targets(&file_entries, &options)?;
+            let ws_pairs: Vec<(&str, &str)> = file_entries
+                .iter()
+                .map(|(path, _, src)| (path.as_str(), src.as_str()))
+                .collect();
+            let ws_report = lint_workspace_with_known_paths(
+                &ws_pairs,
+                &existing_paths,
+                &options,
+                &lint_options,
+            )?;
             if lint_sarif {
-                let pairs: Vec<(&str, &LintReport)> = results
+                let pairs: Vec<(&str, &LintReport)> = ws_report
+                    .files
                     .iter()
-                    .map(|(path, report)| (path.as_str(), report))
+                    .map(|f| (f.path.as_str(), &f.report))
                     .collect();
                 println!("{}", serde_json::to_string(&sarif_log(&pairs))?);
             } else if lint_json {
-                let files: Vec<BatchLintFile<'_>> = results
+                let files: Vec<BatchLintFile<'_>> = ws_report
+                    .files
                     .iter()
-                    .map(|(path, report)| BatchLintFile {
-                        path: path.as_str(),
-                        issues: &report.issues,
-                        summary: report.summary,
+                    .map(|f| BatchLintFile {
+                        path: f.path.as_str(),
+                        issues: &f.report.issues,
+                        summary: f.report.summary,
                     })
                     .collect();
                 let output = BatchLintOutput {
                     files,
                     summary: BatchLintSummary {
-                        files: results.len(),
-                        errors: total_errors,
-                        warnings: total_warnings,
-                        infos: total_infos,
+                        files: ws_report.files.len(),
+                        errors: ws_report.summary.errors,
+                        warnings: ws_report.summary.warnings,
+                        infos: ws_report.summary.infos,
                     },
                 };
                 println!("{}", serde_json::to_string(&output)?);
             } else {
-                for (path, report) in &results {
-                    for issue in &report.issues {
+                for file in &ws_report.files {
+                    for issue in &file.report.issues {
                         println!(
-                            "{path}:{}:{} {} [{}] {}",
-                            issue.line, issue.column, issue.severity, issue.rule, issue.message
+                            "{}:{}:{} {} [{}] {}",
+                            file.path,
+                            issue.line,
+                            issue.column,
+                            issue.severity,
+                            issue.rule,
+                            issue.message
                         );
                     }
                 }
             }
-            if total_errors > 0 || (deny_warnings && total_warnings > 0) {
+            if ws_report.summary.errors > 0 || (deny_warnings && ws_report.summary.warnings > 0) {
                 return Ok(ExitCode::FAILURE);
             }
             return Ok(ExitCode::SUCCESS);
@@ -612,8 +796,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     .map_err(|err| format!("{}: {err}", item.display_path))?
             } else if standalone {
                 let standalone_options = StandaloneOptions {
-                    print_styles: !no_print_styles,
-                    ..StandaloneOptions::default()
+                    print_styles: if no_print_styles {
+                        false
+                    } else {
+                        base_standalone.print_styles
+                    },
+                    ..base_standalone.clone()
                 };
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache);
                 render_standalone_with_extensions(
@@ -649,7 +837,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         Some(file) if file != "-" => normalize_display_path(Path::new(file)),
         _ => "<stdin>".to_owned(),
     };
-    let source = match single_input {
+    let source = match single_input.as_deref() {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
     };
@@ -678,15 +866,32 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         print!("{}", resolve_markdown(&source, &options, &resolve_options)?);
     } else if standalone {
         let standalone_options = StandaloneOptions {
-            print_styles: !no_print_styles,
-            ..StandaloneOptions::default()
+            print_styles: if no_print_styles {
+                false
+            } else {
+                base_standalone.print_styles
+            },
+            ..base_standalone
         };
         print!(
             "{}",
             render_standalone(&source, &options, theme.as_ref(), &standalone_options)?
         );
     } else if linting {
-        let report = lint(&source, &options, &lint_options)?;
+        let report = if fix_mode {
+            let file = single_input
+                .as_deref()
+                .filter(|p| *p != "-")
+                .ok_or("--fix requires a file path (cannot modify stdin)")?;
+            let fixed = fix_lint(&source, &options, &lint_options)?;
+            if !fixed.applied.is_empty() {
+                fs::write(file, &fixed.source)?;
+                eprintln!("Fixed {} issue(s) in {single_uri}", fixed.applied.len());
+            }
+            fixed.remaining
+        } else {
+            lint(&source, &options, &lint_options)?
+        };
         if lint_sarif {
             println!(
                 "{}",

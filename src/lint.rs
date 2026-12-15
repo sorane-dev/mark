@@ -298,6 +298,7 @@ fn rule_description(rule: &str) -> &str {
         "heading-level-skip" => "Heading level skipped one or more levels",
         "duplicate-heading" => "Duplicate heading text within the selected edition",
         "broken-fragment-link" => "Document fragment link target does not exist",
+        "broken-relative-link" => "Cross-file Markdown or Wiki link target does not exist",
         "unused-footnote" => "Footnote is defined but never referenced",
         "render-diagnostic" => "Renderer diagnostic emitted while processing document",
         "missing-image-alt" => "Image or figure directive is missing alt text",
@@ -326,7 +327,7 @@ fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError>
         .collect()
 }
 
-fn effective_severity(
+pub(crate) fn effective_severity(
     options: &LintOptions,
     rule: &str,
     default: LintSeverity,
@@ -340,7 +341,7 @@ fn effective_severity(
     }
 }
 
-fn push_span_issue(
+pub(crate) fn push_span_issue(
     issues: &mut Vec<LintIssue>,
     rule: &str,
     severity: LintSeverity,
@@ -462,7 +463,7 @@ fn check_broken_fragment_link(
     }
 }
 
-fn percent_decode(input: &str) -> String {
+pub(crate) fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -557,13 +558,13 @@ fn check_render_diagnostics(
             continue;
         };
         let span = ctx.line_index.span_of(diagnostic.offset, diagnostic.offset);
-        push_span_issue(
-            issues,
-            "render-diagnostic",
-            severity,
-            &span,
-            diagnostic_message(diagnostic.kind),
-        );
+        let message = match diagnostic.message.as_deref() {
+            Some(detail) if !detail.is_empty() => {
+                format!("{}: {detail}", diagnostic_message(diagnostic.kind))
+            }
+            _ => diagnostic_message(diagnostic.kind),
+        };
+        push_span_issue(issues, "render-diagnostic", severity, &span, message);
     }
     Ok(())
 }

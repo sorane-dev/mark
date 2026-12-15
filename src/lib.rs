@@ -27,6 +27,7 @@ mod canvas;
 mod chart;
 mod chunk;
 mod citations;
+mod config;
 mod crossrefs;
 mod disclosure;
 mod ext;
@@ -35,6 +36,8 @@ mod fence;
 mod grammar;
 mod inline;
 mod lint;
+mod lint_fix;
+mod lint_workspace;
 mod local_links;
 #[cfg(feature = "maps")]
 mod map;
@@ -75,6 +78,7 @@ pub use analyze::{
     analyze,
 };
 pub use chunk::{ChunkOptions, DocumentChunk, DocumentChunks, chunk};
+pub use config::{ConfigError, ProjectConfig};
 pub use ext::{
     FenceCache, FenceContext, FenceRenderer, MemoryFenceCache, RenderExtensions, fence_cache_key,
 };
@@ -85,6 +89,10 @@ pub use fence::{
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
     sarif_log,
+};
+pub use lint_fix::{AppliedFix, FixReport, fix_lint};
+pub use lint_workspace::{
+    WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
 };
 pub use output::{
     ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,
@@ -196,6 +204,9 @@ pub struct Fence {
 pub struct Diagnostic {
     pub kind: DiagnosticKind,
     pub offset: usize,
+    /// Human-readable explanation of why the diagnostic was emitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Why a construct fell back to a safe rendering.
@@ -685,28 +696,46 @@ mod wasm {
             serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
         }
 
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum SplitFenceValue {
+            Html(String),
+            Error { error: String },
+        }
+
         fn document_with_fences(
             source: &str,
             results_json: &str,
             options_json: Option<String>,
         ) -> Result<crate::Document, JsError> {
             let options = options(options_json)?;
-            let mut results: HashMap<usize, Option<String>> = serde_json::from_str(results_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
+            let mut results: HashMap<usize, Option<SplitFenceValue>> =
+                serde_json::from_str(results_json)
+                    .map_err(|error| JsError::new(&error.to_string()))?;
             crate::render::document(source, &options, &mut |offset, source, info| {
+                let language = crate::fence::fence_info(info).map_or("", |(lang, _)| lang);
                 if let Some(entry) = results.remove(&offset) {
-                    if let Some(html) = entry {
-                        return Some(Ok(html));
-                    }
-                    if FenceModule::for_info(info).is_some() {
-                        return Some(Err(FenceError {
-                            language: info.split_whitespace().next().unwrap_or_default().into(),
-                            message: "fence module did not render the source".into(),
-                        }));
+                    match entry {
+                        Some(SplitFenceValue::Html(html)) => return Some(Ok(html)),
+                        Some(SplitFenceValue::Error { error }) => {
+                            let prefix = format!("{language} fence: ");
+                            let message = error.strip_prefix(&prefix).unwrap_or(&error).to_owned();
+                            return Some(Err(FenceError {
+                                language: language.into(),
+                                message,
+                            }));
+                        }
+                        None if FenceModule::for_info(info).is_some() => {
+                            return Some(Err(FenceError {
+                                language: language.into(),
+                                message: "fence module did not render the source".into(),
+                            }));
+                        }
+                        None => {}
                     }
                 } else if FenceModule::for_info(info).is_some() {
                     return Some(Err(FenceError {
-                        language: info.split_whitespace().next().unwrap_or_default().into(),
+                        language: language.into(),
                         message: "fence module did not render the source".into(),
                     }));
                 }
