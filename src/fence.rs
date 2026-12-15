@@ -355,7 +355,16 @@ fn render_fence_with_options(
         && !publication_preview
         && !matches!(
             language,
-            "link" | "url" | crate::bibliography::LEGACY | "qr" | "qrcode" | "svg" | "prompt"
+            "link"
+                | "url"
+                | crate::bibliography::LEGACY
+                | "qr"
+                | "qrcode"
+                | "svg"
+                | "prompt"
+                | "policy"
+                | "policy-list"
+                | "policy-refs"
         )
     {
         return None;
@@ -570,6 +579,12 @@ fn render_core(
         }
         "diff" | "patch" => crate::patch::render(source, attrs),
         "vtt" | "webvtt" | "srt" => crate::transcript::render(source, language != "srt", attrs),
+        "policy" | "policy-list" => crate::policy::render_policy_html(source, attrs),
+        "policy-refs" => crate::policy::render_policy_refs_html(
+            source,
+            attrs,
+            &std::collections::BTreeMap::new(),
+        ),
         #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
         "typst" => crate::typst_preview::render(source, attrs),
         #[cfg(not(all(feature = "typst-preview", not(target_arch = "wasm32"))))]

@@ -714,6 +714,26 @@ pub(crate) fn analyze_internal<'a>(
         }
     }
 
+    let mut policy_titles: BTreeMap<String, String> = BTreeMap::new();
+    for (item, _) in crate::policy::extract_policies_from_fences(&fences) {
+        extra_anchors.insert(crate::policy::policy_anchor_id(&item.id));
+        policy_titles.entry(item.id).or_insert(item.title);
+    }
+    if !policy_titles.is_empty() {
+        for link in &mut links {
+            if link.kind == LinkKind::CrossRef
+                && let Some(policy_id) = link.target.strip_prefix("policy:")
+                && let Some(title) = policy_titles.get(policy_id)
+            {
+                link.text = if title.is_empty() {
+                    policy_id.to_owned()
+                } else {
+                    format!("{policy_id} {title}")
+                };
+            }
+        }
+    }
+
     drop(events);
     drop(normalized);
 

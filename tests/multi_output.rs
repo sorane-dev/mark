@@ -129,6 +129,7 @@ fn chunk_respects_heading_profiles_max_heading_level_and_code_stripping() {
             max_chars: None,
             max_heading_level: 2,
             include_code_in_text: false,
+            ..ChunkOptions::default()
         },
     )
     .unwrap();
@@ -158,6 +159,7 @@ fn chunk_splits_oversized_sections_at_block_boundaries_without_breaking_fences()
             max_chars: Some(36),
             max_heading_level: 6,
             include_code_in_text: true,
+            ..ChunkOptions::default()
         },
     )
     .unwrap();
