@@ -81,6 +81,22 @@ pub(crate) fn parse_yaml<T: DeserializeOwned>(source: &str) -> Result<T, serde_s
     serde_saphyr::from_str_with_options(source, options)
 }
 
+#[cfg(feature = "specifications")]
+pub(crate) fn parse_yaml_documents<T: DeserializeOwned>(
+    source: &str,
+    max_documents: usize,
+) -> Result<Vec<T>, serde_saphyr::Error> {
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+        strict_indentation: true,
+        duplicate_keys: DuplicateKeyPolicy::Error,
+        merge_keys: MergeKeyPolicy::Error,
+        reject_unsupported_tags: true,
+        budget: serde_saphyr::budget! { max_documents: max_documents, max_aliases: 0 },
+    };
+    serde_saphyr::from_multiple_with_options(source, options)
+}
+
 fn toml_value(value: toml::Value) -> Result<Value, String> {
     use toml::Value as Toml;
     Ok(match value {

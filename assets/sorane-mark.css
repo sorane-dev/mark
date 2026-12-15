@@ -15,7 +15,9 @@
   .cyclonedx-preview,
   .spec-preview,
   .cyclonedx-source,
-  .spec-source
+  .spec-source,
+  .amendment-preview,
+  .law-preview
 ) {
   --sorane-rule: color-mix(in srgb, var(--sm-text, currentColor) 22%, transparent);
   --sorane-wash: var(--sm-surface-subtle, color-mix(in srgb, currentColor 5%, transparent));
@@ -339,6 +341,116 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .spec-preview pre code,
 .cyclonedx-source pre code,
 .spec-source pre code { white-space: inherit; overflow-wrap: inherit; }
+
+.amendment-preview {
+  box-sizing: border-box;
+  margin: 1rem 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+.amendment-preview figcaption {
+  font-weight: bold;
+  margin-block-end: .5rem;
+}
+.amendment-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.amendment-table th,
+.amendment-table td {
+  border: 1px solid var(--sorane-rule);
+  padding: .5rem .65rem;
+  vertical-align: top;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.amendment-table thead th {
+  background: var(--sorane-wash);
+}
+.amendment-article {
+  width: 12%;
+  font-weight: 600;
+}
+.amendment-note {
+  width: 16%;
+  color: var(--sorane-muted);
+  font-size: .92em;
+}
+.amendment-del {
+  background: color-mix(in srgb, var(--sorane-removed) 16%, transparent);
+  text-decoration: underline wavy color-mix(in srgb, var(--sorane-removed) 75%, transparent);
+  text-underline-offset: .18em;
+}
+.amendment-ins {
+  background: color-mix(in srgb, var(--sorane-added) 16%, transparent);
+  text-decoration: underline solid color-mix(in srgb, var(--sorane-added) 80%, transparent);
+  text-underline-offset: .18em;
+}
+.amendment-empty {
+  color: var(--sorane-muted);
+  font-style: italic;
+}
+
+.law-preview {
+  box-sizing: border-box;
+  margin: 1rem 0;
+  max-inline-size: 100%;
+  padding: .9rem 1.1rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: var(--sorane-radius);
+  overflow-wrap: anywhere;
+}
+.law-header {
+  margin-block-end: .75rem;
+  padding-block-end: .5rem;
+  border-block-end: 1px solid var(--sorane-rule);
+}
+.law-title {
+  margin: 0;
+}
+.law-num {
+  margin: .2rem 0 0;
+  color: var(--sorane-muted);
+  font-size: .92em;
+}
+.law-heading {
+  margin: 1rem 0 .4rem;
+  font-weight: 700;
+}
+.law-article {
+  margin: .65rem 0;
+}
+.law-caption {
+  margin: 0 0 .15rem;
+  font-weight: 600;
+  color: var(--sorane-muted);
+}
+.law-paragraph > p {
+  margin: .25rem 0;
+  padding-inline-start: 1em;
+  text-indent: -1em;
+}
+.law-paragraph-num {
+  font-weight: 600;
+}
+.law-items,
+.law-subitems {
+  margin: .25rem 0;
+  padding-inline-start: 2em;
+  list-style: none;
+}
+.law-items > li,
+.law-subitems > li {
+  margin: .2rem 0;
+  padding-inline-start: 1em;
+  text-indent: -1em;
+}
+.law-item-title {
+  font-weight: 600;
+}
+
 .sorane-dual-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }

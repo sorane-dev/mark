@@ -176,18 +176,21 @@ impl FenceModule {
             "turtle" | "ttl" | "ntriples" if preview => Self::Rdf,
             "ansi" | "asciicast" if preview => Self::Terminals,
             "bibtex" | "csl-json" if preview => Self::References,
-            "abnf" if preview => Self::Grammars,
+            "abnf" | "regex" if preview => Self::Grammars,
             "table-schema" | "cyclonedx" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
             | "jwt" | "jwks" | "cron" | "crontab" | "dotenv" | "env" | "ini" | "properties"
             | "prometheus" | "openmetrics" | "json-patch" | "json-merge-patch"
-            | "github-actions" | "docker-compose" | "rss" | "atom"
+            | "github-actions" | "docker-compose" | "rss" | "atom" | "egov-law"
+            | "law-provision" | "tfplan" | "terraform-plan" | "k8s" | "kubernetes" | "csp"
+            | "dns" | "zonefile" | "dockerfile" | "containerfile" | "systemd" | "systemd-unit"
+            | "nginx" | "robots" | "robots-txt" | "sitemap"
                 if preview =>
             {
                 Self::Specifications
             }
             "browser" | "window" => Self::BrowserMockups,
             "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
-            | "sql-ddl" => Self::Specifications,
+            | "sql-ddl" | "amendment" | "law-diff" => Self::Specifications,
             _ if catalog_title(language).is_some() => Self::Specifications,
             _ => return None,
         })
@@ -266,7 +269,7 @@ fn render_fence_svg_with_options(
             }
             #[cfg(feature = "grammars")]
             FenceModule::Grammars => {
-                match crate::grammar::render_svg_only(source_stripped, attrs, _theme) {
+                match crate::grammar::render_svg_only(source_stripped, language, attrs, _theme) {
                     Ok(Some(svg)) => Ok(svg),
                     Ok(None) => return None,
                     Err(error) => Err(error),
@@ -403,6 +406,16 @@ fn module_input_limit(module: FenceModule, language: &str) -> InputLimit {
             | "openmetrics"
             | "rss"
             | "atom"
+            | "egov-law"
+            | "law-provision"
+            | "tfplan"
+            | "terraform-plan"
+            | "k8s"
+            | "kubernetes"
+            | "dns"
+            | "zonefile"
+            | "nginx"
+            | "sitemap"
     ) {
         InputLimit::LargeSpec
     } else {
@@ -450,7 +463,7 @@ fn render_module(
         #[cfg(feature = "references")]
         FenceModule::References => crate::academic::render(_source, language, attrs),
         #[cfg(feature = "grammars")]
-        FenceModule::Grammars => crate::grammar::render(_source, attrs, _theme),
+        FenceModule::Grammars => crate::grammar::render(_source, language, attrs, _theme),
         #[allow(unreachable_patterns)]
         module => Err(module.unavailable()),
     })
@@ -626,6 +639,7 @@ fn alt_text(source: &str, language: &str, attrs: &str) -> String {
         "jsoncanvas" => "JSON Canvas diagram".into(),
         "typst" => "Typst document fragment".into(),
         "abnf" => "ABNF grammar railroad diagram".into(),
+        "regex" => "Regular expression railroad diagram".into(),
         "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
         "cargo-metadata" => "Cargo dependency graph".into(),
         "go-mod-graph" => "Go module dependency graph".into(),

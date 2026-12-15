@@ -8,24 +8,35 @@ pub(super) use crate::disclosure::render_disclosure_view;
 use crate::fence::{attribute, nonempty_attr, table};
 use crate::metadata::parse_yaml;
 
+mod amendment;
 mod asyncapi;
 mod catalog;
 mod config;
 mod cron;
+mod csp;
 mod cyclonedx;
 mod decision;
 mod devops;
+mod dns;
+mod dockerfile;
 mod feed;
 mod gherkin;
 mod graphql;
 mod har;
 mod json_patch;
 mod jwt;
+mod k8s;
+mod law;
 mod metrics;
+mod nginx;
 mod openapi;
+mod robots;
 mod sarif;
+mod sitemap;
 mod spdx;
+mod systemd;
 mod table_schema;
+mod tfplan;
 pub(crate) mod traceability;
 mod vex;
 
@@ -65,6 +76,17 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "docker-compose" => devops::render_docker_compose(source, attrs),
         "graphql" => graphql::render(source, attrs),
         "rss" | "atom" => feed::render(source, language, attrs),
+        "amendment" | "law-diff" => amendment::render(source, attrs),
+        "egov-law" | "law-provision" => law::render(source, language, attrs),
+        "tfplan" | "terraform-plan" => tfplan::render(source, attrs),
+        "k8s" | "kubernetes" => k8s::render(source, attrs),
+        "csp" => csp::render(source, attrs),
+        "dns" | "zonefile" => dns::render(source, attrs),
+        "dockerfile" | "containerfile" => dockerfile::render(source, language, attrs),
+        "systemd" | "systemd-unit" => systemd::render(source, attrs),
+        "nginx" => nginx::render(source, attrs),
+        "robots" | "robots-txt" => robots::render(source, attrs),
+        "sitemap" => sitemap::render(source, attrs),
         _ => catalog::catalog(source, language, attrs),
     }
 }

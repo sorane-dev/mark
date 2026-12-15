@@ -9,6 +9,8 @@ use railroad::{
     Sequence, Start, Terminal, VerticalGrid,
 };
 
+mod regex;
+
 use crate::{
     disclosure::{RenderConfig, render_source_only, source_label_for_lang},
     fence::{DiagramImage, attribute, nonempty_attr, render_image},
@@ -23,17 +25,28 @@ struct Rule {
 
 pub(crate) fn render(
     source: &str,
+    language: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
+    if language == "regex" {
+        return regex::render(source, attrs, theme, false);
+    }
     render_inner(source, attrs, theme, false)
 }
 
 pub(crate) fn render_svg_only(
     source: &str,
+    language: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<Option<String>, String> {
+    if language == "regex" {
+        if attribute(attrs, "layout").as_deref() == Some("source") {
+            return Ok(None);
+        }
+        return regex::render(source, attrs, theme, true).map(Some);
+    }
     if attribute(attrs, "layout").as_deref() == Some("source") {
         return Ok(None);
     }
@@ -149,40 +162,7 @@ fn render_inner(
         return Err("ABNF diagram is too large; select a rule with rule=".into());
     }
     let mut diagram = Diagram::new(grid);
-    let mut css = String::from("svg.railroad { background: transparent; }\n");
-    let default_body = railroad::DEFAULT_CSS
-        .split_once('}')
-        .map_or(railroad::DEFAULT_CSS, |(_, rest)| rest.trim_start());
-    css.push_str(default_body);
-    if let Some(theme) = theme {
-        let text_color = theme.color("text");
-        let accent = theme
-            .color("primary")
-            .or_else(|| theme.chart_colors().first().map(String::as_str))
-            .or(text_color);
-        let surface_subtle = theme.color("surface_subtle");
-        if let Some(color) = accent {
-            write!(
-                css,
-                "\nsvg.railroad path, svg.railroad .annotation > path.annotation-direction {{ stroke: {color}; }}\
-                 svg.railroad rect, svg.railroad .annotation > path.annotation-marker, svg.railroad g.labeledbox > rect {{ stroke: {color}; }}\
-                 svg.railroad .continuation circle, svg.railroad .continuation-start circle, svg.railroad .continuation-end circle {{ fill: {color}; }}\
-                 svg.railroad text.comment {{ fill: {color}; }}"
-            )
-            .unwrap();
-        }
-        if let Some(fill) = surface_subtle {
-            write!(
-                css,
-                "\nsvg.railroad rect, svg.railroad .annotation > path.annotation-marker {{ fill: {fill}; }}"
-            )
-            .unwrap();
-        }
-        if let Some(text) = text_color {
-            write!(css, "\nsvg.railroad text {{ fill: {text}; }}").unwrap();
-        }
-    }
-    diagram.add_css(&css);
+    diagram.add_css(&railroad_theme_css(theme));
     let svg = diagram.to_string();
     if svg_only {
         return Ok(svg);
@@ -285,4 +265,41 @@ fn check_nesting(source: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(super) fn railroad_theme_css(theme: Option<&crate::Theme>) -> String {
+    let mut css = String::from("svg.railroad { background: transparent; }\n");
+    let default_body = railroad::DEFAULT_CSS
+        .split_once('}')
+        .map_or(railroad::DEFAULT_CSS, |(_, rest)| rest.trim_start());
+    css.push_str(default_body);
+    if let Some(theme) = theme {
+        let text_color = theme.color("text");
+        let accent = theme
+            .color("primary")
+            .or_else(|| theme.chart_colors().first().map(String::as_str))
+            .or(text_color);
+        let surface_subtle = theme.color("surface_subtle");
+        if let Some(color) = accent {
+            write!(
+                css,
+                "\nsvg.railroad path, svg.railroad .annotation > path.annotation-direction {{ stroke: {color}; }}\
+                 svg.railroad rect, svg.railroad .annotation > path.annotation-marker, svg.railroad g.labeledbox > rect {{ stroke: {color}; }}\
+                 svg.railroad .continuation circle, svg.railroad .continuation-start circle, svg.railroad .continuation-end circle {{ fill: {color}; }}\
+                 svg.railroad text.comment {{ fill: {color}; }}"
+            )
+            .unwrap();
+        }
+        if let Some(fill) = surface_subtle {
+            write!(
+                css,
+                "\nsvg.railroad rect, svg.railroad .annotation > path.annotation-marker {{ fill: {fill}; }}"
+            )
+            .unwrap();
+        }
+        if let Some(text) = text_color {
+            write!(css, "\nsvg.railroad text {{ fill: {text}; }}").unwrap();
+        }
+    }
+    css
 }
