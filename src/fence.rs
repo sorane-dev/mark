@@ -238,7 +238,7 @@ fn render_fence_svg_with_options(
                 diagrams::render_svg(source_stripped, language, attrs, _theme)?
             }
             #[cfg(feature = "plantuml")]
-            FenceModule::Plantuml => plantuml::render_svg(source_stripped),
+            FenceModule::Plantuml => plantuml::render_svg(source_stripped, _theme),
             #[cfg(feature = "maps")]
             FenceModule::Maps if language == "gpx" => {
                 crate::map::gpx_preview::render_svg_only(source_stripped, attrs, _theme)
@@ -413,7 +413,7 @@ fn render_module(
         #[cfg(feature = "diagrams")]
         FenceModule::Diagrams => diagrams::render(_source, language, attrs, _theme),
         #[cfg(feature = "plantuml")]
-        FenceModule::Plantuml => plantuml::render(_source, language, attrs),
+        FenceModule::Plantuml => plantuml::render(_source, language, attrs, _theme),
         #[cfg(feature = "maps")]
         FenceModule::Maps if language == "gpx" => {
             crate::map::gpx_preview::render(_source, attrs, _theme)

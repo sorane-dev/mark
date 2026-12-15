@@ -680,6 +680,7 @@ mod wasm {
     /// Render a fence with the resolved color tokens produced by the core module.
     #[cfg(any(
         feature = "diagrams",
+        feature = "plantuml",
         feature = "maps",
         feature = "grammars",
         feature = "canvases"

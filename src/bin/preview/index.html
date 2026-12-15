@@ -1,33 +1,125 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html data-bg="auto" data-theme-dark="{{theme_dark}}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>soraneMark</title>
 <style>
-body { margin: 0; color: #192937; font: 17px/1.8 system-ui, sans-serif; overflow-wrap: anywhere }
-header { position: sticky; top: 0; background: #f4f8fa; border-bottom: 1px solid #dae4e9;
+:root {
+  --preview-bg: #ffffff;
+  --preview-fg: #192937;
+  --preview-chrome-bg: #f4f8fa;
+  --preview-chrome-border: #dae4e9;
+  --preview-accent: #00675d;
+  --preview-chrome-muted: #506272;
+  --preview-notice: #953d08;
+  --preview-link: #006c84;
+  --preview-code-bg: #f2f6f8;
+  --preview-table-border: #cfdae0;
+  --preview-quote-border: #a7bec8;
+}
+body { margin: 0; background: var(--preview-bg); color: var(--preview-fg); font: 17px/1.8 system-ui, sans-serif; overflow-wrap: anywhere }
+header { position: sticky; top: 0; background: var(--preview-chrome-bg); border-bottom: 1px solid var(--preview-chrome-border);
   font-size: 14px; display: flex; align-items: center; gap: 1rem; padding: .65rem 4vw; z-index: 1 }
-header b { color: #00675d }
+header b { color: var(--preview-accent) }
 header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-header small { margin-left: auto; white-space: nowrap; color: #506272 }
+.bg-toggle { display: inline-flex; gap: .25rem; margin-left: auto; flex-shrink: 0 }
+.bg-toggle button { font: inherit; font-size: 12px; padding: .15rem .45rem; border-radius: .3rem;
+  border: 1px solid var(--preview-chrome-border); background: transparent; color: var(--preview-chrome-muted); cursor: pointer }
+.bg-toggle button[aria-pressed="true"] { background: var(--preview-accent); border-color: var(--preview-accent); color: #ffffff }
+header small { margin-left: 0; white-space: nowrap; color: var(--preview-chrome-muted) }
 main, #notice { max-width: 54rem; margin: 2rem auto; padding: 0 5vw }
-#notice { color: #953d08; font-size: .9rem }
+#notice { color: var(--preview-notice); font-size: .9rem }
 #notice:empty { display: none }
-a { color: #006c84 }
+a { color: var(--preview-link) }
 h1,h2,h3 { line-height: 1.4; margin-top: 1.5em; letter-spacing: -.02em }
 :target { scroll-margin-top: 4rem }
-pre, :not(pre)>code { background: #f2f6f8; border-radius: .3rem; padding: .15em .3em }
+pre, :not(pre)>code { background: var(--preview-code-bg); border-radius: .3rem; padding: .15em .3em }
 pre { padding: 1rem; overflow: auto }
 img,svg { max-width: 100% }
 table { border-collapse: collapse; font-size: .93em }
-th,td { border: 1px solid #cfdae0; padding: .35rem .75rem }
-th { background: #f4f8fa }
-blockquote { border-left: .25rem solid #a7bec8; margin-left: 0; padding-left: 1rem }
+th,td { border: 1px solid var(--preview-table-border); padding: .35rem .75rem }
+th { background: var(--preview-chrome-bg) }
+blockquote { border-left: .25rem solid var(--preview-quote-border); margin-left: 0; padding-left: 1rem }
 {{css}}
+{{theme_css}}
 .patch-file thead th { white-space: nowrap }
 .patch-file code, table.data-preview code { background: transparent; padding: 0 }
+html[data-bg="light"] {
+  --preview-bg: #ffffff;
+  --preview-fg: #192937;
+  --preview-chrome-bg: #f4f8fa;
+  --preview-chrome-border: #dae4e9;
+  --preview-accent: #00675d;
+  --preview-chrome-muted: #506272;
+  --preview-notice: #953d08;
+  --preview-link: #006c84;
+  --preview-code-bg: #f2f6f8;
+  --preview-table-border: #cfdae0;
+  --preview-quote-border: #a7bec8;
+}
+html[data-bg="light"] main > div {
+  background-color: transparent;
+  color: #192937;
+  --sm-surface: transparent;
+  --sm-surface-subtle: #f1f5f9;
+  --sm-text: #192937;
+  --sm-text-muted: #506272;
+  --sm-link: #006c84;
+  --sm-code-background: #f2f6f8;
+  --sm-code-text: #192937;
+}
+html[data-bg="dark"] {
+  --preview-bg: #0f172a;
+  --preview-fg: #f1f5f9;
+  --preview-chrome-bg: #1e293b;
+  --preview-chrome-border: #334155;
+  --preview-accent: #60a5fa;
+  --preview-chrome-muted: #94a3b8;
+  --preview-notice: #fbbf24;
+  --preview-link: #60a5fa;
+  --preview-code-bg: #1e293b;
+  --preview-table-border: #334155;
+  --preview-quote-border: #475569;
+}
+html[data-bg="dark"] .bg-toggle button[aria-pressed="true"] {
+  color: #0f172a;
+}
+html[data-bg="dark"] main > div {
+  background-color: transparent;
+  color: #f1f5f9;
+  --sm-surface: transparent;
+  --sm-surface-subtle: #1e293b;
+  --sm-text: #f1f5f9;
+  --sm-text-muted: #94a3b8;
+  --sm-link: #60a5fa;
+  --sm-code-background: #1e293b;
+  --sm-code-text: #e2e8f0;
+}
+html[data-bg="grid"] {
+  --grid-base: #f8fafc;
+  --grid-tile: #dce4ec;
+}
+html[data-bg="grid"][data-theme-dark="true"] {
+  --grid-base: #0f172a;
+  --grid-tile: #1e293b;
+}
+html[data-bg="grid"] body {
+  background-color: var(--grid-base);
+  background-image:
+    linear-gradient(45deg, var(--grid-tile) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--grid-tile) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--grid-tile) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--grid-tile) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+html[data-bg="grid"] main > div {
+  background-color: transparent;
+  --sm-surface: transparent;
+}
 </style>
-<header><b>soraneMark</b><span></span><small></small></header>
+<header><b>soraneMark</b><span></span><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><small></small></header>
 <div role="status" id="notice"></div>
 <main></main>
 <script nonce="{{nonce}}">
@@ -35,6 +127,16 @@ const watch = {{watch}};
 const statusLabel = document.querySelector("header small");
 const article = document.querySelector("main");
 const notice = document.querySelector("#notice");
+const bgButtons = document.querySelectorAll(".bg-toggle button");
+for (const btn of bgButtons) {
+  btn.addEventListener("click", () => {
+    const choice = btn.dataset.bgChoice;
+    document.documentElement.dataset.bg = choice;
+    for (const b of bgButtons) {
+      b.setAttribute("aria-pressed", String(b === btn));
+    }
+  });
+}
 let version = "";
 async function refresh() {
   try {

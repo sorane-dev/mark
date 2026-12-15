@@ -1,0 +1,24 @@
+# Self-contained dark document theme (no external token file required).
+name: dark
+colors:
+  primary: "#60a5fa"
+  secondary: "#93c5fd"
+  surface: "#0f172a"
+  surface_subtle: "#1e293b"
+  text: "#f1f5f9"
+  text_muted: "#94a3b8"
+  link: "#60a5fa"
+  visited_link: "#c084fc"
+  info: "#38bdf8"
+  success: "#4ade80"
+  warning: "#fbbf24"
+  danger: "#f87171"
+  code_text: "#e2e8f0"
+  code_background: "#1e293b"
+  chart:
+    - "#60a5fa"
+    - "#34d399"
+    - "#fbbf24"
+    - "#c084fc"
+    - "#f87171"
+    - "#38bdf8"

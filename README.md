@@ -360,10 +360,14 @@ time and size every 500 ms. A parse error leaves the last successful view in pla
 Only saved changes to the selected file are tracked.
 
 JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
-Other extensions default to Markdown. The preview uses the bundled CSS. It reads an optional
-`--options FILE` once at startup. It serves no neighboring files and only loads embedded
-data images. Relative images, other documents and external theme files are
-outside this prototype.
+Other extensions default to Markdown. The preview uses the bundled CSS and optionally applies
+`--theme FILE` alongside `--theme-tokens-css FILE` or `--theme-tokens-json FILE`
+(for example `--theme assets/themes/dark.yaml`). It reads an optional
+`--options FILE` once at startup. Under `--watch`, unchanged diagram and fence
+blocks are reused via `MemoryFenceCache`. The preview header includes an `Auto` /
+`Light` / `Dark` / `Grid` background switcher to inspect transparent SVG and
+PNG assets across surfaces. It serves no neighboring files and only loads
+embedded data images.
 
 To run the browser regression after building the binary, use `npm ci`,
 `npx playwright install chromium` and `node scripts/test-preview.mjs`.
@@ -374,15 +378,21 @@ To run the browser regression after building the binary, use `npm ci`,
 Use `render_with_theme` for scoped HTML and a separate `stylesheet`. Hosts can
 select a theme using their own `design_system` mapping and load it before rendering.
 The theme CSS covers document colors, links, callouts, font families, type scale,
-and paragraph and heading spacing. `colors.chart` supplies colors inside chart
+and paragraph and heading spacing, and adapters theme Mermaid, charts, BPMN,
+maps, canvases, grammars, and PlantUML fences (while keeping canvas backgrounds
+transparent and respecting explicit user `skinparam` / `<style>` / `!theme`
+directives). `colors.chart` supplies colors inside chart
 images and falls back to `colors.accents` if the chart palette is empty. Code colors
 use `colors.code_text` and `colors.code_background`.
 
+Ready-to-use, zero-dependency presets are bundled in
+[light.yaml](assets/themes/light.yaml) and [dark.yaml](assets/themes/dark.yaml):
+
 ```sh
-sorane-render --theme DesignSystems/service-guide/tokens.yaml --json page.md
+sorane-render --theme assets/themes/dark.yaml --standalone page.md > page.html
 ```
 
-The JSON contains the normal document fields and `stylesheet.css` for a CSS
+The JSON output contains the normal document fields and `stylesheet.css` for a CSS
 asset. Link the theme stylesheet after the base CSS. With `--theme` alone the
 CLI emits the stylesheet inline before the themed fragment. `--fences-json`
 also accepts `--theme` for batch chart rendering.
