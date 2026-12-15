@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 export function selectBodyJson(source: string, optionsJson?: string): Promise<string>;
+export function analyzeJson(source: string, optionsJson?: string): Promise<string>;
+export function lintJson(
+  source: string, optionsJson?: string, lintOptionsJson?: string,
+): Promise<string>;
 export function checkTraceabilityJson(
   source: string, targetsJson: string, optionsJson?: string,
 ): Promise<string>;

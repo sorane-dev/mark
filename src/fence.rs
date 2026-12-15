@@ -67,6 +67,22 @@ macro_rules! define_fence_modules {
                 }
                 .into()
             }
+
+            pub(crate) fn is_enabled(self) -> bool {
+                match self {
+                    Self::Diagrams => cfg!(feature = "diagrams"),
+                    Self::Maps => cfg!(feature = "maps"),
+                    Self::Plantuml => cfg!(feature = "plantuml"),
+                    Self::Specifications => cfg!(feature = "specifications"),
+                    Self::BrowserMockups => cfg!(feature = "browser-mockups"),
+                    Self::Calendars => cfg!(feature = "calendars"),
+                    Self::Canvases => cfg!(feature = "canvases"),
+                    Self::Rdf => cfg!(feature = "rdf"),
+                    Self::Terminals => cfg!(feature = "terminals"),
+                    Self::References => cfg!(feature = "references"),
+                    Self::Grammars => cfg!(feature = "grammars"),
+                }
+            }
         }
     };
 }
@@ -353,7 +369,7 @@ pub(crate) fn render_module_fence(
     Some(render_module(module, source, language, attrs, theme))
 }
 
-fn fence_info(info: &str) -> Option<(&str, &str)> {
+pub(crate) fn fence_info(info: &str) -> Option<(&str, &str)> {
     let info = info.trim();
     let language = info.split_whitespace().next()?;
     Some((language, info[language.len()..].trim()))
@@ -542,44 +558,78 @@ fn render_core(
     }
 }
 
+pub(crate) fn explicit_alt_text(source: &str, language: &str, attrs: &str) -> Option<String> {
+    nonempty_attr(attrs, "alt").or_else(|| {
+        (language == "mermaid").then(|| {
+            source.lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix("%%")?
+                    .trim_start()
+                    .strip_prefix("alt:")
+                    .map(str::trim)
+                    .filter(|label| !label.is_empty())
+                    .map(str::to_owned)
+            })
+        })?
+    })
+}
+
+pub(crate) fn is_renderer_enabled(info: &str) -> bool {
+    let Some((language, attrs)) = fence_info(info) else {
+        return true;
+    };
+    if let Some(module) = FenceModule::for_parts(language, attrs) {
+        return module.is_enabled();
+    }
+    if language == "typst" && attrs.split_whitespace().next() == Some("preview") {
+        return cfg!(all(feature = "typst-preview", not(target_arch = "wasm32")));
+    }
+    true
+}
+
+pub(crate) fn is_visual_fence(info: &str) -> bool {
+    let Some((language, attrs)) = fence_info(info) else {
+        return false;
+    };
+    let layout = attribute(attrs, "layout");
+    let layout = layout.as_deref();
+    if let Some(module) = FenceModule::for_parts(language, attrs) {
+        return match module {
+            FenceModule::Diagrams => !matches!(layout, Some("table" | "tree" | "source")),
+            FenceModule::Plantuml | FenceModule::Maps | FenceModule::BrowserMockups => true,
+            FenceModule::Canvases => !matches!(layout, Some("table" | "tree" | "source")),
+            FenceModule::Grammars => !matches!(layout, Some("source")),
+            _ => false,
+        };
+    }
+    matches!(language, "svg" | "qr" | "qrcode")
+        || (language == "typst" && attrs.split_whitespace().next() == Some("preview"))
+}
+
 fn alt_text(source: &str, language: &str, attrs: &str) -> String {
-    nonempty_attr(attrs, "alt")
-        .or_else(|| {
-            (language == "mermaid").then(|| {
-                source.lines().find_map(|line| {
-                    line.trim()
-                        .strip_prefix("%%")?
-                        .trim_start()
-                        .strip_prefix("alt:")
-                        .map(str::trim)
-                        .filter(|label| !label.is_empty())
-                        .map(str::to_owned)
-                })
-            })?
-        })
-        .unwrap_or_else(|| match language {
-            "mermaid" => "Mermaid diagram".into(),
-            "plantuml" | "puml" => "PlantUML diagram".into(),
-            "qr" | "qrcode" => "QR code".into(),
-            "chart" => "Chart".into(),
-            "gpx" => "GPX route map".into(),
-            "gpx-profile" => "GPX elevation profile".into(),
-            "jsoncanvas" => "JSON Canvas diagram".into(),
-            "typst" => "Typst document fragment".into(),
-            "abnf" => "ABNF grammar railroad diagram".into(),
-            "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
-            "cargo-metadata" => "Cargo dependency graph".into(),
-            "go-mod-graph" => "Go module dependency graph".into(),
-            "package-lock" => "npm dependency graph".into(),
-            "markdown-outline" | "markdown" | "md" => "Markdown outline diagram".into(),
-            "json-mindmap" | "json" => "JSON mindmap diagram".into(),
-            "sql-ddl" => "SQL schema diagram".into(),
-            "openapi" => "OpenAPI schema diagram".into(),
-            "json-schema" => "JSON Schema diagram".into(),
-            "packet" => "Packet bitfield diagram".into(),
-            "bitfield" => "Register bitfield diagram".into(),
-            _ => format!("{language} diagram"),
-        })
+    explicit_alt_text(source, language, attrs).unwrap_or_else(|| match language {
+        "mermaid" => "Mermaid diagram".into(),
+        "plantuml" | "puml" => "PlantUML diagram".into(),
+        "qr" | "qrcode" => "QR code".into(),
+        "chart" => "Chart".into(),
+        "gpx" => "GPX route map".into(),
+        "gpx-profile" => "GPX elevation profile".into(),
+        "jsoncanvas" => "JSON Canvas diagram".into(),
+        "typst" => "Typst document fragment".into(),
+        "abnf" => "ABNF grammar railroad diagram".into(),
+        "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
+        "cargo-metadata" => "Cargo dependency graph".into(),
+        "go-mod-graph" => "Go module dependency graph".into(),
+        "package-lock" => "npm dependency graph".into(),
+        "markdown-outline" | "markdown" | "md" => "Markdown outline diagram".into(),
+        "json-mindmap" | "json" => "JSON mindmap diagram".into(),
+        "sql-ddl" => "SQL schema diagram".into(),
+        "openapi" => "OpenAPI schema diagram".into(),
+        "json-schema" => "JSON Schema diagram".into(),
+        "packet" => "Packet bitfield diagram".into(),
+        "bitfield" => "Register bitfield diagram".into(),
+        _ => format!("{language} diagram"),
+    })
 }
 
 fn caption_text(language: &str, attrs: &str) -> Option<String> {

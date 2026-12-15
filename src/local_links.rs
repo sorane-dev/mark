@@ -52,6 +52,10 @@ enum Kind {
 }
 
 impl<'a> Target<'a> {
+    pub(crate) fn is_heading(&self) -> bool {
+        matches!(self.kind, Kind::Heading)
+    }
+
     pub(crate) fn role(body: &'a str) -> Option<Self> {
         let (label, target) = body.trim().strip_suffix('>')?.rsplit_once('<')?;
         let (label, target) = (label.trim(), target.trim());

@@ -11,6 +11,7 @@
 
 #[cfg(feature = "references")]
 mod academic;
+mod analyze;
 #[cfg(feature = "diagrams")]
 mod ascii;
 mod bibliography;
@@ -31,6 +32,7 @@ mod fence;
 #[cfg(feature = "grammars")]
 mod grammar;
 mod inline;
+mod lint;
 mod local_links;
 #[cfg(feature = "maps")]
 mod map;
@@ -64,9 +66,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use analyze::{
+    AnalyzedFence, AnalyzedFootnote, AnalyzedHeading, AnalyzedImage, AnalyzedLabel, AnalyzedLink,
+    AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, LabelKind, LinkKind, TextSpan,
+    analyze,
+};
 pub use fence::{
     FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
+};
+pub use lint::{
+    LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
 };
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
@@ -283,6 +293,32 @@ mod wasm {
             let body = crate::select_body(source, &options(options_json)?)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&body).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Analyze document structure without rendering fence payloads.
+        #[wasm_bindgen]
+        pub fn analyze_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
+            let analysis = crate::analyze(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&analysis).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Lint a Markdown document and return the JSON report.
+        #[wasm_bindgen]
+        pub fn lint_json(
+            source: &str,
+            options_json: Option<String>,
+            lint_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let lint_options = match lint_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::LintOptions::default(),
+            };
+            let report = crate::lint(source, &options(options_json)?, &lint_options)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
         }
 
         /// A validated theme shared by stylesheet generation and lazy fence modules.

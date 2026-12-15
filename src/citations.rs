@@ -28,7 +28,7 @@ pub(crate) struct Input {
 pub(crate) struct Plan {
     pub(crate) inputs: Vec<Input>,
     style: Style,
-    cited: Vec<String>,
+    pub(crate) cited: Vec<String>,
     preview: bool,
     missing_external: bool,
 }

@@ -19,8 +19,14 @@ name = "sorane-preview"
 path = "src/bin/sorane-preview.rs"
 required-features = ["preview-server"]
 
+[[bin]]
+name = "sorane-lsp"
+path = "src/bin/sorane-lsp.rs"
+required-features = ["lsp"]
+
 [features]
 preview-server = ["dep:tiny_http", "dep:open", "dep:getrandom"]
+lsp = []
 default = ["standard-fences", "browser-mockups"]
 standard-fences = ["diagrams", "maps", "plantuml", "specifications", "calendars", "canvases", "rdf", "terminals", "references", "grammars"]
 diagrams = ["dep:charts-rs", "dep:dbml-rs", "dep:oxmaid"]

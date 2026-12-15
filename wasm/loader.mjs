@@ -45,6 +45,18 @@ export async function selectBodyJson(source, optionsJson) {
   return core.select_body_json(source, optionsJson);
 }
 
+/** Analyze document structure using the core module alone. */
+export async function analyzeJson(source, optionsJson) {
+  const core = await load("core");
+  return core.analyze_json(source, optionsJson);
+}
+
+/** Lint a Markdown document using the core module alone. */
+export async function lintJson(source, optionsJson, lintOptionsJson) {
+  const core = await load("core");
+  return core.lint_json(source, optionsJson, lintOptionsJson);
+}
+
 /** Check a traceability fence against explicit Markdown and Gherkin sources. */
 export async function checkTraceabilityJson(source, targetsJson, optionsJson) {
   const specifications = await load("specifications");

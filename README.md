@@ -157,6 +157,55 @@ including any BOM and front matter. Use UTF-8 byte positions in all hosts.
 Inserted placeholders and separators have no source span. In Rust,
 `SelectedBody::source_offset` returns `None` for those bytes.
 
+### Document analysis and linting
+
+Use `analyze(source, &options)` and `lint(source, &options, &lint_options)` in
+Rust, `analyze_json` / `lint_json` in Wasm, or `analyzeJson` / `lintJson` in the
+split loader to inspect document structure and check publication quality without
+altering CommonMark rendering.
+
+```sh
+sorane-render --analyze-json --options tests/fixtures/docs-options.json page.md
+sorane-render --lint --deny-warnings --options tests/fixtures/docs-options.json page.md
+sorane-render --lint-json --lint-config lint.json page.md
+```
+
+`--lint` and `--lint-json` exit non-zero on error-level issues (and on warnings
+when `--deny-warnings` is set). `--lint-config FILE` accepts JSON `LintOptions`
+to override rule severities (`"off"`, `"info"`, `"warning"`, `"error"`), toggle
+`include_render_diagnostics` / `check_fences`, or add `custom_secret_patterns`.
+
+| Rule | Default | Checks |
+| --- | --- | --- |
+| `heading-level-skip` | `warning` | Heading level jumps such as `h2` to `h4` |
+| `duplicate-heading` | `warning` | Repeated heading text in the selected edition |
+| `broken-fragment-link` | `error` | Document `#fragment` links with no matching heading, label, footnote, or citation ID |
+| `unused-footnote` | `warning` | Footnote definitions without references |
+| `render-diagnostic` | per kind | Renderer diagnostics (`InvalidFence`, `UnsafeUrl`, `UnresolvedReference`, etc.) |
+| `missing-image-alt` | `warning` | Images or MyST `{figure}` directives missing `alt` text |
+| `missing-diagram-alt` | `warning` | Visual diagram, chart, map, canvas, grammar, or SVG fences missing `alt=` |
+| `empty-link-text` | `error` | Markdown links with empty accessible text |
+| `generic-link-text` | `info` | Generic link text such as `here` or `こちら` |
+| `empty-table-header` | `warning` | Empty table header cells not covered by `colspan` / `vmerge` |
+| `draft-marker` | `warning` | Prose `TODO` / `FIXME` / `TBD` / `WIP` / `XXX` / `社内限` etc. in `external` editions |
+| `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions |
+
+#### Language server (`sorane-lsp`)
+
+Build or run the stdio Language Server Protocol (LSP 3.17, UTF-16 positions)
+binary with the `lsp` feature:
+
+```sh
+cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
+```
+
+`sorane-lsp` accepts `--options FILE` (`RenderOptions`), `--lint-config FILE`
+(`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` settings.
+It provides live `publishDiagnostics`, nested `documentSymbol` outlines,
+`completion` (`#` headings/labels, `@` cross-references, `[[term:` glossary
+entries, `[[` notes, `[@` citations, `{{` front-matter variables),
+`definition`, and `hover`.
+
 ## Front matter variables
 
 Put reusable values in the `vars` mapping in YAML or TOML front matter.
