@@ -37,7 +37,7 @@ pub(crate) fn parser(source: &str) -> Parser<'_> {
     Parser::new_ext(source, syntax)
 }
 
-fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
+pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
     let events = parser(source).into_offset_iter();
     if source.contains("<kbd>") {
         crate::inline::keycaps(events)
@@ -857,7 +857,7 @@ impl<'a> Term<'a> {
     }
 }
 
-fn heading_text(
+pub(crate) fn heading_text(
     mut events: &[SpannedEvent<'_>],
     source: &str,
     options: &RenderOptions,
@@ -903,15 +903,15 @@ fn heading_text(
     text.trim().to_owned()
 }
 
-struct Anchors {
+pub(crate) struct Anchors {
     policy: HeadingIds,
-    used: HashSet<String>,
-    explicit: HashSet<String>,
+    pub(crate) used: HashSet<String>,
+    pub(crate) explicit: HashSet<String>,
     suffix: HashMap<String, usize>,
 }
 
 impl Anchors {
-    fn new(
+    pub(crate) fn new(
         events: &[SpannedEvent<'_>],
         source: &str,
         normalized: &crate::myst::Normalized<'_>,
@@ -962,7 +962,7 @@ impl Anchors {
         }
     }
 
-    fn next(&mut self, id: Option<&str>, text: &str) -> String {
+    pub(crate) fn next(&mut self, id: Option<&str>, text: &str) -> String {
         if let Some(id) = id.filter(|id| valid_id(id))
             && self.used.insert(id.to_owned())
         {

@@ -16,14 +16,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Metadata, MetadataError, MetadataFormat, RenderOptions, metadata, render};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Audience {
     External,
     Internal,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ManualProfile {
     Student,
@@ -409,6 +409,14 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
         text: Cow::Owned(edits.text),
         spans: edits.spans,
     })
+}
+
+pub(crate) fn effective_edition(
+    metadata: Option<&Metadata>,
+    options: &RenderOptions,
+) -> (Option<Audience>, Option<ManualProfile>) {
+    let edition = Edition::new(metadata, options, 0);
+    (edition.audience, edition.profile)
 }
 
 pub(crate) fn prepare<'a>(
