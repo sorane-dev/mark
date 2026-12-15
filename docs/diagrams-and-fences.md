@@ -35,7 +35,9 @@ Desk --> Applicant: 受付番号
 | `jsoncanvas` | Theme-styled static SVG with text, groups, labeled references, colored arrowheads, self-loops, and label-fitted bounds, or `layout=svg \| tree \| table \| source`, `caption=`, and `source=full`. |
 | `turtle preview` / `ttl preview`, `ntriples preview` | RDF triple tables or a SKOS vocabulary (`altLabel`, `notation`, symmetric `related`, schemes, `narrower`), with `layout=tree \| table \| source` and `source=full`. |
 | `turtle preview view=shacl` | SHACL node shapes, property paths, cardinality, and constraints. |
-| `abnf preview` | Theme-styled railroad SVG with `rule=RuleA,RuleB`, `layout=diagram \| source`, and `source=full \| none`. |
+| `abnf preview`, `regex preview` | Theme-styled railroad SVGs (`rule=RuleA,RuleB` for ABNF; `/pattern/flags`, named groups, and character classes for `regex preview`), with `layout=diagram \| source` and `source=full \| none`. |
+| `amendment`, `law-diff` | New/old comparison tables (新旧対照表) with grapheme-level `<ins>` / `<del>` diffs (`order=after-first \| before-first`, `diff=false`, `layout=table \| tree \| source`, `source=full`). |
+| `egov-law preview`, `law-provision preview` | DTD-safe e-Gov Law XML and structured YAML/JSON legal provisions with hanging-indent typography (`article=`, `layout=provision \| table \| tree \| source`, `source=full`). |
 | `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
 | `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
@@ -53,6 +55,10 @@ Desk --> Applicant: 受付番号
 | `prometheus preview`, `openmetrics preview` | Prometheus and OpenMetrics family and sample tables (`metric=`, `type=`). |
 | `json-patch preview`, `json-merge-patch preview` | RFC 6902 / RFC 7396 operation validation and in-memory target simulation (`op=`, `layout=tree \| table \| source \| json`). |
 | `github-actions preview`, `docker-compose preview` | CI workflow jobs/steps (including SHA pinning status) and Compose services, ports, volumes, and masked environments (`job=`, `service=`, `mask=`). |
+| `tfplan preview`, `terraform-plan preview` | Terraform plan JSON/YAML summary with action counts, attribute diffs, `replace_paths`, `(known after apply)`, and sensitive value masking (`action=`, `noop=true`, `mask=`, `layout=table \| tree \| source \| json`, `source=full`). |
+| `k8s preview`, `kubernetes preview` | Multi-document Kubernetes YAML/JSON and `List` previews with container images, resource limits, Secret masking, and security/ops warnings (`kind=`, `namespace=`, `mask=`, `layout=table \| tree \| source`, `source=full`). |
+| `csp preview` | Content Security Policy directive breakdown and static security findings including `Report-Only`, duplicate directives, unquoted keywords, `'unsafe-inline'`, and missing `object-src`/`base-uri` (`directive=`, `layout=table \| tree \| source`, `source=full`). |
+| `dns preview`, `zonefile preview` | RFC 1035 / BIND master zone preview supporting `$ORIGIN`, `$TTL`, multi-line `( ... )` records, SOA decoding, SPF lookup/CNAME audits, and DMARC/DKIM inspection (`type=`, `name=`, `layout=table \| tree \| source`, `source=full`). |
 | `graphql preview` | Pure-Rust GraphQL schema SDL and executable operation preview (`type=`, `kind=`; bare `graphql` keeps rendering a class diagram). |
 | `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG with a transparent default canvas (`width` and `height` control the viewport, plus `caption=`). |
