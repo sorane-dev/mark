@@ -132,7 +132,8 @@ fn build_svgs(
             .and_then(|t| t.chart_colors().first())
             .map(String::as_str)
             .unwrap_or("#12687c");
-        if let Some(svg) = profile.svg(stroke_color) {
+        let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#26374b");
+        if let Some(svg) = profile.svg(stroke_color, text_color) {
             Some(svg)
         } else if view.as_deref() == Some("profile") {
             return Err("no track or route elevations".into());
@@ -203,7 +204,7 @@ impl Profile {
         Ok(())
     }
 
-    fn svg(&self, stroke_color: &str) -> Option<String> {
+    fn svg(&self, stroke_color: &str, text_color: &str) -> Option<String> {
         let (low, high) = self
             .sections
             .iter()
@@ -224,8 +225,9 @@ impl Profile {
             )
         };
         let color = escape(stroke_color);
-        let mut svg = String::from(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><path d="M82 86.5H690" fill="none" stroke="#cbd5e1" stroke-dasharray="4 4"/><g font-family="sans-serif" font-size="13" fill="#26374b">"##,
+        let ink = escape(text_color);
+        let mut svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="194" viewBox="0 0 720 194" role="img"><title>Elevation profile</title><path d="M82 25V148H690 M82 25H690" fill="none" stroke="#94a3b8"/><path d="M82 86.5H690" fill="none" stroke="#cbd5e1" stroke-dasharray="4 4"/><g font-family="sans-serif" font-size="13" fill="{ink}">"##,
         );
         write!(
             svg,

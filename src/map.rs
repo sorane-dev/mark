@@ -570,17 +570,28 @@ impl<'a> Map<'a> {
         if options.north {
             reserved.push((590.0, 6.0, 628.0, 56.0));
         }
+        let ink = options
+            .theme
+            .and_then(|t| t.color("text"))
+            .unwrap_or("#0f172a");
+        let halo = options
+            .theme
+            .and_then(|t| t.color("surface").or_else(|| t.color("surface_subtle")));
+        let badge_fill = options
+            .theme
+            .and_then(|t| t.color("surface_subtle").or_else(|| t.color("surface")))
+            .unwrap_or("#f8fafc");
         if options.labels {
-            map_labels(&mut svg, names, &reserved);
+            map_labels(&mut svg, names, &reserved, ink, halo);
         }
         if let Some((bar_px, label)) = scale_bar {
-            write_scale_bar(&mut svg, bar_px, &label);
+            write_scale_bar(&mut svg, bar_px, &label, ink, halo);
         }
         if options.north {
-            write_north_arrow(&mut svg);
+            write_north_arrow(&mut svg, ink, badge_fill);
         }
         if options.legend {
-            map_legend(&mut svg, kinds, &palette);
+            map_legend(&mut svg, kinds, &palette, ink);
         }
         svg.push_str("</svg>");
         Ok(svg)
@@ -659,28 +670,40 @@ fn compute_scale_bar(mid_lat: f64, px_per_deg: f64) -> (f64, String) {
     (px, label)
 }
 
-fn write_scale_bar(svg: &mut String, bar_px: f64, label: &str) {
+fn write_scale_bar(svg: &mut String, bar_px: f64, label: &str, ink: &str, halo: Option<&str>) {
     let cx = 20.0 + bar_px / 2.0;
+    let halo_path = halo
+        .map(|h| {
+            format!(
+                "<path d=\"M20 416v6h{bar_px:.1}v-6\" fill=\"none\" stroke=\"{h}\" stroke-width=\"4\" stroke-linecap=\"square\"/>"
+            )
+        })
+        .unwrap_or_default();
+    let halo_text = halo
+        .map(|h| format!(" stroke=\"{h}\" stroke-width=\"3\" paint-order=\"stroke\""))
+        .unwrap_or_default();
     write!(
         svg,
-        "<g class=\"map-scale\" font-family=\"sans-serif\" font-size=\"11\" fill=\"#0f172a\">\
-         <path d=\"M20 416v6h{bar_px:.1}v-6\" fill=\"none\" stroke=\"#f8fafc\" stroke-width=\"4\" stroke-linecap=\"square\"/>\
-         <path d=\"M20 416v6h{bar_px:.1}v-6\" fill=\"none\" stroke=\"#0f172a\" stroke-width=\"2\" stroke-linecap=\"square\"/>\
-         <text x=\"{cx:.1}\" y=\"411\" text-anchor=\"middle\" stroke=\"#f8fafc\" stroke-width=\"3\" paint-order=\"stroke\">{}</text>\
+        "<g class=\"map-scale\" font-family=\"sans-serif\" font-size=\"11\" fill=\"{ink}\">\
+         {halo_path}\
+         <path d=\"M20 416v6h{bar_px:.1}v-6\" fill=\"none\" stroke=\"{ink}\" stroke-width=\"2\" stroke-linecap=\"square\"/>\
+         <text x=\"{cx:.1}\" y=\"411\" text-anchor=\"middle\"{halo_text}>{}</text>\
          </g>",
         escape(label)
     )
     .unwrap();
 }
 
-fn write_north_arrow(svg: &mut String) {
-    svg.push_str(
+fn write_north_arrow(svg: &mut String, ink: &str, badge_fill: &str) {
+    write!(
+        svg,
         "<g class=\"map-north\">\
-         <circle cx=\"608\" cy=\"36\" r=\"16\" fill=\"#f8fafc\" fill-opacity=\"0.85\" stroke=\"#94a3b8\" stroke-width=\"1\"/>\
-         <polygon points=\"608,23 613,40 608,36 603,40\" fill=\"#0f172a\"/>\
-         <text x=\"608\" y=\"49\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" font-weight=\"bold\" fill=\"#0f172a\">N</text>\
+         <circle cx=\"608\" cy=\"36\" r=\"16\" fill=\"{badge_fill}\" fill-opacity=\"0.85\" stroke=\"#94a3b8\" stroke-width=\"1\"/>\
+         <polygon points=\"608,23 613,40 608,36 603,40\" fill=\"{ink}\"/>\
+         <text x=\"608\" y=\"49\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"9\" font-weight=\"bold\" fill=\"{ink}\">N</text>\
          </g>",
-    );
+    )
+    .unwrap();
 }
 
 fn polygon_anchor(rings: &[Vec<Point>], project: impl Fn(Point) -> Point) -> Option<Point> {
@@ -719,11 +742,20 @@ fn map_labels(
     svg: &mut String,
     mut names: Vec<(usize, &str, Point)>,
     reserved: &[(f64, f64, f64, f64)],
+    ink: &str,
+    halo: Option<&str>,
 ) {
     names.sort_by_key(|&(kind, _, _)| kind);
     let mut shown = BTreeSet::new();
     let mut occupied: Vec<(f64, f64, f64, f64)> = reserved.to_vec();
-    svg.push_str("<g class=\"map-labels\" font-family=\"sans-serif\" font-size=\"13\" fill=\"#0f172a\" stroke=\"#f8fafc\" stroke-width=\"3\" paint-order=\"stroke\">");
+    let halo_attr = halo
+        .map(|h| format!(" stroke=\"{h}\" stroke-width=\"3\" paint-order=\"stroke\""))
+        .unwrap_or_default();
+    write!(
+        svg,
+        "<g class=\"map-labels\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\"{halo_attr}>"
+    )
+    .unwrap();
     for (kind, name, (x, y)) in names {
         let name = name.trim();
         if name.is_empty() || shown.contains(name) || name.chars().take(41).count() > 40 {
@@ -775,10 +807,12 @@ fn map_labels(
     svg.push_str("</g>");
 }
 
-fn map_legend(svg: &mut String, kinds: [bool; 4], palette: &[(String, String); 4]) {
-    svg.push_str(
-        "<g class=\"map-legend\" font-family=\"sans-serif\" font-size=\"13\" fill=\"#0f172a\">",
-    );
+fn map_legend(svg: &mut String, kinds: [bool; 4], palette: &[(String, String); 4], ink: &str) {
+    write!(
+        svg,
+        "<g class=\"map-legend\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\">"
+    )
+    .unwrap();
     let mut x = 20;
     for (kind, label) in ["Points", "Lines", "Areas", "Basemap"]
         .into_iter()

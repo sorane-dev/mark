@@ -257,6 +257,24 @@ pub(crate) fn standalone_html_parts(
             }
         });
 
+    let body_override = theme_css.and_then(|css_text| {
+        let surface =
+            extract_theme_var(css_text, "--sm-surface").and_then(crate::theme::color_literal);
+        let text = extract_theme_var(css_text, "--sm-text").and_then(crate::theme::color_literal);
+        let mut decls = String::new();
+        if let Some(bg) = surface {
+            decls.push_str("background: ");
+            decls.push_str(&bg);
+            decls.push_str("; ");
+        }
+        if let Some(fg) = text {
+            decls.push_str("color: ");
+            decls.push_str(&fg);
+            decls.push_str("; ");
+        }
+        (!decls.is_empty()).then(|| format!("body {{ {decls}}}\n"))
+    });
+
     let mut css = String::with_capacity(
         BASE_CSS.len()
             + STANDALONE_LAYOUT_CSS.len()
@@ -266,6 +284,7 @@ pub(crate) fn standalone_html_parts(
                 0
             }
             + theme_css.map_or(0, str::len)
+            + body_override.as_ref().map_or(0, String::len)
             + 16,
     );
     css.push_str(BASE_CSS);
@@ -273,14 +292,17 @@ pub(crate) fn standalone_html_parts(
         css.push('\n');
     }
     css.push_str(STANDALONE_LAYOUT_CSS);
-    if standalone.print_styles {
-        css.push_str(STANDALONE_PRINT_CSS);
-    }
     if let Some(theme_css) = theme_css {
         css.push_str(theme_css);
         if !css.ends_with('\n') {
             css.push('\n');
         }
+    }
+    if let Some(body_css) = body_override {
+        css.push_str(&body_css);
+    }
+    if standalone.print_styles {
+        css.push_str(STANDALONE_PRINT_CSS);
     }
 
     format!(
@@ -290,6 +312,14 @@ pub(crate) fn standalone_html_parts(
         css,
         html
     )
+}
+
+fn extract_theme_var<'a>(theme_css: &'a str, name: &str) -> Option<&'a str> {
+    theme_css.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(name)?.trim_start();
+        let value = rest.strip_prefix(':')?.trim();
+        Some(value.trim_end_matches(';').trim()).filter(|v| !v.is_empty())
+    })
 }
 
 fn has_japanese(text: &str) -> bool {

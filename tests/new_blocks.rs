@@ -8,18 +8,7 @@ mod charts_and_traces {
     use sorane_mark::{Theme, render_fence, render_fence_with_theme};
 
     fn assert_transparent_svg(html: &str, label: &str) {
-        let svg = support::decode_svg(html);
-        let doc = roxmltree::Document::parse(&svg)
-            .unwrap_or_else(|e| panic!("{label}: invalid SVG: {e}"));
-        let root = doc.root_element();
-        assert!(
-            !root.children().any(|node| {
-                node.has_tag_name("rect")
-                    && node.attribute("width") == root.attribute("width")
-                    && node.attribute("height") == root.attribute("height")
-            }),
-            "{label}: expected transparent canvas without full-bleed <rect>"
-        );
+        support::assert_transparent_svg(html, label);
     }
 
     #[test]
@@ -1895,6 +1884,67 @@ mod core_blocks {
             .expect("numeric QR width");
         assert!(width >= 240, "expected QR width >= 240, got {width}");
 
+        let default_svg =
+            support::decode_svg(&render_fence("https://example.org", "qr").unwrap().unwrap());
+        let explicit_none_svg = support::decode_svg(
+            &render_fence("https://example.org", "qr transparent=none")
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(default_svg, explicit_none_svg);
+
+        let light_svg = support::decode_svg(
+            &render_fence("https://example.org", "qr transparent=light")
+                .unwrap()
+                .unwrap(),
+        );
+        let white_svg = support::decode_svg(
+            &render_fence("https://example.org", "qr transparent=white")
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(light_svg, white_svg);
+        let light_doc = roxmltree::Document::parse(&light_svg).expect("valid light QR SVG");
+        assert!(
+            !light_svg.contains(r##"fill="#fff""##),
+            "expected no white background path in light-transparent QR: {light_svg}"
+        );
+        assert_eq!(
+            light_doc
+                .descendants()
+                .filter(|n| n.has_tag_name("path"))
+                .count(),
+            1
+        );
+        assert!(light_svg.contains(r##"<path fill="#000" d=""##));
+
+        let dark_svg = support::decode_svg(
+            &render_fence("https://example.org", "qrcode transparent=dark")
+                .unwrap()
+                .unwrap(),
+        );
+        let black_svg = support::decode_svg(
+            &render_fence("https://example.org", "qrcode transparent=black")
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(dark_svg, black_svg);
+        let dark_doc = roxmltree::Document::parse(&dark_svg).expect("valid dark QR SVG");
+        let dark_paths: Vec<_> = dark_doc
+            .descendants()
+            .filter(|n| n.has_tag_name("path"))
+            .collect();
+        assert_eq!(dark_paths.len(), 1, "{dark_svg}");
+        assert_eq!(dark_paths[0].attribute("fill"), Some("#fff"));
+        assert_eq!(dark_paths[0].attribute("fill-rule"), Some("evenodd"));
+        assert!(
+            dark_paths[0]
+                .attribute("d")
+                .is_some_and(|d| d.starts_with("M0 0h") && d.matches('M').count() > 5),
+            "expected outer rect plus module cutout holes: {dark_svg}"
+        );
+        assert!(!dark_svg.contains("#000"), "{dark_svg}");
+
         assert!(
             render_fence("https://example.org", "qr size=10")
                 .unwrap()
@@ -1902,6 +1952,11 @@ mod core_blocks {
         );
         assert!(
             render_fence("https://example.org", "qr ec=Z")
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            render_fence("https://example.org", "qr transparent=yes")
                 .unwrap()
                 .is_err()
         );

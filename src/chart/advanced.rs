@@ -664,7 +664,7 @@ pub(super) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }

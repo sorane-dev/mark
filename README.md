@@ -706,15 +706,19 @@ Desk --> Applicant: 受付番号
 | `github-actions preview`, `docker-compose preview` | CI workflow jobs/steps (including SHA pinning status) and Compose services, ports, volumes, and masked environments (`job=`, `service=`, `mask=`). |
 | `graphql preview` | Pure-Rust GraphQL schema SDL and executable operation preview (`type=`, `kind=`; bare `graphql` keeps rendering a class diagram). |
 | `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
-| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG. `width` and `height` control the viewport, plus `caption=`. |
-| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `caption=`, `source=full`), a plain link, or a link card. |
+| `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG with a transparent default canvas (`width` and `height` control the viewport, plus `caption=`). |
+| `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `transparent=none\|light\|white\|dark\|black`, `caption=`, `source=full`), a plain link, or a link card. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
-Generated diagrams, charts, maps, and document previews use transparent SVG
-canvases by default. Source-defined colors such as DOT's `bgcolor` and Typst's
-`page(fill: ...)` can paint the canvas. QR symbols include their light modules
-and quiet zone, and raw `svg` fences keep their supplied fills.
+Generated diagrams, charts, maps, document previews, and unauthored browser/window
+mockup backgrounds use transparent canvases by default. Source-defined colors
+such as DOT's `bgcolor`, Typst's `page(fill: ...)`, and explicit CSS `body`
+backgrounds paint the canvas. QR symbols keep an opaque white quiet zone by
+default (`transparent=none`), or support `transparent=light` (`white`) to make
+light modules and the quiet zone transparent on bright surfaces and
+`transparent=dark` (`black`) to punch out dark modules transparently over dark
+surfaces. Raw `svg` fences keep their supplied fills.
 
 #### Checking requirement references
 

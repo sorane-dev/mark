@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use puml::ast::StatementKind;
+use puml::ast::{PName, SName, SelectorChain, SelectorSegment, StatementKind};
 
 use super::{DiagramImage, render_image};
 
@@ -38,8 +38,8 @@ fn plantuml(source: &str) -> Result<String, String> {
         }
         (pages.into_iter().next().unwrap_or_default(), explicit)
     };
-    if !explicit_background && let Some(background) = canvas_background(&svg) {
-        svg.replace_range(background, "");
+    if !explicit_background {
+        strip_canvas_backgrounds(&mut svg);
     }
     Ok(svg)
 }
@@ -62,37 +62,220 @@ fn is_specialized_source(source: &str) -> bool {
     .any(|prefix| starts_with_ignore_ascii_case(trimmed, prefix))
 }
 
-fn canvas_background(svg: &str) -> Option<std::ops::Range<usize>> {
-    let doc = super::parse_xml(svg, 32_768).ok()?;
+fn strip_canvas_backgrounds(svg: &mut String) {
+    let Ok(doc) = super::parse_xml(svg, 32_768) else {
+        return;
+    };
     let root = doc.root_element();
-    // puml emits the canvas as the first drawn element, even in families
-    // whose renderers hard-code their canvas color.
-    let rect = root
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .find(|node| !matches!(node.tag_name().name(), "defs" | "style" | "title" | "desc"))?;
-    (rect.has_tag_name("rect")
-        && ["width", "height"].iter().all(|&edge| {
-            rect.attribute(edge)
-                .is_some_and(|size| size == "100%" || root.attribute(edge) == Some(size))
+    let vb: Vec<&str> = root
+        .attribute("viewBox")
+        .map(|v| {
+            v.split(|c: char| c.is_ascii_whitespace() || c == ',')
+                .filter(|s| !s.is_empty())
+                .collect()
         })
-        && ["x", "y"]
-            .iter()
-            .all(|&pos| matches!(rect.attribute(pos), None | Some("0")))
-        && rect.attribute("fill").is_some()
-        && matches!(rect.attribute("stroke"), None | Some("none")))
-    .then(|| rect.range())
+        .unwrap_or_default();
+    let (vb_x, vb_y, vb_w, vb_h) = match vb.as_slice() {
+        [x, y, w, h] => (Some(*x), Some(*y), Some(*w), Some(*h)),
+        _ => (None, None, None, None),
+    };
+    let root_w = root.attribute("width");
+    let root_h = root.attribute("height");
+
+    let mut drawn = root.children().filter(|node| {
+        node.is_element()
+            && !matches!(
+                node.tag_name().name(),
+                "defs" | "style" | "title" | "desc" | "metadata"
+            )
+    });
+
+    let mut strip_ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let first = drawn.next();
+    let first_is_full_canvas =
+        first.is_some_and(|node| is_full_canvas_rect(node, root_w, root_h, vb_x, vb_y, vb_w, vb_h));
+    if first_is_full_canvas && let Some(rect) = first {
+        strip_ranges.push(rect.range());
+    }
+
+    // Chronology diagrams emit a full-canvas background rect followed by a
+    // full-height right-pane rect.
+    if root.attribute("data-chronology-renderer").is_some()
+        && let Some(pane) = if first_is_full_canvas {
+            drawn.next()
+        } else {
+            first
+        }
+        && is_chronology_pane_rect(pane, root_h, vb_y, vb_h)
+    {
+        strip_ranges.push(pane.range());
+    }
+
+    // Timing diagrams emit alternating full-width white/#f8fafc row backdrop rects.
+    let is_timing = root
+        .children()
+        .any(|node| node.has_tag_name("metadata") && node.attribute("data-timing-style").is_some());
+    if is_timing {
+        for node in root.children().filter(roxmltree::Node::is_element) {
+            if is_timing_row_backdrop(node, root_w, vb_x, vb_w) {
+                strip_ranges.push(node.range());
+            }
+        }
+    }
+
+    strip_ranges.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| b.end.cmp(&a.end)));
+    let mut prev_start = usize::MAX;
+    for range in strip_ranges {
+        if range.end <= prev_start {
+            prev_start = range.start;
+            svg.replace_range(range, "");
+        }
+    }
+}
+
+fn same_number(a: &str, b: &str) -> bool {
+    a == b
+        || a.parse::<f64>()
+            .ok()
+            .zip(b.parse::<f64>().ok())
+            .is_some_and(|(x, y)| (x - y).abs() < 1e-6)
+}
+
+fn matches_extent(attr: Option<&str>, root_edge: Option<&str>, vb_edge: Option<&str>) -> bool {
+    let Some(size) = attr else {
+        return false;
+    };
+    size == "100%"
+        || root_edge.is_some_and(|edge| same_number(size, edge))
+        || vb_edge.is_some_and(|edge| same_number(size, edge))
+}
+
+fn matches_origin(attr: Option<&str>, vb_origin: Option<&str>) -> bool {
+    match attr {
+        None => true,
+        Some(pos) => {
+            same_number(pos, "0") || vb_origin.is_some_and(|origin| same_number(pos, origin))
+        }
+    }
+}
+
+fn is_unstroked_filled_rect(node: roxmltree::Node<'_, '_>) -> bool {
+    node.has_tag_name("rect")
+        && node.attribute("fill").is_some()
+        && matches!(node.attribute("stroke"), None | Some("none"))
+}
+
+fn is_full_canvas_rect(
+    node: roxmltree::Node<'_, '_>,
+    root_w: Option<&str>,
+    root_h: Option<&str>,
+    vb_x: Option<&str>,
+    vb_y: Option<&str>,
+    vb_w: Option<&str>,
+    vb_h: Option<&str>,
+) -> bool {
+    is_unstroked_filled_rect(node)
+        && matches_extent(node.attribute("width"), root_w, vb_w)
+        && matches_extent(node.attribute("height"), root_h, vb_h)
+        && matches_origin(node.attribute("x"), vb_x)
+        && matches_origin(node.attribute("y"), vb_y)
+}
+
+fn is_chronology_pane_rect(
+    node: roxmltree::Node<'_, '_>,
+    root_h: Option<&str>,
+    vb_y: Option<&str>,
+    vb_h: Option<&str>,
+) -> bool {
+    is_unstroked_filled_rect(node)
+        && node.attribute("class").is_none()
+        && matches_origin(node.attribute("y"), vb_y)
+        && matches_extent(node.attribute("height"), root_h, vb_h)
+}
+
+fn is_timing_row_backdrop(
+    node: roxmltree::Node<'_, '_>,
+    root_w: Option<&str>,
+    vb_x: Option<&str>,
+    vb_w: Option<&str>,
+) -> bool {
+    is_unstroked_filled_rect(node)
+        && node.attribute("class").is_none()
+        && matches_origin(node.attribute("x"), vb_x)
+        && matches_extent(node.attribute("width"), root_w, vb_w)
+        && matches!(node.attribute("fill"), Some("#ffffff" | "#f8fafc"))
+}
+
+fn is_canvas_background_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("backgroundcolor")
+        || key.eq_ignore_ascii_case("saltbackgroundcolor")
+        || key.eq_ignore_ascii_case("canvascolor")
+        || key.eq_ignore_ascii_case("chartbackgroundcolor")
+        || key.eq_ignore_ascii_case("ganttbackgroundcolor")
+        || key.eq_ignore_ascii_case("ganttdiagrambackgroundcolor")
+}
+
+fn is_canvas_style_selector(path: &[SelectorChain]) -> bool {
+    path.is_empty()
+        || path.iter().all(|chain| {
+            chain.segments.iter().all(|seg| {
+                matches!(
+                    seg,
+                    SelectorSegment::Tag(
+                        SName::Root
+                            | SName::Document
+                            | SName::ActivityDiagram
+                            | SName::ClassDiagram
+                            | SName::ComponentDiagram
+                            | SName::ChenEerDiagram
+                            | SName::FilesDiagram
+                            | SName::GanttDiagram
+                            | SName::GitDiagram
+                            | SName::JsonDiagram
+                            | SName::MindmapDiagram
+                            | SName::NwdiagDiagram
+                            | SName::ObjectDiagram
+                            | SName::PacketdiagDiagram
+                            | SName::SaltDiagram
+                            | SName::SequenceDiagram
+                            | SName::StateDiagram
+                            | SName::TimingDiagram
+                            | SName::WbsDiagram
+                            | SName::YamlDiagram
+                            | SName::ChartDiagram
+                    )
+                )
+            })
+        })
 }
 
 fn has_explicit_background(doc: &puml::ast::Document) -> bool {
     doc.statements
         .iter()
         .any(|statement| match &statement.kind {
-            StatementKind::SkinParam { key, .. } => key.eq_ignore_ascii_case("backgroundcolor"),
-            StatementKind::StyleParam { key, property, .. } => key
-                .as_deref()
-                .unwrap_or(property)
-                .eq_ignore_ascii_case("backgroundcolor"),
+            StatementKind::SkinParam { key, .. } => is_canvas_background_key(key),
+            StatementKind::StyleParam {
+                selector,
+                key,
+                property,
+                ..
+            } => {
+                if let Some(k) = key {
+                    is_canvas_background_key(k)
+                } else {
+                    property.eq_ignore_ascii_case("backgroundcolor")
+                        && selector.as_deref().is_none_or(|s| {
+                            matches!(
+                                s.to_ascii_lowercase().as_str(),
+                                "root" | "document" | "canvas"
+                            )
+                        })
+                }
+            }
+            StatementKind::StyleBlock(block) => block.rules.iter().any(|rule| {
+                rule.properties.contains_key(&PName::BackgroundColor)
+                    && is_canvas_style_selector(&rule.selector_path)
+            }),
             _ => false,
         })
 }

@@ -354,6 +354,16 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
         })
         .unwrap_or("BPMN diagram");
     let (task_fill, stroke, ink, lane_fill) = bpmn_palette(theme);
+    let surface = theme.and_then(|t| t.color("surface"));
+    let event_fill = theme
+        .and_then(|t| t.color("surface_subtle").or_else(|| t.color("surface")))
+        .unwrap_or(lane_fill);
+    let marker_fill = surface.unwrap_or(event_fill);
+    let gateway_fill = if theme.is_some_and(crate::Theme::is_dark) {
+        task_fill
+    } else {
+        "#fef3c7"
+    };
     let mut view = View::default();
     let mut background = String::new();
     let mut edges = String::new();
@@ -447,7 +457,7 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
             let (x0, y0) = points[mid - 1];
             let (x1, y1) = points[mid];
             let (x, y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            edge_text(&mut edges, &mut view, x, y - 6.0, &edge_label, ink);
+            edge_text(&mut edges, &mut view, x, y - 6.0, &edge_label, ink, surface);
         } else if element.has_tag_name((DIAGRAM, "BPMNShape")) {
             let bounds = element
                 .children()
@@ -500,7 +510,7 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                 };
                 writeln!(
                     nodes,
-                    "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" fill=\"white\" stroke=\"{ink}\" stroke-width=\"{stroke_w}\"{dash_attr}/>",
+                    "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" fill=\"{event_fill}\" stroke=\"{ink}\" stroke-width=\"{stroke_w}\"{dash_attr}/>",
                     w / 2.0,
                     h / 2.0
                 )
@@ -519,12 +529,12 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                     )
                     .unwrap();
                 }
-                draw_event_definition(&mut nodes, model, kind, cx, cy, w.min(h), ink);
+                draw_event_definition(&mut nodes, model, kind, (cx, cy), w.min(h), ink, event_fill);
                 text(&mut nodes, &mut view, cx, y + h + 14.0, label, ink);
             } else if kind.ends_with("Gateway") {
                 writeln!(
                     nodes,
-                    "<polygon points=\"{cx},{y} {},{cy} {cx},{} {x},{cy}\" fill=\"#fef3c7\" stroke=\"{ink}\"/>",
+                    "<polygon points=\"{cx},{y} {},{cy} {cx},{} {x},{cy}\" fill=\"{gateway_fill}\" stroke=\"{ink}\"/>",
                     x + w,
                     y + h
                 )
@@ -695,10 +705,10 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"{} {} {width} {height}\" role=\"img\"><title>{}</title><defs>\
 <marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L8,3 L0,6 Z\" fill=\"{stroke}\"/></marker>\
-<marker id=\"arrow-open\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6 Z\" fill=\"#ffffff\" stroke=\"{stroke}\" stroke-width=\"1\"/></marker>\
-<marker id=\"circle-start\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\" orient=\"auto\"><circle cx=\"4\" cy=\"4\" r=\"2.5\" fill=\"#ffffff\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\
+<marker id=\"arrow-open\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6 Z\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1\"/></marker>\
+<marker id=\"circle-start\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\" orient=\"auto\"><circle cx=\"4\" cy=\"4\" r=\"2.5\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\
 <marker id=\"default-slash\" markerWidth=\"8\" markerHeight=\"8\" refX=\"2\" refY=\"4\" orient=\"auto\"><path d=\"M1,7 L6,1\" stroke=\"{stroke}\" stroke-width=\"1.5\"/></marker>\
-<marker id=\"cond-diamond\" markerWidth=\"10\" markerHeight=\"8\" refX=\"1\" refY=\"4\" orient=\"auto\"><path d=\"M1,4 L5,1 L9,4 L5,7 Z\" fill=\"#ffffff\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\
+<marker id=\"cond-diamond\" markerWidth=\"10\" markerHeight=\"8\" refX=\"1\" refY=\"4\" orient=\"auto\"><path d=\"M1,4 L5,1 L9,4 L5,7 Z\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\
 </defs>{background}{edges}{nodes}</svg>",
         x - 20.0,
         y - 20.0,
@@ -723,10 +733,10 @@ fn draw_event_definition(
     svg: &mut String,
     model: roxmltree::Node<'_, '_>,
     event_kind: &str,
-    cx: f64,
-    cy: f64,
+    (cx, cy): (f64, f64),
     size: f64,
     ink: &str,
+    event_fill: &str,
 ) {
     let Some(def) = model.children().find(|child| {
         child.tag_name().namespace() == Some(MODEL)
@@ -740,8 +750,8 @@ fn draw_event_definition(
         "messageEventDefinition" => {
             let ew = r * 1.4;
             let eh = r * 0.95;
-            let fill = if filled { ink } else { "#ffffff" };
-            let flap = if filled { "#ffffff" } else { ink };
+            let fill = if filled { ink } else { event_fill };
+            let flap = if filled { event_fill } else { ink };
             writeln!(
                 svg,
                 "<rect x=\"{}\" y=\"{}\" width=\"{ew}\" height=\"{eh}\" fill=\"{fill}\" stroke=\"{ink}\" stroke-width=\"1.2\"/><polyline points=\"{},{} {cx},{} {},{}\" fill=\"none\" stroke=\"{flap}\" stroke-width=\"1.2\"/>",
@@ -766,7 +776,7 @@ fn draw_event_definition(
             .unwrap();
         }
         "errorEventDefinition" => {
-            let fill = if filled { ink } else { "#ffffff" };
+            let fill = if filled { ink } else { event_fill };
             writeln!(
                 svg,
                 "<polygon points=\"{},{} {},{} {},{} {},{} {},{} {},{}\" fill=\"{fill}\" stroke=\"{ink}\" stroke-width=\"1.1\"/>",
@@ -786,7 +796,7 @@ fn draw_event_definition(
             .unwrap();
         }
         "signalEventDefinition" => {
-            let fill = if filled { ink } else { "#ffffff" };
+            let fill = if filled { ink } else { event_fill };
             writeln!(
                 svg,
                 "<polygon points=\"{cx},{} {},{} {},{}\" fill=\"{fill}\" stroke=\"{ink}\" stroke-width=\"1.2\"/>",
@@ -866,12 +876,23 @@ fn text_start(svg: &mut String, view: &mut View, x: f64, y: f64, label: &str, in
     }
 }
 
-fn edge_text(svg: &mut String, view: &mut View, x: f64, y: f64, label: &str, ink: &str) {
+fn edge_text(
+    svg: &mut String,
+    view: &mut View,
+    x: f64,
+    y: f64,
+    label: &str,
+    ink: &str,
+    halo: Option<&str>,
+) {
     if !label.is_empty() {
         view.include_label(x, y, label);
+        let halo_attr = halo
+            .map(|h| format!(" paint-order=\"stroke\" stroke=\"{h}\" stroke-width=\"3\""))
+            .unwrap_or_default();
         writeln!(
             svg,
-            "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\" paint-order=\"stroke\" stroke=\"#ffffff\" stroke-width=\"3\">{}</text>",
+            "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\"{halo_attr}>{}</text>",
             escape(label)
         )
         .unwrap();

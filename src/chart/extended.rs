@@ -225,11 +225,12 @@ pub(super) fn render(
                     .collect();
                 (data, categories)
             };
+            let y_axis_text = common.y_axis_text();
             let mut plot = if !common.y_title.is_empty()
                 || common.y_min.is_some()
                 || common.y_max.is_some()
                 || common.y_formatter.is_some()
-                || common.theme_text.is_some()
+                || y_axis_text.is_some()
             {
                 let mut axis = serde_json::Map::new();
                 if !common.y_title.is_empty() {
@@ -250,7 +251,7 @@ pub(super) fn render(
                         serde_json::Value::String(fmt.clone()),
                     );
                 }
-                if let Some(ink) = common.theme_text {
+                if let Some(ink) = y_axis_text {
                     let hex = if ink.a == 255 {
                         format!("#{:02x}{:02x}{:02x}", ink.r, ink.g, ink.b)
                     } else {
@@ -581,7 +582,7 @@ pub(super) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }
@@ -658,7 +659,7 @@ pub(super) fn render(
                 common.y_min,
                 common.y_max,
                 common.y_formatter.as_deref(),
-                common.theme_text,
+                common.y_axis_text(),
             );
             draw!(plot)
         }
