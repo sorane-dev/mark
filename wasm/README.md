@@ -1,0 +1,46 @@
+# `@sorane/mark`
+
+WebAssembly Markdown renderer with Sorane extensions, dual light/dark themes, split lazy-loaded diagram modules, and a `<sorane-mark>` Web Component.
+
+## Exports
+
+- `@sorane/mark` (`./loader.mjs`): async split Wasm API (`renderJson`, `renderThemedJson`, `renderStandaloneHtml`, `fenceHtml`, `previewJson`, `chunksJson`, `resolveMarkdown`, `selectBodyJson`, `analyzeJson`, `lintJson`, `fenceCacheKey`).
+- `@sorane/mark/element` (`./element.mjs`): `<sorane-mark>` Custom Element with Shadow DOM styling.
+- `@sorane/mark/css` (`./sorane-mark.css`): base Japanese composition, dual-theme toggle, and syntax highlighting stylesheet.
+- `@sorane/mark/themes/*`: bundled theme YAML presets (`light.yaml`, `dark.yaml`, `dads.yaml`, `carbon.yaml`).
+
+## Quick Examples
+
+### ES Module Loader
+
+```js
+import { renderJson, fenceCacheKey } from "@sorane/mark";
+
+const cache = new Map();
+const json = await renderJson(markdown, JSON.stringify({ highlight_code: true }), {
+  cache,
+  customFence(req) {
+    if (req.language !== "badge") return null;
+    return `<span class="badge">${req.source.trim()}</span>`;
+  },
+});
+```
+
+### Web Component
+
+```html
+<script type="module" src="@sorane/mark/element"></script>
+<sorane-mark theme="auto" highlight>
+  <script type="text/markdown">
+# 案内
+
+```rust
+fn main() {
+    println!("hello");
+}
+```
+  </script>
+</sorane-mark>
+```
+
+`<sorane-mark>` supports `theme="auto" | "light" | "dark"` (tracking OS `prefers-color-scheme` changes automatically in `auto` mode), `theme-yaml`, `highlight`, `audience`, `manual-profile`, `heading-ids`, `critic-markup`, and `value`.

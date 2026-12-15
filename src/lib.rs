@@ -80,6 +80,8 @@ pub use analyze::{
 };
 pub use chunk::{ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProjectConfig};
+#[cfg(not(target_arch = "wasm32"))]
+pub use ext::DiskFenceCache;
 pub use ext::{
     FenceCache, FenceContext, FenceRenderer, MemoryFenceCache, RenderExtensions, fence_cache_key,
 };
@@ -937,10 +939,12 @@ mod wasm {
                     match entry {
                         Some(SplitFenceValue::Html(html)) => return Some(Ok(html)),
                         Some(SplitFenceValue::Error { error }) => {
-                            let prefix = format!("{language} fence: ");
-                            let message = error.strip_prefix(&prefix).unwrap_or(&error).to_owned();
+                            let (err_lang, message) = error
+                                .split_once(" fence: ")
+                                .map(|(l, m)| (l.to_owned(), m.to_owned()))
+                                .unwrap_or_else(|| (language.into(), error));
                             return Some(Err(FenceError {
-                                language: language.into(),
+                                language: err_lang,
                                 message,
                             }));
                         }

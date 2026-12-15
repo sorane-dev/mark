@@ -158,6 +158,186 @@ impl FenceCache for MemoryFenceCache {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod disk_cache {
+    use std::{
+        fs, io,
+        path::{Path, PathBuf},
+    };
+
+    use super::FenceCache;
+
+    const MAX_CACHE_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+
+    /// Persistent directory-backed cache for rendered fence HTML.
+    ///
+    /// Entries are sharded by key prefix into subdirectories under [`Self::dir`] and written
+    /// atomically via temporary files and renames. Cache I/O errors are ignored on lookup and
+    /// insert so rendering degrades gracefully when the cache directory is read-only or unavailable.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use sorane_mark::{DiskFenceCache, FenceCache};
+    ///
+    /// let unique = std::time::SystemTime::now()
+    ///     .duration_since(std::time::UNIX_EPOCH)
+    ///     .unwrap()
+    ///     .as_nanos();
+    /// let dir = std::env::temp_dir().join(format!("sorane-doc-disk-cache-{unique}"));
+    /// let mut cache = DiskFenceCache::open(&dir)?;
+    /// cache.insert("abc123".into(), "<div>ok</div>".into());
+    /// assert_eq!(cache.get("abc123").as_deref(), Some("<div>ok</div>"));
+    /// assert_eq!(cache.hits(), 1);
+    /// let _ = std::fs::remove_dir_all(&dir);
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    #[derive(Debug, Clone)]
+    pub struct DiskFenceCache {
+        root: PathBuf,
+        hits: usize,
+        misses: usize,
+        write_seq: u64,
+    }
+
+    impl DiskFenceCache {
+        /// Open or create a persistent fence cache directory at `dir`.
+        pub fn open(dir: impl AsRef<Path>) -> io::Result<Self> {
+            let root = dir.as_ref().to_path_buf();
+            fs::create_dir_all(&root)?;
+            if !fs::metadata(&root)?.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "fence cache path is not a directory",
+                ));
+            }
+            Ok(Self {
+                root,
+                hits: 0,
+                misses: 0,
+                write_seq: 0,
+            })
+        }
+
+        /// Directory backing this fence cache.
+        pub fn dir(&self) -> &Path {
+            &self.root
+        }
+
+        /// Number of cache hits observed since opening or last [`Self::clear`].
+        pub fn hits(&self) -> usize {
+            self.hits
+        }
+
+        /// Number of cache misses observed since opening or last [`Self::clear`].
+        pub fn misses(&self) -> usize {
+            self.misses
+        }
+
+        /// Remove cached `.html` entries under shard subdirectories and reset hit/miss counters.
+        pub fn clear(&mut self) -> io::Result<()> {
+            for entry in fs::read_dir(&self.root)? {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if !file_type.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else {
+                    continue;
+                };
+                if !is_shard_dir_name(name_str) {
+                    continue;
+                }
+                let shard_dir = entry.path();
+                for inner in fs::read_dir(&shard_dir)? {
+                    let inner = inner?;
+                    if inner.file_type()?.is_file()
+                        && inner
+                            .path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext == "html" || ext == "tmp")
+                    {
+                        let _ = fs::remove_file(inner.path());
+                    }
+                }
+                let _ = fs::remove_dir(&shard_dir);
+            }
+            self.hits = 0;
+            self.misses = 0;
+            Ok(())
+        }
+    }
+
+    impl FenceCache for DiskFenceCache {
+        fn get(&mut self, key: &str) -> Option<String> {
+            if !is_safe_cache_key(key) {
+                self.misses += 1;
+                return None;
+            }
+            let (_, path) = cache_entry_paths(&self.root, key);
+            if let Ok(meta) = fs::metadata(&path)
+                && meta.is_file()
+                && meta.len() <= MAX_CACHE_ENTRY_BYTES as u64
+                && let Ok(html) = fs::read_to_string(&path)
+            {
+                self.hits += 1;
+                Some(html)
+            } else {
+                self.misses += 1;
+                None
+            }
+        }
+
+        fn insert(&mut self, key: String, html: String) {
+            if !is_safe_cache_key(&key) || html.len() > MAX_CACHE_ENTRY_BYTES {
+                return;
+            }
+            let (dir, dest) = cache_entry_paths(&self.root, &key);
+            if fs::create_dir_all(&dir).is_err() {
+                return;
+            }
+            let seq = self.write_seq;
+            self.write_seq = self.write_seq.wrapping_add(1);
+            let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
+            if fs::write(&tmp, html.as_bytes()).is_ok() {
+                if fs::rename(&tmp, &dest).is_err() {
+                    let _ = fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+
+    fn is_safe_cache_key(key: &str) -> bool {
+        !key.is_empty()
+            && key.len() <= 128
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    fn is_shard_dir_name(name: &str) -> bool {
+        name == "_"
+            || (name.len() == 2
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    }
+
+    fn cache_entry_paths(root: &Path, key: &str) -> (PathBuf, PathBuf) {
+        let shard = if key.len() >= 2 { &key[..2] } else { "_" };
+        let dir = root.join(shard);
+        let file = dir.join(format!("{key}.html"));
+        (dir, file)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use disk_cache::DiskFenceCache;
+
 /// Compute a deterministic 128-bit FNV-1a cache key for a fence and optional theme.
 pub fn fence_cache_key(source: &str, info: &str, theme: Option<&Theme>) -> String {
     let theme_fp = theme.map_or(0, Theme::fingerprint);

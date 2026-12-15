@@ -15,17 +15,17 @@ use serde::{Deserialize, Serialize};
 mod project_config;
 
 use sorane_mark::{
-    ChunkOptions, LinkKind, LintOptions, LintReport, LintSummary, MemoryFenceCache, PreviewFormat,
-    RenderExtensions, RenderOptions, ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource,
-    analyze, chunk, fix_lint, lint, lint_workspace_with_known_paths, preview, render, render_fence,
-    render_fence_with_theme, render_standalone, render_standalone_with_extensions,
-    render_standalone_with_theme_pair, render_standalone_with_theme_pair_and_extensions,
-    render_with_extensions, render_with_theme, render_with_theme_and_extensions,
-    render_with_theme_pair, render_with_theme_pair_and_extensions, resolve_markdown, sarif_log,
-    select_body,
+    ChunkOptions, DiskFenceCache, FenceCache, LinkKind, LintOptions, LintReport, LintSummary,
+    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, ResolveOptions,
+    StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
+    lint_workspace_with_known_paths, preview, render, render_fence, render_fence_with_theme,
+    render_standalone, render_standalone_with_extensions, render_standalone_with_theme_pair,
+    render_standalone_with_theme_pair_and_extensions, render_with_extensions, render_with_theme,
+    render_with_theme_and_extensions, render_with_theme_pair,
+    render_with_theme_pair_and_extensions, resolve_markdown, sarif_log, select_body,
 };
 
-const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -314,6 +314,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut no_print_styles = false;
     let mut config_file: Option<PathBuf> = None;
     let mut no_config = false;
+    let mut cache_dir: Option<PathBuf> = None;
+    let mut no_cache = false;
     let mut lint_mode = false;
     let mut lint_json = false;
     let mut lint_sarif = false;
@@ -335,7 +337,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--options FILE] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--cache-dir DIR | --no-cache] [--options FILE] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -376,6 +378,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 ));
             }
             Some("--no-config") => no_config = true,
+            Some("--cache-dir") => {
+                cache_dir = Some(PathBuf::from(
+                    args.next().ok_or("--cache-dir requires a directory")?,
+                ));
+            }
+            Some("--no-cache") => no_cache = true,
             Some("--lint") => lint_mode = true,
             Some("--lint-json") => lint_json = true,
             Some("--lint-sarif") => lint_sarif = true,
@@ -445,6 +453,23 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let linting = lint_mode_count > 0;
     if config_file.is_some() && no_config {
         return Err("--config and --no-config cannot be used together".into());
+    }
+    if cache_dir.is_some() && no_cache {
+        return Err("--cache-dir and --no-cache cannot be used together".into());
+    }
+    if cache_dir.is_some()
+        && (linting
+            || format.is_some()
+            || fences_json
+            || select_json
+            || analyze_json
+            || chunks_json
+            || resolved_markdown
+            || trace_targets.is_some())
+    {
+        return Err(
+            "--cache-dir applies to HTML, --json, --standalone, or --out-dir outputs only".into(),
+        );
     }
     if (lint_config.is_some() || deny_warnings) && !linting {
         return Err(
@@ -525,6 +550,19 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         project_config::load_project_config(config_file.as_deref(), no_config, &start_dir)
             .map_err(|err| -> Box<dyn Error> { err })?;
     let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
+    let eff_cache_dir: Option<PathBuf> = if no_cache {
+        None
+    } else if let Some(dir) = cache_dir {
+        Some(dir)
+    } else {
+        loaded_cfg.as_ref().and_then(|loaded| {
+            loaded
+                .config
+                .cache_dir
+                .as_deref()
+                .map(|dir| loaded.resolve_path(dir))
+        })
+    };
     let mut options = cli_options
         .or_else(|| cfg_ref.and_then(|c| c.options.clone()))
         .unwrap_or_default();
@@ -786,7 +824,10 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             destinations.push(rel);
         }
 
-        let mut cache = MemoryFenceCache::new();
+        let mut cache = match eff_cache_dir {
+            Some(ref dir) => CliCache::Disk(DiskFenceCache::open(dir)?),
+            None => CliCache::Memory(MemoryFenceCache::new()),
+        };
         for (item, rel_dest) in batch_inputs.iter().zip(destinations.iter()) {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
@@ -928,18 +969,51 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             },
             ..base_standalone
         };
-        let html = match &theme {
-            LoadedTheme::Single(theme) => {
-                render_standalone(&source, &options, Some(theme), &standalone_options)?
+        let html = if let Some(ref dir) = eff_cache_dir {
+            let mut cache = DiskFenceCache::open(dir)?;
+            let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+            match &theme {
+                LoadedTheme::Single(theme) => render_standalone_with_extensions(
+                    &source,
+                    &options,
+                    Some(theme),
+                    &standalone_options,
+                    &mut extensions,
+                )?,
+                LoadedTheme::Dual { light, dark } => {
+                    render_standalone_with_theme_pair_and_extensions(
+                        &source,
+                        &options,
+                        light,
+                        dark,
+                        &standalone_options,
+                        &mut extensions,
+                    )?
+                }
+                LoadedTheme::None => render_standalone_with_extensions(
+                    &source,
+                    &options,
+                    None,
+                    &standalone_options,
+                    &mut extensions,
+                )?,
             }
-            LoadedTheme::Dual { light, dark } => render_standalone_with_theme_pair(
-                &source,
-                &options,
-                light,
-                dark,
-                &standalone_options,
-            )?,
-            LoadedTheme::None => render_standalone(&source, &options, None, &standalone_options)?,
+        } else {
+            match &theme {
+                LoadedTheme::Single(theme) => {
+                    render_standalone(&source, &options, Some(theme), &standalone_options)?
+                }
+                LoadedTheme::Dual { light, dark } => render_standalone_with_theme_pair(
+                    &source,
+                    &options,
+                    light,
+                    dark,
+                    &standalone_options,
+                )?,
+                LoadedTheme::None => {
+                    render_standalone(&source, &options, None, &standalone_options)?
+                }
+            }
         };
         print!("{html}");
     } else if linting {
@@ -1005,6 +1079,48 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         } else {
             print!("{}", result.html);
         }
+    } else if let Some(ref dir) = eff_cache_dir {
+        let mut cache = DiskFenceCache::open(dir)?;
+        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+        match theme {
+            LoadedTheme::Single(theme) => {
+                let result =
+                    render_with_theme_and_extensions(&source, &options, &theme, &mut extensions)?;
+                if json {
+                    println!("{}", serde_json::to_string(&result)?);
+                } else {
+                    print!(
+                        "<style>\n{}</style>\n{}",
+                        result.stylesheet.css, result.document.html
+                    );
+                }
+            }
+            LoadedTheme::Dual { light, dark } => {
+                let result = render_with_theme_pair_and_extensions(
+                    &source,
+                    &options,
+                    &light,
+                    &dark,
+                    &mut extensions,
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string(&result)?);
+                } else {
+                    print!(
+                        "<style>\n{}</style>\n{}",
+                        result.stylesheet.css, result.document.html
+                    );
+                }
+            }
+            LoadedTheme::None => {
+                let document = render_with_extensions(&source, &options, &mut extensions)?;
+                if json {
+                    println!("{}", serde_json::to_string(&document)?);
+                } else {
+                    print!("{}", document.html);
+                }
+            }
+        }
     } else {
         match theme {
             LoadedTheme::Single(theme) => {
@@ -1040,6 +1156,27 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+enum CliCache {
+    Memory(MemoryFenceCache),
+    Disk(DiskFenceCache),
+}
+
+impl FenceCache for CliCache {
+    fn get(&mut self, key: &str) -> Option<String> {
+        match self {
+            Self::Memory(cache) => cache.get(key),
+            Self::Disk(cache) => cache.get(key),
+        }
+    }
+
+    fn insert(&mut self, key: String, html: String) {
+        match self {
+            Self::Memory(cache) => cache.insert(key, html),
+            Self::Disk(cache) => cache.insert(key, html),
+        }
+    }
 }
 
 enum LoadedTheme {

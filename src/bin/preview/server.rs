@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use sorane_mark::{
-    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, Theme, ThemeTokenSource,
-    preview, render_with_extensions, render_with_theme_and_extensions,
+    DiskFenceCache, FenceCache, MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions,
+    Theme, ThemeTokenSource, preview, render_with_extensions, render_with_theme_and_extensions,
     render_with_theme_pair_and_extensions,
 };
 use std::{
@@ -19,6 +19,7 @@ use tiny_http::{Header, Method, Response, Server};
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 const USAGE: &str =
     "Usage: sorane-preview [--watch] [--no-open] [--highlight] [--config FILE | --no-config] [--options FILE]
+                      [--cache-dir DIR | --no-cache]
                       [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
                       ([--] FILE | --zed-file)
 Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes.";
@@ -31,6 +32,8 @@ struct CliArgs {
     input: PathBuf,
     config_file: Option<PathBuf>,
     no_config: bool,
+    cache_dir: Option<PathBuf>,
+    no_cache: bool,
     options_file: Option<PathBuf>,
     theme_file: Option<PathBuf>,
     token_file: Option<(bool, PathBuf)>,
@@ -58,6 +61,8 @@ where
     let mut flags = true;
     let mut config_file = None;
     let mut no_config = false;
+    let mut cache_dir = None;
+    let mut no_cache = false;
     let mut options_file = None;
     let mut theme_file = None;
     let mut token_file = None;
@@ -74,6 +79,12 @@ where
                 ));
             }
             Some("--no-config") => no_config = true,
+            Some("--cache-dir") if cache_dir.is_none() => {
+                cache_dir = Some(PathBuf::from(
+                    iter.next().ok_or("--cache-dir requires a directory")?,
+                ));
+            }
+            Some("--no-cache") => no_cache = true,
             Some("--options") if options_file.is_none() => {
                 options_file = Some(PathBuf::from(iter.next().ok_or(USAGE)?));
             }
@@ -99,6 +110,9 @@ where
     if config_file.is_some() && no_config {
         return Err("--config and --no-config cannot be used together".into());
     }
+    if cache_dir.is_some() && no_cache {
+        return Err("--cache-dir and --no-cache cannot be used together".into());
+    }
     if theme_file.is_none() && token_file.is_some() {
         return Err("external theme tokens require --theme".into());
     }
@@ -110,6 +124,8 @@ where
         input,
         config_file,
         no_config,
+        cache_dir,
+        no_cache,
         options_file,
         theme_file,
         token_file,
@@ -220,11 +236,57 @@ fn load_preview_theme(
     )?)))
 }
 
+struct LayeredCache {
+    mem: MemoryFenceCache,
+    disk: Option<DiskFenceCache>,
+}
+
+impl LayeredCache {
+    fn new(disk: Option<DiskFenceCache>) -> Self {
+        Self {
+            mem: MemoryFenceCache::with_max_entries(256),
+            disk,
+        }
+    }
+
+    #[cfg(test)]
+    fn hits(&self) -> usize {
+        self.mem.hits()
+    }
+
+    #[cfg(test)]
+    fn misses(&self) -> usize {
+        self.mem.misses()
+    }
+}
+
+impl FenceCache for LayeredCache {
+    fn get(&mut self, key: &str) -> Option<String> {
+        if let Some(html) = self.mem.get(key) {
+            return Some(html);
+        }
+        if let Some(ref mut disk) = self.disk
+            && let Some(html) = disk.get(key)
+        {
+            self.mem.insert(key.to_owned(), html.clone());
+            return Some(html);
+        }
+        None
+    }
+
+    fn insert(&mut self, key: String, html: String) {
+        self.mem.insert(key.clone(), html.clone());
+        if let Some(ref mut disk) = self.disk {
+            disk.insert(key, html);
+        }
+    }
+}
+
 fn render_file(
     path: &Path,
     options: &RenderOptions,
     theme: Option<&PreviewTheme>,
-    cache: &mut MemoryFenceCache,
+    cache: &mut LayeredCache,
 ) -> Result<(String, String)> {
     let source = fs::read_to_string(path)?;
     let ext = path
@@ -274,16 +336,21 @@ struct Snapshot {
     stamp: Option<(SystemTime, u64)>,
     revision: u64,
     json: String,
-    cache: MemoryFenceCache,
+    cache: LayeredCache,
 }
 
 impl Snapshot {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_cache(None)
+    }
+
+    fn with_cache(disk: Option<DiskFenceCache>) -> Self {
         Self {
             stamp: None,
             revision: 0,
             json: String::new(),
-            cache: MemoryFenceCache::with_max_entries(256),
+            cache: LayeredCache::new(disk),
         }
     }
 
@@ -456,7 +523,24 @@ pub fn run() -> Result<()> {
         parsed.token_file.as_ref(),
         loaded_cfg.as_ref(),
     )?;
-    let mut snapshot = Snapshot::new();
+    let eff_cache_dir = if parsed.no_cache {
+        None
+    } else if let Some(ref dir) = parsed.cache_dir {
+        Some(dir.clone())
+    } else {
+        loaded_cfg.as_ref().and_then(|loaded| {
+            loaded
+                .config
+                .cache_dir
+                .as_deref()
+                .map(|dir| loaded.resolve_path(dir))
+        })
+    };
+    let disk_cache = match eff_cache_dir {
+        Some(dir) => Some(DiskFenceCache::open(dir)?),
+        None => None,
+    };
+    let mut snapshot = Snapshot::with_cache(disk_cache);
     snapshot.update(&parsed.input, &options, theme.as_ref());
     let server = Server::http("127.0.0.1:0")?;
     let host = server.server_addr().to_string();
@@ -539,6 +623,8 @@ mod tests {
                 "--watch",
                 "--no-open",
                 "--highlight",
+                "--cache-dir",
+                ".sorane-cache",
                 "--theme",
                 "assets/themes/dads.yaml",
                 "--theme-tokens-css",
@@ -557,6 +643,8 @@ mod tests {
                 input: PathBuf::from("doc.md"),
                 config_file: None,
                 no_config: false,
+                cache_dir: Some(PathBuf::from(".sorane-cache")),
+                no_cache: false,
                 options_file: None,
                 theme_file: Some(PathBuf::from("assets/themes/dads.yaml")),
                 token_file: Some((true, PathBuf::from("tokens.css"))),
@@ -583,6 +671,8 @@ mod tests {
                 input: PathBuf::from("note.md"),
                 config_file: None,
                 no_config: false,
+                cache_dir: None,
+                no_cache: false,
                 options_file: None,
                 theme_file: Some(PathBuf::from("theme.yaml")),
                 token_file: Some((false, PathBuf::from("tokens.json"))),
@@ -593,6 +683,7 @@ mod tests {
     #[test]
     fn parse_args_rejects_invalid_theme_flag_combinations() {
         assert!(parse_args(os_args(&["--theme-tokens-css", "a.css", "doc.md"]), None).is_err());
+        assert!(parse_args(os_args(&["--cache-dir", "c", "--no-cache", "doc.md"]), None).is_err());
         assert!(
             parse_args(
                 os_args(&["--theme", "a.yaml", "--theme", "b.yaml", "doc.md"]),
