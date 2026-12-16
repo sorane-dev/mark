@@ -274,3 +274,5 @@ Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside t
 `@sorane/mark` Wasm tarball and `SHA256SUMS.txt` on GitHub Releases (with opt-in npm Trusted Publishing
 when `ENABLE_NPM_PUBLISH` is set). Run workflows manually from `main` to verify builds
 without cutting a release tag.
+To rebuild and publish GitHub Release assets for an existing tag, dispatch the
+release workflow from `main` with `release_tag` set to that tag.

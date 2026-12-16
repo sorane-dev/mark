@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to publish from main (leave blank for a build check)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -14,30 +19,42 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
       - name: Install Rust
         run: rustup toolchain install 1.96.0 --profile minimal && rustup override set 1.96.0
       - name: Read crate version and verify tag
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 |
             jq -er '.packages[] | select(.name == "sorane-mark") | .version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            if [[ "${{ github.repository }}" != "sorane-dev/mark" ]]; then
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          tag="$REQUESTED_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -n "$tag" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Rebuilding release assets for a tag must run from main"
+            exit 1
+          fi
+          if [[ -n "$tag" ]]; then
+            if [[ "$GITHUB_REPOSITORY" != "sorane-dev/mark" ]]; then
               echo "::error::Tag releases must run in sorane-dev/mark"
               exit 1
             fi
-            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-              echo "::error::Release tag must match Cargo.toml (expected v$version, got $GITHUB_REF_NAME)"
+            if [[ "$tag" != "v$version" ]]; then
+              echo "::error::Release tag must match Cargo.toml (expected v$version, got $tag)"
               exit 1
             fi
-            commit=$(git rev-parse HEAD)
             tested_commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
               --event push --branch main --commit "$commit" --status success --limit 1 \
               --json headSha --jq '.[0].headSha // empty')
@@ -45,6 +62,7 @@ jobs:
               echo "::error::The tagged commit requires a successful CI run on main"
               exit 1
             fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
 
   build-binaries:
@@ -62,10 +80,10 @@ jobs:
             os: ubuntu-24.04-arm
             ext: tar.gz
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             ext: tar.gz
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15-intel
             ext: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -77,6 +95,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
       - name: Install Rust target
         shell: bash
         run: |
@@ -126,6 +145,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "23"
@@ -153,8 +173,7 @@ jobs:
     name: Publish GitHub Release assets
     needs: [verify, build-binaries, build-wasm]
     if: >-
-      github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/tags/v') &&
+      needs.verify.outputs.tag != '' &&
       github.repository == 'sorane-dev/mark'
     runs-on: ubuntu-latest
     permissions:
@@ -163,6 +182,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -170,13 +190,14 @@ jobs:
       - name: Generate checksums and upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           cd dist
           sha256sum sorane-mark-* > SHA256SUMS.txt
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* SHA256SUMS.txt
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* SHA256SUMS.txt
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* SHA256SUMS.txt
           fi
 
   publish-npm:
