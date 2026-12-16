@@ -19,8 +19,71 @@ pub struct SheetBanner {
     pub color: Option<String>,
 }
 
-/// A compact panel inside a column or matrix.
+/// An image inside a sheet column (path string or object with caption/alt).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SheetImage {
+    Path(String),
+    Detailed {
+        src: String,
+        #[serde(default)]
+        caption: Option<String>,
+        #[serde(default)]
+        alt: Option<String>,
+    },
+}
+
+impl SheetImage {
+    pub fn src(&self) -> &str {
+        match self {
+            Self::Path(s) => s.as_str(),
+            Self::Detailed { src, .. } => src.as_str(),
+        }
+    }
+
+    pub fn caption(&self) -> Option<&str> {
+        match self {
+            Self::Path(_) => None,
+            Self::Detailed { caption, .. } => caption.as_deref(),
+        }
+    }
+
+    pub fn alt(&self) -> Option<&str> {
+        match self {
+            Self::Path(_) => None,
+            Self::Detailed { alt, .. } => alt.as_deref(),
+        }
+    }
+}
+
+/// One side (`before` or `after`) inside a sheet comparison cell.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SheetCompareSide {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub badge: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub items: Vec<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A Before → After comparison block inside a sheet column (`compare`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SheetCompare {
+    pub before: SheetCompareSide,
+    pub after: SheetCompareSide,
+    #[serde(default)]
+    pub arrow_label: Option<String>,
+}
+
+/// A compact panel inside a column or matrix.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SheetPanel {
     #[serde(default)]
     pub title: Option<String>,
@@ -29,13 +92,15 @@ pub struct SheetPanel {
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
     pub items: Vec<String>,
     #[serde(default)]
     pub note: Option<String>,
 }
 
 /// A column cell within a sheet row.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SheetCol {
     #[serde(default, alias = "width")]
     pub width_ratio: Option<f64>,
@@ -46,6 +111,10 @@ pub struct SheetCol {
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
     pub items: Vec<String>,
@@ -55,10 +124,18 @@ pub struct SheetCol {
     pub rows: Vec<SheetRow>,
     #[serde(default)]
     pub panels: Vec<SheetPanel>,
+    #[serde(default)]
+    pub image: Option<SheetImage>,
+    #[serde(default)]
+    pub chart: Option<serde_json::Value>,
+    #[serde(default)]
+    pub arch: Option<serde_json::Value>,
+    #[serde(default)]
+    pub compare: Option<SheetCompare>,
 }
 
 /// A horizontal row inside an overview sheet or nested column.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SheetRow {
     #[serde(default, alias = "height")]
     pub height_ratio: Option<f64>,
@@ -67,11 +144,13 @@ pub struct SheetRow {
     #[serde(default)]
     pub arrow_between: bool,
     #[serde(default)]
+    pub arrow_label: Option<String>,
+    #[serde(default)]
     pub cols: Vec<SheetCol>,
 }
 
 /// Declarative overview sheet ("ポンチ絵") specification.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SheetSpec {
     #[serde(default)]
     pub title: Option<String>,
@@ -139,10 +218,8 @@ pub(crate) fn render_sheet_html(raw: &str) -> Result<String, String> {
         render_row_html(
             &mut html,
             &SheetRow {
-                height_ratio: None,
-                banner: None,
-                arrow_between: false,
                 cols: spec.cols.clone(),
+                ..SheetRow::default()
             },
         );
     }
@@ -173,6 +250,24 @@ fn render_banner_html(html: &mut String, banner: &SheetBanner) {
         html.push_str(" <span>");
         html.push_str(&escape(sub));
         html.push_str("</span>");
+    }
+    html.push_str("</div>\n");
+}
+
+fn render_compare_side_html(html: &mut String, side: &SheetCompareSide) {
+    html.push_str("<div class=\"sorane-sheet-compare-side\">\n");
+    if let Some(title) = &side.title {
+        let _ = writeln!(html, "<strong>{}</strong>", escape(title));
+    }
+    if !side.items.is_empty() {
+        html.push_str("<ul>\n");
+        for item in &side.items {
+            let _ = writeln!(html, "<li>{}</li>", escape(item));
+        }
+        html.push_str("</ul>\n");
+    }
+    if let Some(note) = &side.note {
+        let _ = writeln!(html, "<p>{}</p>", escape(note));
     }
     html.push_str("</div>\n");
 }
@@ -240,6 +335,37 @@ fn render_col_html(html: &mut String, col: &SheetCol) {
     }
     for row in &col.rows {
         render_row_html(html, row);
+    }
+    if let Some(cmp) = &col.compare {
+        html.push_str("<div class=\"sorane-sheet-compare\">\n");
+        render_compare_side_html(html, &cmp.before);
+        if let Some(lbl) = &cmp.arrow_label {
+            let _ = writeln!(
+                html,
+                "<span class=\"sorane-sheet-arrow\">{} ▶</span>",
+                escape(lbl)
+            );
+        } else {
+            html.push_str("<span class=\"sorane-sheet-arrow\">▶</span>");
+        }
+        render_compare_side_html(html, &cmp.after);
+        html.push_str("</div>\n");
+    }
+    if let Some(img) = &col.image {
+        let alt = img.alt().unwrap_or("");
+        let _ = writeln!(
+            html,
+            "<img src=\"{}\" alt=\"{}\">",
+            escape(img.src()),
+            escape(alt)
+        );
+        if let Some(cap) = img.caption() {
+            let _ = writeln!(
+                html,
+                "<p class=\"sorane-sheet-caption\">{}</p>",
+                escape(cap)
+            );
+        }
     }
     if let Some(note) = &col.note {
         html.push_str("<p class=\"sorane-sheet-note\">");
@@ -335,7 +461,100 @@ fn append_col_text(out: &mut String, col: &SheetCol) {
     for row in &col.rows {
         append_row_text(out, row);
     }
+    if let Some(cmp) = &col.compare {
+        if let Some(t) = &cmp.before.title {
+            let _ = write!(out, "\n[Before] {t}");
+        }
+        for item in &cmp.before.items {
+            let _ = write!(out, "\n・ {item}");
+        }
+        if let Some(t) = &cmp.after.title {
+            let _ = write!(out, "\n[After] {t}");
+        }
+        for item in &cmp.after.items {
+            let _ = write!(out, "\n・ {item}");
+        }
+    }
+    if let Some(img) = &col.image
+        && let Some(cap) = img.caption().or_else(|| img.alt())
+    {
+        let _ = write!(out, "\n[図] {cap}");
+    }
+    if let Some(chart) = &col.chart
+        && let Some(title) = chart.get("title").and_then(|v| v.as_str())
+    {
+        let _ = write!(out, "\n[グラフ] {title}");
+    }
+    if let Some(arch) = &col.arch
+        && let Some(zones) = arch.get("zones").and_then(|v| v.as_array())
+    {
+        for z in zones {
+            if let Some(lbl) = z.get("label").and_then(|v| v.as_str()) {
+                let _ = write!(out, "\n[構成] {lbl}");
+            }
+        }
+    }
     if let Some(note) = &col.note {
         let _ = write!(out, "\n  {note}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_composite_policy_sheet_fields() {
+        let yaml = r#"
+title: 全体像ポンチ絵
+rows:
+  - arrow_between: true
+    arrow_label: "連携"
+    cols:
+      - title: フロー
+        kind: chevron-flow
+        icon: gov:agency
+        items: ["申請", "審査", "通知"]
+      - title: ボトルネック
+        style: bottleneck
+        items: ["手入力残存"]
+  - cols:
+      - title: 業務比較
+        compare:
+          arrow_label: "自動化"
+          before:
+            title: Before
+            items: ["紙申請"]
+          after:
+            title: After
+            items: ["オンライン"]
+      - title: 推移グラフ
+        chart:
+          type: column
+          categories: [R5, R6]
+          series:
+            - name: 件数
+              values: [10, 20]
+      - title: 画面例
+        image:
+          src: ui.png
+          caption: "▲ 新規画面"
+"#;
+        let spec = parse_sheet_fence(yaml).expect("parse composite sheet");
+        assert_eq!(spec.rows.len(), 2);
+        assert_eq!(spec.rows[0].arrow_label.as_deref(), Some("連携"));
+        assert_eq!(spec.rows[0].cols[0].icon.as_deref(), Some("gov:agency"));
+        assert_eq!(spec.rows[0].cols[1].style.as_deref(), Some("bottleneck"));
+        assert!(spec.rows[1].cols[0].compare.is_some());
+        assert!(spec.rows[1].cols[1].chart.is_some());
+        assert_eq!(
+            spec.rows[1].cols[2]
+                .image
+                .as_ref()
+                .and_then(|i| i.caption()),
+            Some("▲ 新規画面")
+        );
+        let txt = format_sheet_plain_text(&spec);
+        assert!(txt.contains("紙申請") && txt.contains("▲ 新規画面"));
     }
 }

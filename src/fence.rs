@@ -368,6 +368,10 @@ fn render_fence_with_options(
                 | "sheet"
                 | "overview-sheet"
                 | "policy-sheet"
+                | "era-timeline"
+                | "policy-timeline"
+                | "annotated-image"
+                | "callout-image"
         )
     {
         return None;
@@ -589,6 +593,8 @@ fn render_core(
             &std::collections::BTreeMap::new(),
         ),
         "sheet" | "overview-sheet" | "policy-sheet" => crate::sheet::render_sheet_html(source),
+        "era-timeline" | "policy-timeline" => crate::visuals::render_era_timeline_html(source),
+        "annotated-image" | "callout-image" => crate::visuals::render_annotated_image_html(source),
         #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
         "typst" => crate::typst_preview::render(source, attrs),
         #[cfg(not(all(feature = "typst-preview", not(target_arch = "wasm32"))))]

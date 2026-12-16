@@ -828,6 +828,14 @@ fn expand_fence_text(
             let spec = crate::sheet::parse_sheet_fence(source).ok()?;
             Some(crate::sheet::format_sheet_plain_text(&spec))
         }
+        "era-timeline" | "policy-timeline" => {
+            let spec = crate::visuals::parse_era_timeline_fence(source).ok()?;
+            Some(crate::visuals::format_era_timeline_plain_text(&spec))
+        }
+        "annotated-image" | "callout-image" => {
+            let spec = crate::visuals::parse_annotated_image_fence(source).ok()?;
+            Some(crate::visuals::format_annotated_image_plain_text(&spec))
+        }
         _ => None,
     }
 }

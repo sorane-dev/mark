@@ -70,6 +70,7 @@ mod transcript;
 mod typst_preview;
 #[cfg(any(feature = "diagrams", feature = "specifications"))]
 mod util;
+mod visuals;
 
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -108,8 +109,13 @@ pub use policy::{
     parse_policy_refs_fence,
 };
 pub use sheet::{
-    SheetBanner, SheetCol, SheetPanel, SheetRow, SheetSpec, format_sheet_plain_text,
-    parse_sheet_fence,
+    SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
+    SheetSpec, format_sheet_plain_text, parse_sheet_fence,
+};
+pub use visuals::{
+    AnnotatedImageSpec, EraMilestone, EraPhase, EraTimelineSpec, ImageCallout,
+    format_annotated_image_plain_text, format_era_timeline_plain_text, parse_annotated_image_fence,
+    parse_era_timeline_fence,
 };
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
