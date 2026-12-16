@@ -207,6 +207,8 @@ pub fn lint(
     check_empty_table_header(&ctx, lint_options, &mut issues);
     check_draft_marker(&ctx, lint_options, &mut issues);
     check_potential_secret(&ctx, lint_options, &custom_patterns, &mut issues);
+    check_policy_catalog(&ctx, lint_options, &mut issues);
+    check_unresolved_includes(&ctx, lint_options, &mut issues);
 
     issues.sort_by(|a, b| {
         a.start
@@ -308,6 +310,9 @@ fn rule_description(rule: &str) -> &str {
         "empty-table-header" => "Table header cell is empty",
         "draft-marker" => "Draft or internal marker appears in external edition",
         "potential-secret" => "Potential secret or credential exposed in external edition",
+        "duplicate-policy-id" => "Policy ID is defined more than once",
+        "unresolved-policy-ref" => "Referenced policy ID does not exist",
+        "unresolved-include" => "Include directive path was not provided by host",
         _ => rule,
     }
 }
@@ -822,4 +827,132 @@ fn is_synthetic_redaction(ctx: &AnalysisContext<'_>, start: usize, end: usize) -
     let matched = &text[start..end];
     ctx.body.source_offset(start).is_none()
         && (matched == r"\[REDACTED\]" || matched == "REDACTED" || matched == "[REDACTED]")
+}
+
+fn check_policy_catalog(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let dup_sev = effective_severity(options, "duplicate-policy-id", LintSeverity::Error);
+    let ref_sev = effective_severity(options, "unresolved-policy-ref", LintSeverity::Error);
+    if dup_sev.is_none() && ref_sev.is_none() {
+        return;
+    }
+
+    let mut defined: HashMap<String, usize> = HashMap::new();
+    for (item, span) in crate::policy::extract_policies_from_fences(&ctx.analysis.fences) {
+        if let Some(first_line) = defined.get(&item.id) {
+            if let Some(severity) = dup_sev {
+                push_span_issue(
+                    issues,
+                    "duplicate-policy-id",
+                    severity,
+                    &span,
+                    format!(
+                        "duplicate policy id {:?} (first defined at line {first_line})",
+                        item.id
+                    ),
+                );
+            }
+        } else {
+            defined.insert(item.id, span.line);
+        }
+    }
+
+    let Some(severity) = ref_sev else {
+        return;
+    };
+
+    for fence in &ctx.analysis.fences {
+        if fence.language == "policy-refs"
+            && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
+        {
+            for id in ref_ids {
+                if !defined.contains_key(&id) {
+                    push_span_issue(
+                        issues,
+                        "unresolved-policy-ref",
+                        severity,
+                        &fence.span,
+                        format!("unresolved policy reference {id:?} in policy-refs fence"),
+                    );
+                }
+            }
+        }
+    }
+
+    for link in &ctx.analysis.links {
+        if link.kind == LinkKind::CrossRef
+            && let Some(id) = link.target.strip_prefix("policy:")
+            && !defined.contains_key(id)
+        {
+            push_span_issue(
+                issues,
+                "unresolved-policy-ref",
+                severity,
+                &link.span,
+                format!("unresolved inline policy reference @policy:{id}"),
+            );
+        }
+    }
+}
+
+fn check_unresolved_includes(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let Some(severity) = effective_severity(options, "unresolved-include", LintSeverity::Warning)
+    else {
+        return;
+    };
+    let text = ctx.body.text.as_ref();
+    if !text.contains(":::") && !text.contains("{{include:") && !text.contains("{{ include:") {
+        return;
+    }
+    static INLINE_INC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("inline include pattern")
+    });
+    let literals = crate::publication::code_ranges(text);
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let begin = offset;
+        offset += line.len();
+        if crate::publication::literal(&literals, begin) {
+            continue;
+        }
+        if let Some(path) = crate::publication::parse_include_directive_line(line) {
+            let orig_start = ctx.body.original(begin);
+            let orig_end = ctx.body.original(offset).max(orig_start);
+            let span = ctx.line_index.span_of(orig_start, orig_end);
+            push_span_issue(
+                issues,
+                "unresolved-include",
+                severity,
+                &span,
+                format!("unresolved include path {path:?}"),
+            );
+            continue;
+        }
+        if line.contains("include:") {
+            for cap in INLINE_INC.captures_iter(line) {
+                let whole = cap.get(0).expect("whole include");
+                let at = begin + whole.start();
+                if crate::publication::literal(&literals, at) || crate::inline::escaped(text, at) {
+                    continue;
+                }
+                let orig_start = ctx.body.original(at);
+                let orig_end = ctx.body.original(begin + whole.end()).max(orig_start);
+                let span = ctx.line_index.span_of(orig_start, orig_end);
+                push_span_issue(
+                    issues,
+                    "unresolved-include",
+                    severity,
+                    &span,
+                    format!("unresolved include path {:?}", &cap[1]),
+                );
+            }
+        }
+    }
 }

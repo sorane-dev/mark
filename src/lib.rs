@@ -47,12 +47,14 @@ mod myst;
 mod notes;
 mod output;
 mod patch;
+mod policy;
 mod preview;
 mod publication;
 #[cfg(feature = "rdf")]
 mod rdf;
 mod references;
 mod render;
+mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
 #[cfg(feature = "diagrams")]
@@ -78,7 +80,7 @@ pub use analyze::{
     AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, LabelKind, LinkKind, TextSpan,
     analyze,
 };
-pub use chunk::{ChunkOptions, DocumentChunk, DocumentChunks, chunk};
+pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProjectConfig};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ext::DiskFenceCache;
@@ -100,6 +102,13 @@ pub use lint_workspace::{
 pub use output::{
     ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,
     standalone_html_from_document,
+};
+pub use policy::{
+    PolicyItem, format_policies_plain_text, parse_policy_fence, parse_policy_refs_fence,
+};
+pub use sheet::{
+    SheetBanner, SheetCol, SheetPanel, SheetRow, SheetSpec, format_sheet_plain_text,
+    parse_sheet_fence,
 };
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
@@ -149,6 +158,14 @@ pub struct RenderOptions {
     /// Apply lightweight built-in syntax highlighting (`<span class="hl-*">`) to plain fenced code blocks.
     #[serde(default)]
     pub highlight_code: bool,
+    /// Active publication targets (e.g. `["doc", "full"]`, `["slides", "summary"]`, `["rag"]`).
+    pub targets: Vec<String>,
+    /// Preserve `:::notes` / `:::speaker-notes` containers instead of omitting them.
+    pub preserve_speaker_notes: bool,
+    /// Host-supplied variables merged under front matter `vars:`.
+    pub vars: BTreeMap<String, serde_json::Value>,
+    /// Host-supplied Markdown snippets keyed by path for `::: include` / `{{include:...}}`.
+    pub includes: BTreeMap<String, String>,
 }
 
 /// A published note and the anchors of its headings.

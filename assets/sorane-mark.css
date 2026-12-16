@@ -17,7 +17,9 @@
   .cyclonedx-source,
   .spec-source,
   .amendment-preview,
-  .law-preview
+  .law-preview,
+  .sorane-policy-grid,
+  .sorane-policy-refs
 ) {
   --sorane-rule: color-mix(in srgb, var(--sm-text, currentColor) 22%, transparent);
   --sorane-wash: var(--sm-surface-subtle, color-mix(in srgb, currentColor 5%, transparent));
@@ -450,7 +452,6 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .law-item-title {
   font-weight: 600;
 }
-
 .sorane-dual-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
@@ -525,3 +526,97 @@ pre.sorane-code code {
 .hl-add { color: var(--sm-hl-add); background-color: var(--sm-hl-add-bg); }
 .hl-del { color: var(--sm-hl-del); background-color: var(--sm-hl-del-bg); }
 .hl-hdr { color: var(--sm-hl-hdr); font-weight: 600; }
+.sorane-policy-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.sorane-policy-grid[data-columns="2"] {
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+}
+.sorane-policy-card {
+  box-sizing: border-box;
+  padding: .75rem .9rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: var(--sorane-radius);
+  break-inside: avoid;
+  page-break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+.sorane-policy-title {
+  margin: 0 0 .45rem;
+  font-size: 1em;
+}
+.sorane-policy-id {
+  display: inline-block;
+  margin-inline-end: .35rem;
+  font-variant-numeric: tabular-nums;
+}
+.sorane-policy-heading {
+  margin: .45rem 0 .2rem;
+  font-weight: 700;
+}
+.sorane-policy-list {
+  margin: .15rem 0 .4rem;
+  padding-inline-start: 1.25rem;
+}
+.sorane-policy-ministries {
+  margin: .45rem 0 0;
+  font-size: .92em;
+}
+.sorane-policy-refs {
+  margin-block: .75rem;
+  padding: .6rem .85rem;
+  border-inline-start: 3px solid var(--sm-primary, var(--sorane-rule));
+  background: var(--sorane-wash);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.sorane-policy-refs-title {
+  margin: 0 0 .35rem;
+  font-weight: 700;
+}
+.sorane-policy-refs ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+.sorane-sheet {
+  margin-block: 1rem;
+  font-size: .92em;
+}
+.sorane-sheet-frame {
+  border: 1.5px solid var(--sm-primary, var(--sorane-rule));
+  border-radius: var(--sm-radius-md, 6px);
+  padding: .8rem 1rem;
+}
+.sorane-sheet-frame-title {
+  display: inline-block;
+  font-weight: 700;
+  margin-bottom: .4rem;
+}
+.sorane-sheet-banner {
+  padding: .45rem .75rem;
+  border-radius: 4px;
+  background: var(--sorane-wash);
+  border-inline-start: 4px solid var(--sm-primary, var(--sorane-rule));
+  margin-bottom: .6rem;
+}
+.sorane-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: .65rem;
+  margin-bottom: .6rem;
+}
+.sorane-sheet-card {
+  border: 1px solid var(--sorane-rule);
+  border-radius: 4px;
+  padding: .55rem .75rem;
+}
+.sorane-sheet-card-header {
+  margin-bottom: .35rem;
+}
+.sorane-sheet-notes, .sorane-sheet-note {
+  font-size: .88em;
+  margin-top: .35rem;
+}

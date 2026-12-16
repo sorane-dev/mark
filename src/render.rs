@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -94,8 +94,12 @@ fn document_at_depth<'f>(
         &mut diagnostics,
     );
     let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
+    let policy_titles = collect_policy_titles(&events);
     let mut anchors = Anchors::new(&events, source, &normalized, options.heading_ids);
     anchors.explicit.extend(crossrefs.ids().cloned());
+    for id in policy_titles.keys() {
+        anchors.used.insert(crate::policy::policy_anchor_id(id));
+    }
     anchors.used.extend(
         citations
             .entries
@@ -118,6 +122,7 @@ fn document_at_depth<'f>(
         anchors,
         review,
         crossrefs,
+        policy_titles,
         heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
@@ -178,19 +183,25 @@ fn document_at_depth<'f>(
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
     if !renderer.toc_positions.is_empty() {
-        let mut toc =
-            String::from("<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>");
-        for heading in &renderer.document.headings {
-            toc.push_str(&format!(
-                "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
-                heading.level,
-                escape(&heading.id),
-                escape(&heading.text)
-            ));
-        }
-        toc.push_str("</ul></nav>\n");
-        for pos in renderer.toc_positions {
-            renderer.output[pos] = html(toc.clone());
+        for (pos, max_depth) in renderer.toc_positions {
+            let mut toc = String::from(
+                "<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>",
+            );
+            for heading in renderer
+                .document
+                .headings
+                .iter()
+                .filter(|h| h.level <= max_depth)
+            {
+                toc.push_str(&format!(
+                    "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
+                    heading.level,
+                    escape(&heading.id),
+                    escape(&heading.text)
+                ));
+            }
+            toc.push_str("</ul></nav>\n");
+            renderer.output[pos] = html(toc);
         }
     }
     renderer.notes.link_back(&mut renderer.output);
@@ -370,11 +381,12 @@ struct Renderer<'a, 'f> {
     anchors: Anchors,
     review: Review,
     crossrefs: CrossRefs,
+    policy_titles: BTreeMap<String, String>,
     heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
-    toc_positions: Vec<usize>,
+    toc_positions: Vec<(usize, u8)>,
     in_table: bool,
     table_depth: usize,
     math: Option<LatexToMathML>,
@@ -410,7 +422,8 @@ impl<'a> Renderer<'a, '_> {
                     events = &tail[2..];
                     continue;
                 }
-                Event::Start(Tag::Paragraph) if matches!(raw.trim(), "[TOC]" | "::: toc") => {
+                Event::Start(Tag::Paragraph) if parse_toc_directive(raw.trim()).is_some() => {
+                    let max_depth = parse_toc_directive(raw.trim()).unwrap_or(6);
                     let Some(end) = tail
                         .iter()
                         .position(|(event, _)| *event == Event::End(TagEnd::Paragraph))
@@ -418,7 +431,7 @@ impl<'a> Renderer<'a, '_> {
                         self.output.push(event.clone());
                         continue;
                     };
-                    self.toc_positions.push(self.output.len());
+                    self.toc_positions.push((self.output.len(), max_depth));
                     self.output.push(html(String::new()));
                     events = &tail[end + 1..];
                     continue;
@@ -442,7 +455,27 @@ impl<'a> Renderer<'a, '_> {
                             }
                             Span::CrossRef(raw, offset) if self.links.is_empty() => {
                                 let id = &raw[1..];
-                                if let Some(label) = self.crossrefs.label(id) {
+                                if let Some(policy_id) = id.strip_prefix("policy:") {
+                                    if let Some(title) = self.policy_titles.get(policy_id) {
+                                        let anchor = crate::policy::policy_anchor_id(policy_id);
+                                        let label = if title.is_empty() {
+                                            escape(policy_id)
+                                        } else {
+                                            format!("{} {}", escape(policy_id), escape(title))
+                                        };
+                                        html(format!(
+                                            "<a href=\"#{}\" class=\"sorane-policy-ref\">{label}</a>",
+                                            escape(&anchor)
+                                        ))
+                                    } else {
+                                        self.diagnostic_with_message(
+                                            DiagnosticKind::UnresolvedReference,
+                                            offset,
+                                            format!("unresolved cross-reference {raw}"),
+                                        );
+                                        span.event()
+                                    }
+                                } else if let Some(label) = self.crossrefs.label(id) {
                                     html(format!("<a href=\"#{id}\">{label}</a>"))
                                 } else {
                                     self.diagnostic_with_message(
@@ -637,7 +670,25 @@ impl<'a> Renderer<'a, '_> {
                             && let Some(result) = (self.fences)(original, &content, info)
                         {
                             match result {
-                                Ok(markup) => rendered = Some(markup),
+                                Ok(markup) => {
+                                    if language == "policy-refs"
+                                        && !self.policy_titles.is_empty()
+                                        && markup
+                                            .starts_with("<aside class=\"sorane-policy-refs\">")
+                                    {
+                                        let attrs = crate::fence::fence_info(info)
+                                            .map_or("", |(_, attrs)| attrs);
+                                        rendered = crate::policy::render_policy_refs_html(
+                                            &content,
+                                            attrs,
+                                            &self.policy_titles,
+                                        )
+                                        .ok()
+                                        .or(Some(markup));
+                                    } else {
+                                        rendered = Some(markup);
+                                    }
+                                }
                                 Err(err) => {
                                     fence_failed = true;
                                     let kind = if crate::fence::structured_preview_format(info)
@@ -994,6 +1045,60 @@ impl<'a> Renderer<'a, '_> {
             message,
         });
     }
+}
+
+fn parse_toc_directive(trimmed: &str) -> Option<u8> {
+    if matches!(trimmed, "[TOC]" | "::: toc") {
+        return Some(6);
+    }
+    let rest = trimmed.strip_prefix("::: toc").or_else(|| {
+        trimmed
+            .strip_prefix("[TOC")
+            .and_then(|s| s.strip_suffix(']'))
+    })?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    for tok in rest.split_whitespace() {
+        if let Some(val) = tok.strip_prefix("depth=")
+            && let Ok(d) = val.parse::<u8>()
+            && (1..=6).contains(&d)
+        {
+            return Some(d);
+        }
+    }
+    Some(6)
+}
+
+fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let mut index = 0usize;
+    while index < events.len() {
+        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), _) = &events[index] {
+            let lang = info.split_whitespace().next().unwrap_or_default();
+            if matches!(lang, "policy" | "policy-list") {
+                let mut content = String::new();
+                let mut end = index + 1;
+                while end < events.len() {
+                    match &events[end].0 {
+                        Event::Text(text) => content.push_str(text),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if let Ok(items) = crate::policy::parse_policy_fence(&content) {
+                    for item in items {
+                        map.entry(item.id).or_insert(item.title);
+                    }
+                }
+                index = end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    map
 }
 
 struct Term<'a> {

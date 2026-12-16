@@ -9,12 +9,15 @@ mod vars;
 pub use critic::CriticMarkup;
 pub(crate) use critic::Review;
 
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::{Metadata, MetadataError, MetadataFormat, RenderOptions, metadata, render};
+use crate::{
+    Metadata, MetadataError, MetadataFormat, RenderOptions, inline::escaped, metadata, render,
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -97,13 +100,20 @@ struct Edition<'a> {
     parent: Option<&'a SelectedBody<'a>>,
     audience: Option<Audience>,
     profile: Option<ManualProfile>,
+    targets: &'a [String],
+    preserve_speaker_notes: bool,
     slides: bool,
     format: MetadataFormat,
     start: usize,
 }
 
-impl Edition<'_> {
-    fn new(metadata: Option<&Metadata>, options: &RenderOptions, start: usize) -> Self {
+impl<'a> Edition<'a> {
+    fn new(
+        metadata: Option<&Metadata>,
+        options: &RenderOptions,
+        start: usize,
+        targets: &'a [String],
+    ) -> Self {
         let field = |key: &str| metadata?.values.get(key);
         let label =
             |key| field(key).map(|v| v.as_str().unwrap_or_default().trim().to_ascii_lowercase());
@@ -139,6 +149,8 @@ impl Edition<'_> {
             parent: None,
             audience,
             profile,
+            targets,
+            preserve_speaker_notes: options.preserve_speaker_notes,
             slides,
             format: metadata.map_or(MetadataFormat::Yaml, |m| m.format),
             start,
@@ -281,22 +293,139 @@ struct Container {
 // Balance even unfamiliar nested containers, but leave single-line
 // directives out of both the publication and admonition stacks.
 pub(crate) fn container_name(info: &str) -> Option<String> {
-    let name = info.split_whitespace().next()?.to_ascii_lowercase();
+    let trimmed = info.trim();
+    if let Some((kind, _)) = parse_target_directive(trimmed) {
+        return Some(
+            match kind {
+                TargetDirective::Only => "only",
+                TargetDirective::Exclude => "exclude",
+            }
+            .to_owned(),
+        );
+    }
+    let name = trimmed.split_whitespace().next()?.to_ascii_lowercase();
     match name.as_str() {
-        "toc" | "bibliography" | "pagebreak" | "columnbreak" => None,
+        "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section" => None,
         _ => Some(name),
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetDirective {
+    Only,
+    Exclude,
+}
+
+fn parse_target_directive(info: &str) -> Option<(TargetDirective, Vec<String>)> {
+    let trimmed = info.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(lower.as_str(), "slide-only" | "slides-only") {
+        return Some((TargetDirective::Only, vec!["slides".into(), "pptx".into()]));
+    }
+    if lower == "summary-only" {
+        return Some((TargetDirective::Only, vec!["summary".into()]));
+    }
+    if lower == "rag-only" {
+        return Some((TargetDirective::Only, vec!["rag".into()]));
+    }
+
+    let (kind, rest) = if let Some(r) = strip_ci_prefix(trimmed, "only") {
+        (TargetDirective::Only, r)
+    } else if let Some(r) = strip_ci_prefix(trimmed, "target") {
+        (TargetDirective::Only, r)
+    } else {
+        let r = strip_ci_prefix(trimmed, "exclude")?;
+        (TargetDirective::Exclude, r)
+    };
+
+    let rest = rest.trim_start();
+    let inner = if let Some(bracketed) = rest.strip_prefix('[') {
+        let close = bracketed.find(']')?;
+        if !bracketed[close + 1..].trim().is_empty() {
+            return None;
+        }
+        &bracketed[..close]
+    } else if rest.is_empty() {
+        return None;
+    } else {
+        rest
+    };
+
+    let items: Vec<String> = inner
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!items.is_empty()).then_some((kind, items))
+}
+
+fn strip_ci_prefix<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = input.get(..prefix.len())?;
+    if !head.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let rest = &input[prefix.len()..];
+    if rest.is_empty() || rest.starts_with('[') || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
 impl Edition<'_> {
+    fn matches_targets(&self, list: &[String]) -> bool {
+        if self.targets.is_empty() {
+            list.iter()
+                .any(|item| matches!(item.as_str(), "default" | "all"))
+        } else {
+            self.targets.iter().any(|active| list.contains(active))
+        }
+    }
+
     fn action(&self, info: &str, at: usize, nested: bool) -> Result<Option<Action>, MetadataError> {
         use Action::*;
+        if let Some((kind, targets)) = parse_target_directive(info) {
+            return Ok(Some(match kind {
+                TargetDirective::Only => {
+                    if self.matches_targets(&targets) {
+                        Unwrap
+                    } else {
+                        Replace("")
+                    }
+                }
+                TargetDirective::Exclude => {
+                    if !self.targets.is_empty()
+                        && self.targets.iter().any(|active| targets.contains(active))
+                    {
+                        Replace("")
+                    } else {
+                        Unwrap
+                    }
+                }
+            }));
+        }
         let Some(name) = container_name(info) else {
             return Ok(None);
         };
         Ok(Some(match name.as_str() {
-            "notes" | "speaker-notes" => Replace(""),
-            "handout" | "doc-only" => Unwrap,
+            "notes" | "speaker-notes" => {
+                if self.preserve_speaker_notes {
+                    Keep
+                } else {
+                    Replace("")
+                }
+            }
+            "handout" | "doc-only" => {
+                let slides_only = self
+                    .targets
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "slides" | "pptx"))
+                    && !self
+                        .targets
+                        .iter()
+                        .any(|t| matches!(t.as_str(), "doc" | "handout" | "full" | "list"));
+                if slides_only { Replace("") } else { Unwrap }
+            }
             "internal-only" if self.external(at)? => Replace(""),
             "redacted" if self.external(at)? => Replace(MASK),
             "instructor-only" if self.student(at)? => Replace(""),
@@ -419,8 +548,212 @@ pub(crate) fn effective_edition(
     metadata: Option<&Metadata>,
     options: &RenderOptions,
 ) -> (Option<Audience>, Option<ManualProfile>) {
-    let edition = Edition::new(metadata, options, 0);
+    let targets = resolve_targets(metadata, options);
+    let edition = Edition::new(metadata, options, 0, &targets);
     (edition.audience, edition.profile)
+}
+
+fn resolve_targets(metadata: Option<&Metadata>, options: &RenderOptions) -> Vec<String> {
+    let mut out = Vec::new();
+    let push_item = |raw: &str, out: &mut Vec<String>| {
+        for part in raw.split(',') {
+            let norm = part.trim().to_ascii_lowercase();
+            if !norm.is_empty() && !out.contains(&norm) {
+                out.push(norm);
+            }
+        }
+    };
+    if !options.targets.is_empty() {
+        for item in &options.targets {
+            push_item(item, &mut out);
+        }
+        return out;
+    }
+    if let Some(meta) = metadata {
+        for key in ["targets", "target"] {
+            if let Some(val) = meta.values.get(key) {
+                match val {
+                    serde_json::Value::String(s) => push_item(s, &mut out),
+                    serde_json::Value::Array(items) => {
+                        for item in items {
+                            if let Some(s) = item.as_str() {
+                                push_item(s, &mut out);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if !out.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+const MAX_INCLUDE_DEPTH: usize = 8;
+const MAX_INCLUDE_BYTES: usize = 4 * 1024 * 1024;
+
+static INCLUDE_INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("include placeholder pattern")
+});
+
+pub(crate) fn parse_include_directive_line(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let after_colons = trimmed.strip_prefix(":::")?;
+    let after_space = after_colons.trim_start();
+    let rest = strip_ci_prefix(after_space, "include")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let path = rest.trim().trim_matches(['"', '\'']).trim();
+    (!path.is_empty()).then_some(path)
+}
+
+fn expand_includes<'a>(
+    source: &'a str,
+    options: &RenderOptions,
+    format: MetadataFormat,
+    edition_start: usize,
+) -> Result<SelectedBody<'a>, MetadataError> {
+    if options.includes.is_empty()
+        || (!source.contains(":::")
+            && !source.contains("{{include:")
+            && !source.contains("{{ include:"))
+    {
+        return Ok(SelectedBody::literal(source, edition_start));
+    }
+    let mut stack = Vec::new();
+    let mut total_bytes = 0usize;
+    let (expanded, spans) = expand_includes_segment(
+        source,
+        options,
+        format,
+        edition_start,
+        &mut stack,
+        &mut total_bytes,
+    )?;
+    match expanded {
+        Cow::Borrowed(text) => Ok(SelectedBody::literal(text, edition_start)),
+        Cow::Owned(text) => Ok(SelectedBody {
+            text: Cow::Owned(text),
+            spans,
+        }),
+    }
+}
+
+fn expand_includes_segment<'a>(
+    source: &'a str,
+    options: &RenderOptions,
+    format: MetadataFormat,
+    edition_start: usize,
+    stack: &mut Vec<String>,
+    total_bytes: &mut usize,
+) -> Result<(Cow<'a, str>, Vec<SourceSpan>), MetadataError> {
+    if !source.contains(":::") && !source.contains("{{include:") && !source.contains("{{ include:")
+    {
+        return Ok((Cow::Borrowed(source), Vec::new()));
+    }
+    let literals = code_ranges(source);
+    let mut edits = Edits {
+        source,
+        start: edition_start,
+        ..Edits::default()
+    };
+    let mut offset = 0usize;
+    for line in source.split_inclusive('\n') {
+        let begin = offset;
+        offset += line.len();
+        if literal(&literals, begin) {
+            continue;
+        }
+        if let Some(path) = parse_include_directive_line(line)
+            && let Some(raw_fragment) = options.includes.get(path)
+        {
+            let replacement = resolve_include_fragment(
+                path,
+                raw_fragment,
+                options,
+                format,
+                begin + edition_start,
+                stack,
+                total_bytes,
+            )?;
+            let mut spliced = replacement;
+            if !spliced.is_empty() && !spliced.ends_with('\n') && line.ends_with('\n') {
+                spliced.push('\n');
+            }
+            edits.replace(begin..offset, &spliced);
+            continue;
+        }
+        if line.contains("include:") {
+            for captures in INCLUDE_INLINE.captures_iter(line) {
+                let whole = captures.get(0).expect("whole include");
+                let at = begin + whole.start();
+                if literal(&literals, at) || escaped(source, at) {
+                    continue;
+                }
+                let path = captures[1].trim();
+                let Some(raw_fragment) = options.includes.get(path) else {
+                    continue;
+                };
+                let replacement = resolve_include_fragment(
+                    path,
+                    raw_fragment,
+                    options,
+                    format,
+                    at + edition_start,
+                    stack,
+                    total_bytes,
+                )?;
+                edits.replace(at..begin + whole.end(), &replacement);
+            }
+        }
+    }
+    if edits.cursor == 0 {
+        return Ok((Cow::Borrowed(source), Vec::new()));
+    }
+    edits.copy_to(source.len());
+    Ok((Cow::Owned(edits.text), edits.spans))
+}
+
+fn resolve_include_fragment(
+    path: &str,
+    raw_fragment: &str,
+    options: &RenderOptions,
+    format: MetadataFormat,
+    at_byte: usize,
+    stack: &mut Vec<String>,
+    total_bytes: &mut usize,
+) -> Result<String, MetadataError> {
+    if stack.iter().any(|existing| existing == path) {
+        return Err(MetadataError {
+            format,
+            message: format!("publication at byte {at_byte}: cyclic include {path:?}"),
+        });
+    }
+    if stack.len() >= MAX_INCLUDE_DEPTH {
+        return Err(MetadataError {
+            format,
+            message: format!(
+                "publication at byte {at_byte}: include nesting exceeds {MAX_INCLUDE_DEPTH} levels"
+            ),
+        });
+    }
+    let (_, body_start) = metadata::front_matter(raw_fragment)?;
+    let stripped = &raw_fragment[body_start..];
+    *total_bytes += stripped.len();
+    if *total_bytes > MAX_INCLUDE_BYTES {
+        return Err(MetadataError {
+            format,
+            message: format!("publication at byte {at_byte}: expanded includes exceed 4 MiB"),
+        });
+    }
+    stack.push(path.to_owned());
+    let (expanded, _) = expand_includes_segment(stripped, options, format, 0, stack, total_bytes)?;
+    stack.pop();
+    Ok(expanded.into_owned())
 }
 
 pub(crate) fn prepare<'a>(
@@ -429,9 +762,34 @@ pub(crate) fn prepare<'a>(
     rendering: bool,
 ) -> Result<(Option<Metadata>, SelectedBody<'a>, Review), MetadataError> {
     let (metadata, start) = metadata::front_matter(source)?;
-    let edition = Edition::new(metadata.as_ref(), options, start);
-    let body = select(&source[start..], &edition)?;
+    let targets = resolve_targets(metadata.as_ref(), options);
+    let edition = Edition::new(metadata.as_ref(), options, start, &targets);
+    let included = expand_includes(&source[start..], options, edition.format, start)?;
+    let body = match included.text {
+        Cow::Borrowed(text) => select(text, &edition)?,
+        Cow::Owned(text) => {
+            let base = SelectedBody {
+                text: Cow::Owned(text),
+                spans: included.spans,
+            };
+            let selected = select(
+                &base.text,
+                &Edition {
+                    parent: Some(&base),
+                    start: 0,
+                    ..edition
+                },
+            )?;
+            match selected.text {
+                Cow::Borrowed(_) => base,
+                Cow::Owned(selected_text) => SelectedBody {
+                    text: Cow::Owned(selected_text),
+                    spans: critic::compose(&base.spans, selected.spans),
+                },
+            }
+        }
+    };
     let (body, review) = critic::apply(body, options.critic_markup, edition, rendering)?;
-    let (body, review) = vars::expand(body, review, metadata.as_ref(), edition)?;
+    let (body, review) = vars::expand(body, review, metadata.as_ref(), &options.vars, edition)?;
     Ok((metadata, body, review))
 }

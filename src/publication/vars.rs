@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{borrow::Cow, sync::LazyLock};
+use std::{borrow::Cow, collections::BTreeMap, sync::LazyLock};
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{Edition, Edits, Review, SelectedBody, critic::compose, select};
 use crate::{Metadata, MetadataError, inline::escaped};
@@ -17,12 +17,13 @@ pub(super) fn expand<'a>(
     body: SelectedBody<'a>,
     mut review: Review,
     metadata: Option<&Metadata>,
+    host_vars: &BTreeMap<String, Value>,
     edition: Edition<'_>,
 ) -> Result<(SelectedBody<'a>, Review), MetadataError> {
-    let Some(vars) = metadata
+    let fm_vars = metadata
         .and_then(|m| m.values.get("vars"))
-        .filter(|vars| vars.is_object())
-    else {
+        .filter(|vars| vars.is_object());
+    let Some(vars) = merge_vars(host_vars, fm_vars) else {
         return Ok((body, review));
     };
     if !body.text.contains("{{") {
@@ -39,7 +40,7 @@ pub(super) fn expand<'a>(
         if captures[1].contains(':') || escaped(&body.text, whole.start()) {
             continue;
         }
-        let Some(value) = lookup(vars, &captures[1]) else {
+        let Some(value) = lookup(&vars, &captures[1]) else {
             continue;
         };
         generated += value.len();
@@ -83,6 +84,33 @@ pub(super) fn expand<'a>(
         ));
     }
     Ok((expanded, review))
+}
+
+fn merge_vars(host_vars: &BTreeMap<String, Value>, fm_vars: Option<&Value>) -> Option<Value> {
+    if host_vars.is_empty() {
+        return fm_vars.cloned();
+    }
+    let mut merged: Map<String, Value> = host_vars
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if let Some(Value::Object(fm_map)) = fm_vars {
+        merge_object_into(&mut merged, fm_map);
+    }
+    Some(Value::Object(merged))
+}
+
+fn merge_object_into(target: &mut Map<String, Value>, overrides: &Map<String, Value>) {
+    for (key, value) in overrides {
+        match (target.get_mut(key), value) {
+            (Some(Value::Object(existing)), Value::Object(incoming)) => {
+                merge_object_into(existing, incoming);
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 fn lookup<'a>(vars: &'a Value, key: &str) -> Option<Cow<'a, str>> {

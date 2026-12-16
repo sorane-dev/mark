@@ -16,13 +16,14 @@ mod project_config;
 
 use sorane_mark::{
     ChunkOptions, DiskFenceCache, FenceCache, LinkKind, LintOptions, LintReport, LintSummary,
-    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
-    lint_workspace_with_known_paths, preview, render, render_fence, render_fence_with_theme,
-    render_standalone, render_standalone_with_extensions, render_standalone_with_theme_pair,
-    render_standalone_with_theme_pair_and_extensions, render_with_extensions, render_with_theme,
-    render_with_theme_and_extensions, render_with_theme_pair,
-    render_with_theme_pair_and_extensions, resolve_markdown, sarif_log, select_body,
+    MemoryFenceCache, MetadataFormat, PreviewFormat, RenderExtensions, RenderOptions,
+    ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
+    lint_workspace_with_known_paths, parse_metadata, preview, render, render_fence,
+    render_fence_with_theme, render_standalone, render_standalone_with_extensions,
+    render_standalone_with_theme_pair, render_standalone_with_theme_pair_and_extensions,
+    render_with_extensions, render_with_theme, render_with_theme_and_extensions,
+    render_with_theme_pair, render_with_theme_pair_and_extensions, resolve_markdown, sarif_log,
+    select_body,
 };
 
 const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
@@ -306,8 +307,13 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut select_json = false;
     let mut analyze_json = false;
     let mut chunks_json = false;
+    let mut chunks_jsonl = false;
     let mut max_chunk_chars: Option<usize> = None;
     let mut max_heading_level: Option<u8> = None;
+    let mut chunk_overlap: usize = 0;
+    let mut attach_footnotes = false;
+    let mut repeat_table_headers = false;
+    let mut expand_fences = false;
     let mut resolved_markdown = false;
     let mut keep_front_matter = false;
     let mut standalone = false;
@@ -327,6 +333,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut cli_options: Option<RenderOptions> = None;
     let mut has_options = false;
     let mut highlight = false;
+    let mut cli_targets: Vec<String> = Vec::new();
+    let mut vars_files: Vec<OsString> = Vec::new();
+    let mut include_dir: Option<PathBuf> = None;
     let mut theme_file: Option<PathBuf> = None;
     let mut theme_light_file: Option<PathBuf> = None;
     let mut theme_dark_file: Option<PathBuf> = None;
@@ -337,7 +346,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--cache-dir DIR | --no-cache] [--options FILE] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [FILE|-]\n       sorane-render --chunks-json [--max-chunk-chars N] [--max-heading-level 1..6] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--cache-dir DIR | --no-cache] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -345,6 +354,37 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             Some("--select-json") => select_json = true,
             Some("--analyze-json") => analyze_json = true,
             Some("--chunks-json") => chunks_json = true,
+            Some("--chunks-jsonl") => chunks_jsonl = true,
+            Some("--attach-footnotes") => attach_footnotes = true,
+            Some("--repeat-table-headers") => repeat_table_headers = true,
+            Some("--expand-fences") => expand_fences = true,
+            Some("--chunk-overlap") => {
+                let raw = args
+                    .next()
+                    .ok_or("--chunk-overlap requires a non-negative integer")?;
+                chunk_overlap = raw
+                    .to_str()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .ok_or("--chunk-overlap requires a non-negative integer")?;
+            }
+            Some("--target") => {
+                let raw = args.next().ok_or("--target requires a target name")?;
+                let s = raw.to_str().ok_or("--target must be UTF-8")?;
+                for part in s.split(',') {
+                    let t = part.trim().to_ascii_lowercase();
+                    if !t.is_empty() && !cli_targets.contains(&t) {
+                        cli_targets.push(t);
+                    }
+                }
+            }
+            Some("--vars") => {
+                vars_files.push(args.next().ok_or("--vars requires a YAML or JSON file")?);
+            }
+            Some("--include-dir") => {
+                include_dir = Some(PathBuf::from(
+                    args.next().ok_or("--include-dir requires a directory")?,
+                ));
+            }
             Some("--max-chunk-chars") => {
                 let raw = args
                     .next()
@@ -446,6 +486,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             _ => inputs.push(arg),
         }
     }
+
+    let chunks_any = chunks_json || chunks_jsonl;
     let lint_mode_count = usize::from(lint_mode) + usize::from(lint_json) + usize::from(lint_sarif);
     if lint_mode_count > 1 {
         return Err("pass either --lint or --lint-json (or --lint-sarif)".into());
@@ -483,8 +525,21 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if fix_mode && (inputs.is_empty() || inputs.iter().any(|p| p == "-")) {
         return Err("--fix requires file or directory paths (cannot modify stdin)".into());
     }
-    if (max_chunk_chars.is_some() || max_heading_level.is_some()) && !chunks_json {
-        return Err("--max-chunk-chars and --max-heading-level require --chunks-json".into());
+    if (max_chunk_chars.is_some()
+        || max_heading_level.is_some()
+        || chunk_overlap > 0
+        || attach_footnotes
+        || repeat_table_headers
+        || expand_fences)
+        && !chunks_any
+    {
+        return Err(
+            "--max-chunk-chars, --max-heading-level, --chunk-overlap, --attach-footnotes, --repeat-table-headers, and --expand-fences require --chunks-json or --chunks-jsonl"
+                .into(),
+        );
+    }
+    if chunks_json && chunks_jsonl {
+        return Err("pass either --chunks-json or --chunks-jsonl".into());
     }
     if keep_front_matter && !resolved_markdown {
         return Err("--keep-front-matter requires --resolved-markdown".into());
@@ -494,6 +549,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     }
     if out_dir.is_some()
         && (linting
+            || chunks_jsonl
             || format.is_some()
             || fences_json
             || select_json
@@ -569,6 +625,28 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if highlight {
         options.highlight_code = true;
     }
+    if !cli_targets.is_empty() {
+        options.targets = cli_targets;
+    }
+    for vars_file in vars_files {
+        let vars_path = Path::new(&vars_file);
+        let raw_vars = fs::read_to_string(vars_path)?;
+        let is_json = vars_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        let map: std::collections::BTreeMap<String, serde_json::Value> = if is_json {
+            serde_json::from_str(&raw_vars)?
+        } else {
+            parse_metadata(&raw_vars, MetadataFormat::Yaml)?.values
+        };
+        for (k, v) in map {
+            options.vars.insert(k, v);
+        }
+    }
+    if let Some(dir) = &include_dir {
+        load_includes_from_dir(dir, dir, &mut options.includes)?;
+    }
     let base_standalone = cfg_ref
         .and_then(|c| c.standalone.clone())
         .unwrap_or_default();
@@ -581,7 +659,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             || fences_json
             || select_json
             || analyze_json
-            || chunks_json
+            || chunks_any
             || resolved_markdown
             || standalone
             || linting
@@ -599,7 +677,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         && (format.is_some()
             || fences_json
             || analyze_json
-            || chunks_json
+            || chunks_any
             || resolved_markdown
             || standalone
             || linting
@@ -611,7 +689,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if analyze_json
         && (format.is_some()
             || fences_json
-            || chunks_json
+            || chunks_any
             || resolved_markdown
             || standalone
             || linting
@@ -620,7 +698,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     {
         return Err("--analyze-json takes Markdown and --options only".into());
     }
-    if chunks_json
+    if chunks_any
         && (format.is_some()
             || fences_json
             || resolved_markdown
@@ -629,7 +707,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             || json
             || has_theme)
     {
-        return Err("--chunks-json takes Markdown and --options only".into());
+        return Err("--chunks-json / --chunks-jsonl take Markdown and --options only".into());
     }
     if resolved_markdown
         && (format.is_some() || fences_json || standalone || linting || json || has_theme)
@@ -662,7 +740,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let allow_config_theme = !linting
         && !select_json
         && !analyze_json
-        && !chunks_json
+        && !chunks_any
         && !resolved_markdown
         && format.is_none();
     let theme = resolve_loaded_theme(
@@ -773,27 +851,45 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::SUCCESS);
         }
 
-        if chunks_json && out_dir.is_none() {
-            let chunk_options = ChunkOptions {
-                max_chars: max_chunk_chars,
-                max_heading_level: max_heading_level.unwrap_or(6),
-                include_code_in_text: true,
-            };
+        if chunks_any && out_dir.is_none() {
             let mut files = Vec::with_capacity(batch_inputs.len());
             for item in &batch_inputs {
                 let source = fs::read_to_string(&item.path)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                let chunks = chunk(&source, &options, &chunk_options)
+                let file_options = if include_dir.is_none() {
+                    with_local_includes(&options, Some(&item.path))?
+                } else {
+                    options.clone()
+                };
+                let chunk_options = ChunkOptions {
+                    max_chars: max_chunk_chars,
+                    max_heading_level: max_heading_level.unwrap_or(6),
+                    include_code_in_text: true,
+                    overlap_chars: chunk_overlap,
+                    attach_referenced_footnotes: attach_footnotes,
+                    repeat_table_headers,
+                    expand_structured_fences: expand_fences,
+                    doc_id: Some(item.display_path.clone()),
+                };
+                let doc_chunks = chunk(&source, &file_options, &chunk_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                files.push(BatchChunkFile {
-                    path: item.display_path.as_str(),
-                    chunks,
-                });
+                if chunks_jsonl {
+                    for ch in doc_chunks.chunks {
+                        println!("{}", serde_json::to_string(&ch)?);
+                    }
+                } else {
+                    files.push(BatchChunkFile {
+                        path: item.display_path.as_str(),
+                        chunks: doc_chunks,
+                    });
+                }
             }
-            println!(
-                "{}",
-                serde_json::to_string(&serde_json::json!({ "files": files }))?
-            );
+            if chunks_json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({ "files": files }))?
+                );
+            }
             return Ok(ExitCode::SUCCESS);
         }
 
@@ -831,13 +927,23 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         for (item, rel_dest) in batch_inputs.iter().zip(destinations.iter()) {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
+            let file_options = if include_dir.is_none() {
+                with_local_includes(&options, Some(&item.path))?
+            } else {
+                options.clone()
+            };
             let rendered = if chunks_json {
                 let chunk_options = ChunkOptions {
                     max_chars: max_chunk_chars,
                     max_heading_level: max_heading_level.unwrap_or(6),
                     include_code_in_text: true,
+                    overlap_chars: chunk_overlap,
+                    attach_referenced_footnotes: attach_footnotes,
+                    repeat_table_headers,
+                    expand_structured_fences: expand_fences,
+                    doc_id: Some(item.display_path.clone()),
                 };
-                let chunks = chunk(&source, &options, &chunk_options)
+                let chunks = chunk(&source, &file_options, &chunk_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
                 serde_json::to_string(&chunks)?
             } else if resolved_markdown {
@@ -845,7 +951,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     include_front_matter: keep_front_matter,
                     normalize_blank_lines: true,
                 };
-                resolve_markdown(&source, &options, &resolve_options)
+                resolve_markdown(&source, &file_options, &resolve_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?
             } else if standalone {
                 let standalone_options = StandaloneOptions {
@@ -860,7 +966,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 match &theme {
                     LoadedTheme::Single(theme) => render_standalone_with_extensions(
                         &source,
-                        &options,
+                        &file_options,
                         Some(theme),
                         &standalone_options,
                         &mut extensions,
@@ -868,7 +974,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     LoadedTheme::Dual { light, dark } => {
                         render_standalone_with_theme_pair_and_extensions(
                             &source,
-                            &options,
+                            &file_options,
                             light,
                             dark,
                             &standalone_options,
@@ -877,7 +983,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     }
                     LoadedTheme::None => render_standalone_with_extensions(
                         &source,
-                        &options,
+                        &file_options,
                         None,
                         &standalone_options,
                         &mut extensions,
@@ -890,7 +996,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                         let mut extensions = RenderExtensions::new().with_cache(&mut cache);
                         let result = render_with_theme_and_extensions(
                             &source,
-                            &options,
+                            &file_options,
                             theme,
                             &mut extensions,
                         )
@@ -904,7 +1010,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                         let mut extensions = RenderExtensions::new().with_cache(&mut cache);
                         let result = render_with_theme_pair_and_extensions(
                             &source,
-                            &options,
+                            &file_options,
                             light,
                             dark,
                             &mut extensions,
@@ -917,7 +1023,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     }
                     LoadedTheme::None => {
                         let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                        let doc = render_with_extensions(&source, &options, &mut extensions)
+                        let doc = render_with_extensions(&source, &file_options, &mut extensions)
                             .map_err(|err| format!("{}: {err}", item.display_path))?;
                         doc.html
                     }
@@ -933,6 +1039,15 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         Some(file) if file != "-" => normalize_display_path(Path::new(file)),
         _ => "<stdin>".to_owned(),
     };
+    let single_path = single_input
+        .as_ref()
+        .filter(|file| *file != "-")
+        .map(PathBuf::from);
+    if include_dir.is_none()
+        && let Some(path) = single_path.as_deref()
+    {
+        options = with_local_includes(&options, Some(path))?;
+    }
     let source = match single_input.as_deref() {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
@@ -944,16 +1059,25 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         );
     } else if analyze_json {
         println!("{}", serde_json::to_string(&analyze(&source, &options)?)?);
-    } else if chunks_json {
+    } else if chunks_any {
         let chunk_options = ChunkOptions {
             max_chars: max_chunk_chars,
             max_heading_level: max_heading_level.unwrap_or(6),
             include_code_in_text: true,
+            overlap_chars: chunk_overlap,
+            attach_referenced_footnotes: attach_footnotes,
+            repeat_table_headers,
+            expand_structured_fences: expand_fences,
+            doc_id: (single_uri != "<stdin>").then(|| single_uri.clone()),
         };
-        println!(
-            "{}",
-            serde_json::to_string(&chunk(&source, &options, &chunk_options)?)?
-        );
+        let doc_chunks = chunk(&source, &options, &chunk_options)?;
+        if chunks_jsonl {
+            for ch in doc_chunks.chunks {
+                println!("{}", serde_json::to_string(&ch)?);
+            }
+        } else {
+            println!("{}", serde_json::to_string(&doc_chunks)?);
+        }
     } else if resolved_markdown {
         let resolve_options = ResolveOptions {
             include_front_matter: keep_front_matter,
@@ -1327,6 +1451,52 @@ fn traceability(
         let _ = (input, targets, options);
         Err("--check-traceability requires the specifications feature".into())
     }
+}
+
+fn load_includes_from_dir(
+    root: &Path,
+    dir: &Path,
+    includes: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), Box<dyn Error>> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            if !is_skipped_dir_name(&entry.file_name()) {
+                load_includes_from_dir(root, &path, includes)?;
+            }
+        } else if file_type.is_file() && is_markdown_file(&path) {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let key = normalize_display_path(rel);
+            let content = fs::read_to_string(&path)?;
+            includes
+                .entry(key.clone())
+                .or_insert_with(|| content.clone());
+            includes.entry(format!("./{key}")).or_insert(content);
+        }
+    }
+    Ok(())
+}
+
+fn with_local_includes(
+    base: &RenderOptions,
+    input_file: Option<&Path>,
+) -> Result<RenderOptions, Box<dyn Error>> {
+    let Some(parent) = input_file.and_then(|p| p.parent()) else {
+        return Ok(base.clone());
+    };
+    let dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let mut cloned = base.clone();
+    if dir.is_dir() {
+        load_includes_from_dir(dir, dir, &mut cloned.includes)?;
+    }
+    Ok(cloned)
 }
 
 fn main() -> ExitCode {
