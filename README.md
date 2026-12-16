@@ -22,7 +22,7 @@ assert_eq!(document.headings[0].id, "apply");
 assert!(document.html.contains("<ruby>申請<rt>しんせい</rt></ruby>"));
 ```
 
-API documentation and runnable core examples can be generated locally with `cargo doc --no-deps --open`. See [Front matter metadata](docs/editions-and-publication.md#front-matter-metadata) for YAML/TOML rules.
+For reusable options, single/dual themes, and custom fence extensions without picking among multiple free functions, use the [`Renderer`](docs/themes-and-wasm.md#extensibility-caching-and-web-component-soranemark) builder (`Renderer::with_options(&opts).theme_pair(&light, &dark).render(src)`). API documentation and runnable core examples can be generated locally with `cargo doc --no-deps --open`. See [Front matter metadata](docs/editions-and-publication.md#front-matter-metadata) for YAML/TOML rules.
 
 ## Quick CLI, Preview, and LSP
 
@@ -31,7 +31,7 @@ Prebuilt archives for `sorane-render`, `sorane-preview`, and `sorane-lsp` (Linux
 ```sh
 # Render a Markdown file or batch directory (shared defaults via sorane-mark.toml)
 cargo run --locked -p sorane-mark --bin sorane-render -- page.md
-cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --cache-dir .sorane-cache --out-dir dist/ docs/
+cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --cache-dir .sorane-cache --jobs 4 --out-dir dist/ docs/
 
 # Workspace lint across links/headings, auto-fix safe issues, and optionally emit SARIF 2.1.0
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint --deny-warnings docs/

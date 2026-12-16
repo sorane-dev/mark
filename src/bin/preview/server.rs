@@ -2,8 +2,7 @@
 
 use sorane_mark::{
     DiskFenceCache, FenceCache, MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions,
-    Theme, ThemeTokenSource, preview, render_with_extensions, render_with_theme_and_extensions,
-    render_with_theme_pair_and_extensions,
+    Renderer, Theme, ThemeTokenSource, preview,
 };
 use std::{
     env,
@@ -310,16 +309,16 @@ fn render_file(
         return Ok((html, String::new()));
     }
     let mut extensions = RenderExtensions::new().with_cache(cache);
-    let doc = match theme {
-        Some(PreviewTheme::Single(theme)) => {
-            render_with_theme_and_extensions(&source, options, theme, &mut extensions)?.document
-        }
+    let renderer = match theme {
+        Some(PreviewTheme::Single(theme)) => Renderer::with_options(options).theme(theme),
         Some(PreviewTheme::Dual { light, dark }) => {
-            render_with_theme_pair_and_extensions(&source, options, light, dark, &mut extensions)?
-                .document
+            Renderer::with_options(options).theme_pair(light, dark)
         }
-        None => render_with_extensions(&source, options, &mut extensions)?,
+        None => Renderer::with_options(options),
     };
+    let doc = renderer
+        .render_with_extensions(&source, &mut extensions)?
+        .document;
     let warnings = doc
         .diagnostics
         .iter()

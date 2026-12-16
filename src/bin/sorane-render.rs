@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
-    collections::HashSet,
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     error::Error,
     ffi::OsString,
     fs, io,
     path::{Component, Path, PathBuf},
     process::ExitCode,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -15,18 +20,14 @@ use serde::{Deserialize, Serialize};
 mod project_config;
 
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, FenceCache, LinkKind, LintOptions, LintReport, LintSummary,
-    MemoryFenceCache, MetadataFormat, PreviewFormat, RenderExtensions, RenderOptions,
-    ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
-    lint_workspace_with_known_paths, parse_metadata, preview, render, render_fence,
-    render_fence_with_theme, render_standalone, render_standalone_with_extensions,
-    render_standalone_with_theme_pair, render_standalone_with_theme_pair_and_extensions,
-    render_with_extensions, render_with_theme, render_with_theme_and_extensions,
-    render_with_theme_pair, render_with_theme_pair_and_extensions, resolve_markdown, sarif_log,
-    select_body,
+    ChunkOptions, DiskFenceCache, DocumentChunks, FenceCache, LinkKind, LintOptions, LintReport,
+    LintSummary, MemoryFenceCache, MetadataFormat, PreviewFormat, RenderExtensions, RenderOptions,
+    RenderedDocument, Renderer, ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource,
+    analyze, chunk, fix_lint, lint, lint_workspace_with_known_paths, parse_metadata, preview,
+    render_fence, render_fence_with_theme, resolve_markdown, sarif_log, select_body,
 };
 
-const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -210,6 +211,11 @@ fn with_suffix(rel: &Path, suffix: &str) -> PathBuf {
 
 fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box<dyn Error>> {
     let dest = out_dir.join(rel);
+    if let Ok(existing) = fs::read(&dest)
+        && existing == content.as_bytes()
+    {
+        return Ok(());
+    }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -341,12 +347,13 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut theme_dark_file: Option<PathBuf> = None;
     let mut token_file = None;
     let mut out_dir: Option<PathBuf> = None;
+    let mut jobs: Option<usize> = None;
     let mut inputs: Vec<OsString> = Vec::new();
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--cache-dir DIR | --no-cache] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+                    "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -424,6 +431,15 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 ));
             }
             Some("--no-cache") => no_cache = true,
+            Some("--jobs") => {
+                let raw = args.next().ok_or("--jobs requires a positive integer")?;
+                let val = raw
+                    .to_str()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or("--jobs requires a positive integer")?;
+                jobs = Some(val);
+            }
             Some("--lint") => lint_mode = true,
             Some("--lint-json") => lint_json = true,
             Some("--lint-sarif") => lint_sarif = true,
@@ -758,6 +774,14 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         None => cfg_ref.and_then(|c| c.lint.clone()).unwrap_or_default(),
     };
 
+    let effective_jobs = jobs
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+        })
+        .max(1);
+
     let is_batch = out_dir.is_some()
         || inputs.len() > 1
         || (inputs.len() == 1 && inputs[0] != "-" && Path::new(&inputs[0]).is_dir());
@@ -851,16 +875,19 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::SUCCESS);
         }
 
+        let preloaded_includes = if include_dir.is_none() {
+            Some(preload_local_includes(&batch_inputs)?)
+        } else {
+            None
+        };
+        let worker_count = effective_jobs.min(batch_inputs.len()).max(1);
+
         if chunks_any && out_dir.is_none() {
-            let mut files = Vec::with_capacity(batch_inputs.len());
-            for item in &batch_inputs {
+            let chunk_one = |item: &BatchInput| -> Result<DocumentChunks, String> {
                 let source = fs::read_to_string(&item.path)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                let file_options = if include_dir.is_none() {
-                    with_local_includes(&options, Some(&item.path))?
-                } else {
-                    options.clone()
-                };
+                let file_options =
+                    options_for_batch_item(&options, &item.path, preloaded_includes.as_ref());
                 let chunk_options = ChunkOptions {
                     max_chars: max_chunk_chars,
                     max_heading_level: max_heading_level.unwrap_or(6),
@@ -871,8 +898,43 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     expand_structured_fences: expand_fences,
                     doc_id: Some(item.display_path.clone()),
                 };
-                let doc_chunks = chunk(&source, &file_options, &chunk_options)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                chunk(&source, file_options.as_ref(), &chunk_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))
+            };
+
+            let chunk_results: Vec<Result<DocumentChunks, String>> = if worker_count == 1 {
+                batch_inputs.iter().map(chunk_one).collect()
+            } else {
+                let next_idx = AtomicUsize::new(0);
+                let slots: Vec<Mutex<Option<Result<DocumentChunks, String>>>> =
+                    (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
+                std::thread::scope(|scope| {
+                    for _ in 0..worker_count {
+                        scope.spawn(|| {
+                            loop {
+                                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                                if idx >= batch_inputs.len() {
+                                    break;
+                                }
+                                let res = chunk_one(&batch_inputs[idx]);
+                                *slots[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                            }
+                        });
+                    }
+                });
+                slots
+                    .into_iter()
+                    .map(|slot| {
+                        slot.into_inner()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .expect("all batch items processed")
+                    })
+                    .collect()
+            };
+
+            let mut files = Vec::with_capacity(batch_inputs.len());
+            for (item, doc_chunks_res) in batch_inputs.iter().zip(chunk_results) {
+                let doc_chunks = doc_chunks_res?;
                 if chunks_jsonl {
                     for ch in doc_chunks.chunks {
                         println!("{}", serde_json::to_string(&ch)?);
@@ -920,18 +982,34 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             destinations.push(rel);
         }
 
-        let mut cache = match eff_cache_dir {
+        let mut created_dirs = HashSet::new();
+        for rel_dest in &destinations {
+            let dest = out_dir.join(rel_dest);
+            if let Some(parent) = dest.parent()
+                && created_dirs.insert(parent.to_path_buf())
+            {
+                fs::create_dir_all(parent)?;
+            }
+        }
+
+        let standalone_options = StandaloneOptions {
+            print_styles: if no_print_styles {
+                false
+            } else {
+                base_standalone.print_styles
+            },
+            ..base_standalone.clone()
+        };
+        let cache = Mutex::new(match eff_cache_dir {
             Some(ref dir) => CliCache::Disk(DiskFenceCache::open(dir)?),
             None => CliCache::Memory(MemoryFenceCache::new()),
-        };
-        for (item, rel_dest) in batch_inputs.iter().zip(destinations.iter()) {
+        });
+
+        let render_one = |item: &BatchInput, rel_dest: &Path| -> Result<(), String> {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            let file_options = if include_dir.is_none() {
-                with_local_includes(&options, Some(&item.path))?
-            } else {
-                options.clone()
-            };
+            let file_options =
+                options_for_batch_item(&options, &item.path, preloaded_includes.as_ref());
             let rendered = if chunks_json {
                 let chunk_options = ChunkOptions {
                     max_chars: max_chunk_chars,
@@ -943,93 +1021,66 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     expand_structured_fences: expand_fences,
                     doc_id: Some(item.display_path.clone()),
                 };
-                let chunks = chunk(&source, &file_options, &chunk_options)
+                let chunks = chunk(&source, file_options.as_ref(), &chunk_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                serde_json::to_string(&chunks)?
+                serde_json::to_string(&chunks).map_err(|err| err.to_string())?
             } else if resolved_markdown {
                 let resolve_options = ResolveOptions {
                     include_front_matter: keep_front_matter,
                     normalize_blank_lines: true,
                 };
-                resolve_markdown(&source, &file_options, &resolve_options)
+                resolve_markdown(&source, file_options.as_ref(), &resolve_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?
             } else if standalone {
-                let standalone_options = StandaloneOptions {
-                    print_styles: if no_print_styles {
-                        false
-                    } else {
-                        base_standalone.print_styles
-                    },
-                    ..base_standalone.clone()
-                };
-                let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                match &theme {
-                    LoadedTheme::Single(theme) => render_standalone_with_extensions(
+                let mut cache_ref = &cache;
+                let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
+                configure_renderer(file_options.as_ref(), &theme)
+                    .render_standalone_with_extensions(
                         &source,
-                        &file_options,
-                        Some(theme),
                         &standalone_options,
                         &mut extensions,
-                    ),
-                    LoadedTheme::Dual { light, dark } => {
-                        render_standalone_with_theme_pair_and_extensions(
-                            &source,
-                            &file_options,
-                            light,
-                            dark,
-                            &standalone_options,
-                            &mut extensions,
-                        )
-                    }
-                    LoadedTheme::None => render_standalone_with_extensions(
-                        &source,
-                        &file_options,
-                        None,
-                        &standalone_options,
-                        &mut extensions,
-                    ),
-                }
-                .map_err(|err| format!("{}: {err}", item.display_path))?
+                    )
+                    .map_err(|err| format!("{}: {err}", item.display_path))?
             } else {
-                match &theme {
-                    LoadedTheme::Single(theme) => {
-                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                        let result = render_with_theme_and_extensions(
-                            &source,
-                            &file_options,
-                            theme,
-                            &mut extensions,
-                        )
-                        .map_err(|err| format!("{}: {err}", item.display_path))?;
-                        format!(
-                            "<style>\n{}</style>\n{}",
-                            result.stylesheet.css, result.document.html
-                        )
-                    }
-                    LoadedTheme::Dual { light, dark } => {
-                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                        let result = render_with_theme_pair_and_extensions(
-                            &source,
-                            &file_options,
-                            light,
-                            dark,
-                            &mut extensions,
-                        )
-                        .map_err(|err| format!("{}: {err}", item.display_path))?;
-                        format!(
-                            "<style>\n{}</style>\n{}",
-                            result.stylesheet.css, result.document.html
-                        )
-                    }
-                    LoadedTheme::None => {
-                        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-                        let doc = render_with_extensions(&source, &file_options, &mut extensions)
-                            .map_err(|err| format!("{}: {err}", item.display_path))?;
-                        doc.html
-                    }
-                }
+                let mut cache_ref = &cache;
+                let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
+                let doc = configure_renderer(file_options.as_ref(), &theme)
+                    .render_with_extensions(&source, &mut extensions)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                format_fragment_output(&doc)
             };
-            write_batch_file(out_dir, rel_dest, &rendered)?;
+            write_batch_file(out_dir, rel_dest, &rendered)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
+            Ok(())
+        };
+
+        if worker_count == 1 {
+            for (item, rel_dest) in batch_inputs.iter().zip(destinations.iter()) {
+                render_one(item, rel_dest)?;
+            }
+        } else {
+            let next_idx = AtomicUsize::new(0);
+            let results: Vec<Mutex<Option<Result<(), String>>>> =
+                (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if idx >= batch_inputs.len() {
+                                break;
+                            }
+                            let res = render_one(&batch_inputs[idx], &destinations[idx]);
+                            *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                        }
+                    });
+                }
+            });
+            for slot in results {
+                if let Some(Err(err)) = slot.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                    return Err(err.into());
+                }
+            }
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -1093,51 +1144,17 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             },
             ..base_standalone
         };
+        let renderer = configure_renderer(&options, &theme);
         let html = if let Some(ref dir) = eff_cache_dir {
             let mut cache = DiskFenceCache::open(dir)?;
             let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-            match &theme {
-                LoadedTheme::Single(theme) => render_standalone_with_extensions(
-                    &source,
-                    &options,
-                    Some(theme),
-                    &standalone_options,
-                    &mut extensions,
-                )?,
-                LoadedTheme::Dual { light, dark } => {
-                    render_standalone_with_theme_pair_and_extensions(
-                        &source,
-                        &options,
-                        light,
-                        dark,
-                        &standalone_options,
-                        &mut extensions,
-                    )?
-                }
-                LoadedTheme::None => render_standalone_with_extensions(
-                    &source,
-                    &options,
-                    None,
-                    &standalone_options,
-                    &mut extensions,
-                )?,
-            }
+            renderer.render_standalone_with_extensions(
+                &source,
+                &standalone_options,
+                &mut extensions,
+            )?
         } else {
-            match &theme {
-                LoadedTheme::Single(theme) => {
-                    render_standalone(&source, &options, Some(theme), &standalone_options)?
-                }
-                LoadedTheme::Dual { light, dark } => render_standalone_with_theme_pair(
-                    &source,
-                    &options,
-                    light,
-                    dark,
-                    &standalone_options,
-                )?,
-                LoadedTheme::None => {
-                    render_standalone(&source, &options, None, &standalone_options)?
-                }
-            }
+            renderer.render_standalone(&source, &standalone_options)?
         };
         print!("{html}");
     } else if linting {
@@ -1203,83 +1220,97 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         } else {
             print!("{}", result.html);
         }
-    } else if let Some(ref dir) = eff_cache_dir {
-        let mut cache = DiskFenceCache::open(dir)?;
-        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
-        match theme {
-            LoadedTheme::Single(theme) => {
-                let result =
-                    render_with_theme_and_extensions(&source, &options, &theme, &mut extensions)?;
-                if json {
-                    println!("{}", serde_json::to_string(&result)?);
-                } else {
-                    print!(
-                        "<style>\n{}</style>\n{}",
-                        result.stylesheet.css, result.document.html
-                    );
-                }
-            }
-            LoadedTheme::Dual { light, dark } => {
-                let result = render_with_theme_pair_and_extensions(
-                    &source,
-                    &options,
-                    &light,
-                    &dark,
-                    &mut extensions,
-                )?;
-                if json {
-                    println!("{}", serde_json::to_string(&result)?);
-                } else {
-                    print!(
-                        "<style>\n{}</style>\n{}",
-                        result.stylesheet.css, result.document.html
-                    );
-                }
-            }
-            LoadedTheme::None => {
-                let document = render_with_extensions(&source, &options, &mut extensions)?;
-                if json {
-                    println!("{}", serde_json::to_string(&document)?);
-                } else {
-                    print!("{}", document.html);
-                }
-            }
-        }
     } else {
-        match theme {
-            LoadedTheme::Single(theme) => {
-                let result = render_with_theme(&source, &options, &theme)?;
-                if json {
-                    println!("{}", serde_json::to_string(&result)?);
-                } else {
-                    print!(
-                        "<style>\n{}</style>\n{}",
-                        result.stylesheet.css, result.document.html
-                    );
-                }
-            }
-            LoadedTheme::Dual { light, dark } => {
-                let result = render_with_theme_pair(&source, &options, &light, &dark)?;
-                if json {
-                    println!("{}", serde_json::to_string(&result)?);
-                } else {
-                    print!(
-                        "<style>\n{}</style>\n{}",
-                        result.stylesheet.css, result.document.html
-                    );
-                }
-            }
-            LoadedTheme::None => {
-                let document = render(&source, &options)?;
-                if json {
-                    println!("{}", serde_json::to_string(&document)?);
-                } else {
-                    print!("{}", document.html);
-                }
-            }
+        let renderer = configure_renderer(&options, &theme);
+        let rendered = if let Some(ref dir) = eff_cache_dir {
+            let mut cache = DiskFenceCache::open(dir)?;
+            let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+            renderer.render_with_extensions(&source, &mut extensions)?
+        } else {
+            renderer.render(&source)?
+        };
+        if json {
+            println!("{}", serde_json::to_string(&rendered)?);
+        } else {
+            print!("{}", format_fragment_output(&rendered));
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn configure_renderer<'a>(options: &'a RenderOptions, theme: &'a LoadedTheme) -> Renderer<'a> {
+    let base = Renderer::with_options(options);
+    match theme {
+        LoadedTheme::Single(theme) => base.theme(theme),
+        LoadedTheme::Dual { light, dark } => base.theme_pair(light, dark),
+        LoadedTheme::None => base,
+    }
+}
+
+fn format_fragment_output(rendered: &RenderedDocument) -> String {
+    match &rendered.stylesheet {
+        Some(stylesheet) => format!(
+            "<style>\n{}</style>\n{}",
+            stylesheet.css, rendered.document.html
+        ),
+        None => rendered.document.html.clone(),
+    }
+}
+
+fn input_include_dir(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    Some(dir.to_path_buf())
+}
+
+fn preload_local_includes(
+    batch_inputs: &[BatchInput],
+) -> Result<HashMap<PathBuf, BTreeMap<String, String>>, Box<dyn Error>> {
+    let mut dir_includes: HashMap<PathBuf, BTreeMap<String, String>> = HashMap::new();
+    for item in batch_inputs {
+        let Some(dir) = input_include_dir(&item.path) else {
+            continue;
+        };
+        if let std::collections::hash_map::Entry::Vacant(e) = dir_includes.entry(dir) {
+            let mut map = BTreeMap::new();
+            if e.key().is_dir() {
+                load_includes_from_dir(e.key(), e.key(), &mut map)?;
+            }
+            e.insert(map);
+        }
+    }
+    Ok(dir_includes)
+}
+
+fn options_for_batch_item<'a>(
+    base: &'a RenderOptions,
+    input_path: &Path,
+    preloaded: Option<&HashMap<PathBuf, BTreeMap<String, String>>>,
+) -> Cow<'a, RenderOptions> {
+    let Some(preloaded) = preloaded else {
+        return Cow::Borrowed(base);
+    };
+    let Some(dir) = input_include_dir(input_path) else {
+        return Cow::Borrowed(base);
+    };
+    let Some(local) = preloaded.get(&dir) else {
+        return Cow::Borrowed(base);
+    };
+    if local.is_empty() {
+        return Cow::Borrowed(base);
+    }
+    let mut cloned = base.clone();
+    for (key, val) in local {
+        cloned
+            .includes
+            .entry(key.clone())
+            .or_insert_with(|| val.clone());
+    }
+    Cow::Owned(cloned)
 }
 
 enum CliCache {

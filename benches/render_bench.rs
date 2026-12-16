@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{hint::black_box, time::Instant};
+use std::{hint::black_box, sync::Mutex, thread, time::Instant};
 
 use sorane_mark::{
-    LintOptions, RenderOptions, StandaloneOptions, Theme, analyze, lint, render,
-    render_standalone_with_theme_pair,
+    LintOptions, MemoryFenceCache, RenderExtensions, RenderOptions, Renderer, StandaloneOptions,
+    Theme, analyze, lint, render, render_standalone_with_theme_pair,
 };
 
 #[cfg(feature = "diagrams")]
-use sorane_mark::{DiskFenceCache, MemoryFenceCache, RenderExtensions, render_with_extensions};
+use sorane_mark::{DiskFenceCache, render_with_extensions};
 
 const MIXED_DOC: &str = r#"---
 title: 手続き案内
@@ -188,4 +188,30 @@ fn main() {
         });
         let _ = std::fs::remove_dir_all(&disk_dir);
     }
+
+    let parallel_renderer = Renderer::with_options(&hl_opts).theme_pair(&light, &dark);
+    let batch_docs: Vec<&str> = (0..8).map(|_| MIXED_DOC).collect();
+    run_bench("batch_parallel_renderer", heavy_iters, || {
+        let shared_cache = Mutex::new(MemoryFenceCache::new());
+        let total: usize = thread::scope(|scope| {
+            let handles: Vec<_> = batch_docs
+                .iter()
+                .map(|src| {
+                    let r = &parallel_renderer;
+                    let c = &shared_cache;
+                    scope.spawn(move || {
+                        let mut cache_ref = c;
+                        let mut ext = RenderExtensions::new().with_cache(&mut cache_ref);
+                        r.render_with_extensions(black_box(src), &mut ext)
+                            .unwrap()
+                            .document
+                            .html
+                            .len()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).sum()
+        });
+        black_box(total);
+    });
 }

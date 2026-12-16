@@ -71,7 +71,7 @@ mod typst_preview;
 #[cfg(any(feature = "diagrams", feature = "specifications"))]
 mod util;
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -205,6 +205,256 @@ pub struct ThemedDocument {
     pub stylesheet: ThemeStylesheet,
 }
 
+/// A rendered document with an optional scoped stylesheet.
+///
+/// Serializes identically to [`Document`] when `stylesheet` is `None`, or to
+/// [`ThemedDocument`] when a theme stylesheet is attached.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{Renderer, StandaloneOptions, Theme};
+///
+/// let theme = Theme::light();
+/// let rendered = Renderer::new()
+///     .theme(&theme)
+///     .render("# 概要\n\n本文です。\n")?;
+/// assert!(rendered.stylesheet.is_some());
+/// let html = rendered.standalone_html(&StandaloneOptions::default());
+/// assert!(html.starts_with("<!DOCTYPE html>"));
+/// assert!(rendered.into_themed().is_some());
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct RenderedDocument {
+    #[serde(flatten)]
+    pub document: Document,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stylesheet: Option<ThemeStylesheet>,
+}
+
+impl RenderedDocument {
+    /// Wrap this rendered document (and any attached stylesheet) into a standalone HTML5 page.
+    pub fn standalone_html(&self, standalone: &StandaloneOptions) -> String {
+        standalone_html_from_document(&self.document, self.stylesheet.as_ref(), standalone)
+    }
+
+    /// Convert into a [`ThemedDocument`] if a theme stylesheet is attached.
+    pub fn into_themed(self) -> Option<ThemedDocument> {
+        self.stylesheet.map(|stylesheet| ThemedDocument {
+            document: self.document,
+            stylesheet,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+enum RendererTheme<'a> {
+    #[default]
+    None,
+    Single(&'a Theme),
+    Dual {
+        light: &'a Theme,
+        dark: &'a Theme,
+    },
+}
+
+/// Configurable, reusable Markdown renderer combining options and optional single or dual themes.
+///
+/// A configured `Renderer` is `Clone + Send + Sync` and can be shared across threads
+/// alongside per-call [`RenderExtensions`].
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{MemoryFenceCache, RenderExtensions, RenderOptions, Renderer, Theme};
+///
+/// let opts = RenderOptions::default();
+/// let light = Theme::light();
+/// let dark = Theme::dark();
+/// let renderer = Renderer::with_options(&opts).theme_pair(&light, &dark);
+/// let mut cache = MemoryFenceCache::new();
+/// let mut ext = RenderExtensions::new().with_cache(&mut cache);
+/// let out = renderer.render_with_extensions("```qr\nhttps://sorane.dev\n```\n", &mut ext)?;
+/// assert!(out.stylesheet.is_some());
+/// # Ok::<(), sorane_mark::MetadataError>(())
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct Renderer<'a> {
+    options: Cow<'a, RenderOptions>,
+    theme: RendererTheme<'a>,
+}
+
+impl<'a> Renderer<'a> {
+    /// Create a renderer with default [`RenderOptions`] and no theme.
+    pub fn new() -> Renderer<'static> {
+        Renderer::default()
+    }
+
+    /// Create a renderer borrowing host [`RenderOptions`].
+    pub fn with_options(options: &'a RenderOptions) -> Self {
+        Self {
+            options: Cow::Borrowed(options),
+            theme: RendererTheme::None,
+        }
+    }
+
+    /// Replace the [`RenderOptions`] used by this renderer.
+    pub fn options(mut self, options: &'a RenderOptions) -> Self {
+        self.options = Cow::Borrowed(options);
+        self
+    }
+
+    /// Apply a single [`Theme`] and emit a scoped stylesheet.
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = RendererTheme::Single(theme);
+        self
+    }
+
+    /// Apply an optional single [`Theme`], or clear theming when `None`.
+    pub fn theme_opt(mut self, theme: Option<&'a Theme>) -> Self {
+        self.theme = match theme {
+            Some(theme) => RendererTheme::Single(theme),
+            None => RendererTheme::None,
+        };
+        self
+    }
+
+    /// Apply a dual light/dark [`Theme`] pair with automatic `<picture>` diagram switching.
+    pub fn theme_pair(mut self, light: &'a Theme, dark: &'a Theme) -> Self {
+        self.theme = RendererTheme::Dual { light, dark };
+        self
+    }
+
+    /// Clear any attached theme so rendering emits an unstyled HTML fragment.
+    pub fn without_theme(mut self) -> Self {
+        self.theme = RendererTheme::None;
+        self
+    }
+
+    /// Render a Markdown document using built-in fence renderers.
+    pub fn render(&self, source: &str) -> Result<RenderedDocument, MetadataError> {
+        match self.theme {
+            RendererTheme::None => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |_, fence_source, info| render_fence(fence_source, info),
+                )?;
+                Ok(RenderedDocument {
+                    document,
+                    stylesheet: None,
+                })
+            }
+            RendererTheme::Single(theme) => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |_, fence_source, info| render_fence_with_theme(fence_source, info, theme),
+                )?;
+                let themed = theme_document(document, theme);
+                Ok(RenderedDocument {
+                    document: themed.document,
+                    stylesheet: Some(themed.stylesheet),
+                })
+            }
+            RendererTheme::Dual { light, dark } => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |_, fence_source, info| {
+                        combine_dual_fence(
+                            render_fence_with_theme(fence_source, info, light),
+                            render_fence_with_theme(fence_source, info, dark),
+                        )
+                    },
+                )?;
+                let themed = dual_theme_document(document, light, dark);
+                Ok(RenderedDocument {
+                    document: themed.document,
+                    stylesheet: Some(themed.stylesheet),
+                })
+            }
+        }
+    }
+
+    /// Render a Markdown document using host-supplied custom fence renderers and/or cache.
+    pub fn render_with_extensions(
+        &self,
+        source: &str,
+        extensions: &mut RenderExtensions<'_>,
+    ) -> Result<RenderedDocument, MetadataError> {
+        match self.theme {
+            RendererTheme::None => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |offset, fence_source, info| {
+                        extensions.resolve(offset, fence_source, info, None)
+                    },
+                )?;
+                Ok(RenderedDocument {
+                    document,
+                    stylesheet: None,
+                })
+            }
+            RendererTheme::Single(theme) => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |offset, fence_source, info| {
+                        extensions.resolve(offset, fence_source, info, Some(theme))
+                    },
+                )?;
+                let themed = theme_document(document, theme);
+                Ok(RenderedDocument {
+                    document: themed.document,
+                    stylesheet: Some(themed.stylesheet),
+                })
+            }
+            RendererTheme::Dual { light, dark } => {
+                let document = render::document(
+                    source,
+                    self.options.as_ref(),
+                    &mut |offset, fence_source, info| {
+                        combine_dual_fence(
+                            extensions.resolve(offset, fence_source, info, Some(light)),
+                            extensions.resolve(offset, fence_source, info, Some(dark)),
+                        )
+                    },
+                )?;
+                let themed = dual_theme_document(document, light, dark);
+                Ok(RenderedDocument {
+                    document: themed.document,
+                    stylesheet: Some(themed.stylesheet),
+                })
+            }
+        }
+    }
+
+    /// Render a complete standalone printable HTML5 page.
+    pub fn render_standalone(
+        &self,
+        source: &str,
+        standalone: &StandaloneOptions,
+    ) -> Result<String, MetadataError> {
+        Ok(self.render(source)?.standalone_html(standalone))
+    }
+
+    /// Render standalone printable HTML5 using host-supplied custom fence renderers and/or cache.
+    pub fn render_standalone_with_extensions(
+        &self,
+        source: &str,
+        standalone: &StandaloneOptions,
+        extensions: &mut RenderExtensions<'_>,
+    ) -> Result<String, MetadataError> {
+        Ok(self
+            .render_with_extensions(source, extensions)?
+            .standalone_html(standalone))
+    }
+}
+
 /// A heading in document order with its actual output ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Heading {
@@ -264,9 +514,7 @@ pub enum DiagnosticKind {
 /// # Ok::<(), sorane_mark::MetadataError>(())
 /// ```
 pub fn render(source: &str, options: &RenderOptions) -> Result<Document, MetadataError> {
-    render::document(source, options, &mut |_, source, info| {
-        render_fence(source, info)
-    })
+    Ok(Renderer::with_options(options).render(source)?.document)
 }
 
 /// Render using a theme explicitly supplied by the host.
@@ -288,10 +536,11 @@ pub fn render_with_theme(
     options: &RenderOptions,
     theme: &Theme,
 ) -> Result<ThemedDocument, MetadataError> {
-    let document = render::document(source, options, &mut |_, source, info| {
-        render_fence_with_theme(source, info, theme)
-    })?;
-    Ok(theme_document(document, theme))
+    Ok(Renderer::with_options(options)
+        .theme(theme)
+        .render(source)?
+        .into_themed()
+        .expect("single theme produces stylesheet"))
 }
 
 /// Render a document using host-supplied custom fence renderers and/or cache.
@@ -314,9 +563,9 @@ pub fn render_with_extensions(
     options: &RenderOptions,
     extensions: &mut RenderExtensions<'_>,
 ) -> Result<Document, MetadataError> {
-    render::document(source, options, &mut |offset, source, info| {
-        extensions.resolve(offset, source, info, None)
-    })
+    Ok(Renderer::with_options(options)
+        .render_with_extensions(source, extensions)?
+        .document)
 }
 
 /// Render a themed document using host-supplied custom fence renderers and/or cache.
@@ -326,10 +575,11 @@ pub fn render_with_theme_and_extensions(
     theme: &Theme,
     extensions: &mut RenderExtensions<'_>,
 ) -> Result<ThemedDocument, MetadataError> {
-    let document = render::document(source, options, &mut |offset, source, info| {
-        extensions.resolve(offset, source, info, Some(theme))
-    })?;
-    Ok(theme_document(document, theme))
+    Ok(Renderer::with_options(options)
+        .theme(theme)
+        .render_with_extensions(source, extensions)?
+        .into_themed()
+        .expect("single theme produces stylesheet"))
 }
 
 /// Render standalone printable HTML5 using host-supplied extensions and optional theme.
@@ -363,20 +613,9 @@ pub fn render_standalone_with_extensions(
     standalone: &StandaloneOptions,
     extensions: &mut RenderExtensions<'_>,
 ) -> Result<String, MetadataError> {
-    match theme {
-        Some(theme) => {
-            let themed = render_with_theme_and_extensions(source, options, theme, extensions)?;
-            Ok(standalone_html_from_document(
-                &themed.document,
-                Some(&themed.stylesheet),
-                standalone,
-            ))
-        }
-        None => {
-            let document = render_with_extensions(source, options, extensions)?;
-            Ok(standalone_html_from_document(&document, None, standalone))
-        }
-    }
+    Renderer::with_options(options)
+        .theme_opt(theme)
+        .render_standalone_with_extensions(source, standalone, extensions)
 }
 
 /// Render a document with dual light/dark stylesheets and automatic diagram `<picture>` switching.
@@ -407,13 +646,11 @@ pub fn render_with_theme_pair(
     light: &Theme,
     dark: &Theme,
 ) -> Result<ThemedDocument, MetadataError> {
-    let document = render::document(source, options, &mut |_, fence_source, info| {
-        combine_dual_fence(
-            render_fence_with_theme(fence_source, info, light),
-            render_fence_with_theme(fence_source, info, dark),
-        )
-    })?;
-    Ok(dual_theme_document(document, light, dark))
+    Ok(Renderer::with_options(options)
+        .theme_pair(light, dark)
+        .render(source)?
+        .into_themed()
+        .expect("dual theme produces stylesheet"))
 }
 
 /// Render a dual-theme document using host-supplied custom fence renderers and/or cache.
@@ -424,13 +661,11 @@ pub fn render_with_theme_pair_and_extensions(
     dark: &Theme,
     extensions: &mut RenderExtensions<'_>,
 ) -> Result<ThemedDocument, MetadataError> {
-    let document = render::document(source, options, &mut |offset, fence_source, info| {
-        combine_dual_fence(
-            extensions.resolve(offset, fence_source, info, Some(light)),
-            extensions.resolve(offset, fence_source, info, Some(dark)),
-        )
-    })?;
-    Ok(dual_theme_document(document, light, dark))
+    Ok(Renderer::with_options(options)
+        .theme_pair(light, dark)
+        .render_with_extensions(source, extensions)?
+        .into_themed()
+        .expect("dual theme produces stylesheet"))
 }
 
 /// Render standalone printable HTML5 using a dual light/dark theme pair.
@@ -460,12 +695,9 @@ pub fn render_standalone_with_theme_pair(
     dark: &Theme,
     standalone: &StandaloneOptions,
 ) -> Result<String, MetadataError> {
-    let themed = render_with_theme_pair(source, options, light, dark)?;
-    Ok(standalone_html_from_document(
-        &themed.document,
-        Some(&themed.stylesheet),
-        standalone,
-    ))
+    Renderer::with_options(options)
+        .theme_pair(light, dark)
+        .render_standalone(source, standalone)
 }
 
 /// Render standalone printable HTML5 with a dual light/dark theme pair and custom extensions.
@@ -477,12 +709,9 @@ pub fn render_standalone_with_theme_pair_and_extensions(
     standalone: &StandaloneOptions,
     extensions: &mut RenderExtensions<'_>,
 ) -> Result<String, MetadataError> {
-    let themed = render_with_theme_pair_and_extensions(source, options, light, dark, extensions)?;
-    Ok(standalone_html_from_document(
-        &themed.document,
-        Some(&themed.stylesheet),
-        standalone,
-    ))
+    Renderer::with_options(options)
+        .theme_pair(light, dark)
+        .render_standalone_with_extensions(source, standalone, extensions)
 }
 
 fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {

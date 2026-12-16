@@ -41,21 +41,25 @@ for Japanese composition and fence styles.
   and `standalone_html_from_document` (Wasm `render_standalone_html` /
   `renderStandaloneHtml`) emit a complete `<!DOCTYPE html>` document bundling
   `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
-- **Batch export (`--out-dir DIR`)**: `sorane-render` can export whole directories
+- **Batch export (`--out-dir DIR`, `--jobs N`)**: `sorane-render` can export whole directories
   or file lists to `--out-dir` with `--standalone`, `--chunks-json`,
   `--resolved-markdown`, or default/themed HTML, reusing rendered fences via an
-  in-memory cache or persistent `--cache-dir DIR` (`DiskFenceCache`).
+  in-memory cache or persistent `--cache-dir DIR` (`DiskFenceCache`). Batch
+  rendering and batch chunking execute across worker threads (defaulting to
+  available CPU parallelism, override with `--jobs N`), preloading local
+  `::: include` files once per directory and skipping writes when an existing
+  output file's bytes are unchanged.
 
 ```sh
 sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
 sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
 sorane-render --standalone --theme assets/themes/dads.yaml \
   --theme-tokens-css node_modules/@digital-go-jp/design-tokens/dist/tokens.css \
-  --cache-dir .sorane-cache --highlight --out-dir dist/ docs/
+  --cache-dir .sorane-cache --highlight --jobs 4 --out-dir dist/ docs/
 ```
 
 `sorane-render` accepts `--highlight`, `--theme auto|light|dark|FILE`,
-`--theme-light FILE`, `--theme-dark FILE`, `--cache-dir DIR`, and `--no-cache`.
+`--theme-light FILE`, `--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`.
 JSON document outputs (`--json`) and `Document.diagnostics` include optional human-readable
 `Diagnostic.message` details across renderers, citations, and split Wasm modules.
 
