@@ -8,7 +8,9 @@ use std::{
 };
 
 use serde_json::Value;
-use sorane_mark::{DocumentAnalysis, RenderOptions, analyze};
+use sorane_mark::{
+    DocumentAnalysis, PolicyItem, RenderOptions, TextSpan, analyze, extract_policies_from_fences,
+};
 
 pub(crate) const MAX_WORKSPACE_FILES: usize = 2000;
 pub(crate) const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
@@ -20,6 +22,19 @@ pub(crate) struct WorkspaceDoc {
     pub(crate) rel_stem: String,
     pub(crate) text: String,
     pub(crate) analysis: Option<DocumentAnalysis>,
+    pub(crate) policies: Vec<(PolicyItem, TextSpan)>,
+}
+
+fn analyze_doc_parts(
+    text: &str,
+    render_options: &RenderOptions,
+) -> (Option<DocumentAnalysis>, Vec<(PolicyItem, TextSpan)>) {
+    let analysis = analyze(text, render_options).ok();
+    let policies = analysis
+        .as_ref()
+        .map(|a| extract_policies_from_fences(&a.fences))
+        .unwrap_or_default();
+    (analysis, policies)
 }
 
 #[derive(Default)]
@@ -107,7 +122,7 @@ impl WorkspaceIndex {
         let norm = normalize_lexical(path);
         let uri = path_to_uri(&norm);
         let (rel_path, rel_stem) = compute_rel_parts(&self.roots, Some(&norm), &uri);
-        let analysis = analyze(&text, render_options).ok();
+        let (analysis, policies) = analyze_doc_parts(&text, render_options);
         self.docs.insert(
             uri.clone(),
             WorkspaceDoc {
@@ -117,6 +132,7 @@ impl WorkspaceIndex {
                 rel_stem,
                 text,
                 analysis,
+                policies,
             },
         );
     }
@@ -124,7 +140,7 @@ impl WorkspaceIndex {
     pub(crate) fn upsert_open(&mut self, uri: &str, text: &str, render_options: &RenderOptions) {
         let path = uri_to_path(uri).map(|p| normalize_lexical(&p));
         let (rel_path, rel_stem) = compute_rel_parts(&self.roots, path.as_deref(), uri);
-        let analysis = analyze(text, render_options).ok();
+        let (analysis, policies) = analyze_doc_parts(text, render_options);
         self.docs.insert(
             uri.to_owned(),
             WorkspaceDoc {
@@ -134,6 +150,7 @@ impl WorkspaceIndex {
                 rel_stem,
                 text: text.to_owned(),
                 analysis,
+                policies,
             },
         );
     }
@@ -148,7 +165,7 @@ impl WorkspaceIndex {
             && let Ok(text) = fs::read_to_string(&path)
         {
             let (rel_path, rel_stem) = compute_rel_parts(&self.roots, Some(&path), uri);
-            let analysis = analyze(&text, render_options).ok();
+            let (analysis, policies) = analyze_doc_parts(&text, render_options);
             self.docs.insert(
                 uri.to_owned(),
                 WorkspaceDoc {
@@ -158,6 +175,7 @@ impl WorkspaceIndex {
                     rel_stem,
                     text,
                     analysis,
+                    policies,
                 },
             );
             return;
@@ -167,7 +185,9 @@ impl WorkspaceIndex {
 
     pub(crate) fn reanalyze_all(&mut self, render_options: &RenderOptions) {
         for doc in self.docs.values_mut() {
-            doc.analysis = analyze(&doc.text, render_options).ok();
+            let (analysis, policies) = analyze_doc_parts(&doc.text, render_options);
+            doc.analysis = analysis;
+            doc.policies = policies;
         }
     }
 
@@ -177,6 +197,38 @@ impl WorkspaceIndex {
 
     pub(crate) fn get(&self, uri: &str) -> Option<&WorkspaceDoc> {
         self.docs.get(uri)
+    }
+
+    pub(crate) fn all_policies(&self) -> Vec<(&WorkspaceDoc, &PolicyItem, &TextSpan)> {
+        let mut out = Vec::new();
+        for doc in self.docs.values() {
+            for (item, span) in &doc.policies {
+                out.push((doc, item, span));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn find_policy(&self, id: &str) -> Option<(&WorkspaceDoc, &PolicyItem, &TextSpan)> {
+        self.docs.values().find_map(|doc| {
+            doc.policies
+                .iter()
+                .find(|(item, _)| item.id == id)
+                .map(|(item, span)| (doc, item, span))
+        })
+    }
+
+    pub(crate) fn resolve_include(&self, from_uri: &str, raw_path: &str) -> Option<&WorkspaceDoc> {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.resolve_relative_link(from_uri, trimmed).or_else(|| {
+            let clean = trimmed.replace('\\', "/");
+            let stripped = clean.trim_start_matches("./").trim_start_matches('/');
+            let norm = normalize_rel_str(stripped);
+            self.docs.values().find(|doc| doc.rel_path == norm)
+        })
     }
 
     pub(crate) fn resolve_relative_link(

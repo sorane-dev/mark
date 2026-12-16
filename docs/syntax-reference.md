@@ -35,10 +35,11 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML |
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
 | Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:` |
-| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id` | Forward references supported |
+| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
 | Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
 | Citations | `[@knuth1984, p. 99; @guide]`, `{{cite:Tanaka:1041#12–15}}` | Resolves from inline `bib`/`bibtex`/`csl-json` or host `bibliographies` |
 | Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
+| Inline include | `{{include:snippets/note.md}}` | Expands Markdown snippet (stripping front matter) before parsing |
 | CriticMarkup | `{++ins++}`, `{--del--}`, `{~~old~>new~~}`, `{>>comment<<}`, `{==mark==}` | Optional `author: text`; controlled by host `RenderOptions::critic_markup` |
 
 ## Block & edition containers
@@ -49,7 +50,9 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::redacted` … `:::` | Replaced with `[REDACTED]` when `audience` is `external` |
 | `:::answer` … `:::` | Replaced with `[ 解答欄 ]` when `manual_profile` is `student` |
 | `:::instructor-only` … `:::` | Included only when `manual_profile` is `instructor` |
-| `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` |
+| `:::only doc,slides` / `:::exclude rag` / `:::slide-only` / `:::summary-only` / `:::rag-only` … `:::` | Conditional target filtering controlled by `RenderOptions.targets` or front matter `targets:` |
+| `:::include snippets/common.md` | Expands Markdown snippet (stripping front matter) before parsing |
+| `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` unless `preserve_speaker_notes` is set |
 | `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
 | `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
 | `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |
@@ -81,4 +84,5 @@ Most specification, config, legal, infrastructure, and structured-data renderers
 | **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview` |
 | **Server, Containers & Web Crawl** | — | `dockerfile preview` / `containerfile preview`, `systemd preview` / `systemd-unit preview`, `nginx preview`, `robots preview` / `robots-txt preview`, `sitemap preview` |
 | **APIs, SBOM, Config & Telemetry** | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` | `asyncapi preview`, `table-schema preview`, `cyclonedx preview`, `sarif preview`, `spdx preview`, `vex preview`, `har preview`, `http-exchange preview`, `jwt preview`, `jwks preview`, `cron preview` / `crontab preview`, `dotenv preview` / `env preview`, `ini preview`, `properties preview`, `prometheus preview` / `openmetrics preview`, `json-patch preview`, `json-merge-patch preview`, `github-actions preview`, `docker-compose preview`, `graphql preview`, `rss preview`, `atom preview` |
+| **Single-Source Catalogs & Sheets** | `policy`, `policy-list`, `policy-refs`, `sheet`, `overview-sheet`, `policy-sheet` | — |
 | **Structured Data & Core Media** | `browser`, `window` (`browser html`), `svg`, `qr` / `qrcode`, `link` / `url`, `csv`, `tsv` | `json preview`, `jsonl preview` / `ndjson preview`, `yaml preview` / `yml preview`, `toml preview`, `csv preview`, `tsv preview` / `tab preview`, `xml preview` |

@@ -706,6 +706,66 @@ const FENCE_SPECS: &[FenceSpec] = &[
             ("source=full", "Include collapsible original data"),
         ],
     },
+    FenceSpec {
+        language: "policy",
+        requires_preview: false,
+        summary: "Single-source policy catalog item (YAML fields: id, title, pillar, category, brief, overview, goals, lead_ministry, related_ministries, deadline, tags, refs).",
+        attributes: &[
+            ("title=\"\"", "Custom panel title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "policy-list",
+        requires_preview: false,
+        summary: "Catalog list of multiple policy items parsed from YAML sequence entries.",
+        attributes: &[
+            ("title=\"\"", "Custom list title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "policy-refs",
+        requires_preview: false,
+        summary: "Render linked summary cards for referenced policy IDs resolved across the document or workspace.",
+        attributes: &[
+            ("title=\"\"", "Custom reference section title"),
+            ("source=full", "Include collapsible original list"),
+        ],
+    },
+    FenceSpec {
+        language: "sheet",
+        requires_preview: false,
+        summary: "Structured 2D executive/overview sheet grid with banner, panels, rows, and cols.",
+        attributes: &[
+            ("title=\"\"", "Custom sheet title"),
+            ("caption=\"\"", "Sheet caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "overview-sheet",
+        requires_preview: false,
+        summary: "Executive overview sheet grid (alias of `sheet` with banner, panels, rows, and cols).",
+        attributes: &[
+            ("title=\"\"", "Custom sheet title"),
+            ("caption=\"\"", "Sheet caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "policy-sheet",
+        requires_preview: false,
+        summary: "Policy overview sheet grid (alias of `sheet` for executive policy summaries).",
+        attributes: &[
+            ("title=\"\"", "Custom sheet title"),
+            ("caption=\"\"", "Sheet caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
 ];
 
 pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {

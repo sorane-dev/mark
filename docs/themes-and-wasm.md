@@ -107,8 +107,10 @@ document, while page chrome and webfont delivery belong to the host.
 - **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
   Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
   theming, supporting `value`, `audience`, `manual-profile`, `heading-ids`,
-  `critic-markup`, `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
-  `theme-yaml`, `highlight` attributes, and `<script type="text/markdown">` children.
+  `critic-markup`, `targets`, `preserve-speaker-notes`,
+  `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
+  `theme-yaml`, `highlight` attributes (and `targets` / `preserveSpeakerNotes` JS properties),
+  and `<script type="text/markdown">` children.
 
 
 ## Split WebAssembly for previews

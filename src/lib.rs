@@ -81,7 +81,7 @@ pub use analyze::{
     analyze,
 };
 pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
-pub use config::{ConfigError, ProjectConfig};
+pub use config::{ConfigError, ProfileConfig, ProjectConfig};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ext::DiskFenceCache;
 pub use ext::{
@@ -104,7 +104,8 @@ pub use output::{
     standalone_html_from_document,
 };
 pub use policy::{
-    PolicyItem, format_policies_plain_text, parse_policy_fence, parse_policy_refs_fence,
+    PolicyItem, extract_policies_from_fences, format_policies_plain_text, parse_policy_fence,
+    parse_policy_refs_fence,
 };
 pub use sheet::{
     SheetBanner, SheetCol, SheetPanel, SheetRow, SheetSpec, format_sheet_plain_text,

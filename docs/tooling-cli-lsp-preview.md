@@ -58,33 +58,46 @@ sorane-render --standalone --theme assets/themes/dads.yaml \
   --cache-dir .sorane-cache --highlight --jobs 4 --out-dir dist/ docs/
 ```
 
-`sorane-render` accepts `--highlight`, `--theme auto|light|dark|FILE`,
-`--theme-light FILE`, `--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`.
-JSON document outputs (`--json`) and `Document.diagnostics` include optional human-readable
-`Diagnostic.message` details across renderers, citations, and split Wasm modules.
+`sorane-render` accepts `--profile NAME`, `--target T`, `--vars FILE`, `--include-dir DIR`,
+`--highlight`, `--theme auto|light|dark|FILE`, `--theme-light FILE`, `--theme-dark FILE`,
+`--cache-dir DIR`, `--no-cache`, and `--jobs N`. JSON document outputs (`--json`) and
+`Document.diagnostics` include optional human-readable `Diagnostic.message` details across
+renderers, citations, and split Wasm modules.
 
 
 ## Project configuration (`sorane-mark.toml`)
 
 `sorane-render`, `sorane-preview`, and `sorane-lsp` automatically search ancestor directories
 for `sorane-mark.toml` (or `.sorane-mark.toml`) unless `--no-config` is passed, or read an
-explicit file via `--config FILE`. CLI flags always override config defaults.
+explicit file via `--config FILE`. Pass `--profile NAME` to resolve named overrides declared under
+`[profiles.<name>]`. CLI flags always override config defaults.
 
 ```toml
 theme = "auto"
 # theme_light = "themes/light.yaml"
 # theme_dark = "themes/dark.yaml"
 cache_dir = ".sorane-cache"
+include_dir = "includes"
+vars_files = ["vars/common.yaml"]
 
 [options]
 heading_ids = "docs"
 highlight_code = true
 
+[chunks]
+max_chars = 1200
+overlap_chars = 120
+
 [lint]
 broken_relative_link = "error"
+
+[profiles.slides.options]
+targets = ["slides"]
+preserve_speaker_notes = true
 ```
 
-In Rust hosts, parse repository configuration purely with `ProjectConfig::from_toml`.
+In Rust hosts, parse repository configuration purely with `ProjectConfig::from_toml` and resolve
+named profiles with `ProjectConfig::resolve_profile`.
 
 
 ## Indexing the selected body
@@ -125,7 +138,9 @@ files/directories (recursively traversing `.md` / `.markdown` files while
 skipping hidden directories, `target`, and `node_modules`). Passing multiple
 files or directories runs cross-file workspace validation (`lint_workspace`),
 checking relative `.md` targets and cross-file `#heading` fragments
-(`broken-relative-link`). Passing `--fix` (`fix_lint`) applies safe,
+(`broken-relative-link`), workspace-wide policy ID uniqueness and references
+(`duplicate-policy-id`, `unresolved-policy-ref`), and include resolution/cycles
+(`unresolved-include`, `circular-include`). Passing `--fix` (`fix_lint`) applies safe,
 non-destructive edits (`heading-level-skip`, `duplicate-heading`,
 `broken-fragment-link`, `missing-image-alt`, `missing-diagram-alt`). Linting exits
 non-zero on remaining error-level issues (and on warnings when `--deny-warnings` is set).
@@ -148,6 +163,10 @@ non-zero on remaining error-level issues (and on warnings when `--deny-warnings`
 | `empty-table-header` | `warning` | Empty table header cells not covered by `colspan` / `vmerge` |
 | `draft-marker` | `warning` | Prose `TODO` / `FIXME` / `TBD` / `WIP` / `XXX` / `社内限` etc. in `external` editions |
 | `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions |
+| `duplicate-policy-id` | `error` | Policy IDs defined more than once across the document or workspace |
+| `unresolved-policy-ref` | `error` | `@policy:ID` links and `policy-refs` entries with no matching policy definition |
+| `unresolved-include` | `warning` | `:::include` / `{{include:...}}` paths missing from host includes and workspace files |
+| `circular-include` | `error` | Cyclic include chains across workspace Markdown files |
 
 
 ## Language server (`sorane-lsp`)
@@ -159,20 +178,22 @@ binary with the `lsp` feature:
 cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
 ```
 
-`sorane-lsp` accepts `--config FILE | --no-config`, `--options FILE` (`RenderOptions`),
+`sorane-lsp` accepts `--config FILE | --no-config`, `--profile NAME`, `--target T`,
+`--vars FILE`, `--include-dir DIR`, `--options FILE` (`RenderOptions`),
 `--lint-config FILE` (`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
 `workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
 roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
-with live overlays for unsaved editor buffers. It provides live
-`publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
+(and policy catalog definitions) with live overlays for unsaved editor buffers. It provides
+workspace-aware `publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
 `workspace/symbol` search, same-file and cross-file `completion` (`#` headings/labels,
-`@` cross-references, `[[term:` glossary entries, `[[` / `[[note#` workspace notes,
-`](` / `](path#` relative links, `[@` citations, `{{` front-matter variables,
-```` ``` ```` fence languages and fence attributes),
-`definition` and `hover` across workspace files and fence headers, and `textDocument/codeAction`
-(`quickfix`) edits for lint issues (`heading-level-skip`, `duplicate-heading`,
-`broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
-`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
+`@` / `@policy:` cross-references, `policy-refs` fence bodies, `:::include` / `{{include:...}}`
+paths, `:::only` / `:::exclude` target directives, `[[term:` glossary entries, `[[` / `[[note#`
+workspace notes, `](` / `](path#` relative links, `[@` citations, `{{` front-matter variables,
+```` ``` ```` fence languages including `policy`/`sheet` variants and fence attributes),
+`definition` and `hover` across workspace files, policy cards, includes, publication directives,
+and fence headers, and `textDocument/codeAction` (`quickfix`) edits for lint issues
+(`heading-level-skip`, `duplicate-heading`, `broken-fragment-link`, `unused-footnote`,
+`missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
 
 
 ## Live browser preview
@@ -205,19 +226,21 @@ Then run `sorane-preview --watch FILE` or add this task to your Zed task list:
 
 The native server prints a random loopback URL and opens your default browser.
 Use `--no-open` to open it manually. Without `--watch`, the server keeps the
-initial snapshot until Ctrl+C. With `--watch`, the page checks file modification
-time and size every 500 ms. A parse error leaves the last successful view in place.
-Only saved changes to the selected file are tracked.
+initial snapshot until Ctrl+C. With `--watch`, the page checks modification
+time and size of the selected file and its watched `include` Markdown files every 500 ms.
+A parse error leaves the last successful view in place.
 
 JSON, JSONL, YAML, TOML, CSV, TSV and XML files use structured previews.
 Other extensions default to Markdown. The preview uses the bundled CSS and optionally applies
 `--theme auto|light|dark|FILE` alongside `--theme-tokens-css FILE` or `--theme-tokens-json FILE`
 (for example `--theme assets/themes/dark.yaml` or `--theme auto`), `--highlight`,
-`--config FILE | --no-config`, and `--cache-dir DIR | --no-cache`. Under `--watch`,
+`--config FILE | --no-config`, `--profile NAME`, `--target T`, `--vars FILE`, `--include-dir DIR`,
+and `--cache-dir DIR | --no-cache`. Under `--watch`,
 unchanged diagram and fence blocks are reused via `MemoryFenceCache` backed optionally by `DiskFenceCache`.
-The preview header includes an `Auto` / `Light` / `Dark` / `Grid` background switcher to inspect
-transparent SVG and PNG assets across surfaces. It serves no neighboring files and only loads
-embedded data images.
+The preview header includes Audience (`Default` / `External` / `Internal`) and Target selectors
+for Markdown documents alongside the `Auto` / `Light` / `Dark` / `Grid` background switcher to
+inspect editions, targets, and transparent SVG/PNG assets across surfaces. It serves no
+neighboring files over HTTP and only loads embedded data images.
 
 To run the browser regression after building the binary, use `npm ci`,
 `npx playwright install chromium` and `node scripts/test-preview.mjs`.

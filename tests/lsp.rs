@@ -993,3 +993,339 @@ fn lsp_provides_fence_language_attribute_completions_and_hover() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+#[test]
+fn lsp_single_source_policy_sheet_include_and_target_support() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("sorane-lsp-ss-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(dir.join("snippets")).unwrap();
+    let _guard = LspTempDir(dir.clone());
+
+    let policies_path = dir.join("policies.md");
+    let snippet_path = dir.join("snippets/tip.md");
+    let main_path = dir.join("main.md");
+
+    let policies_text = concat!(
+        "# Policy Catalog\n\n",
+        "```policy\n",
+        "id: POL-1\n",
+        "title: Cloud First\n",
+        "brief: Use cloud-native services.\n",
+        "```\n\n",
+        "```policy-list\n",
+        "- id: POL-2\n",
+        "  title: Zero Trust\n",
+        "```\n",
+    );
+    let snippet_text = "# Security Tip\n\nRotate API tokens monthly.\n";
+    let main_text = concat!(
+        "---\n",
+        "targets:\n",
+        "  - partner\n",
+        "---\n\n",
+        "# Architecture\n\n",
+        "See @policy:POL-1.\n\n",
+        "```policy-refs\n",
+        "- POL-2\n",
+        "- \n",
+        "```\n\n",
+        ":::include snippets/tip.md\n\n",
+        "Inline {{include:snippets/tip.md}} note.\n\n",
+        ":::only partner\n",
+        "Partner detail.\n",
+        ":::\n\n",
+        "```sheet\n",
+        "banner: Executive Summary\n",
+        "```\n\n",
+        "```pol\n",
+        "```over\n",
+        "C_POL: @p\n",
+        ":::include s\n",
+        "C_INC2: {{include:s\n",
+        ":::only s\n",
+    );
+
+    std::fs::write(&policies_path, policies_text).unwrap();
+    std::fs::write(&snippet_path, snippet_text).unwrap();
+    std::fs::write(&main_path, main_text).unwrap();
+
+    let policies_uri = path_to_uri(&policies_path);
+    let snippet_uri = path_to_uri(&snippet_path);
+    let main_uri = path_to_uri(&main_path);
+    let root_uri = path_to_uri(&dir);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    let triggers = init_resp["result"]["capabilities"]["completionProvider"]["triggerCharacters"]
+        .as_array()
+        .unwrap();
+    assert!(triggers.iter().any(|v| v == ","), "{triggers:?}");
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    // Open main.md and check clean workspace-aware diagnostics
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": main_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": main_text
+                }
+            }
+        }),
+    );
+    let diag_notif = read_msg(&mut reader);
+    assert_eq!(diag_notif["method"], "textDocument/publishDiagnostics");
+    let codes: Vec<&str> = diag_notif["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(!codes.contains(&"unresolved-policy-ref"), "{codes:?}");
+    assert!(!codes.contains(&"unresolved-include"), "{codes:?}");
+    assert!(!codes.contains(&"circular-include"), "{codes:?}");
+
+    // Fence completions: policy*, sheet*, overview-sheet
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": main_uri },
+                "position": find_pos_after(main_text, "```pol")
+            }
+        }),
+    );
+    let pol_comp = read_msg(&mut reader);
+    let pol_labels: Vec<&str> = pol_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    for expected in ["policy", "policy-list", "policy-refs", "policy-sheet"] {
+        assert!(pol_labels.contains(&expected), "{pol_labels:?}");
+    }
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": main_uri },
+                "position": find_pos_after(main_text, "```over")
+            }
+        }),
+    );
+    let over_comp = read_msg(&mut reader);
+    let over_labels: Vec<&str> = over_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(over_labels.contains(&"overview-sheet"), "{over_labels:?}");
+
+    // Hover on ```sheet
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": main_uri },
+                "position": find_pos(main_text, "sheet\n")
+            }
+        }),
+    );
+    let sheet_hover = read_msg(&mut reader);
+    assert!(
+        sheet_hover["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("sheet"),
+        "{sheet_hover}"
+    );
+
+    // Completions: @policy:, policy-refs body, :::include, {{include:}}, :::only
+    for (req_id, pos, expected) in [
+        (5, find_pos_after(main_text, "C_POL: @p"), "policy:POL-1"),
+        (
+            6,
+            find_pos_after(main_text, "```policy-refs\n- POL-2\n- "),
+            "POL-1",
+        ),
+        (
+            7,
+            find_pos_after(main_text, ":::include s"),
+            "snippets/tip.md",
+        ),
+        (
+            8,
+            find_pos_after(main_text, "C_INC2: {{include:s"),
+            "snippets/tip.md",
+        ),
+        (9, find_pos_after(main_text, ":::only s"), "slides"),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "textDocument/completion",
+                "params": {
+                    "textDocument": { "uri": main_uri },
+                    "position": pos
+                }
+            }),
+        );
+        let resp = read_msg(&mut reader);
+        let labels: Vec<&str> = resp["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&expected),
+            "req {req_id} missing {expected} in {labels:?}"
+        );
+    }
+
+    // Cross-file definitions
+    for (req_id, needle, expected_uri) in [
+        (10, "@policy:POL-1", policies_uri.as_str()),
+        (11, "POL-2", policies_uri.as_str()),
+        (12, "snippets/tip.md\n\nInline", snippet_uri.as_str()),
+        (13, "snippets/tip.md}} note", snippet_uri.as_str()),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": { "uri": main_uri },
+                    "position": find_pos(main_text, needle)
+                }
+            }),
+        );
+        let def = read_msg(&mut reader);
+        assert_eq!(
+            def["result"]["uri"].as_str(),
+            Some(expected_uri),
+            "req {req_id} definition: {def}"
+        );
+    }
+
+    // Hovers: @policy:POL-1, policy-refs POL-2, include path, :::only
+    for (req_id, needle, expected_sub) in [
+        (14, "@policy:POL-1", "Cloud First"),
+        (15, "POL-2", "Zero Trust"),
+        (
+            16,
+            "snippets/tip.md\n\nInline",
+            "Rotate API tokens monthly.",
+        ),
+        (17, ":::only partner", "Target conditional block"),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": { "uri": main_uri },
+                    "position": find_pos(main_text, needle)
+                }
+            }),
+        );
+        let hover = read_msg(&mut reader);
+        let val = hover["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(
+            val.contains(expected_sub),
+            "req {req_id} hover mismatch: {hover}"
+        );
+    }
+
+    // Workspace diagnostics detect unresolved @policy and circular-include via didChange
+    let broken_text = concat!(
+        "# Broken\n\n",
+        "Missing @policy:UNKNOWN.\n\n",
+        ":::include main.md\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": main_uri, "version": 2 },
+                "contentChanges": [{ "text": broken_text }]
+            }
+        }),
+    );
+    let broken_diag = read_msg(&mut reader);
+    let broken_codes: Vec<&str> = broken_diag["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(
+        broken_codes.contains(&"unresolved-policy-ref"),
+        "{broken_codes:?}"
+    );
+    assert!(
+        broken_codes.contains(&"circular-include"),
+        "{broken_codes:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 18, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}

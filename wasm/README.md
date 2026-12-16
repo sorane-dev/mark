@@ -43,4 +43,4 @@ fn main() {
 </sorane-mark>
 ```
 
-`<sorane-mark>` supports `theme="auto" | "light" | "dark"` (tracking OS `prefers-color-scheme` changes automatically in `auto` mode), `theme-yaml`, `highlight`, `audience`, `manual-profile`, `heading-ids`, `critic-markup`, and `value`.
+`<sorane-mark>` supports `theme="auto" | "light" | "dark"` (tracking OS `prefers-color-scheme` changes automatically in `auto` mode), `theme-yaml`, `highlight`, `audience`, `manual-profile`, `heading-ids`, `critic-markup`, `targets`, `preserve-speaker-notes`, and `value` attributes (alongside `targets` and `preserveSpeakerNotes` JS properties).
