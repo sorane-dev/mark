@@ -3,6 +3,7 @@
 mod actions;
 mod fences;
 mod helpers;
+mod navigation;
 mod protocol;
 mod server;
 mod symbols;

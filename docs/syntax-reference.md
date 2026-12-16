@@ -56,6 +56,13 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
 | `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
 | `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |
+| `Term` + `:   Definition` | Definition list (`<dl><dt><dd>`, supporting multiple terms/definitions and indented blocks) |
+| `:::tabs` + `:::tab[Label]` (`active`/`default`) … `:::` | CSS-only tabbed panels (zero JS; expands all panels with titles on print) |
+| `:::steps [Title]` … `:::` | Numbered step-by-step guide styling top-level ordered lists or headings |
+| `:::columns [2\|3\|4] [ratio=] [align=]` + `:::column` or `:::columnbreak` | Responsive CSS Grid multi-column layout (`ratio`: `2:1`, `1:2`, `3:2`, `2:3`, `3:1`, `1:3`, `1:2:1`) |
+| `:::cards [2\|3\|4]` + `:::card[Title]` … `:::` | Responsive card grid with optional card headings |
+| `:::lead`, `:::center`, `:::align left\|center\|right` … `:::` | Lead intro typography and CSP-safe block alignment containers |
+| ```` ```rust{2,4} title="src/main.rs" hl="6-8" linenos start=10 ```` | Code block header title/filename, highlighted line ranges, and copy-safe line-number gutter |
 | ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives and `{ref}` role |
 | `(label)=` before heading | MyST explicit heading label target |
 | `[TOC]` or `::: toc` | Table of contents linked to heading IDs |

@@ -690,6 +690,19 @@ pub(super) fn target_directive_completion_context(prefix: &str) -> Option<&str> 
     Some(partial)
 }
 
+pub(super) fn directive_name_completion_context(prefix: &str) -> Option<&str> {
+    let trimmed = prefix.trim_start();
+    let after_colons = trimmed.strip_prefix(":::")?.trim_start_matches(':');
+    let partial = after_colons.trim_start();
+    if partial
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '[' | '{'))
+    {
+        return None;
+    }
+    Some(partial)
+}
+
 pub(super) fn directive_hover_at(
     text: &str,
     cursor: usize,
@@ -749,6 +762,9 @@ pub(super) fn directive_hover_at(
         "notes" | "speaker-notes" => {
             "**Speaker notes container (`:::notes`)**\n\nHidden from standard outputs unless `preserve_speaker_notes` is enabled."
         }
+        "handout" | "doc-only" => {
+            "**Handout container (`:::handout`)**\n\nKept in document/handout builds and omitted in `slides`/`pptx`-only editions."
+        }
         "internal-only" => {
             "**Internal edition block (`:::internal-only`)**\n\nIncluded only for the `internal` audience edition and omitted from `external` outputs."
         }
@@ -760,6 +776,46 @@ pub(super) fn directive_hover_at(
         }
         "answer" => {
             "**Exercise answer block (`:::answer`)**\n\nShown in `instructor` editions and replaced with an answer blank for `student`."
+        }
+        "tabs" => {
+            "**CSS-only tab group (`:::tabs`)**\n\nGroups `:::tab[Label]` panels using zero-JS radio controls; expands all panels for print/PDF."
+        }
+        "tab" => {
+            "**Tab panel (`:::tab`)**\n\nMust appear inside `:::tabs`. Supports `:::tab[Label] active` or `:::tab[Label] default`."
+        }
+        "steps" => {
+            "**Step-by-step guide (`:::steps`)**\n\nNumbers top-level ordered list items or headings with step badges and a visual timeline rail."
+        }
+        "columns" => {
+            "**Multi-column grid (`:::columns`)**\n\nArranges `:::column` blocks or `:::columnbreak` sections horizontally (`cols=2|3|4`, `ratio=2:1|1:2|...`, `align=start|center|stretch`)."
+        }
+        "column" => {
+            "**Column item (`:::column`)**\n\nExplicit column container inside `:::columns`."
+        }
+        "columnbreak" => {
+            "**Column break (`:::columnbreak`)**\n\nSplits content into adjacent columns inside `:::columns`."
+        }
+        "cards" => {
+            "**Card grid (`:::cards`)**\n\nResponsive grid of `:::card[Title]` panels (optional `2|3|4` or `cols=`)."
+        }
+        "card" => "**Card panel (`:::card`)**\n\nCard item with optional title inside `:::cards`.",
+        "lead" => {
+            "**Lead paragraph (`:::lead`)**\n\nEmphasizes introductory prose or slide hero statements with larger typography."
+        }
+        "center" => {
+            "**Centered container (`:::center`)**\n\nCenters text and block figures cleanly without inline CSS."
+        }
+        "align" => {
+            "**Alignment container (`:::align`)**\n\nSets block alignment (`left`, `center`, or `right`)."
+        }
+        "details" => {
+            "**Collapsible disclosure (`:::details`)**\n\nRenders a `<details><summary>` disclosure block (content remains in HTML/searchable)."
+        }
+        "toc" => {
+            "**Table of contents (`:::toc`)**\n\nInserts a generated table of contents linked to document heading IDs (`depth=N` optional)."
+        }
+        "bibliography" => {
+            "**Bibliography placement (`:::bibliography`)**\n\nPlaces resolved citations at this position instead of the end of the document."
         }
         _ => return None,
     };

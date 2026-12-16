@@ -52,7 +52,9 @@ Standard code blocks keep `<pre><code class="language-...">` output by default. 
 sorane-render --highlight --theme auto --standalone page.md > page.html
 ```
 
-Supported aliases cover `rust` (`rs`), `javascript`/`typescript` (`js`/`ts`/`jsx`/`tsx`), `python` (`py`), `go`, `c`/`cpp`/`java`, `sh`/`bash`/`zsh`, `json`/`jsonc`, `yaml`/`yml`, `toml`, `css`/`scss`, `html`/`xml`/`svg`, `sql`, and `diff`/`patch` (capped at 256 KiB per block, with full HTML escaping). Colors are controlled via `--sm-hl-*` custom properties in `sorane-mark.css` and `Theme::dual_stylesheet`.
+Standard fences also accept `title="..."` / `filename="..."` (emits `<figure class="sorane-code-block">` with header bar), line highlight ranges (`hl="2,4-6"`, ```` ```rust{2,4-6} ````, or ```` ```rust {2,4-6} ````), and copy-safe line numbers (`linenos`, `showLineNumbers`, `linenos=10`, `start=10`) powered solely by classes and `data-*` attributes. Multiline highlighted comments and strings split cleanly across lines.
+
+Supported aliases cover `rust` (`rs`), `javascript`/`typescript` (`js`/`ts`/`jsx`/`tsx`), `python` (`py`), `go`, `c`/`cpp`/`java`/`csharp` (`cs`)/`kotlin` (`kt`)/`swift`, `ruby` (`rb`), `sh`/`bash`/`zsh`, `json`/`jsonc`, `yaml`/`yml`, `toml`, `hcl`/`terraform`/`tf`, `css`/`scss`, `html`/`xml`/`svg`, `markdown`/`md`, `dockerfile`/`containerfile`, `graphql`/`gql`, `protobuf`/`proto`, `sql`, and `diff`/`patch` (capped at 256 KiB per block, with full HTML escaping). Colors are controlled via `--sm-hl-*` custom properties in `sorane-mark.css` and `Theme::dual_stylesheet`.
 
 ### External color tokens
 

@@ -137,6 +137,8 @@ fn document_at_depth<'f>(
         quotes: Vec::new(),
         bibliography: None,
         citations,
+        pending_dt: false,
+        in_dt_paragraph: false,
         fences,
     };
     for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
@@ -396,6 +398,8 @@ struct Renderer<'a, 'f> {
     quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
     citations: Citations,
+    pending_dt: bool,
+    in_dt_paragraph: bool,
     fences: &'f mut FenceRenderer<'f>,
 }
 
@@ -409,7 +413,26 @@ impl<'a> Renderer<'a, '_> {
             let current = events;
             events = tail;
             let raw = &self.source[range.clone()];
+            if self.pending_dt
+                && !matches!(
+                    event,
+                    Event::Start(Tag::Paragraph | Tag::HtmlBlock)
+                        | Event::End(TagEnd::HtmlBlock)
+                        | Event::Html(_)
+                )
+            {
+                self.pending_dt = false;
+            }
             let output = match event {
+                Event::Start(Tag::Paragraph) if self.pending_dt => {
+                    self.pending_dt = false;
+                    self.in_dt_paragraph = true;
+                    html("<dt>".to_owned())
+                }
+                Event::End(TagEnd::Paragraph) if self.in_dt_paragraph => {
+                    self.in_dt_paragraph = false;
+                    html("</dt>\n".to_owned())
+                }
                 Event::Start(Tag::Paragraph)
                     if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
                 {
@@ -549,6 +572,18 @@ impl<'a> Renderer<'a, '_> {
                 {
                     event.clone()
                 }
+                Event::Html(_) if let Some(marker) = self.normalized.layout_marker(range.start) => {
+                    match &marker.kind {
+                        crate::myst::LayoutMarkerKind::Html(markup) => {
+                            self.pending_dt = false;
+                            html(markup.clone())
+                        }
+                        crate::myst::LayoutMarkerKind::DtNextParagraph => {
+                            self.pending_dt = true;
+                            continue;
+                        }
+                    }
+                }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, id, .. }) => {
                     let mut text = heading_text(
@@ -637,8 +672,13 @@ impl<'a> Renderer<'a, '_> {
                                 _ => None,
                             })
                             .collect();
-                        let mut words = info.split_whitespace();
-                        let language = words.next().unwrap_or_default();
+                        let trimmed_info = info.trim_start();
+                        let (raw_language, raw_attrs) = match trimmed_info.find(char::is_whitespace)
+                        {
+                            Some(pos) => (&trimmed_info[..pos], trimmed_info[pos..].trim_start()),
+                            None => (trimmed_info, ""),
+                        };
+                        let language = crate::highlight::code_fence_language(raw_language);
                         let academic = crate::bibliography::is_academic_fence(language);
                         let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
@@ -708,18 +748,17 @@ impl<'a> Renderer<'a, '_> {
                         }
                         if rendered.is_none()
                             && !fence_failed
-                            && self.options.highlight_code
-                            && !language.is_empty()
                             && language != crate::bibliography::LEGACY
                             && !academic
                             && !generated_myst
-                            && let Some(highlighted) =
-                                crate::highlight::highlight_code(language, &content)
+                            && let Some(markup) = crate::highlight::render_code_block(
+                                raw_language,
+                                raw_attrs,
+                                &content,
+                                self.options.highlight_code,
+                            )
                         {
-                            let lang_escaped = crate::inline::escape(language);
-                            rendered = Some(format!(
-                                "<pre class=\"sorane-code\"><code class=\"language-{lang_escaped}\">{highlighted}</code></pre>\n"
-                            ));
+                            rendered = Some(markup);
                         }
                         self.document.fences.push(match language {
                             crate::myst::FIGURE

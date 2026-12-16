@@ -85,6 +85,57 @@ WEBVTT
 <v 案内係>申請番号をお手元にご用意のうえ、お待ちください。</v>
 ```
 
+## レイアウト・手順・定義・コード属性
+
+:::lead
+複数環境向けの導入手順・比較カード・定義リスト・行ハイライト付きコード例を、すべて標準 Markdown 拡張だけで記述できます。
+:::
+
+:::columns 2 ratio=2:1
+:::column
+:::steps 申請から受理までの手順
+1. 事前要件と添付書類を確認する。
+2. オンラインまたは窓口から提出する。
+3. 受付番号を控え、審査完了通知を待つ。
+:::
+:::
+:::column
+```rust{2,4} title="src/submit.rs" linenos
+pub fn submit(id: &str) -> bool {
+    let normalized = id.trim();
+    if normalized.is_empty() { return false; }
+    verify_signature(normalized)
+}
+```
+:::
+:::
+
+:::cards 2
+:::card[オンライン提出]
+24 時間受付。受付番号が即時発行されます。
+:::
+:::card[窓口提出]
+平日 9:00〜17:00。原本確認が必要な手続向けです。
+:::
+:::
+
+:::tabs
+:::tab[CLI 申請] active
+```sh
+sorane-render --profile internal --out-dir dist/ docs/
+```
+:::
+:::tab[API 連携]
+`POST /v1/applications` へ JSON ペイロードを送信します。
+:::
+:::
+
+受付番号
+:   提出時に発行される 12 桁の照会番号。
+
+提出期限
+:   原則として対象年度末の最終開庁日 17:00 まで。
+
 [^waiver]: 減免対象の確認には別途証明書が必要です。
 
 ## 参考文献
