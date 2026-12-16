@@ -2,6 +2,14 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-17
+
+- **Added:** `Renderer` builder API (`Renderer`, `RenderedDocument`), parallel incremental batch rendering, and Wasm bundle size reporting (`scripts/report-wasm-sizes.mjs`).
+- **Added:** Single-source publishing integration (`ProfileConfig`, `targets`, `preserve-speaker-notes`) across `ProjectConfig`, CLI, linter, `sorane-lsp`, `sorane-preview`, and `<sorane-mark>` Web Component.
+- **Added:** Authoring and layout extensions: container directives (`columns`, `cards`, `tabs`, `lead`, `center`), definition lists, code block attributes with expanded syntax highlighters, and `sorane-lsp` refactoring.
+- **Added:** Composite `policy-sheet` / `overview-sheet` / `sheet` DSL extensions (`SheetImage`, `SheetCompare`, `SheetCompareSide`, `icon`, `style`, `chart`, `arch`, `arrow_label`) plus `era-timeline` / `policy-timeline` and `annotated-image` / `callout-image` fences with HTML and RAG plain-text output.
+- **Fixed:** Guarded UTF-8 character boundaries on container directives in `sorane-preview` and `sorane-lsp`, and fixed macOS release runners with tag asset rebuild support.
+
 ## [0.3.0] - 2026-12-16
 
 - **Added:** Single-source policy publishing with target-based content filtering, reusable Markdown includes and variables, policy catalogs and cross-references, overview sheets, and section and TOC directives. RAG export adds JSONL, referenced footnotes, sentence-aware overlap, repeated table headers, and plain-text expansion of structured blocks.
