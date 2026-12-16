@@ -1037,6 +1037,7 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
         ":::only partner\n",
         "Partner detail.\n",
         ":::\n\n",
+        ":::note 事項\n確認本文\n:::\n\n",
         "```sheet\n",
         "banner: Executive Summary\n",
         "```\n\n",

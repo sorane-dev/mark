@@ -465,11 +465,15 @@ fn collect_available_targets(source: &str, options: &RenderOptions) -> Vec<Strin
             continue;
         }
         let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
-            if info.len() > kw.len()
-                && info[..kw.len()].eq_ignore_ascii_case(kw)
-                && matches!(info.as_bytes()[kw.len()], b' ' | b'\t' | b'[')
+            if info
+                .get(..kw.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
+                && info
+                    .as_bytes()
+                    .get(kw.len())
+                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
             {
-                Some(info[kw.len()..].trim())
+                info.get(kw.len()..).map(str::trim)
             } else {
                 None
             }
@@ -1325,6 +1329,22 @@ mod tests {
         assert!(themed.contains(r#"data-bg="auto" data-theme-dark="true""#));
         assert!(themed.contains("--preview-bg: #0f172a;"));
         assert!(themed.contains(&dark.stylesheet().class_name));
+    }
+
+    #[test]
+    fn collect_available_targets_handles_multibyte_container_directives() {
+        let options = RenderOptions::default();
+        let targets = collect_available_targets(
+            "# Title\n\n:::note 事項\n本文\n:::\n\n:::only doc,slides\nx\n:::\n",
+            &options,
+        );
+        assert_eq!(targets, vec!["doc".to_owned(), "slides".to_owned()]);
+
+        let dialects_targets = collect_available_targets(
+            include_str!("../../../tests/fixtures/compatibility/dialects.md"),
+            &options,
+        );
+        assert!(!dialects_targets.contains(&"事項".to_owned()));
     }
 
     struct Cleanup<'a>(&'a Path);

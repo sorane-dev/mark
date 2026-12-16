@@ -669,11 +669,15 @@ pub(super) fn target_directive_completion_context(prefix: &str) -> Option<&str> 
     let after_colons = trimmed.strip_prefix(":::")?;
     let rest = after_colons.trim_start_matches(':').trim_start();
     let after_kw = ["only", "exclude", "target"].iter().find_map(|kw| {
-        if rest.len() > kw.len()
-            && rest[..kw.len()].eq_ignore_ascii_case(kw)
-            && matches!(rest.as_bytes()[kw.len()], b' ' | b'\t' | b'[')
+        if rest
+            .get(..kw.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(kw))
+            && rest
+                .as_bytes()
+                .get(kw.len())
+                .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
         {
-            Some(&rest[kw.len()..])
+            rest.get(kw.len()..)
         } else {
             None
         }
@@ -839,11 +843,15 @@ pub(super) fn extract_target_tokens_from_source(
             continue;
         }
         let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
-            if info.len() > kw.len()
-                && info[..kw.len()].eq_ignore_ascii_case(kw)
-                && matches!(info.as_bytes()[kw.len()], b' ' | b'\t' | b'[')
+            if info
+                .get(..kw.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
+                && info
+                    .as_bytes()
+                    .get(kw.len())
+                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
             {
-                Some(info[kw.len()..].trim())
+                info.get(kw.len()..).map(str::trim)
             } else {
                 None
             }
