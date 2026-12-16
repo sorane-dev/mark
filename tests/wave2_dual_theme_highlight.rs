@@ -2,10 +2,11 @@
 
 use std::process::Command;
 
+#[cfg(feature = "diagrams")]
+use sorane_mark::render_with_theme_pair;
 use sorane_mark::{
     FenceContext, RenderExtensions, RenderOptions, StandaloneOptions, Theme, render,
-    render_standalone_with_theme_pair, render_with_theme_pair,
-    render_with_theme_pair_and_extensions,
+    render_standalone_with_theme_pair, render_with_theme_pair_and_extensions,
 };
 
 struct TempDirGuard(std::path::PathBuf);

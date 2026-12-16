@@ -944,3 +944,60 @@ fn domain_fences_compatibility_fixture_renders_without_diagnostics() {
     assert!(doc.html.contains("robots.txt"));
     assert!(doc.html.contains("XML Sitemap"));
 }
+
+#[test]
+fn domain_fences_example_renders_without_diagnostics() {
+    let example = include_str!("../examples/domain-fences.md");
+    let doc = render(example, &RenderOptions::default()).unwrap();
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains("プラットフォーム利用規約 改定案"));
+    assert!(doc.html.contains("情報システム管理規程"));
+    assert!(doc.html.contains("class=\"diagram diagram--regex\""));
+    assert!(doc.html.contains("Terraform plan (v1.9.5)"));
+    assert!(doc.html.contains("Kubernetes manifests"));
+    assert!(doc.html.contains("Content Security Policy"));
+    assert!(doc.html.contains("DNS zone (example.org.)"));
+    assert!(doc.html.contains("Dockerfile"));
+    assert!(doc.html.contains("Sorane Render Service"));
+    assert!(doc.html.contains("Nginx configuration"));
+    assert!(doc.html.contains("robots.txt"));
+    assert!(doc.html.contains("XML Sitemap"));
+}
+
+#[test]
+fn all_examples_render_without_diagnostics() {
+    let preview = include_str!("../examples/preview.md");
+    let preview_doc = render(preview, &RenderOptions::default()).unwrap();
+    assert!(
+        preview_doc.diagnostics.is_empty(),
+        "{:?}",
+        preview_doc.diagnostics
+    );
+    assert!(preview_doc.html.contains("図書館の利用案内"));
+
+    let pub_md = include_str!("../examples/publication-markup.md");
+    let pub_doc = render(pub_md, &RenderOptions::default()).unwrap();
+    assert!(pub_doc.diagnostics.is_empty(), "{:?}", pub_doc.diagnostics);
+    assert!(
+        pub_doc
+            .html
+            .contains("<ruby>電子申請<rt>でんししんせい</rt></ruby>")
+    );
+    assert!(pub_doc.html.contains("<math"));
+    assert!(pub_doc.html.contains("Knuth"));
+
+    let diagrams_md = include_str!("../examples/diagrams-and-charts.md");
+    let diagrams_doc = render(diagrams_md, &RenderOptions::default()).unwrap();
+    assert!(
+        diagrams_doc.diagnostics.is_empty(),
+        "{:?}",
+        diagrams_doc.diagnostics
+    );
+    assert!(
+        diagrams_doc
+            .html
+            .contains("alt=\"Monthly request volume chart\"")
+    );
+    assert!(diagrams_doc.html.contains("Catalog API"));
+    assert!(diagrams_doc.html.contains("SEC001"));
+}

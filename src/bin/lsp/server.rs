@@ -16,6 +16,7 @@ use sorane_mark::{
 
 use super::{
     actions,
+    fences::{fence_completions, fence_hover},
     helpers::*,
     symbols,
     utf16::{Position, Utf16Index},
@@ -78,7 +79,7 @@ impl Server {
                         "documentSymbolProvider": true,
                         "workspaceSymbolProvider": true,
                         "completionProvider": {
-                            "triggerCharacters": ["#", "@", "[", "{", ":", "/", "("]
+                            "triggerCharacters": ["#", "@", "[", "{", ":", "/", "(", "`", "="]
                         },
                         "definitionProvider": true,
                         "hoverProvider": true,
@@ -368,6 +369,9 @@ impl Server {
         let cursor = index.position_to_byte(position);
         let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
         let prefix = &text[line_start..cursor];
+        if let Some(items) = fence_completions(prefix) {
+            return items;
+        }
         let analysis = analyze(text, &self.render_options).ok();
 
         if is_unclosed_prefix(prefix, "[[term:", &["]]", "|"]) {
@@ -659,6 +663,10 @@ impl Server {
             }));
         }
 
+        if let Some(h) = fence_hover(text, cursor, &index) {
+            return Some(h);
+        }
+
         None
     }
 
@@ -777,6 +785,10 @@ impl Server {
                 },
                 "range": index.span_to_range(span.start, span.end)
             }));
+        }
+
+        if let Some(h) = fence_hover(text, cursor, &index) {
+            return Some(h);
         }
 
         None
