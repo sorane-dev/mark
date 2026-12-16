@@ -64,6 +64,8 @@ export class SoraneMarkElement extends BaseElement {
       "manual-profile",
       "heading-ids",
       "critic-markup",
+      "targets",
+      "preserve-speaker-notes",
       "theme",
       "theme-yaml",
       "highlight",
@@ -76,6 +78,8 @@ export class SoraneMarkElement extends BaseElement {
   #themeYaml = null;
   #themeTokens = null;
   #highlight = null;
+  #targets = null;
+  #preserveSpeakerNotes = null;
   #extensions = null;
   #document = null;
   #seq = 0;
@@ -153,6 +157,30 @@ export class SoraneMarkElement extends BaseElement {
     void this.render();
   }
 
+  get targets() {
+    return this.#targets;
+  }
+
+  set targets(value) {
+    if (value == null) {
+      this.#targets = null;
+    } else if (Array.isArray(value)) {
+      this.#targets = value.map((v) => String(v));
+    } else {
+      this.#targets = String(value);
+    }
+    void this.render();
+  }
+
+  get preserveSpeakerNotes() {
+    return this.#preserveSpeakerNotes;
+  }
+
+  set preserveSpeakerNotes(value) {
+    this.#preserveSpeakerNotes = value == null ? null : Boolean(value);
+    void this.render();
+  }
+
   get extensions() {
     return this.#extensions;
   }
@@ -212,6 +240,33 @@ export class SoraneMarkElement extends BaseElement {
         if (val !== null && !(key in merged)) {
           merged[key] = val;
         }
+      }
+    }
+    if (!("targets" in merged)) {
+      const rawTargets = this.#targets !== null
+        ? this.#targets
+        : (typeof this.getAttribute === "function" ? this.getAttribute("targets") : null);
+      if (rawTargets !== null) {
+        const list = Array.isArray(rawTargets) ? rawTargets : String(rawTargets).split(",");
+        const seen = new Set();
+        const parsed = [];
+        for (const entry of list) {
+          const norm = String(entry).trim().toLowerCase();
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            parsed.push(norm);
+          }
+        }
+        if (parsed.length) {
+          merged.targets = parsed;
+        }
+      }
+    }
+    if (!("preserve_speaker_notes" in merged)) {
+      if (this.#preserveSpeakerNotes !== null) {
+        merged.preserve_speaker_notes = this.#preserveSpeakerNotes;
+      } else if (typeof this.hasAttribute === "function" && this.hasAttribute("preserve-speaker-notes")) {
+        merged.preserve_speaker_notes = this.getAttribute("preserve-speaker-notes") !== "false";
       }
     }
     if (!("highlight_code" in merged)) {

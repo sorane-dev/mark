@@ -59,6 +59,13 @@ result. Keep private data out of metadata and publish only the selected output.
 Hosts that separately index the original source or submit standalone fences
 must apply the same selection themselves.
 
+### Targets, includes, catalogs, and project profiles
+
+- **Target filtering (`:::only`, `:::exclude`)**: filter blocks across outputs (such as `doc`, `slides`, `summary`, `full`, or `rag`) via `RenderOptions.targets`, CLI `--target`, `<sorane-mark targets="...">`, or front matter `targets:`. Shorthand aliases `:::slide-only`, `:::summary-only`, and `:::rag-only` are also supported, and `preserve_speaker_notes` retains `:::notes` / `:::speaker-notes`.
+- **Includes (`:::include PATH`, `{{include:PATH}}`)**: embed reusable Markdown snippets loaded via `RenderOptions.includes`, CLI `--include-dir`, or `include_dir` in `sorane-mark.toml` (front matter in included files is stripped and nesting/cycles are bounded). Workspace linting (`lint_workspace`) validates cross-file include resolution and emits `circular-include` on dependency cycles.
+- **Policy catalogs and executive sheets**: define items in `policy` / `policy-list` fences, cite them with `@policy:ID` or `policy-refs` fences across one document or an entire workspace (`duplicate-policy-id`, `unresolved-policy-ref`), and lay out 2D grids with `sheet` / `overview-sheet` / `policy-sheet`.
+- **Named `[profiles.<name>]` in `sorane-mark.toml`**: declare per-edition overrides for `options`, `lint`, `theme`, `standalone`, `cache_dir`, `include_dir`, `vars_files`, and `[chunks]`, and activate via `ProjectConfig::resolve_profile` or `--profile NAME`.
+
 ### Tracked changes and comments
 
 The default publication accepts CriticMarkup edits. Set `critic_markup` in

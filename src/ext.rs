@@ -53,6 +53,23 @@ where
     }
 }
 
+/// Share a [`FenceCache`] across threads via [`std::sync::Mutex`], such as inside
+/// [`std::thread::scope`] batch rendering.
+impl<C> FenceCache for &std::sync::Mutex<C>
+where
+    C: FenceCache + ?Sized,
+{
+    fn get(&mut self, key: &str) -> Option<String> {
+        self.lock().unwrap_or_else(|e| e.into_inner()).get(key)
+    }
+
+    fn insert(&mut self, key: String, html: String) {
+        self.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, html);
+    }
+}
+
 /// In-memory deterministic cache for rendered fence HTML.
 ///
 /// # Examples
@@ -163,11 +180,13 @@ mod disk_cache {
     use std::{
         fs, io,
         path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
     };
 
     use super::FenceCache;
 
     const MAX_CACHE_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+    static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
     /// Persistent directory-backed cache for rendered fence HTML.
     ///
@@ -197,7 +216,6 @@ mod disk_cache {
         root: PathBuf,
         hits: usize,
         misses: usize,
-        write_seq: u64,
     }
 
     impl DiskFenceCache {
@@ -215,7 +233,6 @@ mod disk_cache {
                 root,
                 hits: 0,
                 misses: 0,
-                write_seq: 0,
             })
         }
 
@@ -298,8 +315,7 @@ mod disk_cache {
             if fs::create_dir_all(&dir).is_err() {
                 return;
             }
-            let seq = self.write_seq;
-            self.write_seq = self.write_seq.wrapping_add(1);
+            let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
             let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
             if fs::write(&tmp, html.as_bytes()).is_ok() {
                 if fs::rename(&tmp, &dest).is_err() {

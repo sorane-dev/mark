@@ -27,6 +27,10 @@ header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .bg-toggle button { font: inherit; font-size: 12px; padding: .15rem .45rem; border-radius: .3rem;
   border: 1px solid var(--preview-chrome-border); background: transparent; color: var(--preview-chrome-muted); cursor: pointer }
 .bg-toggle button[aria-pressed="true"] { background: var(--preview-accent); border-color: var(--preview-accent); color: #ffffff }
+.view-controls { display: inline-flex; gap: .35rem; flex-shrink: 0; align-items: center }
+.view-controls[hidden] { display: none }
+.view-controls select { font: inherit; font-size: 12px; padding: .15rem .35rem; border-radius: .3rem;
+  border: 1px solid var(--preview-chrome-border); background: var(--preview-chrome-bg); color: var(--preview-fg); cursor: pointer }
 header small { margin-left: 0; white-space: nowrap; color: var(--preview-chrome-muted) }
 main, #notice { max-width: 54rem; margin: 2rem auto; padding: 0 5vw }
 #notice { color: var(--preview-notice); font-size: .9rem }
@@ -119,7 +123,7 @@ html[data-bg="grid"] main > div {
   --sm-surface: transparent;
 }
 </style>
-<header><b>soraneMark</b><span></span><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><small></small></header>
+<header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><small></small></header>
 <div role="status" id="notice"></div>
 <main></main>
 <script nonce="{{nonce}}">
@@ -128,6 +132,9 @@ const statusLabel = document.querySelector("header small");
 const article = document.querySelector("main");
 const notice = document.querySelector("#notice");
 const bgButtons = document.querySelectorAll(".bg-toggle button");
+const viewControls = document.querySelector(".view-controls");
+const audienceSelect = document.querySelector("#audience-select");
+const targetSelect = document.querySelector("#target-select");
 for (const btn of bgButtons) {
   btn.addEventListener("click", () => {
     const choice = btn.dataset.bgChoice;
@@ -138,9 +145,51 @@ for (const btn of bgButtons) {
   });
 }
 let version = "";
+let currentAudience = "";
+let currentTarget = "";
+let refreshTimer = 0;
+function documentUrl() {
+  const params = new URLSearchParams();
+  if (currentAudience) params.set("audience", currentAudience);
+  if (currentTarget) params.set("target", currentTarget);
+  const qs = params.toString();
+  return qs ? "document?" + qs : "document";
+}
+function syncViewMeta(meta) {
+  if (!meta || !viewControls) return;
+  viewControls.hidden = !meta.markdown;
+  if (meta.markdown && Array.isArray(meta.available_targets)) {
+    const prev = currentTarget;
+    const known = new Set(meta.available_targets);
+    if (prev) known.add(prev);
+    targetSelect.textContent = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = "Default target";
+    targetSelect.appendChild(defOpt);
+    for (const target of Array.from(known).sort()) {
+      const opt = document.createElement("option");
+      opt.value = target;
+      opt.textContent = target;
+      targetSelect.appendChild(opt);
+    }
+    targetSelect.value = prev;
+  }
+}
+audienceSelect.addEventListener("change", () => {
+  currentAudience = audienceSelect.value;
+  version = "";
+  refresh();
+});
+targetSelect.addEventListener("change", () => {
+  currentTarget = targetSelect.value;
+  version = "";
+  refresh();
+});
 async function refresh() {
+  clearTimeout(refreshTimer);
   try {
-    const res = await fetch("document", {
+    const res = await fetch(documentUrl(), {
       headers: version ? {"If-None-Match": version} : {}
     });
     if (res.status !== 304) {
@@ -148,6 +197,7 @@ async function refresh() {
       const data = await res.json();
       document.querySelector("header span").textContent = data.name;
       document.title = data.name + " · soraneMark";
+      syncViewMeta(data.meta);
       if (data.html !== null) article.innerHTML = data.html;
       notice.textContent = (data.html === null && version ? "Preview not updated. " : "") + data.message;
       version = res.headers.get("ETag");
@@ -156,7 +206,7 @@ async function refresh() {
   } catch {
     statusLabel.textContent = "Disconnected";
   }
-  if (watch) setTimeout(refresh, 500);
+  if (watch) refreshTimer = setTimeout(refresh, 500);
 }
 refresh();
 </script>

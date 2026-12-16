@@ -35,6 +35,7 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --no-default-features
           node scripts/test-wasm-package-meta.mjs
+          node scripts/test-wasm-size-report.mjs
       - name: Run regressions and conformance corpora
         run: |
           cargo test --locked --all-features
@@ -59,13 +60,7 @@ jobs:
         run: |
           wasm/build.sh "$RUNNER_TEMP/sorane-mark-split"
           node scripts/test-markup-wasm-split.mjs "$RUNNER_TEMP/sorane-mark-split" target/debug/sorane-render --browser
-          for wasm in "$RUNNER_TEMP"/sorane-mark-split/*/sorane_mark_bg.wasm; do
-            printf '%s gzip bytes ' "$(basename "$(dirname "$wasm")")"
-            gzip -9c "$wasm" | wc -c
-          done
-          core_bytes=$(gzip -9c "$RUNNER_TEMP/sorane-mark-split/core/sorane_mark_bg.wasm" | wc -c)
-          full_bytes=$(gzip -9c "$RUNNER_TEMP/sorane-mark-wasm/sorane_mark_bg.wasm" | wc -c)
-          test "$core_bytes" -lt $((full_bytes / 4))
+          node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/sorane-mark-split" --full "$RUNNER_TEMP/sorane-mark-wasm" --check-budgets
       - name: Verify compact builds and Wasm size
         run: |
           cargo test --locked -p sorane-mark --no-default-features
@@ -74,9 +69,6 @@ jobs:
           cargo build --locked -p sorane-mark --target wasm32-unknown-unknown --no-default-features --features wasm,standard-fences --release --lib
           wasm-bindgen --target web --out-dir "$RUNNER_TEMP/sorane-mark-compact" target/wasm32-unknown-unknown/release/sorane_mark.wasm
           node scripts/test-markup-wasm.mjs "$RUNNER_TEMP/sorane-mark-compact" target/debug/sorane-render --compact --browser
-          full_bytes=$(gzip -9c "$RUNNER_TEMP/sorane-mark-wasm/sorane_mark_bg.wasm" | wc -c)
-          compact_bytes=$(gzip -9c "$RUNNER_TEMP/sorane-mark-compact/sorane_mark_bg.wasm" | wc -c)
-          printf 'Wasm gzip bytes (full, compact) %s %s\n' "$full_bytes" "$compact_bytes"
-          test "$compact_bytes" -lt $((full_bytes * 7 / 10))
+          node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/sorane-mark-split" --full "$RUNNER_TEMP/sorane-mark-wasm" --compact "$RUNNER_TEMP/sorane-mark-compact" --github-summary --check-budgets
       - name: Verify the crate package
         run: cargo package --locked -p sorane-mark --all-features

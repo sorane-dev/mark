@@ -23,6 +23,110 @@ impl LoadedProjectConfig {
             self.dir.join(candidate)
         }
     }
+
+    #[allow(dead_code)]
+    pub(crate) fn apply_profile(
+        &self,
+        profile: Option<&str>,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        match profile {
+            Some(name) => Ok(Self {
+                config: self.config.resolve_profile(name)?,
+                dir: self.dir.clone(),
+            }),
+            None => Ok(Self {
+                config: self.config.clone(),
+                dir: self.dir.clone(),
+            }),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn load_project_config_with_profile(
+    explicit: Option<&Path>,
+    no_config: bool,
+    profile: Option<&str>,
+    start_dir: &Path,
+) -> Result<Option<LoadedProjectConfig>, Box<dyn Error + Send + Sync>> {
+    let loaded = load_project_config(explicit, no_config, start_dir)?;
+    match (loaded, profile) {
+        (Some(cfg), Some(name)) => Ok(Some(cfg.apply_profile(Some(name))?)),
+        (None, Some(name)) => {
+            Err(format!("--profile '{name}' requires a sorane-mark.toml configuration file").into())
+        }
+        (other, None) => Ok(other),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn load_vars_file(
+    path: &Path,
+    vars: &mut std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let raw_vars = fs::read_to_string(path)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let map: std::collections::BTreeMap<String, serde_json::Value> = match ext.as_deref() {
+        Some("json") => serde_json::from_str(&raw_vars)?,
+        Some("toml") => {
+            sorane_mark::parse_metadata(&raw_vars, sorane_mark::MetadataFormat::Toml)?.values
+        }
+        _ => sorane_mark::parse_metadata(&raw_vars, sorane_mark::MetadataFormat::Yaml)?.values,
+    };
+    for (k, v) in map {
+        vars.insert(k, v);
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn is_skipped_include_dir(name: &std::ffi::OsStr) -> bool {
+    let lossy = name.to_string_lossy();
+    lossy.starts_with('.') || matches!(lossy.as_ref(), "target" | "node_modules")
+}
+
+#[allow(dead_code)]
+fn is_markdown_include_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+}
+
+#[allow(dead_code)]
+fn normalize_include_key(rel: &Path) -> String {
+    let replaced = rel.to_string_lossy().replace('\\', "/");
+    replaced.strip_prefix("./").unwrap_or(&replaced).to_string()
+}
+
+#[allow(dead_code)]
+pub(crate) fn load_includes_from_dir(
+    root: &Path,
+    dir: &Path,
+    includes: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            if !is_skipped_include_dir(&entry.file_name()) {
+                load_includes_from_dir(root, &path, includes)?;
+            }
+        } else if file_type.is_file() && is_markdown_include_file(&path) {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let key = normalize_include_key(rel);
+            let content = fs::read_to_string(&path)?;
+            includes
+                .entry(key.clone())
+                .or_insert_with(|| content.clone());
+            includes.entry(format!("./{key}")).or_insert(content);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn load_project_config(

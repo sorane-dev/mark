@@ -8,8 +8,11 @@ use serde::Serialize;
 
 use crate::{
     DocumentAnalysis, LintError, LintOptions, LintReport, LintSeverity, LintSummary, RenderOptions,
-    analyze::{LinkKind, analyze_internal},
-    lint::{effective_severity, percent_decode, push_span_issue},
+    analyze::{LinkKind, TextSpan, analyze_internal},
+    lint::{
+        compile_custom_patterns, effective_severity, extract_include_refs, lint_with_context,
+        percent_decode, push_span_issue,
+    },
 };
 
 /// Lint result for a single file within a [`WorkspaceLintReport`].
@@ -27,7 +30,8 @@ pub struct WorkspaceLintReport {
 }
 
 /// Lint a set of `(relative_path, source)` Markdown files together, including
-/// cross-file relative `.md` links and Obsidian `[[Note]]` links.
+/// cross-file relative `.md` links, Obsidian `[[Note]]` links, policy IDs,
+/// and include directives.
 ///
 /// # Examples
 ///
@@ -51,8 +55,8 @@ pub fn lint_workspace(
 }
 
 /// Like [`lint_workspace`], additionally treating paths in `existing_paths`
-/// (normalized `/` relative paths) as valid link targets on disk outside the
-/// linted file set.
+/// (normalized `/` relative paths) as valid link or include targets on disk
+/// outside the linted file set.
 pub fn lint_workspace_with_known_paths(
     files: &[(&str, &str)],
     existing_paths: &HashSet<String>,
@@ -63,8 +67,10 @@ pub fn lint_workspace_with_known_paths(
         norm_path: String,
         analysis: DocumentAnalysis,
         extra_anchors: HashSet<String>,
+        include_refs: Vec<(String, TextSpan)>,
     }
 
+    let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
     let mut indexed = Vec::with_capacity(files.len());
     let mut reports = Vec::with_capacity(files.len());
     let mut path_to_idx: HashMap<String, usize> = HashMap::new();
@@ -78,8 +84,16 @@ pub fn lint_workspace_with_known_paths(
         .collect();
 
     for &(raw_path, source) in files {
-        let report = crate::lint(source, render_options, lint_options)?;
         let ctx = analyze_internal(source, render_options)?;
+        let report = lint_with_context(
+            source,
+            render_options,
+            lint_options,
+            &ctx,
+            &custom_patterns,
+            false,
+        )?;
+        let include_refs = extract_include_refs(&ctx);
         let norm_path = normalize_workspace_path(raw_path);
         let idx = indexed.len();
         path_to_idx.entry(norm_path.clone()).or_insert(idx);
@@ -95,8 +109,105 @@ pub fn lint_workspace_with_known_paths(
             norm_path,
             analysis: ctx.analysis,
             extra_anchors: ctx.extra_anchors,
+            include_refs,
         });
         reports.push((raw_path.to_owned(), report));
+    }
+
+    let mut added = vec![false; indexed.len()];
+
+    let dup_sev = effective_severity(lint_options, "duplicate-policy-id", LintSeverity::Error);
+    let ref_sev = effective_severity(lint_options, "unresolved-policy-ref", LintSeverity::Error);
+    if dup_sev.is_some() || ref_sev.is_some() {
+        let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
+        for (file_idx, entry) in indexed.iter().enumerate() {
+            for (item, span) in crate::policy::extract_policies_from_fences(&entry.analysis.fences)
+            {
+                if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
+                    if let Some(severity) = dup_sev {
+                        let message = if first_file_idx == file_idx {
+                            format!(
+                                "duplicate policy id {:?} (first defined at line {first_line})",
+                                item.id
+                            )
+                        } else {
+                            format!(
+                                "duplicate policy id {:?} (first defined in {} at line {first_line})",
+                                item.id, indexed[first_file_idx].norm_path
+                            )
+                        };
+                        push_span_issue(
+                            &mut reports[file_idx].1.issues,
+                            "duplicate-policy-id",
+                            severity,
+                            &span,
+                            message,
+                        );
+                        added[file_idx] = true;
+                    }
+                } else {
+                    defined_policies.insert(item.id, (file_idx, span.line));
+                }
+            }
+        }
+        if !defined_policies.is_empty() {
+            for file_idx in 0..indexed.len() {
+                let before = reports[file_idx].1.issues.len();
+                reports[file_idx].1.issues.retain(|issue| {
+                    if issue.rule == "render-diagnostic"
+                        && let Some((_, id)) = issue
+                            .message
+                            .rsplit_once("unresolved cross-reference @policy:")
+                        && defined_policies.contains_key(id.trim())
+                    {
+                        return false;
+                    }
+                    true
+                });
+                if reports[file_idx].1.issues.len() != before {
+                    added[file_idx] = true;
+                }
+            }
+        }
+        if let Some(severity) = ref_sev {
+            for (file_idx, entry) in indexed.iter().enumerate() {
+                for fence in &entry.analysis.fences {
+                    if fence.language == "policy-refs"
+                        && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
+                    {
+                        for id in ref_ids {
+                            if !defined_policies.contains_key(&id) {
+                                push_span_issue(
+                                    &mut reports[file_idx].1.issues,
+                                    "unresolved-policy-ref",
+                                    severity,
+                                    &fence.span,
+                                    format!(
+                                        "unresolved policy reference {id:?} in policy-refs fence"
+                                    ),
+                                );
+                                added[file_idx] = true;
+                            }
+                        }
+                    }
+                }
+                for link in &entry.analysis.links {
+                    if link.kind == LinkKind::CrossRef
+                        && let Some(id) = link.target.strip_prefix("policy:")
+                        && !defined_policies.contains_key(id)
+                    {
+                        push_span_issue(
+                            &mut reports[file_idx].1.issues,
+                            "unresolved-policy-ref",
+                            severity,
+                            &link.span,
+                            format!("unresolved inline policy reference @policy:{id}"),
+                        );
+                        added[file_idx] = true;
+                    }
+                }
+            }
+        }
     }
 
     let rel_severity =
@@ -106,7 +217,6 @@ pub fn lint_workspace_with_known_paths(
 
     for (file_idx, entry) in indexed.iter().enumerate() {
         let report = &mut reports[file_idx].1;
-        let mut added = false;
 
         for link in &entry.analysis.links {
             match link.kind {
@@ -141,7 +251,7 @@ pub fn lint_workspace_with_known_paths(
                                     indexed[target_idx].norm_path
                                 ),
                             );
-                            added = true;
+                            added[file_idx] = true;
                         }
                     } else if norm_existing.contains(&resolved) {
                         // File exists outside the linted set.
@@ -153,7 +263,7 @@ pub fn lint_workspace_with_known_paths(
                             &link.span,
                             format!("relative link target {:?} does not exist", resolved),
                         );
-                        added = true;
+                        added[file_idx] = true;
                     }
                 }
                 LinkKind::WikiNote => {
@@ -201,7 +311,7 @@ pub fn lint_workspace_with_known_paths(
                                     indexed[target_idx].norm_path
                                 ),
                             );
-                            added = true;
+                            added[file_idx] = true;
                         }
                     } else if norm_existing.iter().any(|existing| {
                         let lower = strip_markdown_ext(existing).to_lowercase();
@@ -218,14 +328,120 @@ pub fn lint_workspace_with_known_paths(
                             &link.span,
                             format!("wiki link target {:?} does not exist", note_part),
                         );
-                        added = true;
+                        added[file_idx] = true;
                     }
                 }
                 _ => {}
             }
         }
+    }
 
-        if added {
+    let inc_sev = effective_severity(lint_options, "unresolved-include", LintSeverity::Warning);
+    let cyc_sev = effective_severity(lint_options, "circular-include", LintSeverity::Error);
+    let mut include_edges: Vec<Vec<(usize, TextSpan)>> = vec![Vec::new(); indexed.len()];
+    for (file_idx, entry) in indexed.iter().enumerate() {
+        for (inc_path, span) in &entry.include_refs {
+            let trimmed = inc_path.strip_prefix("./").unwrap_or(inc_path);
+            if render_options.includes.contains_key(inc_path)
+                || render_options.includes.contains_key(trimmed)
+            {
+                continue;
+            }
+            let resolved = resolve_relative_path(&entry.norm_path, inc_path);
+            let norm_direct = normalize_workspace_path(inc_path);
+            let target_idx = path_to_idx.get(&resolved).copied().or_else(|| {
+                (!inc_path.starts_with("./") && !inc_path.starts_with("../"))
+                    .then(|| path_to_idx.get(&norm_direct).copied())
+                    .flatten()
+            });
+            if let Some(target_idx) = target_idx {
+                include_edges[file_idx].push((target_idx, span.clone()));
+            } else if norm_existing.contains(&resolved) || norm_existing.contains(&norm_direct) {
+                // Include file exists on disk outside the linted set.
+            } else if let Some(severity) = inc_sev {
+                push_span_issue(
+                    &mut reports[file_idx].1.issues,
+                    "unresolved-include",
+                    severity,
+                    span,
+                    format!("unresolved include path {inc_path:?}"),
+                );
+                added[file_idx] = true;
+            }
+        }
+    }
+
+    if let Some(severity) = cyc_sev {
+        #[allow(clippy::too_many_arguments)]
+        fn dfs(
+            u: usize,
+            include_edges: &[Vec<(usize, TextSpan)>],
+            indexed: &[IndexedFile],
+            color: &mut [u8],
+            stack: &mut Vec<usize>,
+            reports: &mut [(String, LintReport)],
+            added: &mut [bool],
+            severity: LintSeverity,
+        ) {
+            color[u] = 1;
+            stack.push(u);
+            for (v, span) in &include_edges[u] {
+                let v = *v;
+                if color[v] == 1 {
+                    if let Some(pos) = stack.iter().position(|&node| node == v) {
+                        let mut parts: Vec<&str> = stack[pos..]
+                            .iter()
+                            .map(|&idx| indexed[idx].norm_path.as_str())
+                            .collect();
+                        parts.push(indexed[v].norm_path.as_str());
+                        let chain = parts.join(" -> ");
+                        push_span_issue(
+                            &mut reports[u].1.issues,
+                            "circular-include",
+                            severity,
+                            span,
+                            format!("circular include detected: {chain}"),
+                        );
+                        added[u] = true;
+                    }
+                } else if color[v] == 0 {
+                    dfs(
+                        v,
+                        include_edges,
+                        indexed,
+                        color,
+                        stack,
+                        reports,
+                        added,
+                        severity,
+                    );
+                }
+            }
+            stack.pop();
+            color[u] = 2;
+        }
+
+        let mut color = vec![0u8; indexed.len()];
+        let mut stack = Vec::new();
+        for idx in 0..indexed.len() {
+            if color[idx] == 0 {
+                dfs(
+                    idx,
+                    &include_edges,
+                    &indexed,
+                    &mut color,
+                    &mut stack,
+                    &mut reports,
+                    &mut added,
+                    severity,
+                );
+            }
+        }
+    }
+
+    for (file_idx, was_added) in added.into_iter().enumerate() {
+        if was_added {
+            let report = &mut reports[file_idx].1;
             report.issues.sort_by(|a, b| {
                 a.start
                     .cmp(&b.start)

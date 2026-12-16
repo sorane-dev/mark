@@ -8,7 +8,7 @@ use std::{
 
 use regex::Regex;
 use serde_json::{Value, json};
-use sorane_mark::{DocumentAnalysis, TextSpan};
+use sorane_mark::{DocumentAnalysis, PolicyItem, TextSpan};
 
 use super::{
     utf16::{Position, Range, Utf16Index},
@@ -460,4 +460,418 @@ pub(super) fn describe_workspace_target(doc: &WorkspaceDoc, frag: Option<&str>) 
         }
     }
     md
+}
+
+fn open_fence_before<'a>(text: &'a str, limit: usize) -> Option<(u8, usize, &'a str)> {
+    let mut open: Option<(u8, usize, &'a str)> = None;
+    for line in text[..limit].split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some((marker, min_len, _)) = open {
+            let run = trimmed.bytes().take_while(|&b| b == marker).count();
+            if run >= min_len && trimmed[run..].trim().is_empty() {
+                open = None;
+            }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let marker = trimmed.as_bytes()[0];
+            let len = trimmed.bytes().take_while(|&b| b == marker).count();
+            let lang = trimmed[len..].split_whitespace().next().unwrap_or("");
+            open = Some((marker, len, lang));
+        }
+    }
+    open
+}
+
+pub(super) fn is_policy_refs_body_context(text: &str, cursor: usize) -> bool {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+    let trimmed = text[line_start..cursor].trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        return false;
+    }
+    matches!(
+        open_fence_before(text, line_start),
+        Some((_, _, "policy-refs"))
+    )
+}
+
+pub(super) fn policy_ref_id_at(text: &str, cursor: usize) -> Option<(String, usize, usize)> {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+    let line_end = text[cursor..]
+        .find('\n')
+        .map_or(text.len(), |pos| cursor + pos);
+    let raw_line = &text[line_start..line_end];
+    let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    let Some((marker, min_len, "policy-refs")) = open_fence_before(text, line_start) else {
+        return None;
+    };
+    let trimmed_start = line.trim_start();
+    let run = trimmed_start.bytes().take_while(|&b| b == marker).count();
+    if run >= min_len && trimmed_start[run..].trim().is_empty() {
+        return None;
+    }
+
+    let mut rel = line.len() - trimmed_start.len();
+    if line[rel..].starts_with('-') {
+        let after_dash = &line[rel + 1..];
+        if after_dash.is_empty() || after_dash.starts_with(char::is_whitespace) {
+            rel += 1;
+            rel += after_dash.len() - after_dash.trim_start().len();
+        }
+    }
+    let slice = &line[rel..];
+    if slice.is_empty() || slice.starts_with('#') || slice.starts_with("refs:") {
+        return None;
+    }
+    let mut tok_base = rel;
+    let slice = if let Some(after_id) = slice.strip_prefix("id:") {
+        let ws = after_id.len() - after_id.trim_start().len();
+        tok_base += 3 + ws;
+        after_id.trim_start()
+    } else {
+        slice
+    };
+    if slice.is_empty() || slice.starts_with('#') {
+        return None;
+    }
+    let quote = slice.as_bytes()[0];
+    let (tok_start, tok_end) = if quote == b'"' || quote == b'\'' {
+        let close = slice[1..].find(quote as char)?;
+        (tok_base + 1, tok_base + 1 + close)
+    } else {
+        let end = slice
+            .find(|c: char| c.is_ascii_whitespace() || c == '#')
+            .unwrap_or(slice.len());
+        (tok_base, tok_base + end)
+    };
+    if tok_start >= tok_end {
+        return None;
+    }
+    let candidate = &line[tok_start..tok_end];
+    if candidate.ends_with(':') {
+        return None;
+    }
+    let rel_cursor = cursor.saturating_sub(line_start);
+    if rel_cursor <= tok_end && cursor <= line_start + line.len() {
+        Some((
+            candidate.to_owned(),
+            line_start + tok_start,
+            line_start + tok_end,
+        ))
+    } else {
+        None
+    }
+}
+
+pub(super) fn include_completion_context(prefix: &str) -> Option<&str> {
+    if let Some(pos) = prefix.rfind("{{")
+        && (pos == 0 || prefix.as_bytes()[pos - 1] != b'\\')
+        && !prefix[pos..].contains("}}")
+    {
+        let after = prefix[pos + 2..].trim_start();
+        if let Some(rest) = after.strip_prefix("include:") {
+            let partial = rest.trim_start();
+            if !partial.contains(char::is_whitespace) {
+                return Some(partial);
+            }
+        }
+    }
+    let trimmed = prefix.trim_start();
+    if let Some(after_colons) = trimmed.strip_prefix(":::") {
+        let rest = after_colons.trim_start_matches(':').trim_start();
+        if let Some(after_kw) = rest.strip_prefix("include")
+            && after_kw.chars().next().is_some_and(char::is_whitespace)
+        {
+            let partial = after_kw.trim_start();
+            if !partial.contains(char::is_whitespace) {
+                return Some(partial);
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn include_target_at(text: &str, cursor: usize) -> Option<(String, usize, usize)> {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+    if open_fence_before(text, line_start).is_some() {
+        return None;
+    }
+    let line_end = text[cursor..]
+        .find('\n')
+        .map_or(text.len(), |pos| cursor + pos);
+    let raw_line = &text[line_start..line_end];
+    let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+
+    let leading = line.len() - line.trim_start().len();
+    if line[leading..].starts_with(":::") {
+        let mut idx = leading + 3;
+        while idx < line.len() && line.as_bytes()[idx] == b':' {
+            idx += 1;
+        }
+        while idx < line.len() && line.as_bytes()[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if line[idx..].starts_with("include") {
+            let after_kw = idx + "include".len();
+            if after_kw < line.len() && line.as_bytes()[after_kw].is_ascii_whitespace() {
+                let mut path_start = after_kw;
+                while path_start < line.len() && line.as_bytes()[path_start].is_ascii_whitespace() {
+                    path_start += 1;
+                }
+                let path_end = line[path_start..]
+                    .find(char::is_whitespace)
+                    .map_or(line.len(), |p| path_start + p);
+                if path_start < path_end {
+                    let abs_start = line_start + path_start;
+                    let abs_end = line_start + path_end;
+                    if cursor >= abs_start && cursor <= abs_end {
+                        return Some((line[path_start..path_end].to_owned(), abs_start, abs_end));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut scan = 0usize;
+    while let Some(rel_open) = line[scan..].find("{{") {
+        let open = scan + rel_open;
+        if open > 0 && line.as_bytes()[open - 1] == b'\\' {
+            scan = open + 2;
+            continue;
+        }
+        let Some(rel_close) = line[open + 2..].find("}}") else {
+            break;
+        };
+        let close = open + 2 + rel_close;
+        let inner = &line[open + 2..close];
+        let trimmed_ws = inner.len() - inner.trim_start().len();
+        if let Some(after_inc) = inner[trimmed_ws..].strip_prefix("include:") {
+            let ws_after = after_inc.len() - after_inc.trim_start().len();
+            let path_trimmed = after_inc.trim();
+            if !path_trimmed.is_empty() && !path_trimmed.contains(char::is_whitespace) {
+                let path_start = open + 2 + trimmed_ws + "include:".len() + ws_after;
+                let path_end = path_start + path_trimmed.len();
+                if cursor >= line_start + open && cursor <= line_start + close + 2 {
+                    return Some((
+                        path_trimmed.to_owned(),
+                        line_start + path_start,
+                        line_start + path_end,
+                    ));
+                }
+            }
+        }
+        scan = close + 2;
+    }
+
+    None
+}
+
+pub(super) fn target_directive_completion_context(prefix: &str) -> Option<&str> {
+    let trimmed = prefix.trim_start();
+    let after_colons = trimmed.strip_prefix(":::")?;
+    let rest = after_colons.trim_start_matches(':').trim_start();
+    let after_kw = ["only", "exclude", "target"].iter().find_map(|kw| {
+        if rest
+            .get(..kw.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(kw))
+            && rest
+                .as_bytes()
+                .get(kw.len())
+                .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
+        {
+            rest.get(kw.len()..)
+        } else {
+            None
+        }
+    })?;
+    let args = after_kw.trim_start();
+    let partial = args
+        .rsplit(|c: char| c == ',' || c.is_ascii_whitespace() || c == '[')
+        .next()
+        .unwrap_or(args);
+    Some(partial)
+}
+
+pub(super) fn directive_hover_at(
+    text: &str,
+    cursor: usize,
+) -> Option<(&'static str, usize, usize)> {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+    if open_fence_before(text, line_start).is_some() {
+        return None;
+    }
+    let line_end = text[cursor..]
+        .find('\n')
+        .map_or(text.len(), |pos| cursor + pos);
+    let raw_line = &text[line_start..line_end];
+    let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    let leading = line.len() - line.trim_start().len();
+    if !line[leading..].starts_with(":::") {
+        return None;
+    }
+    let mut idx = leading + 3;
+    while idx < line.len() && line.as_bytes()[idx] == b':' {
+        idx += 1;
+    }
+    while idx < line.len() && line.as_bytes()[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    if idx >= line.len() {
+        return None;
+    }
+    let kw_rel_end = line[idx..]
+        .find(|c: char| c.is_ascii_whitespace() || c == '[')
+        .unwrap_or(line.len() - idx);
+    let kw_end = idx + kw_rel_end;
+    let abs_start = line_start + leading;
+    let abs_end = line_start + kw_end;
+    if cursor < abs_start || cursor > abs_end {
+        return None;
+    }
+    let kw = line[idx..kw_end].to_ascii_lowercase();
+    let doc = match kw.as_str() {
+        "only" | "target" => {
+            "**Target conditional block (`:::only`)**\n\nRenders inner content only when at least one listed target is active in `RenderOptions.targets` or front matter `targets:`."
+        }
+        "exclude" => {
+            "**Target exclusion block (`:::exclude`)**\n\nOmits inner content when any listed target is active in `RenderOptions.targets` or front matter `targets:`."
+        }
+        "slide-only" | "slides-only" => {
+            "**Slide edition block (`:::slide-only`)**\n\nIncluded only when targeting `slides` or `pptx` editions (omitted from `doc`, `handout`, `full`, and `list`)."
+        }
+        "summary-only" => {
+            "**Summary edition block (`:::summary-only`)**\n\nIncluded only when the `summary` target is active."
+        }
+        "rag-only" => {
+            "**RAG edition block (`:::rag-only`)**\n\nIncluded only when the `rag` target is active."
+        }
+        "include" => {
+            "**Markdown include directive (`:::include`)**\n\nExpands the referenced Markdown snippet (stripping its front matter) before parsing."
+        }
+        "notes" | "speaker-notes" => {
+            "**Speaker notes container (`:::notes`)**\n\nHidden from standard outputs unless `preserve_speaker_notes` is enabled."
+        }
+        "internal-only" => {
+            "**Internal edition block (`:::internal-only`)**\n\nIncluded only for the `internal` audience edition and omitted from `external` outputs."
+        }
+        "redacted" => {
+            "**Redacted block (`:::redacted`)**\n\nShown in `internal` editions and replaced with `[REDACTED]` in `external` outputs."
+        }
+        "instructor-only" => {
+            "**Instructor edition block (`:::instructor-only`)**\n\nIncluded only when `manual_profile = \"instructor\"` and omitted for `student`."
+        }
+        "answer" => {
+            "**Exercise answer block (`:::answer`)**\n\nShown in `instructor` editions and replaced with an answer blank for `student`."
+        }
+        _ => return None,
+    };
+    Some((doc, abs_start, abs_end))
+}
+
+pub(super) fn format_policy_hover(item: &PolicyItem, source_label: Option<&str>) -> String {
+    let mut md = format!("**Policy `{}`**: {}", item.id, item.title);
+    if let Some(source) = source_label {
+        md.push_str(&format!(" (`{source}`)"));
+    }
+    if let Some(brief) = &item.brief {
+        md.push_str(&format!("\n\n{brief}"));
+    } else if let Some(first) = item.overview.first() {
+        md.push_str(&format!("\n\n{first}"));
+    }
+    let mut details = Vec::new();
+    if let Some(pillar) = &item.pillar {
+        details.push(format!("- Pillar: {pillar}"));
+    }
+    if let Some(category) = &item.category {
+        details.push(format!("- Category: {category}"));
+    }
+    if let Some(lead) = &item.lead_ministry {
+        details.push(format!("- Lead: {lead}"));
+    }
+    if let Some(deadline) = &item.deadline {
+        details.push(format!("- Deadline: {deadline}"));
+    }
+    if !item.tags.is_empty() {
+        details.push(format!("- Tags: {}", item.tags.join(", ")));
+    }
+    if !details.is_empty() {
+        md.push_str(&format!("\n\n{}", details.join("\n")));
+    }
+    md
+}
+
+pub(super) fn extract_target_tokens_from_source(
+    source: &str,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let mut fence_char: Option<u8> = None;
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if let Some(fc) = fence_char {
+            if trimmed.bytes().take_while(|&b| b == fc).count() >= 3
+                && trimmed.bytes().all(|b| b == fc || b.is_ascii_whitespace())
+            {
+                fence_char = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence_char = Some(b'`');
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence_char = Some(b'~');
+            continue;
+        }
+        let Some(after) = trimmed.strip_prefix(":::") else {
+            continue;
+        };
+        let info = after.trim_start_matches(':').trim();
+        if info.is_empty() {
+            continue;
+        }
+        let lower = info.to_ascii_lowercase();
+        if matches!(lower.as_str(), "slide-only" | "slides-only") {
+            out.insert("slides".into());
+            out.insert("pptx".into());
+            continue;
+        }
+        if lower == "summary-only" {
+            out.insert("summary".into());
+            continue;
+        }
+        if lower == "rag-only" {
+            out.insert("rag".into());
+            continue;
+        }
+        let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
+            if info
+                .get(..kw.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
+                && info
+                    .as_bytes()
+                    .get(kw.len())
+                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
+            {
+                info.get(kw.len()..).map(str::trim)
+            } else {
+                None
+            }
+        });
+        let Some(rest) = rest else {
+            continue;
+        };
+        let inner = if let Some(bracketed) = rest.strip_prefix('[') {
+            match bracketed.find(']') {
+                Some(end) if bracketed[end + 1..].trim().is_empty() => &bracketed[..end],
+                _ => continue,
+            }
+        } else {
+            rest
+        };
+        for tok in inner.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+            let norm = tok.trim().to_ascii_lowercase();
+            if !norm.is_empty() {
+                out.insert(norm);
+            }
+        }
+    }
 }

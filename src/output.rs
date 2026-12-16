@@ -5,8 +5,8 @@
 use serde::Deserialize;
 
 use crate::{
-    BASE_CSS, Document, Heading, Metadata, MetadataError, RenderOptions, Theme, ThemeStylesheet,
-    inline::escape, publication, render, render_with_theme, select_body,
+    BASE_CSS, Document, Heading, Metadata, MetadataError, RenderOptions, Renderer, Theme,
+    ThemeStylesheet, inline::escape, publication, select_body,
 };
 
 const STANDALONE_LAYOUT_CSS: &str = "\
@@ -213,20 +213,9 @@ pub fn render_standalone(
     theme: Option<&Theme>,
     standalone: &StandaloneOptions,
 ) -> Result<String, MetadataError> {
-    match theme {
-        Some(theme) => {
-            let themed = render_with_theme(source, options, theme)?;
-            Ok(standalone_html_from_document(
-                &themed.document,
-                Some(&themed.stylesheet),
-                standalone,
-            ))
-        }
-        None => {
-            let document = render(source, options)?;
-            Ok(standalone_html_from_document(&document, None, standalone))
-        }
-    }
+    Renderer::with_options(options)
+        .theme_opt(theme)
+        .render_standalone(source, standalone)
 }
 
 /// Wrap an already rendered [`Document`] (and optional [`ThemeStylesheet`]) into a standalone HTML5 page.

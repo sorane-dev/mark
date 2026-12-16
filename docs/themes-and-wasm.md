@@ -91,12 +91,13 @@ document, while page chrome and webfont delivery belong to the host.
 
 ## Extensibility, caching, and Web Component (`@sorane/mark`)
 
-- **Rust custom fences and cache**: implement `FenceRenderer` (or pass a
+- **Unified builder (`Renderer`)**: `Renderer::new()` / `Renderer::with_options(&options)` combines `.theme(&t)`, `.theme_pair(&light, &dark)`, and `.render` / `.render_with_extensions` / `.render_standalone` into a single `Clone + Send + Sync` entry point returning `RenderedDocument`.
+- **Rust custom fences and thread-safe cache**: implement `FenceRenderer` (or pass a
   closure) and attach `MemoryFenceCache`, `DiskFenceCache` (non-wasm persistent sharded cache),
-  or a custom `FenceCache` via `RenderExtensions`:
-  - `render_with_extensions`, `render_with_theme_and_extensions`,
-    `render_standalone_with_extensions`, `render_with_theme_pair_and_extensions`, and
-    `render_standalone_with_theme_pair_and_extensions`
+  a `Mutex<C>` wrapper (`&Mutex<MemoryFenceCache>` / `&Mutex<DiskFenceCache>`) for multi-threaded
+  `std::thread::scope` batches, or a custom `FenceCache` via `RenderExtensions`:
+  - `Renderer::render_with_extensions`, `Renderer::render_standalone_with_extensions`
+    (alongside the existing `render_*_with_extensions` free functions)
   - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
     FNV-1a key covering crate version, theme fingerprint, fence info, and source.
 - **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
@@ -106,8 +107,10 @@ document, while page chrome and webfont delivery belong to the host.
 - **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
   Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
   theming, supporting `value`, `audience`, `manual-profile`, `heading-ids`,
-  `critic-markup`, `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
-  `theme-yaml`, `highlight` attributes, and `<script type="text/markdown">` children.
+  `critic-markup`, `targets`, `preserve-speaker-notes`,
+  `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
+  `theme-yaml`, `highlight` attributes (and `targets` / `preserveSpeakerNotes` JS properties),
+  and `<script type="text/markdown">` children.
 
 
 ## Split WebAssembly for previews
@@ -117,6 +120,7 @@ installed, build the loader and its modules from this checkout:
 
 ```sh
 wasm/build.sh dist/markup-wasm
+node scripts/report-wasm-sizes.mjs dist/markup-wasm --check-budgets
 ```
 
 Serve the output directory with its subdirectories intact and use the

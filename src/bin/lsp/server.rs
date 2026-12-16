@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     process::ExitCode,
     sync::LazyLock,
@@ -11,7 +11,8 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sorane_mark::{
-    DocumentAnalysis, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions, analyze, lint,
+    DocumentAnalysis, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions, analyze,
+    extract_policies_from_fences, lint, lint_workspace,
 };
 
 use super::{
@@ -79,7 +80,7 @@ impl Server {
                         "documentSymbolProvider": true,
                         "workspaceSymbolProvider": true,
                         "completionProvider": {
-                            "triggerCharacters": ["#", "@", "[", "{", ":", "/", "(", "`", "="]
+                            "triggerCharacters": ["#", "@", "[", "{", ":", "/", "(", "`", "=", ","]
                         },
                         "definitionProvider": true,
                         "hoverProvider": true,
@@ -314,7 +315,26 @@ impl Server {
 
     fn publish_diagnostics(&self, uri: &str, text: &str) -> Value {
         let index = Utf16Index::new(text);
-        let diagnostics: Vec<Value> = match lint(text, &self.render_options, &self.lint_options) {
+        let docs: Vec<_> = self.workspace.docs().collect();
+        let lint_result = if (2..=200).contains(&docs.len())
+            && let Some(target_idx) = docs.iter().position(|d| d.uri == uri)
+        {
+            let pairs: Vec<(&str, &str)> = docs
+                .iter()
+                .map(|d| {
+                    let src = if d.uri == uri { text } else { d.text.as_str() };
+                    (d.rel_path.as_str(), src)
+                })
+                .collect();
+            match lint_workspace(&pairs, &self.render_options, &self.lint_options) {
+                Ok(mut ws) => Ok(ws.files.swap_remove(target_idx).report),
+                Err(LintError::Metadata(_)) => lint(text, &self.render_options, &self.lint_options),
+                Err(err) => Err(err),
+            }
+        } else {
+            lint(text, &self.render_options, &self.lint_options)
+        };
+        let diagnostics: Vec<Value> = match lint_result {
             Ok(report) => report
                 .issues
                 .into_iter()
@@ -373,6 +393,156 @@ impl Server {
             return items;
         }
         let analysis = analyze(text, &self.render_options).ok();
+
+        if let Some(partial) = target_directive_completion_context(prefix) {
+            let mut targets = BTreeSet::new();
+            for t in &self.render_options.targets {
+                let norm = t.trim().to_ascii_lowercase();
+                if !norm.is_empty() {
+                    targets.insert(norm);
+                }
+            }
+            if let Some(ref analysis) = analysis
+                && let Some(meta) = analysis.metadata.as_ref()
+                && let Some(val) = meta.values.get("targets")
+            {
+                match val {
+                    Value::Array(arr) => {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                let norm = s.trim().to_ascii_lowercase();
+                                if !norm.is_empty() {
+                                    targets.insert(norm);
+                                }
+                            }
+                        }
+                    }
+                    Value::String(s) => {
+                        for part in s.split(',') {
+                            let norm = part.trim().to_ascii_lowercase();
+                            if !norm.is_empty() {
+                                targets.insert(norm);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            extract_target_tokens_from_source(text, &mut targets);
+            for doc in self.workspace.docs() {
+                extract_target_tokens_from_source(&doc.text, &mut targets);
+                if let Some(ref a) = doc.analysis
+                    && let Some(meta) = a.metadata.as_ref()
+                    && let Some(Value::Array(arr)) = meta.values.get("targets")
+                {
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            let norm = s.trim().to_ascii_lowercase();
+                            if !norm.is_empty() {
+                                targets.insert(norm);
+                            }
+                        }
+                    }
+                }
+            }
+            for preset in [
+                "doc", "slides", "summary", "full", "rag", "internal", "external", "web", "print",
+            ] {
+                targets.insert(preset.to_owned());
+            }
+            let partial_lower = partial.to_ascii_lowercase();
+            return targets
+                .into_iter()
+                .filter(|t| t.starts_with(&partial_lower))
+                .map(|t| {
+                    json!({
+                        "label": t,
+                        "kind": 12,
+                        "detail": "publication target"
+                    })
+                })
+                .collect();
+        }
+
+        if let Some(partial) = include_completion_context(prefix) {
+            let current_dir = self
+                .workspace
+                .get(uri)
+                .and_then(|d| d.path.as_ref())
+                .and_then(|p| p.parent().map(PathBuf::from))
+                .or_else(|| uri_to_path(uri).and_then(|p| p.parent().map(PathBuf::from)));
+            let mut seen = HashSet::new();
+            let mut items = Vec::new();
+            for doc in self.workspace.docs() {
+                if doc.uri == uri {
+                    continue;
+                }
+                let rel = match (&current_dir, &doc.path) {
+                    (Some(from_dir), Some(to_file)) => relative_path_between(from_dir, to_file),
+                    _ => doc.rel_path.clone(),
+                };
+                if !rel.starts_with(partial) || !seen.insert(rel.clone()) {
+                    continue;
+                }
+                let mut item = json!({
+                    "label": rel,
+                    "kind": 17,
+                    "detail": doc.rel_path
+                });
+                if let Some(title) = doc_title(doc) {
+                    item["documentation"] = json!(title);
+                }
+                items.push(item);
+            }
+            for key in self.render_options.includes.keys() {
+                if !partial.starts_with("./") && key.starts_with("./") {
+                    continue;
+                }
+                if !key.starts_with(partial) || !seen.insert(key.clone()) {
+                    continue;
+                }
+                items.push(json!({
+                    "label": key,
+                    "kind": 17,
+                    "detail": "host include"
+                }));
+            }
+            return items;
+        }
+
+        if is_policy_refs_body_context(text, cursor) {
+            let mut seen = HashSet::new();
+            let mut items = Vec::new();
+            for (doc, policy, _) in self.workspace.all_policies() {
+                if seen.insert(policy.id.clone()) {
+                    items.push(json!({
+                        "label": policy.id,
+                        "kind": 18,
+                        "detail": format!("{} ({})", policy.title, doc.rel_path),
+                        "documentation": {
+                            "kind": "markdown",
+                            "value": format_policy_hover(policy, Some(&doc.rel_path))
+                        }
+                    }));
+                }
+            }
+            if let Some(ref analysis) = analysis {
+                for (policy, _) in extract_policies_from_fences(&analysis.fences) {
+                    if seen.insert(policy.id.clone()) {
+                        items.push(json!({
+                            "label": policy.id,
+                            "kind": 18,
+                            "detail": policy.title,
+                            "documentation": {
+                                "kind": "markdown",
+                                "value": format_policy_hover(&policy, None)
+                            }
+                        }));
+                    }
+                }
+            }
+            return items;
+        }
 
         if is_unclosed_prefix(prefix, "[[term:", &["]]", "|"]) {
             return self
@@ -520,6 +690,35 @@ impl Server {
                     }
                 }
             }
+            let mut seen_policies = HashSet::new();
+            for (doc, policy, _) in self.workspace.all_policies() {
+                if seen_policies.insert(policy.id.clone()) {
+                    items.push(json!({
+                        "label": format!("policy:{}", policy.id),
+                        "kind": 18,
+                        "detail": format!("{} ({})", policy.title, doc.rel_path),
+                        "documentation": {
+                            "kind": "markdown",
+                            "value": format_policy_hover(policy, Some(&doc.rel_path))
+                        }
+                    }));
+                }
+            }
+            if let Some(analysis) = &analysis {
+                for (policy, _) in extract_policies_from_fences(&analysis.fences) {
+                    if seen_policies.insert(policy.id.clone()) {
+                        items.push(json!({
+                            "label": format!("policy:{}", policy.id),
+                            "kind": 18,
+                            "detail": policy.title,
+                            "documentation": {
+                                "kind": "markdown",
+                                "value": format_policy_hover(&policy, None)
+                            }
+                        }));
+                    }
+                }
+            }
             return items;
         }
 
@@ -576,12 +775,13 @@ impl Server {
     fn definition(&self, uri: &str, text: &str, position: Position) -> Option<Value> {
         let index = Utf16Index::new(text);
         let cursor = index.position_to_byte(position);
-        let analysis = analyze(text, &self.render_options).ok()?;
+        let analysis = analyze(text, &self.render_options).ok();
 
-        if let Some(link) = analysis
-            .links
-            .iter()
-            .find(|l| span_contains(&l.span, cursor))
+        if let Some(ref analysis) = analysis
+            && let Some(link) = analysis
+                .links
+                .iter()
+                .find(|l| span_contains(&l.span, cursor))
         {
             match link.kind {
                 LinkKind::Markdown => {
@@ -589,7 +789,7 @@ impl Server {
                         if frag.is_empty() {
                             return None;
                         }
-                        let target_span = find_anchor_span(&analysis, frag)?;
+                        let target_span = find_anchor_span(analysis, frag)?;
                         return Some(json!({
                             "uri": uri,
                             "range": index.span_to_range(target_span.start, target_span.end)
@@ -624,8 +824,31 @@ impl Server {
                     let target_doc = self.workspace.resolve_wikilink(uri, note_part)?;
                     return Some(doc_target_location(target_doc, frag));
                 }
-                LinkKind::CrossRef | LinkKind::MystRef => {
-                    let target_span = find_anchor_span(&analysis, &link.target)?;
+                LinkKind::CrossRef => {
+                    if let Some(policy_id) = link.target.strip_prefix("policy:") {
+                        if let Some((target_doc, _, span)) = self.workspace.find_policy(policy_id) {
+                            return Some(json!({
+                                "uri": target_doc.uri,
+                                "range": Utf16Index::new(&target_doc.text)
+                                    .span_to_range(span.start, span.end)
+                            }));
+                        }
+                        let (_, span) = extract_policies_from_fences(&analysis.fences)
+                            .into_iter()
+                            .find(|(item, _)| item.id == policy_id)?;
+                        return Some(json!({
+                            "uri": uri,
+                            "range": index.span_to_range(span.start, span.end)
+                        }));
+                    }
+                    let target_span = find_anchor_span(analysis, &link.target)?;
+                    return Some(json!({
+                        "uri": uri,
+                        "range": index.span_to_range(target_span.start, target_span.end)
+                    }));
+                }
+                LinkKind::MystRef => {
+                    let target_span = find_anchor_span(analysis, &link.target)?;
                     return Some(json!({
                         "uri": uri,
                         "range": index.span_to_range(target_span.start, target_span.end)
@@ -635,36 +858,59 @@ impl Server {
             }
         }
 
-        for footnote in &analysis.footnotes {
-            if footnote
-                .references
-                .iter()
-                .any(|span| span_contains(span, cursor))
-                && let Some(def) = footnote.defined.first()
+        if let Some((ref_id, _, _)) = policy_ref_id_at(text, cursor) {
+            if let Some((target_doc, _, span)) = self.workspace.find_policy(&ref_id) {
+                return Some(json!({
+                    "uri": target_doc.uri,
+                    "range": Utf16Index::new(&target_doc.text).span_to_range(span.start, span.end)
+                }));
+            }
+            if let Some(ref analysis) = analysis
+                && let Some((_, span)) = extract_policies_from_fences(&analysis.fences)
+                    .into_iter()
+                    .find(|(item, _)| item.id == ref_id)
             {
                 return Some(json!({
                     "uri": uri,
-                    "range": index.span_to_range(def.start, def.end)
+                    "range": index.span_to_range(span.start, span.end)
                 }));
             }
         }
 
-        if let Some((_, key, _)) = placeholder_at(text, cursor)
-            && let Some(vars) = analysis
-                .metadata
-                .as_ref()
-                .and_then(|m| m.values.get("vars"))
-            && lookup_var(vars, key).is_some()
+        if let Some((inc_path, _, _)) = include_target_at(text, cursor)
+            && let Some(target_doc) = self.workspace.resolve_include(uri, &inc_path)
         {
-            let (start, end) = find_var_definition_span(text, key);
-            return Some(json!({
-                "uri": uri,
-                "range": index.span_to_range(start, end)
-            }));
+            return Some(doc_target_location(target_doc, None));
         }
 
-        if let Some(h) = fence_hover(text, cursor, &index) {
-            return Some(h);
+        if let Some(ref analysis) = analysis {
+            for footnote in &analysis.footnotes {
+                if footnote
+                    .references
+                    .iter()
+                    .any(|span| span_contains(span, cursor))
+                    && let Some(def) = footnote.defined.first()
+                {
+                    return Some(json!({
+                        "uri": uri,
+                        "range": index.span_to_range(def.start, def.end)
+                    }));
+                }
+            }
+
+            if let Some((_, key, _)) = placeholder_at(text, cursor)
+                && let Some(vars) = analysis
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.values.get("vars"))
+                && lookup_var(vars, key).is_some()
+            {
+                let (start, end) = find_var_definition_span(text, key);
+                return Some(json!({
+                    "uri": uri,
+                    "range": index.span_to_range(start, end)
+                }));
+            }
         }
 
         None
@@ -673,12 +919,13 @@ impl Server {
     fn hover(&self, uri: &str, text: &str, position: Position) -> Option<Value> {
         let index = Utf16Index::new(text);
         let cursor = index.position_to_byte(position);
-        let analysis = analyze(text, &self.render_options).ok()?;
+        let analysis = analyze(text, &self.render_options).ok();
 
-        if let Some(link) = analysis
-            .links
-            .iter()
-            .find(|l| span_contains(&l.span, cursor))
+        if let Some(ref analysis) = analysis
+            && let Some(link) = analysis
+                .links
+                .iter()
+                .find(|l| span_contains(&l.span, cursor))
         {
             let range = index.span_to_range(link.span.start, link.span.end);
             let value = match link.kind {
@@ -698,7 +945,7 @@ impl Server {
                         if frag.is_empty() {
                             return None;
                         }
-                        describe_anchor(&analysis, frag)?
+                        describe_anchor(analysis, frag)?
                     } else {
                         let target_doc = self.workspace.resolve_relative_link(uri, &link.target)?;
                         let frag = link
@@ -729,9 +976,23 @@ impl Server {
                     let target_doc = self.workspace.resolve_wikilink(uri, note_part)?;
                     describe_workspace_target(target_doc, frag)
                 }
-                LinkKind::CrossRef | LinkKind::MystRef => describe_anchor(&analysis, &link.target)?,
+                LinkKind::CrossRef => {
+                    if let Some(policy_id) = link.target.strip_prefix("policy:") {
+                        if let Some((target_doc, item, _)) = self.workspace.find_policy(policy_id) {
+                            format_policy_hover(item, Some(&target_doc.rel_path))
+                        } else {
+                            let (item, _) = extract_policies_from_fences(&analysis.fences)
+                                .into_iter()
+                                .find(|(item, _)| item.id == policy_id)?;
+                            format_policy_hover(&item, None)
+                        }
+                    } else {
+                        describe_anchor(analysis, &link.target)?
+                    }
+                }
+                LinkKind::MystRef => describe_anchor(analysis, &link.target)?,
                 LinkKind::Citation => {
-                    let known = self.collect_citation_keys(Some(&analysis));
+                    let known = self.collect_citation_keys(Some(analysis));
                     let keys = citation_keys_from_raw(&link.target);
                     let lines: Vec<String> = keys
                         .into_iter()
@@ -753,38 +1014,117 @@ impl Server {
             }));
         }
 
-        for footnote in &analysis.footnotes {
-            if let Some(ref_span) = footnote
-                .references
-                .iter()
-                .find(|span| span_contains(span, cursor))
-                && let Some(def) = footnote.defined.first()
-            {
-                let snippet = text.get(def.start..def.end).unwrap_or("").trim();
+        if let Some((ref_id, start, end)) = policy_ref_id_at(text, cursor) {
+            let md = if let Some((target_doc, item, _)) = self.workspace.find_policy(&ref_id) {
+                Some(format_policy_hover(item, Some(&target_doc.rel_path)))
+            } else {
+                analysis.as_ref().and_then(|a| {
+                    extract_policies_from_fences(&a.fences)
+                        .into_iter()
+                        .find(|(item, _)| item.id == ref_id)
+                        .map(|(item, _)| format_policy_hover(&item, None))
+                })
+            };
+            if let Some(value) = md {
                 return Some(json!({
                     "contents": {
                         "kind": "markdown",
-                        "value": format!("**Footnote `[^{}]`** (line {})\n\n{}", footnote.label, def.line, snippet)
+                        "value": value
                     },
-                    "range": index.span_to_range(ref_span.start, ref_span.end)
+                    "range": index.span_to_range(start, end)
                 }));
             }
         }
 
-        if let Some((span, key, _)) = placeholder_at(text, cursor)
-            && let Some(vars) = analysis
-                .metadata
-                .as_ref()
-                .and_then(|m| m.values.get("vars"))
-            && let Some(value) = lookup_var(vars, key)
-        {
+        if let Some((inc_path, start, end)) = include_target_at(text, cursor) {
+            let md = if let Some(target_doc) = self.workspace.resolve_include(uri, &inc_path) {
+                let header = describe_workspace_target(target_doc, None);
+                let snippet: String = target_doc
+                    .text
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if snippet.is_empty() {
+                    header
+                } else {
+                    format!("{header}\n\n```markdown\n{snippet}\n```")
+                }
+            } else if let Some(raw) = self.render_options.includes.get(&inc_path).or_else(|| {
+                self.render_options
+                    .includes
+                    .get(inc_path.strip_prefix("./").unwrap_or(&inc_path))
+            }) {
+                let snippet: String = raw
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if snippet.is_empty() {
+                    format!("**Include** `{inc_path}`")
+                } else {
+                    format!("**Include** `{inc_path}`\n\n```markdown\n{snippet}\n```")
+                }
+            } else {
+                String::new()
+            };
+            if !md.is_empty() {
+                return Some(json!({
+                    "contents": {
+                        "kind": "markdown",
+                        "value": md
+                    },
+                    "range": index.span_to_range(start, end)
+                }));
+            }
+        }
+
+        if let Some((doc_md, start, end)) = directive_hover_at(text, cursor) {
             return Some(json!({
                 "contents": {
                     "kind": "markdown",
-                    "value": format!("**Front matter variable** `{{{key}}}`\n\nValue: `{value}`")
+                    "value": doc_md
                 },
-                "range": index.span_to_range(span.start, span.end)
+                "range": index.span_to_range(start, end)
             }));
+        }
+
+        if let Some(ref analysis) = analysis {
+            for footnote in &analysis.footnotes {
+                if let Some(ref_span) = footnote
+                    .references
+                    .iter()
+                    .find(|span| span_contains(span, cursor))
+                    && let Some(def) = footnote.defined.first()
+                {
+                    let snippet = text.get(def.start..def.end).unwrap_or("").trim();
+                    return Some(json!({
+                        "contents": {
+                            "kind": "markdown",
+                            "value": format!("**Footnote `[^{}]`** (line {})\n\n{}", footnote.label, def.line, snippet)
+                        },
+                        "range": index.span_to_range(ref_span.start, ref_span.end)
+                    }));
+                }
+            }
+
+            if let Some((span, key, _)) = placeholder_at(text, cursor)
+                && let Some(vars) = analysis
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.values.get("vars"))
+                && let Some(value) = lookup_var(vars, key)
+            {
+                return Some(json!({
+                    "contents": {
+                        "kind": "markdown",
+                        "value": format!("**Front matter variable** `{{{key}}}`\n\nValue: `{value}`")
+                    },
+                    "range": index.span_to_range(span.start, span.end)
+                }));
+            }
         }
 
         if let Some(h) = fence_hover(text, cursor, &index) {

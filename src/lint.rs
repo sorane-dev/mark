@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Audience, DiagnosticKind, MetadataError, RenderOptions,
-    analyze::{AnalysisContext, LinkKind, analyze_internal},
+    analyze::{AnalysisContext, LinkKind, TextSpan, analyze_internal},
 };
 
 const CUSTOM_REGEX_SIZE_LIMIT: usize = 1 << 20;
@@ -193,22 +193,42 @@ pub fn lint(
 ) -> Result<LintReport, LintError> {
     let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
     let ctx = analyze_internal(source, render_options)?;
+    lint_with_context(
+        source,
+        render_options,
+        lint_options,
+        &ctx,
+        &custom_patterns,
+        true,
+    )
+}
+
+pub(crate) fn lint_with_context(
+    source: &str,
+    render_options: &RenderOptions,
+    lint_options: &LintOptions,
+    ctx: &AnalysisContext<'_>,
+    custom_patterns: &[Regex],
+    run_single_file_policy_and_includes: bool,
+) -> Result<LintReport, LintError> {
     let mut issues = Vec::new();
 
-    check_heading_level_skip(&ctx, lint_options, &mut issues);
-    check_duplicate_heading(&ctx, lint_options, &mut issues);
-    check_broken_fragment_link(&ctx, lint_options, &mut issues);
-    check_unused_footnote(&ctx, lint_options, &mut issues);
-    check_render_diagnostics(source, render_options, lint_options, &ctx, &mut issues)?;
-    check_missing_image_alt(&ctx, lint_options, &mut issues);
-    check_missing_diagram_alt(&ctx, lint_options, &mut issues);
-    check_empty_link_text(&ctx, lint_options, &mut issues);
-    check_generic_link_text(&ctx, lint_options, &mut issues);
-    check_empty_table_header(&ctx, lint_options, &mut issues);
-    check_draft_marker(&ctx, lint_options, &mut issues);
-    check_potential_secret(&ctx, lint_options, &custom_patterns, &mut issues);
-    check_policy_catalog(&ctx, lint_options, &mut issues);
-    check_unresolved_includes(&ctx, lint_options, &mut issues);
+    check_heading_level_skip(ctx, lint_options, &mut issues);
+    check_duplicate_heading(ctx, lint_options, &mut issues);
+    check_broken_fragment_link(ctx, lint_options, &mut issues);
+    check_unused_footnote(ctx, lint_options, &mut issues);
+    check_render_diagnostics(source, render_options, lint_options, ctx, &mut issues)?;
+    check_missing_image_alt(ctx, lint_options, &mut issues);
+    check_missing_diagram_alt(ctx, lint_options, &mut issues);
+    check_empty_link_text(ctx, lint_options, &mut issues);
+    check_generic_link_text(ctx, lint_options, &mut issues);
+    check_empty_table_header(ctx, lint_options, &mut issues);
+    check_draft_marker(ctx, lint_options, &mut issues);
+    check_potential_secret(ctx, lint_options, custom_patterns, &mut issues);
+    if run_single_file_policy_and_includes {
+        check_policy_catalog(ctx, lint_options, &mut issues);
+        check_unresolved_includes(ctx, lint_options, &mut issues);
+    }
 
     issues.sort_by(|a, b| {
         a.start
@@ -313,11 +333,12 @@ fn rule_description(rule: &str) -> &str {
         "duplicate-policy-id" => "Policy ID is defined more than once",
         "unresolved-policy-ref" => "Referenced policy ID does not exist",
         "unresolved-include" => "Include directive path was not provided by host",
+        "circular-include" => "Include directives form a dependency cycle",
         _ => rule,
     }
 }
 
-fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError> {
+pub(crate) fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError> {
     patterns
         .iter()
         .map(|pattern| {
@@ -898,23 +919,16 @@ fn check_policy_catalog(
     }
 }
 
-fn check_unresolved_includes(
-    ctx: &AnalysisContext<'_>,
-    options: &LintOptions,
-    issues: &mut Vec<LintIssue>,
-) {
-    let Some(severity) = effective_severity(options, "unresolved-include", LintSeverity::Warning)
-    else {
-        return;
-    };
+pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, TextSpan)> {
     let text = ctx.body.text.as_ref();
     if !text.contains(":::") && !text.contains("{{include:") && !text.contains("{{ include:") {
-        return;
+        return Vec::new();
     }
     static INLINE_INC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("inline include pattern")
     });
     let literals = crate::publication::code_ranges(text);
+    let mut out = Vec::new();
     let mut offset = 0usize;
     for line in text.split_inclusive('\n') {
         let begin = offset;
@@ -926,13 +940,7 @@ fn check_unresolved_includes(
             let orig_start = ctx.body.original(begin);
             let orig_end = ctx.body.original(offset).max(orig_start);
             let span = ctx.line_index.span_of(orig_start, orig_end);
-            push_span_issue(
-                issues,
-                "unresolved-include",
-                severity,
-                &span,
-                format!("unresolved include path {path:?}"),
-            );
+            out.push((path.to_owned(), span));
             continue;
         }
         if line.contains("include:") {
@@ -945,14 +953,29 @@ fn check_unresolved_includes(
                 let orig_start = ctx.body.original(at);
                 let orig_end = ctx.body.original(begin + whole.end()).max(orig_start);
                 let span = ctx.line_index.span_of(orig_start, orig_end);
-                push_span_issue(
-                    issues,
-                    "unresolved-include",
-                    severity,
-                    &span,
-                    format!("unresolved include path {:?}", &cap[1]),
-                );
+                out.push((cap[1].to_owned(), span));
             }
         }
+    }
+    out
+}
+
+fn check_unresolved_includes(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let Some(severity) = effective_severity(options, "unresolved-include", LintSeverity::Warning)
+    else {
+        return;
+    };
+    for (path, span) in extract_include_refs(ctx) {
+        push_span_issue(
+            issues,
+            "unresolved-include",
+            severity,
+            &span,
+            format!("unresolved include path {path:?}"),
+        );
     }
 }

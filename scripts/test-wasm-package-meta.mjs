@@ -34,11 +34,20 @@ const buildScript = readFileSync(resolve(root, "wasm/build.sh"), "utf8");
 assert.ok(buildScript.includes("./themes/*"), "wasm/build.sh exports ./themes/*");
 assert.ok(buildScript.includes("README.md"), "wasm/build.sh bundles README.md");
 
+const elementTypes = readFileSync(resolve(root, "wasm/element.d.mts"), "utf8");
+assert.ok(elementTypes.includes("targets:"), "element.d.mts declares targets");
+assert.ok(
+  elementTypes.includes("preserveSpeakerNotes:"),
+  "element.d.mts declares preserveSpeakerNotes",
+);
+
 const { SoraneMarkElement } = await import(
   pathToFileURL(resolve(root, "wasm/element.mjs")).href
 );
 assert.ok(SoraneMarkElement.observedAttributes.includes("theme"));
 assert.ok(SoraneMarkElement.observedAttributes.includes("highlight"));
+assert.ok(SoraneMarkElement.observedAttributes.includes("targets"));
+assert.ok(SoraneMarkElement.observedAttributes.includes("preserve-speaker-notes"));
 
 let activeListeners = 0;
 let prefersDark = false;
@@ -108,6 +117,25 @@ try {
   prefersDark = true;
   currentListener({ matches: true });
   assert.equal(renderCalls, beforeChange + 1, "matchMedia change re-renders auto element");
+
+  const beforeTargetsAttr = renderCalls;
+  el.setAttr("targets", "doc, slides");
+  el.setAttr("preserve-speaker-notes", "");
+  assert.equal(
+    renderCalls,
+    beforeTargetsAttr + 2,
+    "targets and preserve-speaker-notes attribute changes trigger re-render",
+  );
+
+  el.targets = ["Slides", "summary"];
+  el.preserveSpeakerNotes = false;
+  assert.deepEqual(el.targets, ["Slides", "summary"]);
+  assert.equal(el.preserveSpeakerNotes, false);
+  assert.equal(
+    renderCalls,
+    beforeTargetsAttr + 4,
+    "targets and preserveSpeakerNotes property setters trigger re-render",
+  );
 
   el.theme = "light";
   assert.equal(activeListeners, 0, "switching from auto to light unregisters matchMedia listener");
