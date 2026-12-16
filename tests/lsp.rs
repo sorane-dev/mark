@@ -1330,3 +1330,456 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+#[test]
+fn lsp_phase3_references_rename_inlay_links_folding_and_incremental_sync() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("sorane-lsp-p3-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(dir.join("snippets")).unwrap();
+    let _guard = LspTempDir(dir.clone());
+
+    let snippet_path = dir.join("snippets/note.md");
+    let policies_path = dir.join("policies.md");
+    let guide_path = dir.join("guide.md");
+
+    let snippet_text = "# 共通注記 {#common-note}\n\n注記本文\n";
+    let policies_text = concat!(
+        "# Policies\n\n",
+        "```policy\n",
+        "id: POL-10\n",
+        "title: Zero Trust\n",
+        "brief: Enforce auth.\n",
+        "```\n\n",
+        "[Guide Top](guide.md#guide-top)\n",
+    );
+    let guide_text = concat!(
+        "---\n",
+        "title: Phase 3 Guide\n",
+        "target: doc\n",
+        "vars:\n",
+        "  owner: Platform Team\n",
+        "---\n\n",
+        "# ガイド {#guide-top}\n\n",
+        "担当: {{owner}} 🚀 確認\n\n",
+        "## 手順 {#steps}\n\n",
+        "詳細仕様は @policy:POL-10 と [Top](#guide-top) を参照。[Policies](policies.md)\n\n",
+        "```policy-refs\n",
+        "- POL-10\n",
+        "```\n\n",
+        ":::include snippets/note.md\n\n",
+        ":::only slides\n",
+        "スライド限定メモ\n",
+        ":::\n\n",
+        "```rust\n",
+        "fn main() {}\n",
+        "```\n\n",
+        ":::tabs\n",
+        ":::tab[CLI]\n",
+        "Body\n",
+        ":::\n",
+        ":::\n",
+    );
+
+    std::fs::write(&snippet_path, snippet_text).unwrap();
+    std::fs::write(&policies_path, policies_text).unwrap();
+    std::fs::write(&guide_path, guide_text).unwrap();
+
+    let snippet_uri = path_to_uri(&snippet_path);
+    let policies_uri = path_to_uri(&policies_path);
+    let guide_uri = path_to_uri(&guide_path);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    // 1. initialize checks Phase 3 server capabilities
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "rootUri": path_to_uri(&dir),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init = read_msg(&mut reader);
+    let caps = &init["result"]["capabilities"];
+    assert_eq!(caps["textDocumentSync"]["change"], json!(2), "{caps}");
+    assert_eq!(caps["referencesProvider"], json!(true), "{caps}");
+    assert_eq!(
+        caps["renameProvider"]["prepareProvider"],
+        json!(true),
+        "{caps}"
+    );
+    assert_eq!(
+        caps["documentLinkProvider"]["resolveProvider"],
+        json!(false),
+        "{caps}"
+    );
+    assert_eq!(caps["foldingRangeProvider"], json!(true), "{caps}");
+    assert_eq!(caps["inlayHintProvider"], json!(true), "{caps}");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": guide_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": guide_text
+                }
+            }
+        }),
+    );
+    let _diag = read_msg(&mut reader);
+
+    // 2. references for policy ID, heading anchor, front-matter var, and include
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "POL-10"),
+                "context": { "includeDeclaration": true }
+            }
+        }),
+    );
+    let pol_refs = read_msg(&mut reader);
+    let pol_uris: Vec<&str> = pol_refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|loc| loc["uri"].as_str())
+        .collect();
+    assert!(pol_uris.contains(&policies_uri.as_str()), "{pol_refs}");
+    assert!(
+        pol_uris.iter().filter(|&&u| u == guide_uri).count() >= 2,
+        "{pol_refs}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "guide-top"),
+                "context": { "includeDeclaration": true }
+            }
+        }),
+    );
+    let anchor_refs = read_msg(&mut reader);
+    let anchor_uris: Vec<&str> = anchor_refs["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|loc| loc["uri"].as_str())
+        .collect();
+    assert!(
+        anchor_uris.contains(&policies_uri.as_str()),
+        "{anchor_refs}"
+    );
+    assert!(
+        anchor_uris.iter().filter(|&&u| u == guide_uri).count() >= 2,
+        "{anchor_refs}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "{{owner}}"),
+                "context": { "includeDeclaration": true }
+            }
+        }),
+    );
+    let var_refs = read_msg(&mut reader);
+    assert!(
+        var_refs["result"].as_array().unwrap().len() >= 2,
+        "{var_refs}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "snippets/note.md"),
+                "context": { "includeDeclaration": true }
+            }
+        }),
+    );
+    let inc_refs = read_msg(&mut reader);
+    assert!(
+        !inc_refs["result"].as_array().unwrap().is_empty(),
+        "{inc_refs}"
+    );
+
+    // 3. prepareRename + rename (invalid newName error & cross-file anchor rename)
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "textDocument/prepareRename",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "POL-10")
+            }
+        }),
+    );
+    let prep = read_msg(&mut reader);
+    assert_eq!(prep["result"]["placeholder"], json!("POL-10"), "{prep}");
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "textDocument/rename",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "POL-10"),
+                "newName": "bad id"
+            }
+        }),
+    );
+    let bad_rename = read_msg(&mut reader);
+    assert_eq!(bad_rename["error"]["code"], json!(-32602), "{bad_rename}");
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "textDocument/rename",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, "guide-top"),
+                "newName": "guide-home"
+            }
+        }),
+    );
+    let ok_rename = read_msg(&mut reader);
+    let changes = ok_rename["result"]["changes"].as_object().unwrap();
+    assert!(changes.contains_key(&guide_uri), "{ok_rename}");
+    assert!(changes.contains_key(&policies_uri), "{ok_rename}");
+
+    // 4. inlayHint, documentLink, foldingRange, hover on :::tabs
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/inlayHint",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 40, "character": 0 }
+                }
+            }
+        }),
+    );
+    let hints = read_msg(&mut reader);
+    let hint_labels: Vec<&str> = hints["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["label"].as_str())
+        .collect();
+    assert!(
+        hint_labels.iter().any(|l| l.contains("Platform Team")),
+        "{hint_labels:?}"
+    );
+    assert!(
+        hint_labels.iter().any(|l| l.contains("Zero Trust")),
+        "{hint_labels:?}"
+    );
+    assert!(
+        hint_labels
+            .iter()
+            .any(|l| l.contains("omitted in active profile")),
+        "{hint_labels:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "textDocument/documentLink",
+            "params": { "textDocument": { "uri": guide_uri } }
+        }),
+    );
+    let links = read_msg(&mut reader);
+    let link_targets: Vec<&str> = links["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["target"].as_str())
+        .collect();
+    assert!(
+        link_targets.contains(&snippet_uri.as_str()),
+        "{link_targets:?}"
+    );
+    assert!(
+        link_targets.contains(&policies_uri.as_str()),
+        "{link_targets:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "textDocument/foldingRange",
+            "params": { "textDocument": { "uri": guide_uri } }
+        }),
+    );
+    let folds = read_msg(&mut reader);
+    assert!(
+        folds["result"].as_array().unwrap().len() >= 5,
+        "expected frontmatter, headings, fences, and directive folds: {folds}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": find_pos(guide_text, ":::tabs")
+            }
+        }),
+    );
+    let hover = read_msg(&mut reader);
+    let hover_text = hover["result"]["contents"]["value"].as_str().unwrap();
+    assert!(
+        hover_text.contains("tabs") && hover_text.contains("tab"),
+        "{hover_text}"
+    );
+
+    // 5. Incremental didChange with UTF-16 surrogate pair emoji + ::: / fence attribute completions
+    let emoji_edit_start = find_pos_after(guide_text, "🚀 ");
+    let emoji_line = emoji_edit_start["line"].as_u64().unwrap();
+    let emoji_char = emoji_edit_start["character"].as_u64().unwrap();
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": guide_uri, "version": 2 },
+                "contentChanges": [
+                    {
+                        "range": {
+                            "start": { "line": emoji_line, "character": emoji_char },
+                            "end": { "line": emoji_line, "character": emoji_char + 2 }
+                        },
+                        "text": "テスト"
+                    },
+                    {
+                        "range": {
+                            "start": { "line": 31, "character": 0 },
+                            "end": { "line": 31, "character": 0 }
+                        },
+                        "text": "\n:::ta\n\n```rust \n```\n"
+                    }
+                ]
+            }
+        }),
+    );
+    let _diag2 = read_msg(&mut reader);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": { "line": 32, "character": 5 }
+            }
+        }),
+    );
+    let dir_comp = read_msg(&mut reader);
+    let dir_labels: Vec<&str> = dir_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(dir_labels.contains(&"tabs"), "{dir_labels:?}");
+    assert!(dir_labels.contains(&"tab"), "{dir_labels:?}");
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": guide_uri },
+                "position": { "line": 34, "character": 8 }
+            }
+        }),
+    );
+    let attr_comp = read_msg(&mut reader);
+    let attr_labels: Vec<&str> = attr_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(attr_labels.contains(&"title=\"\""), "{attr_labels:?}");
+    assert!(attr_labels.contains(&"hl=\"\""), "{attr_labels:?}");
+    assert!(attr_labels.contains(&"linenos"), "{attr_labels:?}");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 15, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}

@@ -19,8 +19,8 @@ use super::{
     actions,
     fences::{fence_completions, fence_hover},
     helpers::*,
-    symbols,
-    utf16::{Position, Utf16Index},
+    navigation, symbols,
+    utf16::{Position, Range, Utf16Index},
     workspace::{WorkspaceIndex, doc_title, relative_path_between, uri_to_path},
 };
 
@@ -74,7 +74,7 @@ impl Server {
                         "positionEncoding": "utf-16",
                         "textDocumentSync": {
                             "openClose": true,
-                            "change": 1,
+                            "change": 2,
                             "save": { "includeText": false }
                         },
                         "documentSymbolProvider": true,
@@ -83,6 +83,15 @@ impl Server {
                             "triggerCharacters": ["#", "@", "[", "{", ":", "/", "(", "`", "=", ","]
                         },
                         "definitionProvider": true,
+                        "referencesProvider": true,
+                        "renameProvider": {
+                            "prepareProvider": true
+                        },
+                        "documentLinkProvider": {
+                            "resolveProvider": false
+                        },
+                        "foldingRangeProvider": true,
+                        "inlayHintProvider": true,
                         "hoverProvider": true,
                         "codeActionProvider": {
                             "codeActionKinds": ["quickfix"]
@@ -154,18 +163,34 @@ impl Server {
                 else {
                     return Vec::new();
                 };
-                let Some(text) = params
-                    .get("contentChanges")
-                    .and_then(Value::as_array)
-                    .and_then(|changes| changes.last())
-                    .and_then(|change| change.get("text"))
-                    .and_then(Value::as_str)
-                else {
+                let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
                     return Vec::new();
                 };
-                self.documents.insert(uri.to_owned(), text.to_owned());
-                self.workspace.upsert_open(uri, text, &self.render_options);
-                vec![self.publish_diagnostics(uri, text)]
+                let mut text = self.documents.get(uri).cloned().unwrap_or_default();
+                let mut applied = false;
+                for change in changes {
+                    let Some(replacement) = change.get("text").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if let Some(range_val) = change.get("range")
+                        && let Ok(range) = serde_json::from_value::<Range>(range_val.clone())
+                    {
+                        let idx = Utf16Index::new(&text);
+                        let start = idx.position_to_byte(range.start);
+                        let end = idx.position_to_byte(range.end).max(start);
+                        text.replace_range(start..end, replacement);
+                    } else {
+                        text = replacement.to_owned();
+                    }
+                    applied = true;
+                }
+                if !applied {
+                    return Vec::new();
+                }
+                self.workspace.upsert_open(uri, &text, &self.render_options);
+                let diag = self.publish_diagnostics(uri, &text);
+                self.documents.insert(uri.to_owned(), text);
+                vec![diag]
             }
             "textDocument/didSave" => {
                 let Some(uri) = params
@@ -276,6 +301,104 @@ impl Server {
                     })
                     .unwrap_or_default();
                 respond(id, json!(items))
+            }
+            "textDocument/references" => {
+                let Some((uri, position)) = text_doc_position(&params) else {
+                    return invalid_params(id, "missing textDocument.uri or position");
+                };
+                let include_declaration = params
+                    .get("context")
+                    .and_then(|c| c.get("includeDeclaration"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let locs = navigation::references(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    position,
+                    include_declaration,
+                    &self.render_options,
+                );
+                respond(id, json!(locs))
+            }
+            "textDocument/prepareRename" => {
+                let Some((uri, position)) = text_doc_position(&params) else {
+                    return invalid_params(id, "missing textDocument.uri or position");
+                };
+                let res = navigation::prepare_rename(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    position,
+                    &self.render_options,
+                );
+                respond(id, res.unwrap_or(Value::Null))
+            }
+            "textDocument/rename" => {
+                let Some((uri, position)) = text_doc_position(&params) else {
+                    return invalid_params(id, "missing textDocument.uri or position");
+                };
+                let Some(new_name) = params.get("newName").and_then(Value::as_str) else {
+                    return invalid_params(id, "missing newName");
+                };
+                match navigation::rename(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    position,
+                    new_name,
+                    &self.render_options,
+                ) {
+                    Ok(edit) => respond(id, edit),
+                    Err(msg) => invalid_params(id, &msg),
+                }
+            }
+            "textDocument/inlayHint" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let range = params
+                    .get("range")
+                    .and_then(|r| serde_json::from_value::<Range>(r.clone()).ok());
+                let hints = navigation::inlay_hints(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    range,
+                    &self.render_options,
+                );
+                respond(id, json!(hints))
+            }
+            "textDocument/documentLink" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let links = navigation::document_links(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    &self.render_options,
+                );
+                respond(id, json!(links))
+            }
+            "textDocument/foldingRange" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let ranges = navigation::folding_ranges(&self.documents, uri);
+                respond(id, json!(ranges))
             }
             _ => {
                 if let Some(id) = id {
@@ -508,6 +631,76 @@ impl Server {
                 }));
             }
             return items;
+        }
+
+        if let Some(partial) = directive_name_completion_context(prefix) {
+            let partial_lower = partial.to_ascii_lowercase();
+            const DIRECTIVES: &[(&str, &str)] = &[
+                ("tabs", "CSS-only tab container (contains :::tab)"),
+                ("tab", "Tab panel inside :::tabs"),
+                ("steps", "Step-by-step numbered guide"),
+                ("columns", "Multi-column grid (2..4, ratio=, align=)"),
+                ("column", "Explicit column container inside :::columns"),
+                ("columnbreak", "Divider between columns inside :::columns"),
+                ("cards", "Responsive card grid (2..4, cols=)"),
+                ("card", "Card panel with optional title inside :::cards"),
+                ("lead", "Lead hero / intro typography container"),
+                ("center", "Centered block container"),
+                ("align", "Aligned block container (left | center | right)"),
+                ("details", "Collapsible <details> disclosure container"),
+                ("tip", "Tip callout container"),
+                ("note", "Note callout container"),
+                ("info", "Info callout container"),
+                ("warning", "Warning callout container"),
+                ("caution", "Caution callout container"),
+                ("danger", "Danger callout container"),
+                ("only", "Include block only for listed targets"),
+                ("exclude", "Exclude block for listed targets"),
+                ("slide-only", "Include block only for slides/pptx targets"),
+                ("summary-only", "Include block only for summary target"),
+                ("rag-only", "Include block only for rag target"),
+                (
+                    "handout",
+                    "Keep in handout/doc editions, omit in slides-only",
+                ),
+                ("doc-only", "Keep in doc editions, omit in slides-only"),
+                (
+                    "notes",
+                    "Speaker notes container (preserved via preserve_speaker_notes)",
+                ),
+                (
+                    "speaker-notes",
+                    "Alias for :::notes speaker notes container",
+                ),
+                ("internal-only", "Include only in internal audience edition"),
+                (
+                    "redacted",
+                    "Mask with [REDACTED] in external audience edition",
+                ),
+                (
+                    "instructor-only",
+                    "Include only in instructor manual profile",
+                ),
+                (
+                    "answer",
+                    "Replace with [ 解答欄 ] in student manual profile",
+                ),
+                ("include", "Inline another Markdown file cleanly"),
+                ("toc", "Insert generated table of contents"),
+                ("bibliography", "Place resolved bibliography at this point"),
+            ];
+            return DIRECTIVES
+                .iter()
+                .filter(|&&(name, _)| name.starts_with(&partial_lower))
+                .map(|&(name, detail)| {
+                    json!({
+                        "label": name,
+                        "kind": 14,
+                        "detail": detail,
+                        "insertText": name
+                    })
+                })
+                .collect();
         }
 
         if is_policy_refs_body_context(text, cursor) {

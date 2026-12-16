@@ -820,7 +820,7 @@ pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {
         return Some(items);
     };
 
-    let spec = lookup_spec(lang)?;
+    let lang_base = lang.split('{').next().unwrap_or(lang);
     let trailing = if rest.ends_with(char::is_whitespace) {
         ""
     } else {
@@ -829,11 +829,45 @@ pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {
     let existing = &rest[..rest.len() - trailing.len()];
     let trailing_lower = trailing.to_ascii_lowercase();
 
+    const CODE_FENCE_ATTRS: &[(&str, &str)] = &[
+        ("title=\"\"", "Custom code block header filename or title"),
+        (
+            "hl=\"\"",
+            "Highlighted 1-based line numbers or ranges (e.g. \"2,4-6\")",
+        ),
+        ("linenos", "Show line numbers beside each code line"),
+        (
+            "start=",
+            "Starting line number when line numbers are enabled (e.g. 10)",
+        ),
+    ];
+
     let mut items = Vec::new();
-    if spec.requires_preview
-        && !existing.split_whitespace().any(|tok| tok == "preview")
-        && "preview".starts_with(&trailing_lower)
-    {
+    let Some(spec) = lookup_spec(lang_base) else {
+        if lang_base.starts_with('{') {
+            return None;
+        }
+        for &(attr_insert, attr_desc) in CODE_FENCE_ATTRS {
+            let key_part = attr_insert.split('=').next().unwrap_or(attr_insert);
+            if has_attr_key(existing, key_part)
+                || !attr_insert
+                    .to_ascii_lowercase()
+                    .starts_with(&trailing_lower)
+            {
+                continue;
+            }
+            items.push(json!({
+                "label": attr_insert,
+                "kind": 10,
+                "detail": attr_desc,
+                "insertText": attr_insert
+            }));
+        }
+        return (!items.is_empty()).then_some(items);
+    };
+
+    let has_preview_flag = existing.split_whitespace().any(|tok| tok == "preview");
+    if spec.requires_preview && !has_preview_flag && "preview".starts_with(&trailing_lower) {
         items.push(json!({
             "label": "preview",
             "kind": 14,
@@ -859,6 +893,29 @@ pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {
             "detail": attr_desc,
             "insertText": attr_insert
         }));
+    }
+
+    if spec.requires_preview && !has_preview_flag {
+        for &(attr_insert, attr_desc) in CODE_FENCE_ATTRS {
+            let key_part = attr_insert.split('=').next().unwrap_or(attr_insert);
+            if has_attr_key(existing, key_part)
+                || spec
+                    .attributes
+                    .iter()
+                    .any(|&(k, _)| k.split('=').next().unwrap_or(k) == key_part)
+                || !attr_insert
+                    .to_ascii_lowercase()
+                    .starts_with(&trailing_lower)
+            {
+                continue;
+            }
+            items.push(json!({
+                "label": attr_insert,
+                "kind": 10,
+                "detail": attr_desc,
+                "insertText": attr_insert
+            }));
+        }
     }
 
     Some(items)

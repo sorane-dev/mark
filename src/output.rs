@@ -20,9 +20,13 @@ const STANDALONE_PRINT_CSS: &str = "\
   body { background: #fff; color: #000; }
   .sorane-document { max-inline-size: none; padding: 0; margin: 0; }
   h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
-  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card { break-inside: avoid; page-break-inside: avoid; }
+  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }
   thead { display: table-header-group; }
   tr, img { break-inside: avoid; page-break-inside: avoid; }
+  .sorane-tabs { display: block; border: 0; }
+  .sorane-tab-label { display: none; }
+  .sorane-tab-panel { display: block; border: 1px solid var(--sorane-rule); border-radius: var(--sorane-radius); margin-block-end: .65rem; }
+  .sorane-tab-print-title { display: block; }
 }
 ";
 

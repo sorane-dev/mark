@@ -286,6 +286,14 @@ Format references include [Git patch format](https://git-scm.com/docs/diff-forma
 [WebVTT](https://www.w3.org/TR/webvtt/), and the
 [Library of Congress description of SRT](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml).
 
+### Layout containers, definition lists, and code blocks
+
+- **Definition lists**: Write a term line followed by `:   Definition` (1–4 spaces or tab after `:`, supporting multiple terms/definitions and indented continuation paragraphs or fenced code blocks) to emit `<dl class="sorane-dl">`. Notice `:::` container lines are never misparsed as definition markers.
+- **Tabs (`:::tabs` / `:::tab`)**: Group `:::tab[Label]` children (mark a default tab with `:::tab[Label] active` or `default`). Tabs switch using pure CSS radio controls with zero JavaScript and expand all panels with headings automatically when printing.
+- **Steps (`:::steps`)**: Wraps numbered instructions (`1. ...`) or section headings with timeline rails and numbered badges (`:::steps Title` optional).
+- **Columns (`:::columns`) and Cards (`:::cards`)**: Arrange side-by-side content using either `:::column` blocks or `:::columnbreak` dividers (`cols=2|3|4`, allowlisted `ratio=2:1|1:2|3:2|2:3|3:1|1:3|1:2:1`, `align=start|center|stretch`), or responsive `:::card[Title]` grids. Use `:::lead`, `:::center`, and `:::align left|center|right` for hero statements and alignment without inline `style=` attributes.
+- **Code fence enhancements**: Standard code fences accept `title="..."` (`filename="..."`), `hl="2,4-6"` or shorthand ```` ```rust{2,4-6} ```` / ```` ```rust {2,4-6} ````, `linenos` (`showLineNumbers`, `linenos=10`), and `start=N`.
+
 
 ## Syntax and rendering
 

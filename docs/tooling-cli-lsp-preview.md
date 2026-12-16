@@ -183,17 +183,24 @@ cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/d
 `--lint-config FILE` (`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
 `workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
 roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
-(and policy catalog definitions) with live overlays for unsaved editor buffers. It provides
+(and policy catalog definitions) with live overlays for unsaved editor buffers and supports
+incremental `textDocument/didChange` (UTF-16 range splicing). It provides
 workspace-aware `publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
 `workspace/symbol` search, same-file and cross-file `completion` (`#` headings/labels,
 `@` / `@policy:` cross-references, `policy-refs` fence bodies, `:::include` / `{{include:...}}`
-paths, `:::only` / `:::exclude` target directives, `[[term:` glossary entries, `[[` / `[[note#`
-workspace notes, `](` / `](path#` relative links, `[@` citations, `{{` front-matter variables,
-```` ``` ```` fence languages including `policy`/`sheet` variants and fence attributes),
-`definition` and `hover` across workspace files, policy cards, includes, publication directives,
-and fence headers, and `textDocument/codeAction` (`quickfix`) edits for lint issues
-(`heading-level-skip`, `duplicate-heading`, `broken-fragment-link`, `unused-footnote`,
-`missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
+paths, `:::only` / `:::exclude` target directives, `:::` layout/edition directive names,
+`[[term:` glossary entries, `[[` / `[[note#` workspace notes, `](` / `](path#` relative links,
+`[@` citations, `{{` front-matter variables, ```` ``` ```` fence languages including
+`policy`/`sheet` variants and code/spec fence attributes), `definition`, `references`
+(policy IDs, explicit headings/cross-refs, variables, and includes), `prepareRename` / `rename`
+across workspace files (policy IDs, explicit heading/label IDs, and front-matter variable keys),
+`inlayHint` (resolved `{{vars}}` values, `@policy:ID` titles, include titles, and inactive profile
+indicators), `documentLink` (clickable includes, relative links, and wiki links), `foldingRange`
+(front matter, fenced blocks, containers, and heading sections), `hover` across workspace files,
+policy cards, includes, publication/layout directives, and fence headers, and
+`textDocument/codeAction` (`quickfix`) edits for lint issues (`heading-level-skip`,
+`duplicate-heading`, `broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
+`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
 
 
 ## Live browser preview

@@ -628,10 +628,12 @@ fn plain_text_with_options(
     expand_fences: bool,
     policy_titles: &HashMap<String, String>,
 ) -> String {
-    let events = document_events(slice);
+    let normalized = crate::myst::normalize(slice);
+    let events = document_events(&normalized.text);
     plain_text_from_events(
         &events,
-        slice,
+        normalized.text.as_ref(),
+        Some(&normalized),
         options,
         include_code,
         expand_fences,
@@ -642,6 +644,7 @@ fn plain_text_with_options(
 fn plain_text_from_events(
     events: &[(Event<'_>, Range<usize>)],
     slice: &str,
+    normalized: Option<&crate::myst::Normalized<'_>>,
     options: &RenderOptions,
     include_code: bool,
     expand_fences: bool,
@@ -655,7 +658,7 @@ fn plain_text_from_events(
     let mut index = 0usize;
 
     while index < events.len() {
-        let (event, _) = &events[index];
+        let (event, range) = &events[index];
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
                 code_block = true;
@@ -710,6 +713,16 @@ fn plain_text_from_events(
                 | TagEnd::TableRow,
             ) => {
                 push_block_break(&mut out);
+                index += 1;
+            }
+            Event::Html(_) => {
+                if let Some(marker) = normalized.and_then(|n| n.layout_marker(range.start))
+                    && let Some(label) = &marker.plain_label
+                {
+                    push_block_break(&mut out);
+                    out.push_str(label);
+                    push_block_break(&mut out);
+                }
                 index += 1;
             }
             Event::End(TagEnd::TableCell) => {
@@ -1022,6 +1035,7 @@ fn collect_footnotes(
                 let text = plain_text_from_events(
                     inner,
                     body_text,
+                    None,
                     options,
                     include_code,
                     expand_fences,

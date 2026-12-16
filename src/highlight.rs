@@ -21,6 +21,12 @@ enum Lang {
     Markup,
     Sql,
     Diff,
+    Markdown,
+    Dockerfile,
+    Hcl,
+    GraphQl,
+    Protobuf,
+    Ruby,
 }
 
 impl Lang {
@@ -32,7 +38,8 @@ impl Lang {
             "typescript" | "ts" | "mts" | "cts" | "tsx" => Self::JsTs { typescript: true },
             "python" | "py" => Self::Python,
             "go" | "golang" => Self::Go,
-            "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "java" => Self::CLike,
+            "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "java" | "csharp" | "cs"
+            | "kotlin" | "kt" | "swift" => Self::CLike,
             "sh" | "bash" | "zsh" | "shell" => Self::Shell,
             "json" => Self::Json { comments: false },
             "jsonc" => Self::Json { comments: true },
@@ -47,9 +54,303 @@ impl Lang {
             "html" | "xml" | "svg" => Self::Markup,
             "sql" => Self::Sql,
             "diff" | "patch" => Self::Diff,
+            "markdown" | "md" => Self::Markdown,
+            "dockerfile" | "containerfile" => Self::Dockerfile,
+            "hcl" | "terraform" | "tf" => Self::Hcl,
+            "graphql" | "gql" => Self::GraphQl,
+            "protobuf" | "proto" => Self::Protobuf,
+            "ruby" | "rb" => Self::Ruby,
             _ => return None,
         })
     }
+}
+
+const MAX_HL_INTERVALS: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CodeFenceMeta {
+    pub(crate) lang: String,
+    pub(crate) title: Option<String>,
+    pub(crate) hl: Vec<(usize, usize)>,
+    pub(crate) linenos: bool,
+    pub(crate) start_line: usize,
+}
+
+impl CodeFenceMeta {
+    pub(crate) fn parse(language_token: &str, attrs: &str) -> Self {
+        let mut hl = Vec::new();
+        let lang = if let Some((base, ranges)) = split_lang_brace_ranges(language_token) {
+            hl.extend(ranges.into_iter().take(MAX_HL_INTERVALS));
+            base.to_owned()
+        } else {
+            language_token.to_owned()
+        };
+
+        let title = crate::fence::nonempty_attr(attrs, "title")
+            .or_else(|| crate::fence::nonempty_attr(attrs, "filename"));
+
+        if let Some(raw_hl) = crate::fence::attribute(attrs, "hl")
+            && let Some(ranges) = parse_hl_ranges(raw_hl.trim())
+        {
+            for r in ranges {
+                if hl.len() >= MAX_HL_INTERVALS {
+                    break;
+                }
+                hl.push(r);
+            }
+        }
+
+        let mut linenos = false;
+        let mut start_line = 1usize;
+
+        for token in split_info_tokens(attrs) {
+            if token.eq_ignore_ascii_case("linenos")
+                || token.eq_ignore_ascii_case("showlinenumbers")
+            {
+                linenos = true;
+            } else if let Some(inner) = token.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
+                && let Some(ranges) = parse_hl_ranges(inner)
+            {
+                for r in ranges {
+                    if hl.len() >= MAX_HL_INTERVALS {
+                        break;
+                    }
+                    hl.push(r);
+                }
+            }
+        }
+
+        if let Some(val) = crate::fence::attribute(attrs, "linenos") {
+            let trimmed = val.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                linenos = true;
+            } else if let Ok(n) = trimmed.parse::<usize>()
+                && n >= 1
+            {
+                linenos = true;
+                start_line = n;
+            }
+        }
+
+        if let Some(val) = crate::fence::attribute(attrs, "start")
+            && let Ok(n) = val.trim().parse::<usize>()
+            && n >= 1
+        {
+            linenos = true;
+            start_line = n;
+        }
+
+        Self {
+            lang,
+            title,
+            hl,
+            linenos,
+            start_line,
+        }
+    }
+
+    fn is_line_highlighted(&self, line_no: usize) -> bool {
+        self.hl
+            .iter()
+            .any(|&(start, end)| line_no >= start && line_no <= end)
+    }
+}
+
+pub(crate) fn code_fence_language(language_token: &str) -> &str {
+    split_lang_brace_ranges(language_token).map_or(language_token, |(base, _)| base)
+}
+
+fn split_lang_brace_ranges(token: &str) -> Option<(&str, Vec<(usize, usize)>)> {
+    if token.starts_with('{') {
+        return None;
+    }
+    let brace = token.find('{')?;
+    let rest = &token[brace..];
+    let inner = rest.strip_prefix('{')?.strip_suffix('}')?;
+    let ranges = parse_hl_ranges(inner)?;
+    Some((&token[..brace], ranges))
+}
+
+fn parse_hl_ranges(raw: &str) -> Option<Vec<(usize, usize)>> {
+    let trimmed = raw.trim();
+    let inner = trimmed
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .unwrap_or(trimmed)
+        .trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let mut ranges = Vec::new();
+    for item in inner.split(',') {
+        let part = item.trim();
+        if part.is_empty() {
+            return None;
+        }
+        if let Some((a, b)) = part.split_once('-') {
+            let start = a.trim().parse::<usize>().ok()?;
+            let end = b.trim().parse::<usize>().ok()?;
+            if start >= 1 && end >= 1 && ranges.len() < MAX_HL_INTERVALS {
+                ranges.push((start.min(end), start.max(end)));
+            }
+        } else {
+            let line = part.parse::<usize>().ok()?;
+            if line >= 1 && ranges.len() < MAX_HL_INTERVALS {
+                ranges.push((line, line));
+            }
+        }
+    }
+    Some(ranges)
+}
+
+fn split_info_tokens(attrs: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+            } else if b.is_ascii_whitespace() {
+                break;
+            } else if matches!(b, b'"' | b'\'') {
+                quote = Some(b);
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        tokens.push(&attrs[start..i]);
+    }
+    tokens
+}
+
+pub(crate) fn split_highlighted_lines(html: &str) -> Vec<String> {
+    if html.is_empty() {
+        return Vec::new();
+    }
+    let body = html.strip_suffix('\n').unwrap_or(html);
+    let mut lines = Vec::new();
+    let mut open_spans: Vec<&str> = Vec::new();
+
+    for seg in body.split('\n') {
+        let raw_line = seg.strip_suffix('\r').unwrap_or(seg);
+        let mut out = String::with_capacity(raw_line.len() + open_spans.len() * 24);
+        for open in &open_spans {
+            out.push_str(open);
+        }
+        out.push_str(raw_line);
+
+        let mut scan = 0usize;
+        while let Some(rel) = raw_line[scan..].find('<') {
+            let lt = scan + rel;
+            let rest = &raw_line[lt..];
+            if rest.starts_with("<span")
+                && rest
+                    .as_bytes()
+                    .get(5)
+                    .is_some_and(|&b| b == b' ' || b == b'>')
+                && let Some(gt_rel) = rest.find('>')
+            {
+                let tag = &rest[..=gt_rel];
+                open_spans.push(tag);
+                scan = lt + gt_rel + 1;
+            } else if rest.starts_with("</span>") {
+                open_spans.pop();
+                scan = lt + "</span>".len();
+            } else {
+                scan = lt + 1;
+            }
+        }
+
+        for _ in 0..open_spans.len() {
+            out.push_str("</span>");
+        }
+        lines.push(out);
+    }
+    lines
+}
+
+pub(crate) fn render_code_block(
+    language: &str,
+    attrs: &str,
+    content: &str,
+    highlight_enabled: bool,
+) -> Option<String> {
+    let meta = CodeFenceMeta::parse(language, attrs);
+    let highlighted = if highlight_enabled && !meta.lang.is_empty() {
+        highlight_code(&meta.lang, content)
+    } else {
+        None
+    };
+
+    if meta.title.is_none() && meta.hl.is_empty() && !meta.linenos && highlighted.is_none() {
+        return None;
+    }
+
+    let lang_class = if meta.lang.is_empty() {
+        String::new()
+    } else {
+        format!(" class=\"language-{}\"", crate::inline::escape(&meta.lang))
+    };
+
+    let pre = if !meta.hl.is_empty() || meta.linenos {
+        let body_html = highlighted.unwrap_or_else(|| crate::inline::escape(content));
+        let lines = split_highlighted_lines(&body_html);
+        let mut inner = String::with_capacity(body_html.len() + lines.len() * 40);
+        for (idx, line_html) in lines.into_iter().enumerate() {
+            let line_no = meta.start_line.saturating_add(idx);
+            let hl_cls = if meta.is_line_highlighted(line_no) {
+                " sorane-code-line-hl"
+            } else {
+                ""
+            };
+            if meta.linenos {
+                let _ = writeln!(
+                    inner,
+                    "<span class=\"sorane-code-line{hl_cls}\" data-line=\"{line_no}\">{line_html}</span>"
+                );
+            } else {
+                let _ = writeln!(
+                    inner,
+                    "<span class=\"sorane-code-line{hl_cls}\">{line_html}</span>"
+                );
+            }
+        }
+        let linenos_attr = if meta.linenos {
+            " data-linenos=\"true\""
+        } else {
+            ""
+        };
+        format!("<pre class=\"sorane-code\"{linenos_attr}><code{lang_class}>{inner}</code></pre>\n")
+    } else {
+        let body_html = highlighted.unwrap_or_else(|| crate::inline::escape(content));
+        format!("<pre class=\"sorane-code\"><code{lang_class}>{body_html}</code></pre>\n")
+    };
+
+    Some(match meta.title {
+        Some(title) => format!(
+            "<figure class=\"sorane-code-block\"><figcaption class=\"sorane-code-title\">{}</figcaption>\n{pre}</figure>\n",
+            crate::inline::escape(&title)
+        ),
+        None => pre,
+    })
 }
 
 /// Highlight a code fence body for a recognized language into HTML with `<span class="hl-*">`.
@@ -75,6 +376,12 @@ pub(crate) fn highlight_code(language: &str, source: &str) -> Option<String> {
         Lang::Markup => highlight_markup(source, &mut out),
         Lang::Sql => highlight_sql(source, &mut out),
         Lang::Diff => highlight_diff(source, &mut out),
+        Lang::Markdown => highlight_markdown(source, &mut out),
+        Lang::Dockerfile => highlight_dockerfile(source, &mut out),
+        Lang::Hcl => highlight_hcl(source, &mut out),
+        Lang::GraphQl => highlight_graphql(source, &mut out),
+        Lang::Protobuf => highlight_protobuf(source, &mut out),
+        Lang::Ruby => highlight_ruby(source, &mut out),
     }
     Some(out)
 }
@@ -761,45 +1068,68 @@ fn highlight_go(src: &str, out: &mut String) {
 fn highlight_clike(src: &str, out: &mut String) {
     const KWS: &[&str] = &[
         "abstract",
+        "as",
+        "async",
         "auto",
+        "await",
         "break",
         "case",
         "catch",
         "class",
+        "companion",
         "const",
         "constexpr",
         "continue",
+        "data",
         "default",
+        "defer",
         "delete",
         "do",
         "else",
         "enum",
         "explicit",
         "extends",
+        "extension",
         "false",
+        "fileprivate",
         "final",
         "finally",
         "for",
         "friend",
+        "fun",
+        "func",
         "goto",
+        "guard",
         "if",
         "implements",
         "import",
+        "in",
+        "init",
         "inline",
         "instanceof",
         "interface",
+        "internal",
+        "is",
+        "let",
+        "mutating",
         "namespace",
         "new",
         "noexcept",
         "null",
         "nullptr",
+        "object",
+        "open",
         "operator",
+        "out",
         "override",
         "package",
         "private",
         "protected",
+        "protocol",
         "public",
+        "record",
         "return",
+        "sealed",
         "sizeof",
         "static",
         "struct",
@@ -811,12 +1141,16 @@ fn highlight_clike(src: &str, out: &mut String) {
         "throws",
         "true",
         "try",
+        "typealias",
         "typedef",
         "typename",
         "union",
         "using",
+        "val",
+        "var",
         "virtual",
         "volatile",
+        "when",
         "while",
     ];
     const TYS: &[&str] = &[
@@ -1448,9 +1782,522 @@ fn highlight_diff(src: &str, out: &mut String) {
     }
 }
 
+fn highlight_markdown(src: &str, out: &mut String) {
+    let mut fence: Option<(u8, usize)> = None;
+    let mut rest = src;
+    while !rest.is_empty() {
+        let (line, nl, next_rest) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], "\n", &rest[pos + 1..]),
+            None => (rest, "", ""),
+        };
+        let (body, cr) = match line.strip_suffix('\r') {
+            Some(b) => (b, "\r"),
+            None => (line, ""),
+        };
+        let trimmed = body.trim_start();
+        if let Some((fc, width)) = fence {
+            let run = trimmed.bytes().take_while(|&b| b == fc).count();
+            if run >= width && trimmed[run..].trim().is_empty() {
+                push_span(out, "hl-kw", body);
+                fence = None;
+            } else {
+                push_span(out, "hl-str", body);
+            }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let fc = trimmed.as_bytes()[0];
+            let width = trimmed.bytes().take_while(|&b| b == fc).count();
+            fence = Some((fc, width));
+            push_span(out, "hl-kw", body);
+        } else if trimmed.starts_with('#')
+            && trimmed.bytes().take_while(|&b| b == b'#').count() <= 6
+            && trimmed
+                .as_bytes()
+                .get(trimmed.bytes().take_while(|&b| b == b'#').count())
+                .is_none_or(|&b| b == b' ' || b == b'\t')
+        {
+            push_span(out, "hl-hdr", body);
+        } else if trimmed.starts_with(":::") {
+            push_span(out, "hl-attr", body);
+        } else {
+            let indent_len = body.len() - trimmed.len();
+            push_escaped(out, &body[..indent_len]);
+            let mut inline = trimmed;
+            if let Some(after) = trimmed.strip_prefix('>') {
+                let marker_len = trimmed.len() - after.trim_start().len();
+                push_span(out, "hl-kw", &trimmed[..marker_len]);
+                inline = &trimmed[marker_len..];
+            } else if let Some(after) = trimmed.strip_prefix(['-', '*', '+'])
+                && after.starts_with([' ', '\t'])
+            {
+                push_span(out, "hl-kw", &trimmed[..1]);
+                inline = after;
+            } else {
+                let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+                if (1..=9).contains(&digits)
+                    && let Some(after) = trimmed[digits..].strip_prefix(['.', ')'])
+                    && after.starts_with([' ', '\t'])
+                {
+                    push_span(out, "hl-kw", &trimmed[..digits + 1]);
+                    inline = after;
+                }
+            }
+            highlight_markdown_inline(inline, out);
+        }
+        out.push_str(cr);
+        out.push_str(nl);
+        rest = next_rest;
+    }
+}
+
+fn highlight_markdown_inline(line: &str, out: &mut String) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            let end = scan_non_ascii(line, i);
+            push_escaped(out, &line[i..end]);
+            i = end;
+        } else if b == b'`' {
+            let end = scan_raw_backtick(bytes, i);
+            push_span(out, "hl-str", &line[i..end]);
+            i = end;
+        } else if b == b'['
+            && let Some(close_br) = line[i + 1..].find(']')
+            && line.as_bytes().get(i + 1 + close_br + 1) == Some(&b'(')
+            && let Some(close_par) = line[i + 1 + close_br + 2..].find(')')
+        {
+            let text_end = i + 1 + close_br + 1;
+            let url_end = text_end + 1 + close_par + 1;
+            push_span(out, "hl-tag", &line[i..text_end]);
+            push_span(out, "hl-attr", &line[text_end..url_end]);
+            i = url_end;
+        } else {
+            push_escaped(out, &line[i..i + 1]);
+            i += 1;
+        }
+    }
+}
+
+fn highlight_dockerfile(src: &str, out: &mut String) {
+    const INSTRUCTIONS: &[&str] = &[
+        "ADD",
+        "ARG",
+        "AS",
+        "CMD",
+        "COPY",
+        "ENTRYPOINT",
+        "ENV",
+        "EXPOSE",
+        "FROM",
+        "HEALTHCHECK",
+        "LABEL",
+        "MAINTAINER",
+        "ONBUILD",
+        "RUN",
+        "SHELL",
+        "STOPSIGNAL",
+        "USER",
+        "VOLUME",
+        "WORKDIR",
+    ];
+    let mut rest = src;
+    while !rest.is_empty() {
+        let (line, nl, next_rest) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], "\n", &rest[pos + 1..]),
+            None => (rest, "", ""),
+        };
+        let bytes = line.as_bytes();
+        let trimmed_start = bytes
+            .iter()
+            .position(|&b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(bytes.len());
+        push_escaped(out, &line[..trimmed_start]);
+        let mut i = trimmed_start;
+        if bytes.get(i) == Some(&b'#') {
+            push_span(out, "hl-cm", &line[i..]);
+        } else {
+            while i < bytes.len() {
+                let b = bytes[i];
+                if b >= 0x80 {
+                    let end = scan_non_ascii(line, i);
+                    push_escaped(out, &line[i..end]);
+                    i = end;
+                } else if b == b'#' && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t')) {
+                    push_span(out, "hl-cm", &line[i..]);
+                    break;
+                } else if matches!(b, b'"' | b'\'') {
+                    let end = scan_quoted(bytes, i, b);
+                    push_span(out, "hl-str", &line[i..end]);
+                    i = end;
+                } else if b == b'$' {
+                    let end = scan_shell_var(bytes, i);
+                    push_span(out, "hl-attr", &line[i..end]);
+                    i = end;
+                } else if bytes[i..].starts_with(b"--")
+                    && bytes.get(i + 2).copied().is_some_and(is_ident_start)
+                {
+                    let mut end = i + 3;
+                    while end < bytes.len() && (is_ident_cont(bytes[end]) || bytes[end] == b'-') {
+                        end += 1;
+                    }
+                    push_span(out, "hl-attr", &line[i..end]);
+                    i = end;
+                } else if is_ident_start(b) {
+                    let end = scan_ident(bytes, i);
+                    let word = &line[i..end];
+                    if INSTRUCTIONS.contains(&word.to_ascii_uppercase().as_str()) {
+                        push_span(out, "hl-kw", word);
+                    } else {
+                        push_escaped(out, word);
+                    }
+                    i = end;
+                } else {
+                    push_escaped(out, &line[i..i + 1]);
+                    i += 1;
+                }
+            }
+        }
+        out.push_str(nl);
+        rest = next_rest;
+    }
+}
+
+fn scan_shell_var(bytes: &[u8], start: usize) -> usize {
+    if bytes.get(start + 1) == Some(&b'{') {
+        let mut i = start + 2;
+        while i < bytes.len() && bytes[i] != b'}' {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b'}') {
+            return i + 1;
+        }
+        return i;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() && is_ident_cont(bytes[i]) {
+        i += 1;
+    }
+    i
+}
+
+fn highlight_hcl(src: &str, out: &mut String) {
+    const KWS: &[&str] = &[
+        "count",
+        "data",
+        "depends_on",
+        "dynamic",
+        "each",
+        "false",
+        "for",
+        "for_each",
+        "if",
+        "in",
+        "lifecycle",
+        "locals",
+        "module",
+        "null",
+        "output",
+        "provider",
+        "required_providers",
+        "required_version",
+        "resource",
+        "terraform",
+        "true",
+        "var",
+        "variable",
+    ];
+    const TYS: &[&str] = &[
+        "any", "bool", "list", "map", "number", "object", "set", "string", "tuple",
+    ];
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            let end = scan_non_ascii(src, i);
+            push_escaped(out, &src[i..end]);
+            i = end;
+        } else if b == b'#' || bytes[i..].starts_with(b"//") {
+            let end = scan_line_end(bytes, i + 1);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if bytes[i..].starts_with(b"/*") {
+            let end = scan_block_comment(bytes, i, false);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if b == b'"' {
+            let end = scan_quoted(bytes, i, b'"');
+            push_span(out, "hl-str", &src[i..end]);
+            i = end;
+        } else if b.is_ascii_digit() {
+            let end = scan_number(bytes, i);
+            push_span(out, "hl-num", &src[i..end]);
+            i = end;
+        } else if is_ident_start(b) {
+            let end = scan_ident(bytes, i);
+            let word = &src[i..end];
+            if KWS.contains(&word) {
+                push_span(out, "hl-kw", word);
+            } else if TYS.contains(&word) {
+                push_span(out, "hl-ty", word);
+            } else if next_non_ws(bytes, end) == Some(b'(') {
+                push_span(out, "hl-fn", word);
+            } else {
+                push_escaped(out, word);
+            }
+            i = end;
+        } else {
+            push_escaped(out, &src[i..i + 1]);
+            i += 1;
+        }
+    }
+}
+
+fn highlight_graphql(src: &str, out: &mut String) {
+    const KWS: &[&str] = &[
+        "directive",
+        "enum",
+        "extend",
+        "false",
+        "fragment",
+        "implements",
+        "input",
+        "interface",
+        "mutation",
+        "null",
+        "on",
+        "query",
+        "repeatable",
+        "scalar",
+        "schema",
+        "subscription",
+        "true",
+        "type",
+        "union",
+    ];
+    const TYS: &[&str] = &["Boolean", "Float", "ID", "Int", "String"];
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            let end = scan_non_ascii(src, i);
+            push_escaped(out, &src[i..end]);
+            i = end;
+        } else if b == b'#' {
+            let end = scan_line_end(bytes, i + 1);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if bytes[i..].starts_with(b"\"\"\"") {
+            let end = scan_triple_quoted(bytes, i, b"\"\"\"");
+            push_span(out, "hl-str", &src[i..end]);
+            i = end;
+        } else if b == b'"' {
+            let end = scan_quoted(bytes, i, b'"');
+            push_span(out, "hl-str", &src[i..end]);
+            i = end;
+        } else if b == b'@' && bytes.get(i + 1).copied().is_some_and(is_ident_start) {
+            let end = scan_ident(bytes, i + 1);
+            push_span(out, "hl-attr", &src[i..end]);
+            i = end;
+        } else if b == b'$' && bytes.get(i + 1).copied().is_some_and(is_ident_start) {
+            let end = scan_ident(bytes, i + 1);
+            push_span(out, "hl-fn", &src[i..end]);
+            i = end;
+        } else if b.is_ascii_digit() {
+            let end = scan_number(bytes, i);
+            push_span(out, "hl-num", &src[i..end]);
+            i = end;
+        } else if is_ident_start(b) {
+            let end = scan_ident(bytes, i);
+            let word = &src[i..end];
+            if KWS.contains(&word) {
+                push_span(out, "hl-kw", word);
+            } else if TYS.contains(&word) || word.starts_with(|c: char| c.is_ascii_uppercase()) {
+                push_span(out, "hl-ty", word);
+            } else {
+                push_escaped(out, word);
+            }
+            i = end;
+        } else {
+            push_escaped(out, &src[i..i + 1]);
+            i += 1;
+        }
+    }
+}
+
+fn highlight_protobuf(src: &str, out: &mut String) {
+    const KWS: &[&str] = &[
+        "edition",
+        "enum",
+        "extend",
+        "extensions",
+        "false",
+        "import",
+        "map",
+        "max",
+        "message",
+        "oneof",
+        "option",
+        "optional",
+        "package",
+        "public",
+        "repeated",
+        "required",
+        "reserved",
+        "returns",
+        "rpc",
+        "service",
+        "stream",
+        "syntax",
+        "to",
+        "true",
+        "weak",
+    ];
+    const TYS: &[&str] = &[
+        "bool", "bytes", "double", "fixed32", "fixed64", "float", "int32", "int64", "sfixed32",
+        "sfixed64", "sint32", "sint64", "string", "uint32", "uint64",
+    ];
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            let end = scan_non_ascii(src, i);
+            push_escaped(out, &src[i..end]);
+            i = end;
+        } else if bytes[i..].starts_with(b"//") {
+            let end = scan_line_end(bytes, i + 2);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if bytes[i..].starts_with(b"/*") {
+            let end = scan_block_comment(bytes, i, false);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if matches!(b, b'"' | b'\'') {
+            let end = scan_quoted(bytes, i, b);
+            push_span(out, "hl-str", &src[i..end]);
+            i = end;
+        } else if b.is_ascii_digit() {
+            let end = scan_number(bytes, i);
+            push_span(out, "hl-num", &src[i..end]);
+            i = end;
+        } else if is_ident_start(b) {
+            let end = scan_ident(bytes, i);
+            let word = &src[i..end];
+            if KWS.contains(&word) {
+                push_span(out, "hl-kw", word);
+            } else if TYS.contains(&word) || word.starts_with(|c: char| c.is_ascii_uppercase()) {
+                push_span(out, "hl-ty", word);
+            } else {
+                push_escaped(out, word);
+            }
+            i = end;
+        } else {
+            push_escaped(out, &src[i..i + 1]);
+            i += 1;
+        }
+    }
+}
+
+fn highlight_ruby(src: &str, out: &mut String) {
+    const KWS: &[&str] = &[
+        "and",
+        "attr_accessor",
+        "attr_reader",
+        "attr_writer",
+        "begin",
+        "break",
+        "case",
+        "class",
+        "def",
+        "do",
+        "else",
+        "elsif",
+        "end",
+        "ensure",
+        "extend",
+        "false",
+        "for",
+        "if",
+        "in",
+        "include",
+        "lambda",
+        "module",
+        "next",
+        "nil",
+        "not",
+        "or",
+        "private",
+        "proc",
+        "protected",
+        "public",
+        "raise",
+        "redo",
+        "require",
+        "require_relative",
+        "rescue",
+        "retry",
+        "return",
+        "self",
+        "super",
+        "then",
+        "true",
+        "unless",
+        "until",
+        "when",
+        "while",
+        "yield",
+    ];
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            let end = scan_non_ascii(src, i);
+            push_escaped(out, &src[i..end]);
+            i = end;
+        } else if b == b'#' {
+            let end = scan_line_end(bytes, i + 1);
+            push_span(out, "hl-cm", &src[i..end]);
+            i = end;
+        } else if matches!(b, b'"' | b'\'') {
+            let end = scan_quoted(bytes, i, b);
+            push_span(out, "hl-str", &src[i..end]);
+            i = end;
+        } else if b == b':'
+            && bytes.get(i + 1).copied().is_some_and(is_ident_start)
+            && (i == 0 || !is_ident_cont(bytes[i - 1]))
+        {
+            let end = scan_ident(bytes, i + 1);
+            push_span(out, "hl-attr", &src[i..end]);
+            i = end;
+        } else if b.is_ascii_digit() {
+            let end = scan_number(bytes, i);
+            push_span(out, "hl-num", &src[i..end]);
+            i = end;
+        } else if is_ident_start(b) {
+            let end = scan_ident(bytes, i);
+            let word = &src[i..end];
+            if KWS.contains(&word) {
+                push_span(out, "hl-kw", word);
+            } else if word.starts_with(|c: char| c.is_ascii_uppercase()) {
+                push_span(out, "hl-ty", word);
+            } else {
+                push_escaped(out, word);
+            }
+            i = end;
+        } else {
+            push_escaped(out, &src[i..i + 1]);
+            i += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::highlight_code;
+    use super::{highlight_code, render_code_block, split_highlighted_lines};
 
     #[test]
     fn rust_lifetimes_and_raw_strings_highlight_accurately() {
@@ -1501,5 +2348,93 @@ mod tests {
         assert!(highlight_code("unknown-lang", "hello").is_none());
         let big = "a".repeat(256 * 1024 + 1);
         assert!(highlight_code("rust", &big).is_none());
+    }
+
+    #[test]
+    fn split_highlighted_lines_balances_multiline_spans() {
+        let highlighted = highlight_code("rust", "/* line 1\nline 2 */\nlet x = 1;\n").unwrap();
+        let lines = split_highlighted_lines(&highlighted);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "<span class=\"hl-cm\">/* line 1</span>");
+        assert_eq!(lines[1], "<span class=\"hl-cm\">line 2 */</span>");
+        assert!(lines[2].contains("<span class=\"hl-kw\">let</span>"));
+    }
+
+    #[test]
+    fn render_code_block_handles_attributes_shorthand_and_dos_limits() {
+        assert!(render_code_block("rust", "", "let x = 1;\n", false).is_none());
+
+        let html = render_code_block(
+            "rust{2,10}",
+            "title=\"<script>\" linenos start=10",
+            "fn a() {}\n/* c\n */\n",
+            true,
+        )
+        .unwrap();
+        assert!(html.contains("<figure class=\"sorane-code-block\">"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("style="));
+        assert!(html.contains("data-linenos=\"true\""));
+        assert!(html.contains("class=\"sorane-code-line sorane-code-line-hl\" data-line=\"10\""));
+        assert!(html.contains("class=\"sorane-code-line\" data-line=\"11\""));
+
+        // Huge line range does not expand into a giant set or OOM.
+        let huge = render_code_block("txt", "hl=\"1-1000000000\"", "only line 1\n", false).unwrap();
+        assert!(huge.contains("sorane-code-line-hl"));
+    }
+
+    #[test]
+    fn expanded_highlight_languages_emit_expected_tokens() {
+        for (lang, sample, expected_span) in [
+            (
+                "markdown",
+                "# 案内\n\n`code`\n",
+                "<span class=\"hl-hdr\"># 案内</span>",
+            ),
+            (
+                "dockerfile",
+                "FROM rust:1.96\nRUN cargo build --release\n",
+                "<span class=\"hl-kw\">FROM</span>",
+            ),
+            (
+                "hcl",
+                "resource \"aws_s3_bucket\" \"b\" { count = 1 }\n",
+                "<span class=\"hl-kw\">resource</span>",
+            ),
+            (
+                "graphql",
+                "query Q($id: ID!) { user @skip(if: false) }\n",
+                "<span class=\"hl-attr\">@skip</span>",
+            ),
+            (
+                "protobuf",
+                "message Item { string id = 1; }\n",
+                "<span class=\"hl-ty\">string</span>",
+            ),
+            (
+                "ruby",
+                "def greet(name = :world)\n  puts name\nend\n",
+                "<span class=\"hl-attr\">:world</span>",
+            ),
+            (
+                "kotlin",
+                "fun greet(val name: String) {}\n",
+                "<span class=\"hl-kw\">fun</span>",
+            ),
+            (
+                "swift",
+                "protocol Runner { func run() }\n",
+                "<span class=\"hl-kw\">protocol</span>",
+            ),
+            (
+                "csharp",
+                "namespace Demo { public record Item(int Id); }\n",
+                "<span class=\"hl-kw\">record</span>",
+            ),
+        ] {
+            let out = highlight_code(lang, sample)
+                .unwrap_or_else(|| panic!("missing highlighter for {lang}"));
+            assert!(out.contains(expected_span), "{lang}: {out}");
+        }
     }
 }
