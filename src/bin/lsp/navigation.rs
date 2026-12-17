@@ -13,11 +13,11 @@ use sorane_mark::{
 
 use super::{
     helpers::{
-        find_var_definition_span, include_target_at, lookup_var, placeholder_at, policy_ref_id_at,
-        span_contains,
+        collect_include_spans, find_var_definition_span, include_target_at, lookup_var,
+        parse_code_fence_opener, placeholder_at, policy_ref_id_at, span_contains,
     },
     utf16::{Position, Range, Utf16Index},
-    workspace::{WorkspaceIndex, doc_title},
+    workspace::{WorkspaceDoc, WorkspaceIndex, doc_title},
 };
 
 static VAR_TOKEN: LazyLock<Regex> =
@@ -33,10 +33,34 @@ enum SymbolTarget {
     Include { target_uri: String },
 }
 
+enum CowAnalysis<'a> {
+    Borrowed(&'a DocumentAnalysis),
+    Owned(DocumentAnalysis),
+}
+
+impl CowAnalysis<'_> {
+    fn as_ref(&self) -> &DocumentAnalysis {
+        match self {
+            Self::Borrowed(a) => a,
+            Self::Owned(a) => a,
+        }
+    }
+}
+
 struct DocEntry<'a> {
     uri: &'a str,
     text: &'a str,
-    analysis: Option<DocumentAnalysis>,
+    index: Utf16Index<'a>,
+    analysis: Option<CowAnalysis<'a>>,
+    include_refs: Option<&'a [(String, usize, usize)]>,
+}
+
+fn cached_doc_for<'a>(
+    workspace: &'a WorkspaceIndex,
+    uri: &str,
+    text: &str,
+) -> Option<&'a WorkspaceDoc> {
+    workspace.get(uri).filter(|doc| doc.text == text)
 }
 
 fn collect_docs<'a>(
@@ -49,19 +73,28 @@ fn collect_docs<'a>(
     let mut seen = BTreeSet::new();
     for doc in workspace.docs() {
         seen.insert(doc.uri.clone());
-        let text = open_docs
-            .get(&doc.uri)
-            .map_or(doc.text.as_str(), String::as_str);
-        let analysis = if open_docs.contains_key(&doc.uri) {
-            analyze(text, render_options).ok()
-        } else {
-            doc.analysis.clone()
+        let (text, cached) = match open_docs.get(&doc.uri) {
+            Some(open) if open.as_str() != doc.text.as_str() => (open.as_str(), false),
+            Some(open) => (open.as_str(), true),
+            None => (doc.text.as_str(), true),
         };
-        out.push(DocEntry {
-            uri: doc.uri.as_str(),
-            text,
-            analysis,
-        });
+        if cached {
+            out.push(DocEntry {
+                uri: doc.uri.as_str(),
+                text,
+                index: Utf16Index::with_starts(text, &doc.line_starts),
+                analysis: doc.analysis.as_ref().map(CowAnalysis::Borrowed),
+                include_refs: Some(&doc.include_refs),
+            });
+        } else {
+            out.push(DocEntry {
+                uri: doc.uri.as_str(),
+                text,
+                index: Utf16Index::new(text),
+                analysis: analyze(text, render_options).ok().map(CowAnalysis::Owned),
+                include_refs: None,
+            });
+        }
     }
     if !seen.contains(current_uri)
         && let Some(text) = open_docs.get(current_uri)
@@ -69,7 +102,9 @@ fn collect_docs<'a>(
         out.push(DocEntry {
             uri: current_uri,
             text: text.as_str(),
-            analysis: analyze(text, render_options).ok(),
+            index: Utf16Index::new(text),
+            analysis: analyze(text, render_options).ok().map(CowAnalysis::Owned),
+            include_refs: None,
         });
     }
     out
@@ -86,17 +121,19 @@ pub(super) fn references(
     let Some(text) = open_docs.get(uri) else {
         return Vec::new();
     };
-    let index = Utf16Index::new(text);
+    let cached = cached_doc_for(workspace, uri, text);
+    let index = cached.map_or_else(|| Utf16Index::new(text), WorkspaceDoc::utf16_index);
     let cursor = index.position_to_byte(position);
-    let analysis = analyze(text, render_options).ok();
-    let Some(target) = detect_symbol_at(
-        uri,
-        text,
-        cursor,
-        analysis.as_ref(),
-        workspace,
-        render_options,
-    ) else {
+    let owned_analysis;
+    let analysis = match cached {
+        Some(doc) => doc.analysis.as_ref(),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
+    let Some(target) = detect_symbol_at(uri, text, cursor, analysis, workspace, render_options)
+    else {
         return Vec::new();
     };
 
@@ -127,7 +164,7 @@ pub(super) fn references(
                 for (start, end) in collect_cross_file_anchor_refs(
                     doc.uri,
                     doc.text,
-                    doc.analysis.as_ref(),
+                    doc.analysis.as_ref().map(CowAnalysis::as_ref),
                     workspace,
                     &def_uri,
                     &id,
@@ -148,11 +185,19 @@ pub(super) fn references(
         }
         SymbolTarget::Include { target_uri } => {
             for doc in &docs {
-                for (inc_path, start, end) in collect_include_spans(doc.text) {
-                    if let Some(resolved) = workspace.resolve_include(doc.uri, &inc_path)
+                let owned_inc;
+                let inc_refs = match doc.include_refs {
+                    Some(refs) => refs,
+                    None => {
+                        owned_inc = collect_include_spans(doc.text);
+                        &owned_inc
+                    }
+                };
+                for (inc_path, start, end) in inc_refs {
+                    if let Some(resolved) = workspace.resolve_include(doc.uri, inc_path)
                         && resolved.uri == target_uri
                     {
-                        raw_locs.push((doc.uri.to_owned(), start, end, false));
+                        raw_locs.push((doc.uri.to_owned(), *start, *end, false));
                     }
                 }
             }
@@ -168,18 +213,21 @@ pub(super) fn references(
         if !seen.insert((doc_uri.clone(), start, end)) {
             continue;
         }
-        let Some(doc_text) = docs
-            .iter()
-            .find(|d| d.uri == doc_uri)
-            .map(|d| d.text)
-            .or_else(|| open_docs.get(&doc_uri).map(String::as_str))
-        else {
-            continue;
+        let doc_idx = docs.iter().find(|d| d.uri == doc_uri).map(|d| &d.index);
+        let fallback_idx;
+        let idx_ref = match doc_idx {
+            Some(i) => i,
+            None => {
+                let Some(doc_text) = open_docs.get(&doc_uri).map(String::as_str) else {
+                    continue;
+                };
+                fallback_idx = Utf16Index::new(doc_text);
+                &fallback_idx
+            }
         };
-        let doc_idx = Utf16Index::new(doc_text);
         out.push(json!({
             "uri": doc_uri,
-            "range": doc_idx.span_to_range(start, end)
+            "range": idx_ref.span_to_range(start, end)
         }));
     }
     out
@@ -193,17 +241,18 @@ pub(super) fn prepare_rename(
     render_options: &RenderOptions,
 ) -> Option<Value> {
     let text = open_docs.get(uri)?;
-    let index = Utf16Index::new(text);
+    let cached = cached_doc_for(workspace, uri, text);
+    let index = cached.map_or_else(|| Utf16Index::new(text), WorkspaceDoc::utf16_index);
     let cursor = index.position_to_byte(position);
-    let analysis = analyze(text, render_options).ok();
-    let target = detect_symbol_at(
-        uri,
-        text,
-        cursor,
-        analysis.as_ref(),
-        workspace,
-        render_options,
-    )?;
+    let owned_analysis;
+    let analysis = match cached {
+        Some(doc) => doc.analysis.as_ref(),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
+    let target = detect_symbol_at(uri, text, cursor, analysis, workspace, render_options)?;
 
     match target {
         SymbolTarget::Policy(id) => {
@@ -222,15 +271,8 @@ pub(super) fn prepare_rename(
             {
                 return None;
             }
-            let (start, end) = find_anchor_token_at(
-                uri,
-                text,
-                analysis.as_ref(),
-                workspace,
-                &def_uri,
-                cursor,
-                &id,
-            )?;
+            let (start, end) =
+                find_anchor_token_at(uri, text, analysis, workspace, &def_uri, cursor, &id)?;
             Some(json!({
                 "range": index.span_to_range(start, end),
                 "placeholder": id
@@ -261,17 +303,19 @@ pub(super) fn rename(
     let text = open_docs
         .get(uri)
         .ok_or_else(|| "unknown document".to_owned())?;
-    let index = Utf16Index::new(text);
+    let cached = cached_doc_for(workspace, uri, text);
+    let index = cached.map_or_else(|| Utf16Index::new(text), WorkspaceDoc::utf16_index);
     let cursor = index.position_to_byte(position);
-    let analysis = analyze(text, render_options).ok();
-    let Some(target) = detect_symbol_at(
-        uri,
-        text,
-        cursor,
-        analysis.as_ref(),
-        workspace,
-        render_options,
-    ) else {
+    let owned_analysis;
+    let analysis = match cached {
+        Some(doc) => doc.analysis.as_ref(),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
+    let Some(target) = detect_symbol_at(uri, text, cursor, analysis, workspace, render_options)
+    else {
         return Ok(Value::Null);
     };
 
@@ -320,7 +364,7 @@ pub(super) fn rename(
                 for (start, end) in collect_cross_file_anchor_refs(
                     doc.uri,
                     doc.text,
-                    doc.analysis.as_ref(),
+                    doc.analysis.as_ref().map(CowAnalysis::as_ref),
                     workspace,
                     &def_uri,
                     &id,
@@ -376,12 +420,20 @@ pub(super) fn rename(
             }
             filtered.push((start, end));
         }
-        let doc_idx = Utf16Index::new(doc_text);
+        let doc_idx = docs.iter().find(|d| d.uri == doc_uri).map(|d| &d.index);
+        let fallback_idx;
+        let idx_ref = match doc_idx {
+            Some(i) => i,
+            None => {
+                fallback_idx = Utf16Index::new(doc_text);
+                &fallback_idx
+            }
+        };
         let text_edits: Vec<Value> = filtered
             .into_iter()
             .map(|(start, end)| {
                 json!({
-                    "range": doc_idx.span_to_range(start, end),
+                    "range": idx_ref.span_to_range(start, end),
                     "newText": new_name
                 })
             })
@@ -432,8 +484,16 @@ pub(super) fn inlay_hints(
     let Some(text) = open_docs.get(uri) else {
         return Vec::new();
     };
-    let index = Utf16Index::new(text);
-    let analysis = analyze(text, render_options).ok();
+    let cached = cached_doc_for(workspace, uri, text);
+    let index = cached.map_or_else(|| Utf16Index::new(text), WorkspaceDoc::utf16_index);
+    let owned_analysis;
+    let analysis = match cached {
+        Some(doc) => doc.analysis.as_ref(),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
     let mut vars_map = serde_json::Map::new();
     if let Some(meta_vars) = analysis
         .as_ref()
@@ -450,17 +510,25 @@ pub(super) fn inlay_hints(
     }
     let vars_val = Value::Object(vars_map);
 
-    let mut local_policies: HashMap<String, String> = HashMap::new();
-    if let Some(ref analysis) = analysis {
-        for (item, _) in extract_policies_from_fences(&analysis.fences) {
-            local_policies.insert(item.id, item.title);
+    let mut local_policies: HashMap<&str, &str> = HashMap::new();
+    let owned_policies;
+    let policy_slice = match cached {
+        Some(doc) => doc.policies.as_slice(),
+        None => {
+            owned_policies = analysis
+                .map(|a| extract_policies_from_fences(&a.fences))
+                .unwrap_or_default();
+            &owned_policies
         }
+    };
+    for (item, _) in policy_slice {
+        local_policies.insert(item.id.as_str(), item.title.as_str());
     }
     let lookup_policy_title = |id: &str| -> Option<String> {
         workspace
             .find_policy(id)
             .map(|(_, item, _)| item.title.clone())
-            .or_else(|| local_policies.get(id).cloned())
+            .or_else(|| local_policies.get(id).map(|t| (*t).to_owned()))
     };
 
     let active_targets: Vec<String> = if !render_options.targets.is_empty() {
@@ -633,22 +701,39 @@ pub(super) fn document_links(
     let Some(text) = open_docs.get(uri) else {
         return Vec::new();
     };
-    let index = Utf16Index::new(text);
+    let cached = cached_doc_for(workspace, uri, text);
+    let index = cached.map_or_else(|| Utf16Index::new(text), WorkspaceDoc::utf16_index);
     let mut links = Vec::new();
     let mut seen = BTreeSet::new();
 
-    for (inc_path, start, end) in collect_include_spans(text) {
-        if let Some(doc) = workspace.resolve_include(uri, &inc_path)
-            && seen.insert((start, end))
+    let owned_inc;
+    let inc_refs = match cached {
+        Some(doc) => doc.include_refs.as_slice(),
+        None => {
+            owned_inc = collect_include_spans(text);
+            &owned_inc
+        }
+    };
+    for (inc_path, start, end) in inc_refs {
+        if let Some(doc) = workspace.resolve_include(uri, inc_path)
+            && seen.insert((*start, *end))
         {
             links.push(json!({
-                "range": index.span_to_range(start, end),
+                "range": index.span_to_range(*start, *end),
                 "target": doc.uri
             }));
         }
     }
 
-    if let Ok(analysis) = analyze(text, render_options) {
+    let owned_analysis;
+    let analysis = match cached {
+        Some(doc) => doc.analysis.as_ref(),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
+    if let Some(analysis) = analysis {
         for link in &analysis.links {
             match link.kind {
                 LinkKind::Markdown if !link.target.starts_with('#') => {
@@ -771,23 +856,6 @@ fn is_single_line_directive(info: &str) -> bool {
         first.to_ascii_lowercase().as_str(),
         "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section"
     )
-}
-
-fn parse_code_fence_opener(trimmed: &str) -> Option<(u8, usize, &str)> {
-    let fc = *trimmed.as_bytes().first()?;
-    if fc != b'`' && fc != b'~' {
-        return None;
-    }
-    let width = trimmed.bytes().take_while(|&b| b == fc).count();
-    if width < 3 {
-        return None;
-    }
-    let after = trimmed[width..].trim();
-    if fc == b'`' && after.contains('`') {
-        return None;
-    }
-    let lang = after.split_whitespace().next().unwrap_or("");
-    Some((fc, width, lang))
 }
 
 fn position_in_opt_range(pos: Position, range: Option<Range>) -> bool {
@@ -1604,83 +1672,6 @@ fn find_line_includes(line: &str, line_start: usize) -> Vec<(String, usize)> {
         scan = close + 2;
     }
     found
-}
-
-fn collect_include_spans(text: &str) -> Vec<(String, usize, usize)> {
-    let mut out = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    let mut offset = 0usize;
-    for raw_line in text.split_inclusive('\n') {
-        let line_start = offset;
-        offset += raw_line.len();
-        let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let trimmed = line.trim_start();
-        if let Some((fc, width)) = fence {
-            let run = trimmed.bytes().take_while(|&b| b == fc).count();
-            if run >= width && trimmed[run..].trim().is_empty() {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some((fc, width, _)) = parse_code_fence_opener(trimmed) {
-            fence = Some((fc, width));
-            continue;
-        }
-        if trimmed.starts_with(":::") {
-            let leading = line.len() - trimmed.len();
-            let mut idx = leading + 3;
-            while idx < line.len() && line.as_bytes()[idx] == b':' {
-                idx += 1;
-            }
-            while idx < line.len() && line.as_bytes()[idx].is_ascii_whitespace() {
-                idx += 1;
-            }
-            if let Some(after) = line[idx..].strip_prefix("include")
-                && after.chars().next().is_some_and(char::is_whitespace)
-            {
-                let mut p_start = idx + "include".len();
-                while p_start < line.len() && line.as_bytes()[p_start].is_ascii_whitespace() {
-                    p_start += 1;
-                }
-                let p_end = line[p_start..]
-                    .find(char::is_whitespace)
-                    .map_or(line.len(), |p| p_start + p);
-                if p_start < p_end {
-                    out.push((
-                        line[p_start..p_end].to_owned(),
-                        line_start + p_start,
-                        line_start + p_end,
-                    ));
-                }
-            }
-            continue;
-        }
-        let mut scan = 0usize;
-        while let Some(rel) = line[scan..].find("{{") {
-            let open = scan + rel;
-            if open > 0 && line.as_bytes()[open - 1] == b'\\' {
-                scan = open + 2;
-                continue;
-            }
-            let Some(rel_close) = line[open + 2..].find("}}") else {
-                break;
-            };
-            let close = open + 2 + rel_close;
-            let inner = &line[open + 2..close];
-            let trimmed_ws = inner.len() - inner.trim_start().len();
-            if let Some(after_inc) = inner[trimmed_ws..].strip_prefix("include:") {
-                let ws_after = after_inc.len() - after_inc.trim_start().len();
-                let path = after_inc.trim();
-                if !path.is_empty() && !path.contains(char::is_whitespace) {
-                    let start = line_start + open + 2 + trimmed_ws + "include:".len() + ws_after;
-                    out.push((path.to_owned(), start, start + path.len()));
-                }
-            }
-            scan = close + 2;
-        }
-    }
-    out
 }
 
 fn is_omitted_directive(

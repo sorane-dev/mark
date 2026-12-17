@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use sorane_mark::{
-    Audience, DiskFenceCache, FenceCache, MemoryFenceCache, PreviewFormat, RenderExtensions,
-    RenderOptions, Renderer, Theme, ThemeTokenSource, analyze, preview,
+    Audience, DiskFenceCache, FenceCache, MemoryFenceCache, Metadata, PreviewFormat,
+    RenderExtensions, RenderOptions, Renderer, Theme, ThemeTokenSource, preview,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     error::Error,
     ffi::OsString,
     fmt::Write as _,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::SystemTime,
 };
 use tiny_http::{Header, Method, Response, Server};
@@ -359,7 +359,7 @@ fn render_source(
     options: &RenderOptions,
     theme: Option<&PreviewTheme>,
     cache: &mut LayeredCache,
-) -> Result<(String, String)> {
+) -> Result<(String, String, Option<Metadata>)> {
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -378,7 +378,7 @@ fn render_source(
             ),
             None => html,
         };
-        return Ok((html, String::new()));
+        return Ok((html, String::new(), None));
     }
     let mut extensions = RenderExtensions::new().with_cache(cache);
     let renderer = match theme {
@@ -400,10 +400,14 @@ fn render_source(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    Ok((doc.html, warnings))
+    Ok((doc.html, warnings, doc.metadata))
 }
 
-fn collect_available_targets(source: &str, options: &RenderOptions) -> Vec<String> {
+fn collect_available_targets(
+    source: &str,
+    options: &RenderOptions,
+    metadata: Option<&Metadata>,
+) -> Vec<String> {
     let mut found = BTreeSet::new();
     for t in &options.targets {
         let norm = t.trim().to_ascii_lowercase();
@@ -411,8 +415,7 @@ fn collect_available_targets(source: &str, options: &RenderOptions) -> Vec<Strin
             found.insert(norm);
         }
     }
-    if let Ok(analysis) = analyze(source, options)
-        && let Some(meta) = analysis.metadata.as_ref()
+    if let Some(meta) = metadata
         && let Some(targets_val) = meta.values.get("targets")
     {
         match targets_val {
@@ -584,55 +587,179 @@ struct WatchStamp {
     includes: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
 }
 
-fn collect_include_stamps_recursive(
-    dir: &Path,
-    out: &mut Vec<(PathBuf, Option<(SystemTime, u64)>)>,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut items: Vec<_> = entries.filter_map(std::result::Result::ok).collect();
-    items.sort_by_key(|e| e.file_name());
-    for entry in items {
-        let name = entry.file_name();
-        let lossy = name.to_string_lossy();
-        let path = entry.path();
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_dir() {
-            if !lossy.starts_with('.') && !matches!(lossy.as_ref(), "target" | "node_modules") {
-                collect_include_stamps_recursive(&path, out);
+fn extract_include_paths(source: &str) -> Vec<String> {
+    if !source.contains(":::") && !source.contains("include:") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    for raw_line in source.split_inclusive('\n') {
+        let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let trimmed = line.trim_start();
+        if let Some((fc, width)) = fence {
+            let run = trimmed.bytes().take_while(|&b| b == fc).count();
+            if run >= width && trimmed[run..].trim().is_empty() {
+                fence = None;
             }
-        } else if ft.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-        {
-            let stamp = fs::metadata(&path)
-                .and_then(|m| Ok((m.modified()?, m.len())))
-                .ok();
-            out.push((path, stamp));
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let fc = trimmed.as_bytes()[0];
+            let width = trimmed.bytes().take_while(|&b| b == fc).count();
+            if fc == b'~' || !trimmed[width..].contains('`') {
+                fence = Some((fc, width));
+                continue;
+            }
+        }
+        if let Some(after) = trimmed.strip_prefix(":::") {
+            let rest = after.trim_start_matches(':').trim_start();
+            if let Some(after_inc) = rest.strip_prefix("include")
+                && after_inc.chars().next().is_some_and(char::is_whitespace)
+            {
+                let path = after_inc
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .trim();
+                if !path.is_empty() {
+                    out.push(path.to_owned());
+                }
+            }
+            continue;
+        }
+        let mut scan = 0usize;
+        while let Some(rel) = line[scan..].find("{{") {
+            let open = scan + rel;
+            if open > 0 && line.as_bytes()[open - 1] == b'\\' {
+                scan = open + 2;
+                continue;
+            }
+            let Some(rel_close) = line[open + 2..].find("}}") else {
+                break;
+            };
+            let close = open + 2 + rel_close;
+            let inner = line[open + 2..close].trim();
+            if let Some(after_inc) = inner.strip_prefix("include:") {
+                let path = after_inc.trim();
+                if !path.is_empty() && !path.contains(char::is_whitespace) {
+                    out.push(path.to_owned());
+                }
+            }
+            scan = close + 2;
         }
     }
+    out
 }
 
-fn collect_watch_stamp(path: &Path, include_dir: Option<&Path>) -> WatchStamp {
+fn resolve_confined_include_path(
+    base_canon: &Path,
+    include_dir: &Path,
+    raw_ref: &str,
+) -> Option<(String, PathBuf)> {
+    let trimmed = raw_ref.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return None;
+    }
+    let normalized_raw = trimmed.replace('\\', "/");
+    let mut parts: Vec<String> = Vec::new();
+    for comp in Path::new(&normalized_raw).components() {
+        match comp {
+            Component::Normal(seg) => parts.push(seg.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut fs_path = include_dir.to_path_buf();
+    for part in &parts {
+        fs_path.push(part);
+    }
+    for anc in fs_path.ancestors() {
+        if fs::symlink_metadata(anc).is_ok() {
+            let canon = fs::canonicalize(anc).ok()?;
+            if !canon.starts_with(base_canon) {
+                return None;
+            }
+            break;
+        }
+    }
+    Some((parts.join("/"), fs_path))
+}
+
+fn resolve_referenced_includes(
+    source: &str,
+    include_dir: &Path,
+    explicit: bool,
+    base_includes: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, Vec<PathBuf>) {
+    const MAX_WATCHED_INCLUDES: usize = 128;
+
+    let Ok(base_canon) = fs::canonicalize(include_dir) else {
+        return (BTreeMap::new(), Vec::new());
+    };
+    let mut resolved = BTreeMap::new();
+    let mut watched = Vec::new();
+    let mut visited = HashSet::new();
+    let mut queue: VecDeque<String> = extract_include_paths(source).into();
+
+    while let Some(raw_ref) = queue.pop_front() {
+        let Some((norm_key, fs_path)) =
+            resolve_confined_include_path(&base_canon, include_dir, &raw_ref)
+        else {
+            continue;
+        };
+        if !visited.insert(norm_key.clone()) {
+            continue;
+        }
+        if watched.len() >= MAX_WATCHED_INCLUDES {
+            break;
+        }
+        if !explicit
+            && (base_includes.contains_key(&norm_key)
+                || base_includes.contains_key(&format!("./{norm_key}")))
+        {
+            continue;
+        }
+        watched.push(fs_path.clone());
+        if fs_path.is_file()
+            && let Ok(content) = fs::read_to_string(&fs_path)
+        {
+            for nested in extract_include_paths(&content) {
+                queue.push_back(nested);
+            }
+            resolved.insert(norm_key, content);
+        }
+    }
+
+    watched.sort();
+    watched.dedup();
+    (resolved, watched)
+}
+
+fn collect_watch_stamp(path: &Path, watched_includes: &[PathBuf]) -> WatchStamp {
     let input = fs::metadata(path)
         .and_then(|m| Ok((m.modified()?, m.len())))
         .ok();
-    let mut includes = Vec::new();
-    if let Some(dir) = include_dir
-        && dir.is_dir()
-    {
-        collect_include_stamps_recursive(dir, &mut includes);
-    }
+    let includes = watched_includes
+        .iter()
+        .map(|inc_path| {
+            let stamp = fs::metadata(inc_path)
+                .and_then(|m| Ok((m.modified()?, m.len())))
+                .ok();
+            (inc_path.clone(), stamp)
+        })
+        .collect();
     WatchStamp { input, includes }
 }
 
 struct Snapshot {
     stamp: Option<WatchStamp>,
+    watched_include_paths: Vec<PathBuf>,
     revision: u64,
     json: String,
     cache: LayeredCache,
@@ -652,6 +779,7 @@ impl Snapshot {
     fn with_cache(disk: Option<DiskFenceCache>) -> Self {
         Self {
             stamp: None,
+            watched_include_paths: Vec::new(),
             revision: 0,
             json: String::new(),
             cache: LayeredCache::new(disk),
@@ -675,44 +803,57 @@ impl Snapshot {
         options: &RenderOptions,
         theme: Option<&PreviewTheme>,
     ) {
-        let include_dir = include_watch.map(|(dir, _)| dir);
-        let stamp = collect_watch_stamp(path, include_dir);
-        if stamp.input.is_some() && self.stamp.as_ref() == Some(&stamp) {
+        let prev_stamp = collect_watch_stamp(path, &self.watched_include_paths);
+        if prev_stamp.input.is_some() && self.stamp.as_ref() == Some(&prev_stamp) {
             return;
         }
-        self.stamp = Some(stamp);
-        let mut eff_options = options.clone();
-        if let Some((dir, explicit)) = include_watch
-            && dir.is_dir()
-        {
-            let mut dir_includes = BTreeMap::new();
-            if crate::project_config::load_includes_from_dir(dir, dir, &mut dir_includes).is_ok() {
-                if explicit {
-                    for (k, v) in dir_includes {
-                        eff_options.includes.insert(k, v);
-                    }
-                } else {
-                    for (k, v) in dir_includes {
-                        eff_options.includes.entry(k).or_insert(v);
-                    }
-                }
-            }
-        }
         let is_markdown = is_markdown_preview_path(path);
+        let mut eff_options = options.clone();
         let (html, message, available_targets, new_source) = match fs::read_to_string(path) {
             Ok(source) => {
-                let targets = if is_markdown {
-                    collect_available_targets(&source, &eff_options)
+                if is_markdown
+                    && let Some((dir, explicit)) = include_watch
+                    && dir.is_dir()
+                {
+                    let (dir_includes, watched) =
+                        resolve_referenced_includes(&source, dir, explicit, &options.includes);
+                    if explicit {
+                        for (k, v) in dir_includes {
+                            eff_options.includes.insert(k, v);
+                        }
+                    } else {
+                        for (k, v) in dir_includes {
+                            eff_options.includes.entry(k).or_insert(v);
+                        }
+                    }
+                    self.watched_include_paths = watched;
+                    self.stamp = Some(collect_watch_stamp(path, &self.watched_include_paths));
                 } else {
-                    Vec::new()
-                };
+                    self.watched_include_paths.clear();
+                    self.stamp = Some(collect_watch_stamp(path, &[]));
+                }
                 match render_source(&source, path, &eff_options, theme, &mut self.cache) {
-                    Ok((html, message)) => (Some(html), message, targets, Some(source)),
-                    Err(e) => (None, e.to_string(), targets, Some(source)),
+                    Ok((html, message, metadata)) => {
+                        let targets = if is_markdown {
+                            collect_available_targets(&source, &eff_options, metadata.as_ref())
+                        } else {
+                            Vec::new()
+                        };
+                        (Some(html), message, targets, Some(source))
+                    }
+                    Err(e) => {
+                        let targets = if is_markdown {
+                            collect_available_targets(&source, &eff_options, None)
+                        } else {
+                            Vec::new()
+                        };
+                        (None, e.to_string(), targets, Some(source))
+                    }
                 }
             }
             Err(e) => {
                 self.stamp = None;
+                self.watched_include_paths.clear();
                 (None, e.to_string(), Vec::new(), None)
             }
         };
@@ -791,7 +932,7 @@ impl Snapshot {
         }
         let (html, message) =
             match render_source(source, path, &eff_options, theme, &mut self.cache) {
-                Ok((html, message)) => (Some(html), message),
+                Ok((html, message, _)) => (Some(html), message),
                 Err(e) => (None, e.to_string()),
             };
         let json = serde_json::json!({
@@ -1382,14 +1523,74 @@ mod tests {
         let targets = collect_available_targets(
             "# Title\n\n:::note 事項\n本文\n:::\n\n:::only doc,slides\nx\n:::\n",
             &options,
+            None,
         );
         assert_eq!(targets, vec!["doc".to_owned(), "slides".to_owned()]);
 
         let dialects_targets = collect_available_targets(
             include_str!("../../../tests/fixtures/compatibility/dialects.md"),
             &options,
+            None,
         );
         assert!(!dialects_targets.contains(&"事項".to_owned()));
+
+        let parsed = sorane_mark::parse_metadata(
+            "targets: [Exec, Ops]\n",
+            sorane_mark::MetadataFormat::Yaml,
+        )
+        .unwrap();
+        let from_meta = collect_available_targets("# Head\n", &options, Some(&parsed));
+        assert_eq!(from_meta, vec!["exec".to_owned(), "ops".to_owned()]);
+    }
+
+    #[test]
+    fn snapshot_watches_only_referenced_includes_transitively_and_on_creation() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("sorane-preview-refwatch-{unique}"));
+        let inc_dir = root.join("includes");
+        fs::create_dir_all(&inc_dir).unwrap();
+        let _cleanup = CleanupDir(&root);
+
+        let main = root.join("main.md");
+        let a_md = inc_dir.join("a.md");
+        let b_md = inc_dir.join("b.md");
+        let unrelated = inc_dir.join("unrelated.md");
+        let future = inc_dir.join("future.md");
+
+        fs::write(&b_md, "Leaf B v1\n").unwrap();
+        fs::write(&a_md, "Part A -> {{include:b.md}}\n").unwrap();
+        fs::write(&unrelated, "Unrelated v1\n").unwrap();
+        fs::write(
+            &main,
+            "# Root\n\n{{include:a.md}}\n\n::: include future.md\n",
+        )
+        .unwrap();
+
+        let mut snapshot = Snapshot::new();
+        let options = RenderOptions::default();
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        assert_eq!(snapshot.revision, 1);
+        assert!(snapshot.json.contains("Leaf B v1"));
+
+        // Unrelated file modification must not invalidate stamp or bump revision.
+        fs::write(&unrelated, "Unrelated v2 with much longer body!\n").unwrap();
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        assert_eq!(snapshot.revision, 1);
+
+        // Transitive include change triggers reload.
+        fs::write(&b_md, "Leaf B v2 updated\n").unwrap();
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        assert_eq!(snapshot.revision, 2);
+        assert!(snapshot.json.contains("Leaf B v2 updated"));
+
+        // Creating a previously missing referenced include triggers reload.
+        fs::write(&future, "Future content arrived\n").unwrap();
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        assert_eq!(snapshot.revision, 3);
+        assert!(snapshot.json.contains("Future content arrived"));
     }
 
     #[test]

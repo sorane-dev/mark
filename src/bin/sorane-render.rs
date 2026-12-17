@@ -10,21 +10,22 @@ use std::{
     path::{Component, Path, PathBuf},
     process::ExitCode,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
+use pulldown_cmark::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
 #[path = "shared/project_config.rs"]
 mod project_config;
 
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, DocumentChunks, FenceCache, LinkKind, LintOptions, LintReport,
-    LintSummary, MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions,
-    RenderedDocument, Renderer, ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource,
-    analyze, chunk, fix_lint, lint, lint_workspace_with_known_paths, preview, render_fence,
-    render_fence_with_theme, resolve_markdown, sarif_log, select_body,
+    ChunkOptions, DiskFenceCache, DocumentChunks, FenceCache, LintOptions, LintReport, LintSummary,
+    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, RenderedDocument, Renderer,
+    ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
+    lint_workspace_with_known_paths, preview, render_fence, render_fence_with_theme,
+    resolve_markdown, sarif_log, select_body,
 };
 
 const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
@@ -358,37 +359,51 @@ fn collect_existing_markdown_targets(
 ) -> Result<HashSet<String>, Box<dyn Error>> {
     let mut existing = HashSet::new();
     for (display_path, fs_path, source) in entries {
-        let analysis = analyze(source, options)?;
         let parent = fs_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        for link in &analysis.links {
-            if link.kind != LinkKind::Markdown {
-                continue;
-            }
-            let trimmed = link.target.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            let before_hash = trimmed.split_once('#').map_or(trimmed, |(p, _)| p);
-            let path_part = before_hash
-                .split_once('?')
-                .map_or(before_hash, |(p, _)| p)
-                .trim();
-            if path_part.is_empty() {
-                continue;
-            }
-            let before_slash = path_part.split('/').next().unwrap_or("");
-            if before_slash.contains(':') {
-                continue;
-            }
-            let lower = path_part.to_ascii_lowercase();
-            if !(lower.ends_with(".md") || lower.ends_with(".markdown")) {
-                continue;
-            }
-            if parent.join(path_part).is_file() {
-                existing.insert(resolve_ws_path(display_path, path_part));
+        let body_text: Cow<'_, str> = if source.contains("{{") || source.contains(":::") {
+            select_body(source, options)?.text
+        } else {
+            Cow::Borrowed(source)
+        };
+        let may_have_md_link = body_text
+            .as_bytes()
+            .windows(3)
+            .any(|w| w.eq_ignore_ascii_case(b".md"))
+            || body_text
+                .as_bytes()
+                .windows(9)
+                .any(|w| w.eq_ignore_ascii_case(b".markdown"));
+        if may_have_md_link {
+            for event in Parser::new(body_text.as_ref()) {
+                let Event::Start(Tag::Link { dest_url, .. }) = event else {
+                    continue;
+                };
+                let trimmed = dest_url.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                let before_hash = trimmed.split_once('#').map_or(trimmed, |(p, _)| p);
+                let path_part = before_hash
+                    .split_once('?')
+                    .map_or(before_hash, |(p, _)| p)
+                    .trim();
+                if path_part.is_empty() {
+                    continue;
+                }
+                let before_slash = path_part.split('/').next().unwrap_or("");
+                if before_slash.contains(':') {
+                    continue;
+                }
+                let lower = path_part.to_ascii_lowercase();
+                if !(lower.ends_with(".md") || lower.ends_with(".markdown")) {
+                    continue;
+                }
+                if parent.join(path_part).is_file() {
+                    existing.insert(resolve_ws_path(display_path, path_part));
+                }
             }
         }
         let mut fence_char: Option<u8> = None;
@@ -1048,19 +1063,21 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::SUCCESS);
         }
 
-        let preloaded_includes = if eff_include_dir.is_none() {
-            Some(preload_local_includes(&batch_inputs)?)
-        } else {
-            None
-        };
+        let local_includes = eff_include_dir
+            .is_none()
+            .then(|| LocalIncludeCache::new(&options));
         let worker_count = effective_jobs.min(batch_inputs.len()).max(1);
 
         if chunks_any && out_dir.is_none() {
             let chunk_one = |item: &BatchInput| -> Result<DocumentChunks, String> {
                 let source = fs::read_to_string(&item.path)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                let file_options =
-                    options_for_batch_item(&options, &item.path, preloaded_includes.as_ref());
+                let file_options = match &local_includes {
+                    Some(include_cache) => include_cache
+                        .options_for(&item.path, &source)
+                        .map_err(|err| format!("{}: {err}", item.display_path))?,
+                    None => BatchOptions::Base(&options),
+                };
                 let chunk_options = ChunkOptions {
                     max_chars: max_chunk_chars.or(base_chunks.max_chars),
                     max_heading_level: max_heading_level.unwrap_or(base_chunks.max_heading_level),
@@ -1178,16 +1195,23 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             },
             ..base_standalone.clone()
         };
+        const BATCH_MEMORY_CACHE_MAX_ENTRIES: usize = 2048;
         let cache = Mutex::new(match eff_cache_dir {
             Some(ref dir) => CliCache::Disk(DiskFenceCache::open(dir)?),
-            None => CliCache::Memory(MemoryFenceCache::new()),
+            None => CliCache::Memory(MemoryFenceCache::with_max_entries(
+                BATCH_MEMORY_CACHE_MAX_ENTRIES,
+            )),
         });
 
         let render_one = |item: &BatchInput, rel_dest: &Path| -> Result<(), String> {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            let file_options =
-                options_for_batch_item(&options, &item.path, preloaded_includes.as_ref());
+            let file_options = match &local_includes {
+                Some(include_cache) => include_cache
+                    .options_for(&item.path, &source)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?,
+                None => BatchOptions::Base(&options),
+            };
             let rendered = if chunks_json {
                 let chunk_options = ChunkOptions {
                     max_chars: max_chunk_chars.or(base_chunks.max_chars),
@@ -1273,16 +1297,17 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         .as_ref()
         .filter(|file| *file != "-")
         .map(PathBuf::from);
-    if needs_includes
-        && eff_include_dir.is_none()
-        && let Some(path) = single_path.as_deref()
-    {
-        options = with_local_includes(&options, Some(path))?;
-    }
     let source = match single_input.as_deref() {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => io::read_to_string(io::stdin().lock())?,
     };
+    if needs_includes
+        && eff_include_dir.is_none()
+        && source_may_have_includes(&source)
+        && let Some(path) = single_path.as_deref()
+    {
+        options = with_local_includes(&options, Some(path))?;
+    }
     if select_json {
         println!(
             "{}",
@@ -1450,51 +1475,80 @@ fn input_include_dir(path: &Path) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
-fn preload_local_includes(
-    batch_inputs: &[BatchInput],
-) -> Result<HashMap<PathBuf, BTreeMap<String, String>>, Box<dyn Error>> {
-    let mut dir_includes: HashMap<PathBuf, BTreeMap<String, String>> = HashMap::new();
-    for item in batch_inputs {
-        let Some(dir) = input_include_dir(&item.path) else {
-            continue;
-        };
-        if let std::collections::hash_map::Entry::Vacant(e) = dir_includes.entry(dir) {
-            let mut map = BTreeMap::new();
-            if e.key().is_dir() {
-                project_config::load_includes_from_dir(e.key(), e.key(), &mut map)
-                    .map_err(|err| -> Box<dyn Error> { err })?;
-            }
-            e.insert(map);
-        }
-    }
-    Ok(dir_includes)
+fn source_may_have_includes(source: &str) -> bool {
+    source.contains(":::") || source.contains("include:")
 }
 
-fn options_for_batch_item<'a>(
+enum BatchOptions<'a> {
+    Base(&'a RenderOptions),
+    Shared(Arc<RenderOptions>),
+}
+
+impl AsRef<RenderOptions> for BatchOptions<'_> {
+    fn as_ref(&self) -> &RenderOptions {
+        match self {
+            Self::Base(opts) => opts,
+            Self::Shared(opts) => opts.as_ref(),
+        }
+    }
+}
+
+struct LocalIncludeCache<'a> {
     base: &'a RenderOptions,
-    input_path: &Path,
-    preloaded: Option<&HashMap<PathBuf, BTreeMap<String, String>>>,
-) -> Cow<'a, RenderOptions> {
-    let Some(preloaded) = preloaded else {
-        return Cow::Borrowed(base);
-    };
-    let Some(dir) = input_include_dir(input_path) else {
-        return Cow::Borrowed(base);
-    };
-    let Some(local) = preloaded.get(&dir) else {
-        return Cow::Borrowed(base);
-    };
-    if local.is_empty() {
-        return Cow::Borrowed(base);
+    dirs: Mutex<HashMap<PathBuf, Option<Arc<RenderOptions>>>>,
+}
+
+impl<'a> LocalIncludeCache<'a> {
+    fn new(base: &'a RenderOptions) -> Self {
+        Self {
+            base,
+            dirs: Mutex::new(HashMap::new()),
+        }
     }
-    let mut cloned = base.clone();
-    for (key, val) in local {
-        cloned
-            .includes
-            .entry(key.clone())
-            .or_insert_with(|| val.clone());
+
+    fn options_for(
+        &self,
+        input_path: &Path,
+        source: &str,
+    ) -> Result<BatchOptions<'a>, Box<dyn Error>> {
+        if !source_may_have_includes(source) {
+            return Ok(BatchOptions::Base(self.base));
+        }
+        let Some(dir) = input_include_dir(input_path) else {
+            return Ok(BatchOptions::Base(self.base));
+        };
+        if let Some(cached) = self
+            .dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&dir)
+        {
+            return Ok(match cached {
+                Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
+                None => BatchOptions::Base(self.base),
+            });
+        }
+        let mut local = BTreeMap::new();
+        if dir.is_dir() {
+            project_config::load_includes_from_dir(&dir, &dir, &mut local)
+                .map_err(|err| -> Box<dyn Error> { err })?;
+        }
+        let next = if local.is_empty() {
+            None
+        } else {
+            let mut merged = self.base.clone();
+            for (key, val) in local {
+                merged.includes.entry(key).or_insert(val);
+            }
+            Some(Arc::new(merged))
+        };
+        let mut guard = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.entry(dir).or_insert(next);
+        Ok(match entry {
+            Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
+            None => BatchOptions::Base(self.base),
+        })
     }
-    Cow::Owned(cloned)
 }
 
 enum CliCache {

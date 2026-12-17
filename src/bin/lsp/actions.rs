@@ -9,6 +9,7 @@ use sorane_mark::{
 
 use super::utf16::{Position, Range, Utf16Index};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn code_actions(
     uri: &str,
     text: &str,
@@ -16,6 +17,8 @@ pub(crate) fn code_actions(
     only: Option<&[String]>,
     render_options: &RenderOptions,
     lint_options: &LintOptions,
+    cached_analysis: Option<&DocumentAnalysis>,
+    cached_index: Option<&Utf16Index<'_>>,
 ) -> Vec<Value> {
     if let Some(kinds) = only
         && !kinds
@@ -27,8 +30,22 @@ pub(crate) fn code_actions(
     let Ok(report) = lint(text, render_options, lint_options) else {
         return Vec::new();
     };
-    let analysis = analyze(text, render_options).ok();
-    let index = Utf16Index::new(text);
+    let owned_analysis;
+    let analysis = match cached_analysis {
+        Some(a) => Some(a),
+        None => {
+            owned_analysis = analyze(text, render_options).ok();
+            owned_analysis.as_ref()
+        }
+    };
+    let owned_index;
+    let index = match cached_index {
+        Some(idx) => idx,
+        None => {
+            owned_index = Utf16Index::new(text);
+            &owned_index
+        }
+    };
     let mut actions = Vec::new();
 
     for issue in &report.issues {
@@ -37,15 +54,7 @@ pub(crate) fn code_actions(
             continue;
         }
         let diag = issue_to_diagnostic(issue, diag_range);
-        collect_issue_actions(
-            uri,
-            text,
-            analysis.as_ref(),
-            issue,
-            &diag,
-            &index,
-            &mut actions,
-        );
+        collect_issue_actions(uri, text, analysis, issue, &diag, index, &mut actions);
     }
 
     actions
@@ -413,19 +422,21 @@ fn fix_broken_fragment_link(
         }
     }
 
-    let broken_lower = broken.to_lowercase();
-    let broken_chars = broken_lower.chars().count();
+    const MAX_LEVENSHTEIN_LEN: usize = 128;
+    const MAX_LEVENSHTEIN_DIST: usize = 32;
+
+    let broken_lower: Vec<char> = broken.to_lowercase().chars().collect();
+    if broken_lower.len() > MAX_LEVENSHTEIN_LEN {
+        return;
+    }
     let mut ranked: Vec<(usize, bool, &str)> = anchors
         .into_iter()
         .filter_map(|cand| {
-            let cand_lower = cand.to_lowercase();
-            let dist = levenshtein(&broken_lower, &cand_lower);
-            let max_len = broken_chars.max(cand_lower.chars().count());
-            if dist <= 3 || (max_len > 0 && dist * 2 <= max_len) {
-                Some((dist, cand_lower != broken_lower, cand))
-            } else {
-                None
-            }
+            let cand_lower: Vec<char> = cand.to_lowercase().chars().collect();
+            let max_len = broken_lower.len().max(cand_lower.len());
+            let max_dist = 3.max(max_len / 2).min(MAX_LEVENSHTEIN_DIST);
+            let dist = levenshtein_bounded(&broken_lower, &cand_lower, max_dist)?;
+            Some((dist, cand_lower.as_slice() != broken_lower.as_slice(), cand))
         })
         .collect();
     ranked.sort_by(|a, b| {
@@ -592,18 +603,47 @@ fn fix_duplicate_heading(
     );
 }
 
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a_chars: Vec<char> = a.chars().collect();
-    let b_chars: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
-    let mut curr = vec![0usize; b_chars.len() + 1];
-    for (i, &ac) in a_chars.iter().enumerate() {
+fn levenshtein_bounded(a: &[char], b: &[char], max_dist: usize) -> Option<usize> {
+    const MAX_LEN: usize = 128;
+    if a.len() > MAX_LEN || b.len() > MAX_LEN || a.len().abs_diff(b.len()) > max_dist {
+        return None;
+    }
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let mut prev: Vec<usize> = (0..=short.len()).collect();
+    let mut curr = vec![0usize; short.len() + 1];
+    for (i, &ac) in long.iter().enumerate() {
         curr[0] = i + 1;
-        for (j, &bc) in b_chars.iter().enumerate() {
+        let mut row_min = curr[0];
+        for (j, &bc) in short.iter().enumerate() {
             let cost = usize::from(ac != bc);
-            curr[j + 1] = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
+            let val = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
+            curr[j + 1] = val;
+            if val < row_min {
+                row_min = val;
+            }
+        }
+        if row_min > max_dist {
+            return None;
         }
         std::mem::swap(&mut prev, &mut curr);
     }
-    prev[b_chars.len()]
+    let dist = prev[short.len()];
+    (dist <= max_dist).then_some(dist)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::levenshtein_bounded;
+
+    #[test]
+    fn levenshtein_bounded_enforces_distance_and_length_caps() {
+        let a: Vec<char> = "install-guide".chars().collect();
+        let b: Vec<char> = "instal-gude".chars().collect();
+        assert_eq!(levenshtein_bounded(&a, &b, 3), Some(2));
+        assert_eq!(levenshtein_bounded(&a, &b, 1), None);
+
+        let long_a = vec!['x'; 200];
+        let long_b = vec!['x'; 200];
+        assert_eq!(levenshtein_bounded(&long_a, &long_b, 32), None);
+    }
 }

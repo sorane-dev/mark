@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -16,30 +18,44 @@ pub(crate) struct Range {
 
 pub(crate) struct Utf16Index<'a> {
     source: &'a str,
-    starts: Vec<usize>,
+    starts: Cow<'a, [usize]>,
+}
+
+pub(crate) fn compute_line_starts(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let mut starts = vec![0];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            i += if bytes.get(i + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            starts.push(i);
+        } else if bytes[i] == b'\n' {
+            i += 1;
+            starts.push(i);
+        } else {
+            i += 1;
+        }
+    }
+    starts
 }
 
 impl<'a> Utf16Index<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
-        let bytes = source.as_bytes();
-        let mut starts = vec![0];
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\r' {
-                i += if bytes.get(i + 1) == Some(&b'\n') {
-                    2
-                } else {
-                    1
-                };
-                starts.push(i);
-            } else if bytes[i] == b'\n' {
-                i += 1;
-                starts.push(i);
-            } else {
-                i += 1;
-            }
+        Self {
+            source,
+            starts: Cow::Owned(compute_line_starts(source)),
         }
-        Self { source, starts }
+    }
+
+    pub(crate) fn with_starts(source: &'a str, starts: &'a [usize]) -> Self {
+        Self {
+            source,
+            starts: Cow::Borrowed(starts),
+        }
     }
 
     pub(crate) fn byte_to_position(&self, offset: usize) -> Position {

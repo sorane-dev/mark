@@ -214,10 +214,7 @@ pub(crate) fn load_includes_from_dir(
                     continue;
                 }
             };
-            includes
-                .entry(key.clone())
-                .or_insert_with(|| content.clone());
-            includes.entry(format!("./{key}")).or_insert(content);
+            includes.entry(key).or_insert(content);
         }
     }
     Ok(())

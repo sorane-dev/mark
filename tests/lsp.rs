@@ -2259,3 +2259,363 @@ fn lsp_loads_workspace_config_merges_settings_guards_didchange_and_skips_inline_
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+struct LspTempWorkspace {
+    dir: std::path::PathBuf,
+}
+
+impl LspTempWorkspace {
+    fn new(prefix: &str) -> Self {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let raw = std::env::temp_dir().join(format!("sorane_lsp_{prefix}_{pid}_{seq}"));
+        let _ = std::fs::remove_dir_all(&raw);
+        std::fs::create_dir_all(&raw).unwrap();
+        let dir = raw.canonicalize().unwrap_or(raw);
+        Self { dir }
+    }
+
+    fn write(&self, rel: &str, content: &str) -> std::path::PathBuf {
+        let path = self.dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn uri_for(&self, rel: &str) -> String {
+        format!("file://{}", self.dir.join(rel).display())
+    }
+
+    fn root_uri(&self) -> String {
+        format!("file://{}", self.dir.display())
+    }
+}
+
+impl Drop for LspTempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn read_publish_diagnostics(reader: &mut impl BufRead, expected_uri: &str) -> Vec<Value> {
+    loop {
+        let msg = read_msg(reader);
+        if msg["method"] == "textDocument/publishDiagnostics"
+            && msg["params"]["uri"] == expected_uri
+        {
+            return msg["params"]["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+}
+
+#[test]
+fn lsp_incremental_cross_file_diagnostics_cover_links_policies_and_includes() {
+    let ws = LspTempWorkspace::new("inc_cross");
+    ws.write(
+        "defs.md",
+        "# Definitions\n\n```policy\n- id: POL-EXT\n  title: External Policy\n```\n",
+    );
+    ws.write("other.md", "# Other Doc\n\n## Target Heading\n");
+    ws.write("cycle.md", "# Cycle Target\n\n:::include entry.md\n:::\n");
+
+    let clean_entry = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-EXT.\n\n",
+        "[Valid Link](other.md#target-heading)\n\n",
+        "[[other#Target Heading]]\n\n",
+        "```policy-refs\nPOL-EXT\n```\n\n",
+        ":::include other.md\n:::\n",
+    );
+    ws.write("entry.md", clean_entry);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "rootUri": ws.root_uri(),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(init_resp["id"], 1);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    let entry_uri = ws.uri_for("entry.md");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": entry_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": clean_entry
+                }
+            }
+        }),
+    );
+    let clean_diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert!(
+        clean_diags.is_empty(),
+        "expected no diagnostics for clean workspace links/policies/includes, got: {clean_diags:?}"
+    );
+
+    // Introduce every cross-file diagnostic + local duplicate policy via didChange.
+    let broken_entry = concat!(
+        "# Entry\n\n",
+        "[Broken Relative](missing.md)\n\n",
+        "[Broken Fragment](other.md#missing-anchor)\n\n",
+        "[[missing-note]]\n\n",
+        "[[other#Missing Heading]]\n\n",
+        "```policy\n- id: POL-EXT\n  title: Cross File Dup\n- id: POL-DUP\n  title: Local First\n- id: POL-DUP\n  title: Local Second\n```\n\n",
+        "```policy-refs\nPOL-EXT\nPOL-MISSING\n```\n\n",
+        ":::include missing-inc.md\n:::\n\n",
+        ":::include cycle.md\n:::\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 2 },
+                "contentChanges": [{ "text": broken_entry }]
+            }
+        }),
+    );
+    let diags = read_publish_diagnostics(&mut reader, &entry_uri);
+
+    let has_code = |code: &str, needle: &str| {
+        diags
+            .iter()
+            .any(|d| d["code"] == code && d["message"].as_str().is_some_and(|m| m.contains(needle)))
+    };
+
+    assert!(
+        has_code("broken-relative-link", "missing.md"),
+        "missing relative md link diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-relative-link", "missing-note"),
+        "missing wiki note diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-fragment-link", "missing-anchor"),
+        "missing cross-file md fragment diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-fragment-link", "Missing Heading"),
+        "missing cross-file wiki fragment diag in {diags:?}"
+    );
+    assert!(
+        has_code("duplicate-policy-id", "POL-EXT") && has_code("duplicate-policy-id", "defs.md"),
+        "missing cross-file duplicate policy diag in {diags:?}"
+    );
+    assert!(
+        has_code("duplicate-policy-id", "POL-DUP"),
+        "missing local duplicate policy diag in {diags:?}"
+    );
+    assert!(
+        has_code("unresolved-policy-ref", "POL-MISSING"),
+        "missing unresolved policy ref diag in {diags:?}"
+    );
+    assert!(
+        !has_code("unresolved-policy-ref", "POL-EXT"),
+        "POL-EXT should stay resolved in workspace: {diags:?}"
+    );
+    assert!(
+        has_code("unresolved-include", "missing-inc.md"),
+        "missing unresolved include diag in {diags:?}"
+    );
+    assert!(
+        !has_code("unresolved-include", "cycle.md"),
+        "cycle.md exists in workspace and should not be unresolved-include: {diags:?}"
+    );
+    assert!(
+        has_code("circular-include", "cycle.md"),
+        "missing circular include diag in {diags:?}"
+    );
+
+    // Fix entry incrementally (full range replacement) and confirm diagnostics clear.
+    let end_line = broken_entry.bytes().filter(|&b| b == b'\n').count() as u32;
+    let last_line_start = broken_entry.rfind('\n').map_or(0, |p| p + 1);
+    let end_char: u32 = broken_entry[last_line_start..]
+        .chars()
+        .map(|c| c.len_utf16() as u32)
+        .sum();
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 3 },
+                "contentChanges": [{
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": end_line, "character": end_char }
+                    },
+                    "text": clean_entry
+                }]
+            }
+        }),
+    );
+    let fixed_diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert!(
+        fixed_diags.is_empty(),
+        "expected diagnostics to clear after fixing entry, got: {fixed_diags:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
+
+#[test]
+fn lsp_incremental_diagnostics_work_beyond_200_workspace_files() {
+    let ws = LspTempWorkspace::new("over_200");
+    for i in 0..204 {
+        ws.write(
+            &format!("note-{i:03}.md"),
+            &format!("# Note {i}\n\nBody for note {i}.\n"),
+        );
+    }
+    ws.write(
+        "note-204.md",
+        "# Deep Target\n\n## Deep Heading\n\n```policy\n- id: POL-204\n  title: Policy Beyond 200\n```\n",
+    );
+
+    let entry_text = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-204.\n\n",
+        "[Valid Deep Link](note-204.md#deep-heading)\n\n",
+        "[Broken Deep Link](does-not-exist.md)\n",
+    );
+    ws.write("entry.md", entry_text);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "rootUri": ws.root_uri(),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(init_resp["id"], 1);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    let entry_uri = ws.uri_for("entry.md");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": entry_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": entry_text
+                }
+            }
+        }),
+    );
+    let diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert_eq!(
+        diags.len(),
+        1,
+        "expected only the single broken relative link in >200-file workspace, got: {diags:?}"
+    );
+    assert_eq!(diags[0]["code"], "broken-relative-link");
+
+    // Incremental didChange adding a broken cross-file fragment in the 206-file workspace.
+    let updated_entry = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-204.\n\n",
+        "[Valid Deep Link](note-204.md#deep-heading)\n\n",
+        "[Broken Deep Frag](note-204.md#missing-anchor)\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 2 },
+                "contentChanges": [{ "text": updated_entry }]
+            }
+        }),
+    );
+    let diags2 = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert_eq!(
+        diags2.len(),
+        1,
+        "expected only broken-fragment-link after fixing relative link, got: {diags2:?}"
+    );
+    assert_eq!(diags2[0]["code"], "broken-fragment-link");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}

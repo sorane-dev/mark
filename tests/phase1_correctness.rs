@@ -710,12 +710,37 @@ fn cli_phase1_2_3_flags_vars_precedence_includes_and_collisions() {
         String::from_utf8_lossy(&json_out.stderr)
     );
 
-    // 5. Batch skips unreadable unrelated sibling .md include with warning.
+    // 5. Lazy batch include loading skips scanning when inputs have no includes, and skips unreadable siblings with warning when includes are used.
     let inc_warn_dir = dir.join("inc-warn");
     std::fs::create_dir_all(&inc_warn_dir).unwrap();
     std::fs::write(inc_warn_dir.join("a.md"), "# A\n").unwrap();
-    std::fs::write(inc_warn_dir.join("b.md"), "# B\n").unwrap();
+    std::fs::write(inc_warn_dir.join("ok.md"), "Included body.\n").unwrap();
+    std::fs::write(inc_warn_dir.join("b.md"), "# B\n\n{{include:ok.md}}\n").unwrap();
     std::fs::write(inc_warn_dir.join("unreadable.md"), [0xff, 0xfe, b'\n']).unwrap();
+
+    let no_inc_out = dir.join("out-no-inc");
+    let no_inc_res = Command::new(bin)
+        .current_dir(&inc_warn_dir)
+        .args([
+            "--no-config",
+            "--out-dir",
+            no_inc_out.to_str().unwrap(),
+            "a.md",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        no_inc_res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&no_inc_res.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&no_inc_res.stderr)
+            .contains("warning: skipping unreadable include"),
+        "{}",
+        String::from_utf8_lossy(&no_inc_res.stderr)
+    );
+
     let batch_warn_out = dir.join("out-warn");
     let warn_res = Command::new(bin)
         .current_dir(&inc_warn_dir)
@@ -732,6 +757,11 @@ fn cli_phase1_2_3_flags_vars_precedence_includes_and_collisions() {
         warn_res.status.success(),
         "{}",
         String::from_utf8_lossy(&warn_res.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(batch_warn_out.join("b.html"))
+            .unwrap()
+            .contains("Included body."),
     );
     assert!(
         String::from_utf8_lossy(&warn_res.stderr).contains("warning: skipping unreadable include"),
