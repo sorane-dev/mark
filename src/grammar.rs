@@ -17,6 +17,81 @@ use crate::{
     inline::escape,
 };
 
+pub(super) const MAX_NESTING_DEPTH: usize = 32;
+pub(super) const MAX_RAILROAD_NODES: usize = 1_024;
+
+pub(super) struct GrammarOptions {
+    pub(super) layout_source: bool,
+    pub(super) show_source: bool,
+}
+
+pub(super) fn parse_grammar_options(attrs: &str) -> Result<GrammarOptions, String> {
+    let layout_source = match attribute(attrs, "layout").as_deref() {
+        None | Some("diagram") => false,
+        Some("source") => true,
+        Some(_) => return Err("expected layout=diagram or source".into()),
+    };
+    let show_source = match attribute(attrs, "source").as_deref() {
+        None | Some("full") => true,
+        Some("none") => false,
+        Some(_) => return Err("expected source=full or none".into()),
+    };
+    Ok(GrammarOptions {
+        layout_source,
+        show_source,
+    })
+}
+
+pub(super) fn render_grammar_source(
+    source: &str,
+    attrs: &str,
+    lang: &'static str,
+    default_title: &'static str,
+) -> String {
+    let title = nonempty_attr(attrs, "alt");
+    let config = RenderConfig {
+        prefix: "spec",
+        title: title.as_deref().unwrap_or(default_title),
+        source,
+        source_lang: lang,
+        source_label: source_label_for_lang(lang),
+        include_source: true,
+    };
+    render_source_only(&config)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finalize_railroad<N: Track>(
+    grid: VerticalGrid<N>,
+    too_large_error: &'static str,
+    source: &str,
+    lang: &'static str,
+    source_summary: &'static str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+    show_source: bool,
+    svg_only: bool,
+) -> Result<String, String> {
+    if grid.width() > 2400 || grid.height() > 6000 {
+        return Err(too_large_error.into());
+    }
+    let mut diagram = Diagram::new(grid);
+    diagram.add_css(&railroad_theme_css(theme));
+    let svg = diagram.to_string();
+    if svg_only {
+        return Ok(svg);
+    }
+    let figure = render_image(source, lang, attrs, DiagramImage::Svg(svg))?;
+    if show_source {
+        Ok(format!(
+            "{figure}<details class=\"grammar-source\"><summary>{source_summary}</summary><pre tabindex=\"0\"><code class=\"language-{lang}\">{}</code></pre></details>\n",
+            escape(source)
+        ))
+    } else {
+        Ok(figure)
+    }
+}
+
 struct Rule {
     name: String,
     base: Option<Node>,
@@ -41,14 +116,11 @@ pub(crate) fn render_svg_only(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<Option<String>, String> {
-    if language == "regex" {
-        if attribute(attrs, "layout").as_deref() == Some("source") {
-            return Ok(None);
-        }
-        return regex::render(source, attrs, theme, true).map(Some);
-    }
     if attribute(attrs, "layout").as_deref() == Some("source") {
         return Ok(None);
+    }
+    if language == "regex" {
+        return regex::render(source, attrs, theme, true).map(Some);
     }
     render_inner(source, attrs, theme, true).map(Some)
 }
@@ -59,16 +131,7 @@ fn render_inner(
     theme: Option<&crate::Theme>,
     svg_only: bool,
 ) -> Result<String, String> {
-    let layout_source = match attribute(attrs, "layout").as_deref() {
-        None | Some("diagram") => false,
-        Some("source") => true,
-        Some(_) => return Err("expected layout=diagram or source".into()),
-    };
-    let show_source = match attribute(attrs, "source").as_deref() {
-        None | Some("full") => true,
-        Some("none") => false,
-        Some(_) => return Err("expected source=full or none".into()),
-    };
+    let options = parse_grammar_options(attrs)?;
     check_nesting(source)?;
     let mut input = source.to_owned();
     if !input.ends_with('\n') {
@@ -110,7 +173,7 @@ fn render_inner(
         return Err("no matching ABNF rule".into());
     }
     let mut diagrams = Vec::new();
-    let mut budget = 1_024;
+    let mut budget = MAX_RAILROAD_NODES;
     for rule in rules.into_iter().filter(|rule| {
         selections.as_ref().is_none_or(|selected| {
             selected
@@ -145,37 +208,20 @@ fn render_inner(
     if diagrams.is_empty() {
         return Err("no matching ABNF rule".into());
     }
-    if layout_source {
-        let title = nonempty_attr(attrs, "alt");
-        let config = RenderConfig {
-            prefix: "spec",
-            title: title.as_deref().unwrap_or("ABNF grammar"),
-            source,
-            source_lang: "abnf",
-            source_label: source_label_for_lang("abnf"),
-            include_source: true,
-        };
-        return Ok(render_source_only(&config));
+    if options.layout_source {
+        return Ok(render_grammar_source(source, attrs, "abnf", "ABNF grammar"));
     }
-    let grid = VerticalGrid::new(diagrams);
-    if grid.width() > 2400 || grid.height() > 6000 {
-        return Err("ABNF diagram is too large; select a rule with rule=".into());
-    }
-    let mut diagram = Diagram::new(grid);
-    diagram.add_css(&railroad_theme_css(theme));
-    let svg = diagram.to_string();
-    if svg_only {
-        return Ok(svg);
-    }
-    let figure = render_image(source, "abnf", attrs, DiagramImage::Svg(svg))?;
-    if show_source {
-        Ok(format!(
-            "{figure}<details class=\"grammar-source\"><summary>ABNF source</summary><pre tabindex=\"0\"><code class=\"language-abnf\">{}</code></pre></details>\n",
-            escape(source)
-        ))
-    } else {
-        Ok(figure)
-    }
+    finalize_railroad(
+        VerticalGrid::new(diagrams),
+        "ABNF diagram is too large; select a rule with rule=",
+        source,
+        "abnf",
+        "ABNF source",
+        attrs,
+        theme,
+        options.show_source,
+        svg_only,
+    )
 }
 
 fn track(node: &Node, budget: &mut usize) -> Result<Box<dyn Track>, String> {
@@ -256,7 +302,7 @@ fn check_nesting(source: &str) -> Result<(), String> {
             b';' => quoted_until = Some(b'\n'),
             b'(' | b'[' => {
                 depth += 1;
-                if depth > 32 {
+                if depth > MAX_NESTING_DEPTH {
                     return Err("ABNF groups and options exceed 32 levels".into());
                 }
             }

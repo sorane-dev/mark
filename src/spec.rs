@@ -6,7 +6,6 @@ use serde_json::Value;
 
 pub(super) use crate::disclosure::render_disclosure_view;
 use crate::fence::{attribute, nonempty_attr, table};
-use crate::metadata::parse_yaml;
 
 mod amendment;
 mod asyncapi;
@@ -92,14 +91,7 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
 }
 
 pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), String> {
-    if source.trim_start().starts_with(['{', '['])
-        && let Ok(parsed) = serde_json::from_str(source)
-    {
-        return Ok((parsed, "json"));
-    }
-    parse_yaml(source)
-        .map(|parsed| (parsed, "yaml"))
-        .map_err(|error| error.to_string())
+    crate::metadata::parse_json_or_yaml_value(source, true)
 }
 
 fn detect_source_lang(source: &str) -> &'static str {

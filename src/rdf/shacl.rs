@@ -7,13 +7,10 @@ use std::{
 
 use oxrdf::{Literal, Term, Triple, vocab::rdf};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
-use crate::fence::{attribute, nonempty_attr, table};
+use crate::disclosure::{Cell, Entry, Layout, Section, render_source_only, render_tree};
+use crate::fence::{attribute, table};
 
-use super::{blank, lang_rank, subject};
+use super::{RdfViewConfig, blank, subject};
 
 const SH: &str = "http://www.w3.org/ns/shacl#";
 
@@ -93,19 +90,17 @@ impl Graph {
     }
 
     fn localized(&self, id: &str, field: &str, lang: &str) -> String {
-        let mut best: Option<(u8, &str)> = None;
-        for value in self.values(id, field) {
-            if let Object::Literal(literal) = value {
-                let rank = lang_rank(literal.language().unwrap_or_default(), lang);
-                if best.is_none_or(|(best_rank, _)| rank < best_rank) {
-                    best = Some((rank, literal.value()));
-                    if rank == 0 {
-                        break;
-                    }
+        super::pick_localized(
+            self.values(id, field).filter_map(|value| match value {
+                Object::Literal(literal) => {
+                    Some((literal.language().unwrap_or_default(), literal.value()))
                 }
-            }
-        }
-        best.map_or_else(String::new, |(_, text)| text.to_owned())
+                Object::Node(_) => None,
+            }),
+            lang,
+        )
+        .unwrap_or_default()
+        .to_owned()
     }
 
     fn label(&self, id: &str, lang: &str) -> String {
@@ -226,12 +221,9 @@ impl Graph {
                 if is_list {
                     let list = self.list(value.node().ok_or("expected a SHACL list")?)?;
                     out.push('[');
-                    for (idx, item) in list.into_iter().enumerate() {
-                        if idx > 0 {
-                            out.push_str(", ");
-                        }
-                        item.write_display(&mut out);
-                    }
+                    super::append_comma_joined(&mut out, list, |out, item| {
+                        item.write_display(out);
+                    });
                     out.push(']');
                 } else {
                     value.write_display(&mut out);
@@ -289,11 +281,9 @@ pub(super) fn render(
     language: &str,
     attrs: &str,
 ) -> Result<String, String> {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let view = RdfViewConfig::parse(attrs, language, "SHACL shapes")?;
     let graph = Graph::from_triples(triples);
     let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SHACL shapes".into());
     let mut owners = BTreeMap::<&str, BTreeSet<&str>>::new();
     let mut nodes = Vec::new();
     for id in graph.0.keys() {
@@ -344,16 +334,12 @@ pub(super) fn render(
             }
             constraints.push_str(&targets);
         }
-        let mut owner_summary = String::new();
-        for (idx, owner) in prop_owners.into_iter().enumerate() {
-            if idx > 0 {
-                owner_summary.push_str(", ");
-            }
+        let owner_summary = super::join_comma_with(prop_owners, |out, owner| {
             let lbl = owner_labels
                 .entry(owner)
                 .or_insert_with(|| graph.label(owner, &lang));
-            owner_summary.push_str(lbl);
-        }
+            out.push_str(lbl);
+        });
         properties.push(vec![
             owner_summary,
             graph.label(id, &lang),
@@ -367,33 +353,20 @@ pub(super) fn render(
     if nodes.is_empty() && properties.is_empty() {
         return Err("no SHACL shapes found".into());
     }
-    let source_lang = if language == "ntriples" {
-        "ntriples"
-    } else {
-        "turtle"
-    };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
+    match view.layout {
+        Layout::Source => Ok(render_source_only(&view.render_config(source))),
         Layout::Table => {
             let mut html = String::new();
             if !nodes.is_empty() {
                 html.push_str(&table(
-                    &title,
+                    &view.title,
                     &["Node shape", "Targets", "Constraints", "Description"],
                     nodes,
                 ));
             }
             if !properties.is_empty() {
                 let caption = if html.is_empty() {
-                    title.as_str()
+                    view.title.as_str()
                 } else {
                     "SHACL property shapes"
                 };
@@ -411,10 +384,7 @@ pub(super) fn render(
                     properties,
                 ));
             }
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            Ok(view.finish_table(html, source))
         }
         Layout::Tree => {
             let nodes_count = nodes.len().to_string();
@@ -473,21 +443,18 @@ pub(super) fn render(
                     entries: prop_entries,
                 });
             }
-            Ok(render_tree(&config, &overview, &sections))
+            Ok(render_tree(
+                &view.render_config(source),
+                &overview,
+                &sections,
+            ))
         }
     }
 }
 
 fn counts(graph: &Graph, id: &str, property: &str) -> String {
-    let mut out = String::new();
-    for (idx, value) in graph.values(id, property).enumerate() {
-        if idx > 0 {
-            out.push_str(", ");
-        }
-        match value {
-            Object::Literal(value) => out.push_str(value.value()),
-            Object::Node(id) => out.push_str(id),
-        }
-    }
-    out
+    super::join_comma_with(graph.values(id, property), |out, value| match value {
+        Object::Literal(value) => out.push_str(value.value()),
+        Object::Node(id) => out.push_str(id),
+    })
 }

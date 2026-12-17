@@ -16,6 +16,8 @@ mod plantuml;
 mod qr;
 mod svg;
 
+#[cfg(feature = "diagrams")]
+pub(crate) use attrs::optional_uint_attr;
 #[cfg(any(
     feature = "diagrams",
     feature = "specifications",
@@ -65,7 +67,7 @@ macro_rules! define_fence_modules {
         }
 
         impl FenceModule {
-            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             pub(crate) fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)+
@@ -150,7 +152,7 @@ define_fence_modules!(
 );
 
 impl FenceModule {
-    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     pub(crate) fn for_info(info: &str) -> Option<Self> {
         let (language, attrs) = fence_info(info)?;
         Self::for_parts(language, attrs)

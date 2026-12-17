@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use railroad::{
-    Choice, Comment, Diagram, Empty, End, LabeledBox, Node as Track, NonTerminal, Optional,
-    Sequence, Start, Terminal, VerticalGrid,
+    Choice, Comment, Empty, End, LabeledBox, Node as Track, NonTerminal, Optional, Sequence, Start,
+    Terminal, VerticalGrid,
 };
 
-use crate::{
-    disclosure::{RenderConfig, render_source_only, source_label_for_lang},
-    fence::{DiagramImage, attribute, nonempty_attr, render_image},
-    inline::escape,
-};
+use crate::inline::escaped;
 
-use super::railroad_theme_css;
+use super::{
+    MAX_NESTING_DEPTH, MAX_RAILROAD_NODES, finalize_railroad, parse_grammar_options,
+    render_grammar_source,
+};
 
 const MAX_REGEX_BYTES: usize = 4_096;
-const MAX_NESTING_DEPTH: usize = 32;
-const MAX_RAILROAD_NODES: usize = 1_024;
 
 pub(super) fn render(
     source: &str,
@@ -23,16 +20,7 @@ pub(super) fn render(
     theme: Option<&crate::Theme>,
     svg_only: bool,
 ) -> Result<String, String> {
-    let layout_source = match attribute(attrs, "layout").as_deref() {
-        None | Some("diagram") => false,
-        Some("source") => true,
-        Some(_) => return Err("expected layout=diagram or source".into()),
-    };
-    let show_source = match attribute(attrs, "source").as_deref() {
-        None | Some("full") => true,
-        Some("none") => false,
-        Some(_) => return Err("expected source=full or none".into()),
-    };
+    let options = parse_grammar_options(attrs)?;
 
     let trimmed = source.trim();
     if trimmed.is_empty() {
@@ -46,17 +34,13 @@ pub(super) fn render(
         return Err("regex pattern is empty".into());
     }
 
-    if layout_source {
-        let title = nonempty_attr(attrs, "alt");
-        let config = RenderConfig {
-            prefix: "spec",
-            title: title.as_deref().unwrap_or("Regular expression"),
+    if options.layout_source {
+        return Ok(render_grammar_source(
             source,
-            source_lang: "regex",
-            source_label: source_label_for_lang("regex"),
-            include_source: true,
-        };
-        return Ok(render_source_only(&config));
+            attrs,
+            "regex",
+            "Regular expression",
+        ));
     }
 
     let mut parser = Parser {
@@ -80,27 +64,17 @@ pub(super) fn render(
             Comment::new(format!("flags: {flags}")),
         ))
     };
-    let grid = VerticalGrid::new(vec![root]);
-    if grid.width() > 2400 || grid.height() > 6000 {
-        return Err("regex railroad diagram exceeds maximum dimensions".into());
-    }
-
-    let mut diagram = Diagram::new(grid);
-    diagram.add_css(&railroad_theme_css(theme));
-    let svg = diagram.to_string();
-    if svg_only {
-        return Ok(svg);
-    }
-
-    let figure = render_image(source, "regex", attrs, DiagramImage::Svg(svg))?;
-    if show_source {
-        Ok(format!(
-            "{figure}<details class=\"grammar-source\"><summary>Regex source</summary><pre tabindex=\"0\"><code class=\"language-regex\">{}</code></pre></details>\n",
-            escape(source)
-        ))
-    } else {
-        Ok(figure)
-    }
+    finalize_railroad(
+        VerticalGrid::new(vec![root]),
+        "regex railroad diagram exceeds maximum dimensions",
+        source,
+        "regex",
+        "Regex source",
+        attrs,
+        theme,
+        options.show_source,
+        svg_only,
+    )
 }
 
 fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {
@@ -109,7 +83,7 @@ fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {
     }
     if let Some(slash) = trimmed.rfind('/')
         && slash > 0
-        && !is_escaped(trimmed, slash)
+        && !escaped(trimmed, slash)
         && is_valid_regex_flags(&trimmed[slash + 1..])
     {
         return (&trimmed[1..slash], &trimmed[slash + 1..]);
@@ -140,16 +114,6 @@ fn is_valid_regex_flags(flags: &str) -> bool {
         seen |= 1 << bit;
     }
     true
-}
-
-fn is_escaped(text: &str, idx: usize) -> bool {
-    text.as_bytes()[..idx]
-        .iter()
-        .rev()
-        .take_while(|&&b| b == b'\\')
-        .count()
-        % 2
-        == 1
 }
 
 struct Parser {
@@ -194,6 +158,18 @@ impl Parser {
         }
     }
 
+    fn flush_literal(
+        &mut self,
+        literal: &mut String,
+        items: &mut Vec<Box<dyn Track>>,
+    ) -> Result<(), String> {
+        if !literal.is_empty() {
+            self.take_budget()?;
+            items.push(Box::new(Terminal::new(std::mem::take(literal))));
+        }
+        Ok(())
+    }
+
     fn parse_sequence(&mut self) -> Result<Box<dyn Track>, String> {
         self.take_budget()?;
         let mut items: Vec<Box<dyn Track>> = Vec::new();
@@ -210,10 +186,7 @@ impl Parser {
                 let start = self.pos;
                 self.pos += 1;
                 if matches!(self.peek(), Some('?' | '*' | '+' | '{')) {
-                    if !literal.is_empty() {
-                        self.take_budget()?;
-                        items.push(Box::new(Terminal::new(std::mem::take(&mut literal))));
-                    }
+                    self.flush_literal(&mut literal, &mut items)?;
                     let atom: Box<dyn Track> =
                         Box::new(Terminal::new(self.chars[start].to_string()));
                     self.take_budget()?;
@@ -224,18 +197,12 @@ impl Parser {
                 continue;
             }
 
-            if !literal.is_empty() {
-                self.take_budget()?;
-                items.push(Box::new(Terminal::new(std::mem::take(&mut literal))));
-            }
+            self.flush_literal(&mut literal, &mut items)?;
             let atom = self.parse_atom()?;
             items.push(self.maybe_quantify(atom)?);
         }
 
-        if !literal.is_empty() {
-            self.take_budget()?;
-            items.push(Box::new(Terminal::new(literal)));
-        }
+        self.flush_literal(&mut literal, &mut items)?;
 
         match items.len() {
             0 => Ok(Box::new(Empty)),
@@ -301,17 +268,11 @@ impl Parser {
         if self.next() != Some('{') {
             return Err("expected '{' in regex escape".into());
         }
-        let mut out = String::new();
-        while let Some(ch) = self.next() {
-            if ch == '}' {
-                if out.is_empty() {
-                    return Err("empty '{}' in regex escape".into());
-                }
-                return Ok(out);
-            }
-            out.push(ch);
-        }
-        Err("unclosed '{' in regex escape".into())
+        self.read_until(
+            '}',
+            "empty '{}' in regex escape",
+            "unclosed '{' in regex escape",
+        )
     }
 
     fn read_hex(&mut self, count: usize) -> Result<String, String> {
@@ -413,7 +374,11 @@ impl Parser {
                 if self.next() != Some('<') {
                     return Err("expected '<' after '(?P' in regex".into());
                 }
-                let name = self.read_until('>')?;
+                let name = self.read_until(
+                    '>',
+                    "empty group name in regex",
+                    "unclosed group name in regex",
+                )?;
                 self.next_group += 1;
                 Ok(Some(format!("group: {name}")))
             }
@@ -429,7 +394,11 @@ impl Parser {
                         Ok(Some("negative lookbehind".into()))
                     }
                     _ => {
-                        let name = self.read_until('>')?;
+                        let name = self.read_until(
+                            '>',
+                            "empty group name in regex",
+                            "unclosed group name in regex",
+                        )?;
                         self.next_group += 1;
                         Ok(Some(format!("group: {name}")))
                     }
@@ -460,18 +429,23 @@ impl Parser {
         }
     }
 
-    fn read_until(&mut self, delimiter: char) -> Result<String, String> {
+    fn read_until(
+        &mut self,
+        delimiter: char,
+        empty_err: &str,
+        unclosed_err: &str,
+    ) -> Result<String, String> {
         let mut out = String::new();
         while let Some(ch) = self.next() {
             if ch == delimiter {
                 if out.is_empty() {
-                    return Err("empty group name in regex".into());
+                    return Err(empty_err.into());
                 }
                 return Ok(out);
             }
             out.push(ch);
         }
-        Err("unclosed group name in regex".into())
+        Err(unclosed_err.into())
     }
 
     fn maybe_quantify(&mut self, node: Box<dyn Track>) -> Result<Box<dyn Track>, String> {

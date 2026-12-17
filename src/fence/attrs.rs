@@ -168,6 +168,28 @@ pub(crate) fn nonempty_attr(attrs: &str, name: &str) -> Option<String> {
         .map(Cow::into_owned)
 }
 
+fn parse_optional_uint_token(attrs: &str, name: &str) -> Result<Option<u32>, ()> {
+    match attribute_cow(attrs, name) {
+        Some(value) => value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| value.parse::<u32>().ok())
+            .flatten()
+            .map(Some)
+            .ok_or(()),
+        None => Ok(None),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn optional_uint_attr(
+    attrs: &str,
+    name: &str,
+    message: impl FnOnce() -> String,
+) -> Result<Option<u32>, String> {
+    parse_optional_uint_token(attrs, name).map_err(|()| message())
+}
+
 #[allow(dead_code)]
 pub(crate) fn uint_attr(
     attrs: &str,
@@ -177,15 +199,10 @@ pub(crate) fn uint_attr(
     max: u32,
     message: impl FnOnce() -> String,
 ) -> Result<u32, String> {
-    match attribute_cow(attrs, name) {
-        Some(value) => value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| value.parse::<u32>().ok())
-            .flatten()
-            .filter(|value| (min..=max).contains(value))
-            .ok_or_else(message),
-        None => Ok(default),
+    match parse_optional_uint_token(attrs, name) {
+        Ok(None) => Ok(default),
+        Ok(Some(value)) if (min..=max).contains(&value) => Ok(value),
+        Ok(Some(_)) | Err(()) => Err(message()),
     }
 }
 

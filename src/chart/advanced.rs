@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::HashSet;
-
 use charts_rs::{
     BarChart, CalendarChart, ChordChart, ChordLink, ChordNode, Color, GraphChart, GraphLink,
     GraphNode, NIL_VALUE, ParallelChart, PolarAxis, PolarBarChart, Series, SparklineType,
@@ -9,11 +7,14 @@ use charts_rs::{
 };
 use serde::Deserialize;
 
-use super::extended::{
-    HierarchyItem, LinkInput, NodeInput, convert_hierarchy, days_from_civil, parse_finite,
-    parse_iso_date, parse_optional_color,
+use crate::util::{days_from_civil, parse_iso_date};
+
+use super::config::{
+    ChartCommon, LinkInput, NetworkSpec, NodeInput, Sample, apply_common_base, build_series,
+    draw_chart, nullable_scalars, parse_enum_opt, parse_finite, parse_network,
+    parse_optional_color, scalars, single_category_series, trimmed_nonempty,
 };
-use super::{ChartCommon, Sample, apply_common_base, apply_y_axis, nullable_scalars, scalars};
+use super::extended::{HierarchyItem, convert_hierarchy};
 
 pub(super) struct AdvancedInput {
     pub(super) start_date: Option<String>,
@@ -51,7 +52,7 @@ pub(super) enum CalendarDayInput {
     Pair(String, f32),
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct StatItemInput {
     #[serde(default, alias = "name", alias = "title")]
     label: String,
@@ -69,6 +70,21 @@ pub(super) struct StatItemInput {
     sparkline: Vec<Option<f32>>,
     #[serde(default)]
     color: Option<String>,
+}
+
+impl From<HierarchyItem> for StatItemInput {
+    fn from(item: HierarchyItem) -> Self {
+        Self {
+            label: item.name,
+            value: item.value,
+            value_text: item.value_text,
+            unit: item.unit,
+            delta: item.delta,
+            delta_label: item.delta_label,
+            sparkline: item.sparkline,
+            color: item.color,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -118,14 +134,6 @@ pub(super) fn render(
     inputs: &[(String, Vec<Option<Sample>>)],
     common: ChartCommon,
 ) -> Result<String, String> {
-    macro_rules! draw {
-        ($chart:expr) => {{
-            let mut plot = $chart;
-            apply_common_base(&mut plot, common);
-            plot.svg().map_err(|error| error.to_string())
-        }};
-    }
-
     match common.kind.as_str() {
         "calendar" => {
             let mut entries = Vec::new();
@@ -145,11 +153,8 @@ pub(super) fn render(
                     let value = parse_finite(value_raw, "calendar value")?;
                     entries.push((date, value));
                 }
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
-            {
-                for (date_raw, sample) in categories.iter().zip(&inputs[0].1) {
+            } else if let Some((_, samples)) = single_category_series(&categories, inputs) {
+                for (date_raw, sample) in categories.iter().zip(samples) {
                     let Some(Sample::Scalar(val)) = sample else {
                         return Err("calendar series values must be scalar numbers".into());
                     };
@@ -178,18 +183,10 @@ pub(super) fn render(
                 .max()
                 .expect("non-empty calendar")
                 .clone();
-            let start_date = chart
-                .start_date
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let start_date = trimmed_nonempty(chart.start_date.as_deref())
                 .map(str::to_owned)
                 .unwrap_or(min_date);
-            let end_date = chart
-                .end_date
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let end_date = trimmed_nonempty(chart.end_date.as_deref())
                 .map(str::to_owned)
                 .unwrap_or(max_date);
             let (sy, sm, sd) = parse_iso_date(&start_date)
@@ -284,65 +281,34 @@ pub(super) fn render(
             {
                 return Err("stat columns must be between 1 and 8".into());
             }
-            let sparkline_type = match chart
-                .sparkline_type
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => SparklineType::Line,
-                Some(raw) if raw.eq_ignore_ascii_case("line") => SparklineType::Line,
-                Some(raw) if raw.eq_ignore_ascii_case("bar") => SparklineType::Bar,
-                Some(raw) => return Err(format!("unsupported sparkline_type {raw}")),
-            };
+            let sparkline_type = parse_enum_opt(
+                chart.sparkline_type.as_deref(),
+                "sparkline_type",
+                &[("line", SparklineType::Line), ("bar", SparklineType::Bar)],
+            )?
+            .unwrap_or(SparklineType::Line);
 
             let mut stat_items = Vec::new();
             let input_cards = std::mem::take(&mut chart.cards);
             if !input_cards.is_empty() {
                 for card in input_cards {
-                    stat_items.push(build_stat_item(
-                        card.label,
-                        card.value,
-                        card.value_text,
-                        card.unit,
-                        card.delta,
-                        card.delta_label,
-                        &card.sparkline,
-                        card.color.as_deref(),
-                    )?);
+                    stat_items.push(build_stat_item(card)?);
                 }
             } else if !chart.items.is_empty() {
                 for item in std::mem::take(&mut chart.items) {
                     if !item.children.is_empty() {
                         return Err("stat items cannot contain nested children".into());
                     }
-                    stat_items.push(build_stat_item(
-                        item.name,
-                        item.value,
-                        item.value_text,
-                        item.unit,
-                        item.delta,
-                        item.delta_label,
-                        &item.sparkline,
-                        item.color.as_deref(),
-                    )?);
+                    stat_items.push(build_stat_item(StatItemInput::from(item))?);
                 }
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
-            {
-                let values = scalars(&inputs[0].1)?;
+            } else if let Some((_, samples)) = single_category_series(&categories, inputs) {
+                let values = scalars(samples)?;
                 for (label, value) in categories.into_iter().zip(values) {
-                    stat_items.push(build_stat_item(
+                    stat_items.push(build_stat_item(StatItemInput {
                         label,
-                        Some(value),
-                        None,
-                        None,
-                        None,
-                        None,
-                        &[],
-                        None,
-                    )?);
+                        value: Some(value),
+                        ..Default::default()
+                    })?);
                 }
             } else {
                 return Err(
@@ -386,59 +352,32 @@ pub(super) fn render(
             if let Some(angle) = chart.start_angle {
                 parse_finite(angle, "chord start_angle")?;
             }
-            let mut seen_nodes = HashSet::new();
-            let mut nodes = Vec::new();
-            for node in std::mem::take(&mut chart.nodes) {
-                let (name, color) = match node {
-                    NodeInput::Name(name) => (name, None),
-                    NodeInput::Detailed { name, color, .. } => (name, color),
-                };
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return Err("chord nodes require non-empty names".into());
-                }
-                if !seen_nodes.insert(name.clone()) {
-                    return Err(format!("duplicate chord node {name}"));
-                }
-                nodes.push(ChordNode {
-                    name,
-                    color: parse_optional_color(color.as_deref())?,
-                });
-            }
-            let mut links = Vec::with_capacity(input_links.len());
-            for link in input_links {
-                let source = link.source.trim().to_owned();
-                let target = link.target.trim().to_owned();
-                if source.is_empty() || target.is_empty() {
-                    return Err("chord links require non-empty source and target".into());
-                }
-                if source == target {
-                    return Err(format!("chord links cannot self-loop on {source}"));
-                }
-                let raw_value = link
-                    .value
-                    .ok_or_else(|| "chord links require a positive value".to_owned())?;
-                let value = parse_finite(raw_value, "chord link value")?;
-                if value <= 0.0 {
-                    return Err("chord link values must be positive".into());
-                }
-                for endpoint in [&source, &target] {
-                    if seen_nodes.insert(endpoint.clone()) {
-                        nodes.push(ChordNode {
-                            name: endpoint.clone(),
-                            color: None,
-                        });
-                    }
-                }
-                links.push(ChordLink {
-                    source,
-                    target,
-                    value,
-                });
-            }
-            if nodes.len() > 64 {
-                return Err("chord charts support at most 64 nodes".into());
-            }
+            let (parsed_nodes, parsed_links) = parse_network(
+                std::mem::take(&mut chart.nodes),
+                input_links,
+                NetworkSpec {
+                    kind: "chord",
+                    allow_self_loop: false,
+                    missing_link_value_err: Some("chord links require a positive value"),
+                    require_positive_link_value: true,
+                    node_categories: None,
+                },
+            )?;
+            let nodes = parsed_nodes
+                .into_iter()
+                .map(|node| ChordNode {
+                    name: node.name,
+                    color: node.color,
+                })
+                .collect();
+            let links = parsed_links
+                .into_iter()
+                .map(|link| ChordLink {
+                    source: link.source,
+                    target: link.target,
+                    value: link.value,
+                })
+                .collect();
             let mut plot = ChordChart::new(nodes, links);
             if let Some(gradient) = chart.link_gradient {
                 plot.link_gradient = gradient;
@@ -449,50 +388,30 @@ pub(super) fn render(
             if let Some(angle) = chart.start_angle {
                 plot.start_angle = angle;
             }
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "tree" => {
             if chart.items.is_empty() {
                 return Err("tree charts require an items hierarchy".into());
             }
-            let orient = match chart
-                .orient
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => None,
-                Some(raw)
-                    if ["LR", "RL", "TB", "BT"]
-                        .iter()
-                        .any(|valid| raw.eq_ignore_ascii_case(valid)) =>
-                {
-                    Some(raw.to_ascii_uppercase())
-                }
-                Some(raw) => return Err(format!("unsupported tree orient {raw}")),
-            };
-            let layout = match chart
-                .layout
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => None,
-                Some(raw) if raw.eq_ignore_ascii_case("orthogonal") => Some("orthogonal".into()),
-                Some(raw) if raw.eq_ignore_ascii_case("radial") => Some("radial".into()),
-                Some(raw) => return Err(format!("unsupported tree layout {raw}")),
-            };
-            let edge_shape = match chart
-                .edge_shape
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => None,
-                Some(raw) if raw.eq_ignore_ascii_case("curve") => Some("curve".into()),
-                Some(raw) if raw.eq_ignore_ascii_case("polyline") => Some("polyline".into()),
-                Some(raw) => return Err(format!("unsupported tree edge_shape {raw}")),
-            };
+            let orient = parse_enum_opt(
+                chart.orient.as_deref(),
+                "tree orient",
+                &[("LR", "LR"), ("RL", "RL"), ("TB", "TB"), ("BT", "BT")],
+            )?
+            .map(str::to_owned);
+            let layout = parse_enum_opt(
+                chart.layout.as_deref(),
+                "tree layout",
+                &[("orthogonal", "orthogonal"), ("radial", "radial")],
+            )?
+            .map(str::to_owned);
+            let edge_shape = parse_enum_opt(
+                chart.edge_shape.as_deref(),
+                "tree edge_shape",
+                &[("curve", "curve"), ("polyline", "polyline")],
+            )?
+            .map(str::to_owned);
             let mut count = 0usize;
             let mut has_children = false;
             let tree_nodes =
@@ -504,7 +423,7 @@ pub(super) fn render(
             plot.orient = orient;
             plot.layout = layout;
             plot.edge_shape = edge_shape;
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "graph" => {
             let input_nodes = std::mem::take(&mut chart.nodes);
@@ -515,97 +434,44 @@ pub(super) fn render(
             if input_links.len() > 256 {
                 return Err("graph charts support at most 256 links".into());
             }
-            let layout = match chart
-                .layout
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => None,
-                Some(raw) if raw.eq_ignore_ascii_case("force") => Some("force".into()),
-                Some(raw) if raw.eq_ignore_ascii_case("circular") => Some("circular".into()),
-                Some(raw) => return Err(format!("unsupported graph layout {raw}")),
-            };
-            let mut seen_nodes = HashSet::new();
-            let mut nodes = Vec::new();
-            for node in input_nodes {
-                let (name, color, value, category) = match node {
-                    NodeInput::Name(name) => (name, None, None, None),
-                    NodeInput::Detailed {
-                        name,
-                        color,
-                        value,
-                        category,
-                    } => (name, color, value, category),
-                };
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return Err("graph nodes require non-empty names".into());
-                }
-                if !seen_nodes.insert(name.clone()) {
-                    return Err(format!("duplicate graph node {name}"));
-                }
-                let value = match value {
-                    Some(v) => {
-                        let finite = parse_finite(v, "graph node value")?;
-                        if finite < 0.0 {
-                            return Err("graph node values must be nonnegative".into());
-                        }
-                        finite
-                    }
-                    None => 0.0,
-                };
-                if let Some(idx) = category
-                    && !categories.is_empty()
-                    && idx >= categories.len()
-                {
-                    return Err(format!("graph node {name} category {idx} is out of range"));
-                }
-                nodes.push(GraphNode {
-                    name,
-                    value,
-                    color: parse_optional_color(color.as_deref())?,
-                    category,
-                });
-            }
-            let mut links = Vec::with_capacity(input_links.len());
-            for link in input_links {
-                let source = link.source.trim().to_owned();
-                let target = link.target.trim().to_owned();
-                if source.is_empty() || target.is_empty() {
-                    return Err("graph links require non-empty source and target".into());
-                }
-                let value = match link.value {
-                    Some(v) => {
-                        let finite = parse_finite(v, "graph link value")?;
-                        if finite < 0.0 {
-                            return Err("graph link values must be nonnegative".into());
-                        }
-                        finite
-                    }
-                    None => 0.0,
-                };
-                for endpoint in [&source, &target] {
-                    if seen_nodes.insert(endpoint.clone()) {
-                        nodes.push(GraphNode {
-                            name: endpoint.clone(),
-                            ..Default::default()
-                        });
-                    }
-                }
-                links.push(GraphLink {
-                    source,
-                    target,
-                    value,
-                });
-            }
-            if nodes.len() > 64 {
-                return Err("graph charts support at most 64 nodes".into());
-            }
+            let layout = parse_enum_opt(
+                chart.layout.as_deref(),
+                "graph layout",
+                &[("force", "force"), ("circular", "circular")],
+            )?
+            .map(str::to_owned);
+            let (parsed_nodes, parsed_links) = parse_network(
+                input_nodes,
+                input_links,
+                NetworkSpec {
+                    kind: "graph",
+                    allow_self_loop: true,
+                    missing_link_value_err: None,
+                    require_positive_link_value: false,
+                    node_categories: Some(&categories),
+                },
+            )?;
+            let nodes = parsed_nodes
+                .into_iter()
+                .map(|node| GraphNode {
+                    name: node.name,
+                    value: node.value,
+                    color: node.color,
+                    category: node.category,
+                })
+                .collect();
+            let links = parsed_links
+                .into_iter()
+                .map(|link| GraphLink {
+                    source: link.source,
+                    target: link.target,
+                    value: link.value,
+                })
+                .collect();
             let mut plot = GraphChart::new(nodes, links);
             plot.layout = layout;
             plot.categories = categories;
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "polar"
         | "polar-bar"
@@ -623,38 +489,27 @@ pub(super) fn render(
             {
                 return Err("series values must match the chart categories".into());
             }
-            let axis = match chart
-                .category_axis
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                None => {
-                    if common.kind.contains("radial") {
-                        PolarAxis::Radius
-                    } else {
-                        PolarAxis::Angle
-                    }
+            let axis = parse_enum_opt(
+                chart.category_axis.as_deref(),
+                "polar category_axis",
+                &[("radius", PolarAxis::Radius), ("angle", PolarAxis::Angle)],
+            )?
+            .unwrap_or_else(|| {
+                if common.kind.contains("radial") {
+                    PolarAxis::Radius
+                } else {
+                    PolarAxis::Angle
                 }
-                Some(raw) if raw.eq_ignore_ascii_case("radius") => PolarAxis::Radius,
-                Some(raw) if raw.eq_ignore_ascii_case("angle") => PolarAxis::Angle,
-                Some(raw) => return Err(format!("unsupported polar category_axis {raw}")),
-            };
+            });
             if let Some(angle) = chart.start_angle {
                 parse_finite(angle, "polar start_angle")?;
             }
-            let stacked = common.kind.contains("stacked");
-            let series = inputs
-                .iter()
-                .map(|(name, samples)| {
-                    let mut s = Series::from((name.as_str(), nullable_scalars(samples)?));
-                    s.label_show = common.show_values;
-                    if stacked {
-                        s.stack = Some("total".into());
-                    }
-                    Ok::<_, String>(s)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let series = build_series(
+                inputs,
+                false,
+                common.show_values,
+                common.kind.contains("stacked"),
+            )?;
             let mut plot = PolarBarChart::new(series, categories);
             plot.category_axis = axis;
             if let Some(cap) = chart.round_cap {
@@ -663,15 +518,8 @@ pub(super) fn render(
             if let Some(angle) = chart.start_angle {
                 plot.start_angle = angle;
             }
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "parallel" | "parallel-coordinates" => {
             if inputs.is_empty() {
@@ -688,15 +536,8 @@ pub(super) fn render(
                     "parallel chart series values must match categories (at least 2)".into(),
                 );
             }
-            let series = inputs
-                .iter()
-                .map(|(name, samples)| {
-                    let mut s = Series::from((name.as_str(), nullable_scalars(samples)?));
-                    s.label_show = common.show_values;
-                    Ok::<_, String>(s)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            draw!(ParallelChart::new(series, categories))
+            let series = build_series(inputs, false, common.show_values, false)?;
+            draw_chart!(ParallelChart::new(series, categories), common)
         }
         "theme-river" | "streamgraph" => {
             if inputs.is_empty() {
@@ -740,7 +581,7 @@ pub(super) fn render(
                     common.kind
                 ));
             }
-            draw!(ThemeRiverChart::new(series, categories))
+            draw_chart!(ThemeRiverChart::new(series, categories), common)
         }
         "wordcloud" | "word-cloud" => {
             let mut words = Vec::new();
@@ -774,11 +615,8 @@ pub(super) fn render(
                         category: category.trim().to_owned(),
                     });
                 }
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
-            {
-                let values = scalars(&inputs[0].1)?;
+            } else if let Some((_, samples)) = single_category_series(&categories, inputs) {
+                let values = scalars(samples)?;
                 if values.len() > 300 {
                     return Err("wordcloud charts support at most 300 words".into());
                 }
@@ -801,44 +639,34 @@ pub(super) fn render(
             if let Some(seed) = chart.seed {
                 plot.seed = seed;
             }
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         _ => unreachable!("handled by is_advanced_kind"),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_stat_item(
-    raw_label: String,
-    raw_value: Option<f32>,
-    raw_value_text: Option<String>,
-    raw_unit: Option<String>,
-    raw_delta: Option<f32>,
-    raw_delta_label: Option<String>,
-    raw_sparkline: &[Option<f32>],
-    raw_color: Option<&str>,
-) -> Result<StatItem, String> {
-    let label = raw_label.trim().to_owned();
+fn build_stat_item(card: StatItemInput) -> Result<StatItem, String> {
+    let label = card.label.trim().to_owned();
     if label.is_empty() {
         return Err("stat items require non-empty labels".into());
     }
-    let value_text = raw_value_text.filter(|text| !text.trim().is_empty());
-    let value = match raw_value {
+    let value_text = card.value_text.filter(|text| !text.trim().is_empty());
+    let value = match card.value {
         Some(v) => parse_finite(v, "stat value")?,
         None if value_text.is_some() => NIL_VALUE,
         None => return Err(format!("stat item {label} requires value or value_text")),
     };
-    let delta = match raw_delta {
-        Some(d) => Some(parse_finite(d, "stat delta")?),
-        None => None,
-    };
-    if raw_sparkline.len() > 64 {
+    let delta = card
+        .delta
+        .map(|d| parse_finite(d, "stat delta"))
+        .transpose()?;
+    if card.sparkline.len() > 64 {
         return Err("stat sparklines support at most 64 points".into());
     }
-    let mut sparkline = Vec::with_capacity(raw_sparkline.len());
-    for point in raw_sparkline {
+    let mut sparkline = Vec::with_capacity(card.sparkline.len());
+    for point in card.sparkline {
         match point {
-            Some(v) => sparkline.push(parse_finite(*v, "stat sparkline")?),
+            Some(v) => sparkline.push(parse_finite(v, "stat sparkline")?),
             None => sparkline.push(NIL_VALUE),
         }
     }
@@ -846,10 +674,10 @@ fn build_stat_item(
         label,
         value,
         value_text,
-        unit: raw_unit.filter(|text| !text.is_empty()),
+        unit: card.unit.filter(|text| !text.is_empty()),
         delta,
-        delta_label: raw_delta_label.filter(|text| !text.trim().is_empty()),
+        delta_label: card.delta_label.filter(|text| !text.trim().is_empty()),
         sparkline,
-        color: parse_optional_color(raw_color)?,
+        color: parse_optional_color(card.color.as_deref())?,
     })
 }

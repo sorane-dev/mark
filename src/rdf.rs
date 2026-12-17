@@ -55,6 +55,45 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     Ok(format!("<div class=\"rdf-preview\">{body}</div>\n"))
 }
 
+pub(super) struct RdfViewConfig {
+    pub(super) layout: Layout,
+    pub(super) include_source: bool,
+    pub(super) title: String,
+    pub(super) source_lang: &'static str,
+}
+
+impl RdfViewConfig {
+    pub(super) fn parse(attrs: &str, language: &str, default_title: &str) -> Result<Self, String> {
+        let layout = parse_layout(attrs, Layout::Table, false)?;
+        let include_source = parse_include_source(attrs)?;
+        let title = nonempty_attr(attrs, "title").unwrap_or_else(|| default_title.into());
+        Ok(Self {
+            layout,
+            include_source,
+            title,
+            source_lang: source_lang(language),
+        })
+    }
+
+    pub(super) fn render_config<'a>(&'a self, source: &'a str) -> RenderConfig<'a> {
+        RenderConfig {
+            prefix: "spec",
+            title: &self.title,
+            source,
+            source_lang: self.source_lang,
+            source_label: source_label_for_lang(self.source_lang),
+            include_source: self.include_source,
+        }
+    }
+
+    pub(super) fn finish_table(&self, mut html: String, source: &str) -> String {
+        if self.include_source {
+            append_source_disclosure(&mut html, &self.render_config(source));
+        }
+        html
+    }
+}
+
 fn source_lang(language: &str) -> &'static str {
     if language == "ntriples" {
         "ntriples"
@@ -71,20 +110,9 @@ fn render_triples(
     blank_ids: &mut HashMap<String, usize>,
     attrs: &str,
 ) -> Result<String, String> {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "RDF triples".into());
-    let src_lang = source_lang(language);
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang(src_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
+    let view = RdfViewConfig::parse(attrs, language, "RDF triples")?;
+    match view.layout {
+        Layout::Source => Ok(render_source_only(&view.render_config(source))),
         Layout::Table => {
             let rows = triples.into_iter().map(|triple| {
                 vec![
@@ -93,11 +121,10 @@ fn render_triples(
                     term_text(triple.object, blank_ids),
                 ]
             });
-            let mut html = table(&title, &["Subject", "Predicate", "Object"], rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            Ok(view.finish_table(
+                table(&view.title, &["Subject", "Predicate", "Object"], rows),
+                source,
+            ))
         }
         Layout::Tree => {
             let triple_count = triples.len().to_string();
@@ -115,7 +142,7 @@ fn render_triples(
                 }
             }
             let subject_count = groups.len().to_string();
-            let format_label = if src_lang == "ntriples" {
+            let format_label = if view.source_lang == "ntriples" {
                 "N-Triples"
             } else {
                 "Turtle"
@@ -141,7 +168,11 @@ fn render_triples(
                 columns: vec!["Subject".into(), "Statements".into()],
                 entries,
             }];
-            Ok(render_tree(&config, &overview, &sections))
+            Ok(render_tree(
+                &view.render_config(source),
+                &overview,
+                &sections,
+            ))
         }
     }
 }
@@ -233,8 +264,7 @@ fn concepts(
     ids: &mut HashMap<String, usize>,
     attrs: &str,
 ) -> Result<String, String> {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let view = RdfViewConfig::parse(attrs, language, "SKOS concepts")?;
     let mut concepts = BTreeMap::<String, Concept>::new();
     let mut explicit_concepts = BTreeSet::<String>::new();
     let mut concept_schemes = BTreeSet::<String>::new();
@@ -350,7 +380,7 @@ fn concepts(
         return Err("no SKOS concepts found".into());
     }
 
-    if layout == Layout::Tree {
+    if view.layout == Layout::Tree {
         let broader_edges: Vec<(String, String)> = concepts
             .iter()
             .flat_map(|(child, concept)| {
@@ -368,19 +398,9 @@ fn concepts(
     }
 
     let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SKOS concepts".into());
-    let src_lang = source_lang(language);
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang(src_lang),
-        include_source,
-    };
 
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    if view.layout == Layout::Source {
+        return Ok(render_source_only(&view.render_config(source)));
     }
 
     let pref_labels: HashMap<&str, &str> = concepts
@@ -402,7 +422,7 @@ fn concepts(
         .collect();
     ordered_ids.sort();
 
-    match layout {
+    match view.layout {
         Layout::Source => unreachable!(),
         Layout::Table => {
             let mut has_alt = false;
@@ -454,11 +474,7 @@ fn concepts(
                 }
                 row
             });
-            let mut html = table(&title, &headers, rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            Ok(view.finish_table(table(&view.title, &headers, rows), source))
         }
         Layout::Tree => {
             let count = ordered_ids.len().to_string();
@@ -519,20 +535,39 @@ fn concepts(
                 ],
                 entries,
             }];
-            Ok(render_tree(&config, &overview, &sections))
+            Ok(render_tree(
+                &view.render_config(source),
+                &overview,
+                &sections,
+            ))
         }
     }
 }
 
-fn join_set(values: &BTreeSet<String>) -> String {
-    let mut out = String::new();
-    for (idx, value) in values.iter().enumerate() {
+pub(super) fn append_comma_joined<T>(
+    out: &mut String,
+    items: impl IntoIterator<Item = T>,
+    mut write_item: impl FnMut(&mut String, T),
+) {
+    for (idx, item) in items.into_iter().enumerate() {
         if idx > 0 {
             out.push_str(", ");
         }
-        out.push_str(value);
+        write_item(out, item);
     }
+}
+
+pub(super) fn join_comma_with<T>(
+    items: impl IntoIterator<Item = T>,
+    write_item: impl FnMut(&mut String, T),
+) -> String {
+    let mut out = String::new();
+    append_comma_joined(&mut out, items, write_item);
     out
+}
+
+fn join_set(values: &BTreeSet<String>) -> String {
+    join_comma_with(values, |out, value| out.push_str(value))
 }
 
 fn lookup_label<'a>(labels: &HashMap<&str, &'a str>, id: &'a str) -> &'a str {
@@ -540,17 +575,10 @@ fn lookup_label<'a>(labels: &HashMap<&str, &'a str>, id: &'a str) -> &'a str {
 }
 
 fn join_labels(ids: &BTreeSet<String>, labels: &HashMap<&str, &str>) -> String {
-    let mut out = String::new();
-    for (idx, id) in ids.iter().enumerate() {
-        if idx > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(lookup_label(labels, id));
-    }
-    out
+    join_comma_with(ids, |out, id| out.push_str(lookup_label(labels, id)))
 }
 
-pub(super) fn lang_rank(tag: &str, lang: &str) -> u8 {
+fn lang_rank(tag: &str, lang: &str) -> u8 {
     if tag.eq_ignore_ascii_case(lang) {
         0
     } else if tag
@@ -567,11 +595,30 @@ pub(super) fn lang_rank(tag: &str, lang: &str) -> u8 {
     }
 }
 
+pub(super) fn pick_localized<'a>(
+    items: impl IntoIterator<Item = (&'a str, &'a str)>,
+    lang: &str,
+) -> Option<&'a str> {
+    let mut best: Option<(u8, &'a str)> = None;
+    for (tag, text) in items {
+        let rank = lang_rank(tag, lang);
+        if best.is_none_or(|(best_rank, _)| rank < best_rank) {
+            best = Some((rank, text));
+            if rank == 0 {
+                break;
+            }
+        }
+    }
+    best.map(|(_, text)| text)
+}
+
 fn choose<'a>(texts: &'a [(String, String)], lang: &str) -> Option<&'a str> {
-    texts
-        .iter()
-        .min_by_key(|(tag, _)| lang_rank(tag, lang))
-        .map(|(_, text)| text.as_str())
+    pick_localized(
+        texts
+            .iter()
+            .map(|(tag, text)| (tag.as_str(), text.as_str())),
+        lang,
+    )
 }
 
 fn choose_all_joined(texts: &[(String, String)], lang: &str) -> String {

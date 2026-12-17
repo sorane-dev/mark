@@ -11,20 +11,12 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     disclosure::{
-        self, Cell, Entry, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        render_source_only, render_tree,
+        self, Cell, Entry, RenderConfig, Section, SvgLayout, append_source_disclosure,
+        parse_include_source, parse_svg_layout, render_source_only, render_tree,
     },
-    fence::{DiagramImage, attribute, nonempty_attr, render_image},
+    fence::{DiagramImage, nonempty_attr, render_image},
     inline::escape,
 };
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CanvasLayout {
-    Svg,
-    Tree,
-    Table,
-    Source,
-}
 
 #[derive(Deserialize)]
 struct Canvas {
@@ -64,6 +56,20 @@ enum Content {
     },
 }
 
+impl Content {
+    fn kind_and_text(&self) -> (&'static str, String) {
+        match self {
+            Self::Text { text } => ("text", plain_markdown(text)),
+            Self::File { file, subpath } => (
+                "file",
+                format!("{file}{}", subpath.as_deref().unwrap_or_default()),
+            ),
+            Self::Link { url } => ("link", url.clone()),
+            Self::Group { label } => ("group", label.clone().unwrap_or_default()),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Edge {
@@ -94,16 +100,6 @@ enum End {
     Arrow,
 }
 
-fn parse_canvas_layout(attrs: &str) -> Result<CanvasLayout, String> {
-    match attribute(attrs, "layout").as_deref() {
-        None | Some("svg") => Ok(CanvasLayout::Svg),
-        Some("tree") => Ok(CanvasLayout::Tree),
-        Some("table") => Ok(CanvasLayout::Table),
-        Some("source") => Ok(CanvasLayout::Source),
-        Some(_) => Err("expected layout=svg, tree, table, or source".into()),
-    }
-}
-
 pub(crate) fn render(
     source: &str,
     attrs: &str,
@@ -117,7 +113,7 @@ pub(crate) fn render_svg_only(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<Option<String>, String> {
-    if parse_canvas_layout(attrs)? != CanvasLayout::Svg {
+    if parse_svg_layout(attrs)? != SvgLayout::Svg {
         return Ok(None);
     }
     render_inner(source, attrs, theme, true).map(Some)
@@ -129,7 +125,7 @@ fn render_inner(
     theme: Option<&crate::Theme>,
     svg_only: bool,
 ) -> Result<String, String> {
-    let layout = parse_canvas_layout(attrs)?;
+    let layout = parse_svg_layout(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let canvas: Canvas = serde_json::from_str(source).map_err(|error| error.to_string())?;
     if canvas.nodes.is_empty() || canvas.nodes.len() > 256 || canvas.edges.len() > 512 {
@@ -278,11 +274,11 @@ fn render_inner(
         color(node.color.as_deref(), border_fallback)?;
     }
 
-    if layout == CanvasLayout::Source {
+    if layout == SvgLayout::Source {
         return Ok(render_source_only(&config));
     }
 
-    if matches!(layout, CanvasLayout::Tree | CanvasLayout::Table) {
+    if matches!(layout, SvgLayout::Tree | SvgLayout::Table) {
         return render_structured(&config, &canvas, &nodes, layout, include_source);
     }
 
@@ -299,15 +295,15 @@ fn render_inner(
         top - 48,
         escape(&title)
     );
-    write!(
-        svg,
-        r#"<marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="{edge_fallback}"/></marker>"#
-    )
-    .unwrap();
-    for (idx, fill) in marker_colors.iter().enumerate().skip(1) {
+    for (idx, fill) in marker_colors.iter().enumerate() {
+        let marker_id = if idx == 0 {
+            std::borrow::Cow::Borrowed("arrow")
+        } else {
+            std::borrow::Cow::Owned(format!("arrow-{idx}"))
+        };
         write!(
             svg,
-            r#"<marker id="arrow-{idx}" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="{fill}"/></marker>"#
+            r#"<marker id="{marker_id}" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="{fill}"/></marker>"#
         )
         .unwrap();
     }
@@ -334,7 +330,7 @@ fn render_structured(
     config: &RenderConfig<'_>,
     canvas: &Canvas,
     nodes: &HashMap<&str, &Node>,
-    layout: CanvasLayout,
+    layout: SvgLayout,
     include_source: bool,
 ) -> Result<String, String> {
     let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
@@ -342,15 +338,7 @@ fn render_structured(
         .nodes
         .iter()
         .map(|node| {
-            let (kind, content) = match &node.content {
-                Content::Text { text } => ("text", plain_markdown(text)),
-                Content::File { file, subpath } => (
-                    "file",
-                    format!("{file}{}", subpath.as_deref().unwrap_or_default()),
-                ),
-                Content::Link { url } => ("link", url.clone()),
-                Content::Group { label } => ("group", label.clone().unwrap_or_default()),
-            };
+            let (kind, content) = node.content.kind_and_text();
             let pos = format!("{}, {} ({}×{})", node.x, node.y, node.width, node.height);
             Entry {
                 name: node.id.clone(),
@@ -406,7 +394,7 @@ fn render_structured(
         });
     }
 
-    if layout == CanvasLayout::Table {
+    if layout == SvgLayout::Table {
         let mut html = String::new();
         for section in &sections {
             let caption = format!("{} · {}", config.title, section.title);
@@ -481,15 +469,7 @@ impl Node {
         } else {
             (card_fill, "1")
         };
-        let (kind, body) = match &self.content {
-            Content::Text { text } => ("text", plain_markdown(text)),
-            Content::File { file, subpath } => (
-                "file",
-                format!("{file}{}", subpath.as_deref().unwrap_or_default()),
-            ),
-            Content::Link { url } => ("link", url.clone()),
-            Content::Group { label } => ("group", label.clone().unwrap_or_default()),
-        };
+        let (kind, body) = self.content.kind_and_text();
         write!(svg, r#"<g class="canvas-{kind}"><rect x="{x}" y="{y}" width="{width}" height="{height}" rx="5" fill="{fill}" fill-opacity="{opacity}" stroke="{color}" stroke-width="2"/><clipPath id="node-{index}"><rect x="{x}" y="{y}" width="{width}" height="{height}"/></clipPath>"#).unwrap();
         if !body.trim().is_empty() && width >= 28 && height >= 24 {
             write!(svg, r##"<text x="{}" y="{}" clip-path="url(#node-{index})" fill="{ink}" font-family="sans-serif" font-size="14">"##, x + 10, y + 18).unwrap();

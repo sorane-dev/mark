@@ -339,14 +339,18 @@ impl<'a> Renderer<'a> {
         self
     }
 
-    /// Render a Markdown document using built-in fence renderers.
-    pub fn render(&self, source: &str) -> Result<RenderedDocument, MetadataError> {
+    fn render_with_resolver(
+        &self,
+        source: &str,
+        force_dual: bool,
+        mut resolve: impl FnMut(usize, &str, &str, Option<&Theme>) -> Option<Result<String, FenceError>>,
+    ) -> Result<RenderedDocument, MetadataError> {
         match self.theme {
             RendererTheme::None => {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| render_fence(fence_source, info),
+                    &mut |offset, fence_source, info| resolve(offset, fence_source, info, None),
                 )?;
                 Ok(RenderedDocument {
                     document,
@@ -357,7 +361,9 @@ impl<'a> Renderer<'a> {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| render_fence_with_theme(fence_source, info, theme),
+                    &mut |offset, fence_source, info| {
+                        resolve(offset, fence_source, info, Some(theme))
+                    },
                 )?;
                 let themed = theme_document(document, theme);
                 Ok(RenderedDocument {
@@ -369,14 +375,14 @@ impl<'a> Renderer<'a> {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| {
-                        if fence::is_builtin_theme_sensitive(info) {
+                    &mut |offset, fence_source, info| {
+                        if force_dual || fence::is_builtin_theme_sensitive(info) {
                             combine_dual_fence(
-                                render_fence_with_theme(fence_source, info, light),
-                                render_fence_with_theme(fence_source, info, dark),
+                                resolve(offset, fence_source, info, Some(light)),
+                                resolve(offset, fence_source, info, Some(dark)),
                             )
                         } else {
-                            render_fence(fence_source, info)
+                            resolve(offset, fence_source, info, None)
                         }
                     },
                 )?;
@@ -389,64 +395,24 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Render a Markdown document using built-in fence renderers.
+    pub fn render(&self, source: &str) -> Result<RenderedDocument, MetadataError> {
+        self.render_with_resolver(source, false, |_, fence_source, info, theme| match theme {
+            Some(theme) => render_fence_with_theme(fence_source, info, theme),
+            None => render_fence(fence_source, info),
+        })
+    }
+
     /// Render a Markdown document using host-supplied custom fence renderers and/or cache.
     pub fn render_with_extensions(
         &self,
         source: &str,
         extensions: &mut RenderExtensions<'_>,
     ) -> Result<RenderedDocument, MetadataError> {
-        match self.theme {
-            RendererTheme::None => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        extensions.resolve(offset, fence_source, info, None)
-                    },
-                )?;
-                Ok(RenderedDocument {
-                    document,
-                    stylesheet: None,
-                })
-            }
-            RendererTheme::Single(theme) => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        extensions.resolve(offset, fence_source, info, Some(theme))
-                    },
-                )?;
-                let themed = theme_document(document, theme);
-                Ok(RenderedDocument {
-                    document: themed.document,
-                    stylesheet: Some(themed.stylesheet),
-                })
-            }
-            RendererTheme::Dual { light, dark } => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        if extensions.has_custom_renderers()
-                            || fence::is_builtin_theme_sensitive(info)
-                        {
-                            combine_dual_fence(
-                                extensions.resolve(offset, fence_source, info, Some(light)),
-                                extensions.resolve(offset, fence_source, info, Some(dark)),
-                            )
-                        } else {
-                            extensions.resolve(offset, fence_source, info, None)
-                        }
-                    },
-                )?;
-                let themed = dual_theme_document(document, light, dark);
-                Ok(RenderedDocument {
-                    document: themed.document,
-                    stylesheet: Some(themed.stylesheet),
-                })
-            }
-        }
+        let force_dual = extensions.has_custom_renderers();
+        self.render_with_resolver(source, force_dual, |offset, fence_source, info, theme| {
+            extensions.resolve(offset, fence_source, info, theme)
+        })
     }
 
     /// Render a complete standalone printable HTML5 page.
@@ -730,8 +696,10 @@ pub fn render_standalone_with_theme_pair_and_extensions(
         .render_standalone_with_extensions(source, standalone, extensions)
 }
 
-fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
-    let stylesheet = theme.stylesheet();
+fn wrap_themed_document(
+    mut document: Document,
+    stylesheet: theme::ThemeStylesheet,
+) -> ThemedDocument {
     document.html = format!(
         "<div class=\"{}\">\n{}</div>\n",
         stylesheet.class_name, document.html
@@ -742,16 +710,12 @@ fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
     }
 }
 
-fn dual_theme_document(mut document: Document, light: &Theme, dark: &Theme) -> ThemedDocument {
-    let stylesheet = Theme::dual_stylesheet(light, dark);
-    document.html = format!(
-        "<div class=\"{}\">\n{}</div>\n",
-        stylesheet.class_name, document.html
-    );
-    ThemedDocument {
-        document,
-        stylesheet,
-    }
+fn theme_document(document: Document, theme: &Theme) -> ThemedDocument {
+    wrap_themed_document(document, theme.stylesheet())
+}
+
+fn dual_theme_document(document: Document, light: &Theme, dark: &Theme) -> ThemedDocument {
+    wrap_themed_document(document, Theme::dual_stylesheet(light, dark))
 }
 
 fn combine_dual_fence(

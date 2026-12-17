@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{inline::escape, metadata::parse_yaml};
+use crate::{inline::escape_into, metadata::parse_yaml};
 
 /// Top-level banner inside a sheet or row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -223,17 +223,17 @@ pub(crate) fn render_sheet_html(raw: &str) -> Result<String, String> {
         html.push_str(
             "<div class=\"sorane-sheet-frame\"><span class=\"sorane-sheet-frame-title\">",
         );
-        html.push_str(&escape(frame));
+        escape_into(&mut html, frame);
         html.push_str("</span>");
     }
     if let Some(title) = &spec.title {
         html.push_str("<h3 class=\"sorane-sheet-title\">");
-        html.push_str(&escape(title));
+        escape_into(&mut html, title);
         html.push_str("</h3>\n");
     }
     if let Some(sub) = &spec.subtitle {
         html.push_str("<p class=\"sorane-sheet-subtitle\">");
-        html.push_str(&escape(sub));
+        escape_into(&mut html, sub);
         html.push_str("</p>\n");
     }
     if let Some(banner) = &spec.banner {
@@ -242,15 +242,7 @@ pub(crate) fn render_sheet_html(raw: &str) -> Result<String, String> {
     if let Some(sidebar) = &spec.sidebar {
         render_panel_html(&mut html, sidebar);
     }
-    if !spec.cols.is_empty() {
-        render_row_html(
-            &mut html,
-            &SheetRow {
-                cols: spec.cols.clone(),
-                ..SheetRow::default()
-            },
-        );
-    }
+    render_cols_grid_html(&mut html, &spec.cols);
     for row in &spec.rows {
         render_row_html(&mut html, row);
     }
@@ -258,7 +250,7 @@ pub(crate) fn render_sheet_html(raw: &str) -> Result<String, String> {
         html.push_str("<div class=\"sorane-sheet-notes\">\n");
         for n in spec.notes.iter().chain(spec.note.iter()) {
             html.push_str("<p>");
-            html.push_str(&escape(n));
+            escape_into(&mut html, n);
             html.push_str("</p>\n");
         }
         html.push_str("</div>\n");
@@ -272,12 +264,57 @@ pub(crate) fn render_sheet_html(raw: &str) -> Result<String, String> {
 
 fn render_banner_html(html: &mut String, banner: &SheetBanner) {
     html.push_str("<div class=\"sorane-sheet-banner\"><strong>");
-    html.push_str(&escape(&banner.text));
+    escape_into(html, &banner.text);
     html.push_str("</strong>");
     if let Some(sub) = &banner.sub {
         html.push_str(" <span>");
-        html.push_str(&escape(sub));
+        escape_into(html, sub);
         html.push_str("</span>");
+    }
+    html.push_str("</div>\n");
+}
+
+fn render_items_html(html: &mut String, items: &[String]) {
+    if !items.is_empty() {
+        html.push_str("<ul>\n");
+        for item in items {
+            html.push_str("<li>");
+            escape_into(html, item);
+            html.push_str("</li>\n");
+        }
+        html.push_str("</ul>\n");
+    }
+}
+
+fn render_card_html(
+    html: &mut String,
+    title: Option<&str>,
+    badge: Option<&str>,
+    items: &[String],
+    note: Option<&str>,
+    body: impl FnOnce(&mut String),
+) {
+    html.push_str("<div class=\"sorane-sheet-card\">\n");
+    if title.is_some() || badge.is_some() {
+        html.push_str("<div class=\"sorane-sheet-card-header\">");
+        if let Some(badge) = badge {
+            html.push_str("<span class=\"sorane-sheet-badge\">");
+            escape_into(html, badge);
+            html.push_str("</span> ");
+        }
+        if let Some(title) = title {
+            html.push_str("<strong>");
+            escape_into(html, title);
+            html.push_str("</strong>");
+        }
+        html.push_str("</div>\n");
+    }
+    render_items_html(html, items);
+    body(html);
+    if let Some(note) = note {
+        html.push_str("<p class=\"sorane-sheet-note\">");
+        escape_into(html, note);
+        html.push_str("</p>\n");
     }
     html.push_str("</div>\n");
 }
@@ -285,135 +322,89 @@ fn render_banner_html(html: &mut String, banner: &SheetBanner) {
 fn render_compare_side_html(html: &mut String, side: &SheetCompareSide) {
     html.push_str("<div class=\"sorane-sheet-compare-side\">\n");
     if let Some(title) = &side.title {
-        let _ = writeln!(html, "<strong>{}</strong>", escape(title));
+        html.push_str("<strong>");
+        escape_into(html, title);
+        html.push_str("</strong>\n");
     }
-    if !side.items.is_empty() {
-        html.push_str("<ul>\n");
-        for item in &side.items {
-            let _ = writeln!(html, "<li>{}</li>", escape(item));
-        }
-        html.push_str("</ul>\n");
-    }
+    render_items_html(html, &side.items);
     if let Some(note) = &side.note {
-        let _ = writeln!(html, "<p>{}</p>", escape(note));
+        html.push_str("<p>");
+        escape_into(html, note);
+        html.push_str("</p>\n");
     }
     html.push_str("</div>\n");
 }
 
 fn render_panel_html(html: &mut String, panel: &SheetPanel) {
-    html.push_str("<div class=\"sorane-sheet-card\">\n");
-    if panel.title.is_some() || panel.badge.is_some() {
-        html.push_str("<div class=\"sorane-sheet-card-header\">");
-        if let Some(badge) = &panel.badge {
-            html.push_str("<span class=\"sorane-sheet-badge\">");
-            html.push_str(&escape(badge));
-            html.push_str("</span> ");
-        }
-        if let Some(title) = &panel.title {
-            html.push_str("<strong>");
-            html.push_str(&escape(title));
-            html.push_str("</strong>");
-        }
-        html.push_str("</div>\n");
-    }
-    if !panel.items.is_empty() {
-        html.push_str("<ul>\n");
-        for item in &panel.items {
-            html.push_str("<li>");
-            html.push_str(&escape(item));
-            html.push_str("</li>\n");
-        }
-        html.push_str("</ul>\n");
-    }
-    if let Some(note) = &panel.note {
-        html.push_str("<p class=\"sorane-sheet-note\">");
-        html.push_str(&escape(note));
-        html.push_str("</p>\n");
-    }
-    html.push_str("</div>\n");
+    render_card_html(
+        html,
+        panel.title.as_deref(),
+        panel.badge.as_deref(),
+        &panel.items,
+        panel.note.as_deref(),
+        |_| {},
+    );
 }
 
 fn render_col_html(html: &mut String, col: &SheetCol) {
-    html.push_str("<div class=\"sorane-sheet-card\">\n");
-    if col.title.is_some() || col.badge.is_some() {
-        html.push_str("<div class=\"sorane-sheet-card-header\">");
-        if let Some(badge) = &col.badge {
-            html.push_str("<span class=\"sorane-sheet-badge\">");
-            html.push_str(&escape(badge));
-            html.push_str("</span> ");
-        }
-        if let Some(title) = &col.title {
-            html.push_str("<strong>");
-            html.push_str(&escape(title));
-            html.push_str("</strong>");
+    render_card_html(
+        html,
+        col.title.as_deref(),
+        col.badge.as_deref(),
+        &col.items,
+        col.note.as_deref(),
+        |html| {
+            for panel in &col.panels {
+                render_panel_html(html, panel);
+            }
+            for row in &col.rows {
+                render_row_html(html, row);
+            }
+            if let Some(cmp) = &col.compare {
+                html.push_str("<div class=\"sorane-sheet-compare\">\n");
+                render_compare_side_html(html, &cmp.before);
+                if let Some(lbl) = &cmp.arrow_label {
+                    html.push_str("<span class=\"sorane-sheet-arrow\">");
+                    escape_into(html, lbl);
+                    html.push_str(" ▶</span>\n");
+                } else {
+                    html.push_str("<span class=\"sorane-sheet-arrow\">▶</span>");
+                }
+                render_compare_side_html(html, &cmp.after);
+                html.push_str("</div>\n");
+            }
+            if let Some(img) = &col.image {
+                let alt = img.alt().unwrap_or("");
+                html.push_str("<img src=\"");
+                escape_into(html, img.src());
+                html.push_str("\" alt=\"");
+                escape_into(html, alt);
+                html.push_str("\">\n");
+                if let Some(cap) = img.caption() {
+                    html.push_str("<p class=\"sorane-sheet-caption\">");
+                    escape_into(html, cap);
+                    html.push_str("</p>\n");
+                }
+            }
+        },
+    );
+}
+
+fn render_cols_grid_html(html: &mut String, cols: &[SheetCol]) {
+    if !cols.is_empty() {
+        html.push_str("<div class=\"sorane-sheet-grid\">\n");
+        for col in cols {
+            render_col_html(html, col);
         }
         html.push_str("</div>\n");
     }
-    if !col.items.is_empty() {
-        html.push_str("<ul>\n");
-        for item in &col.items {
-            html.push_str("<li>");
-            html.push_str(&escape(item));
-            html.push_str("</li>\n");
-        }
-        html.push_str("</ul>\n");
-    }
-    for panel in &col.panels {
-        render_panel_html(html, panel);
-    }
-    for row in &col.rows {
-        render_row_html(html, row);
-    }
-    if let Some(cmp) = &col.compare {
-        html.push_str("<div class=\"sorane-sheet-compare\">\n");
-        render_compare_side_html(html, &cmp.before);
-        if let Some(lbl) = &cmp.arrow_label {
-            let _ = writeln!(
-                html,
-                "<span class=\"sorane-sheet-arrow\">{} ▶</span>",
-                escape(lbl)
-            );
-        } else {
-            html.push_str("<span class=\"sorane-sheet-arrow\">▶</span>");
-        }
-        render_compare_side_html(html, &cmp.after);
-        html.push_str("</div>\n");
-    }
-    if let Some(img) = &col.image {
-        let alt = img.alt().unwrap_or("");
-        let _ = writeln!(
-            html,
-            "<img src=\"{}\" alt=\"{}\">",
-            escape(img.src()),
-            escape(alt)
-        );
-        if let Some(cap) = img.caption() {
-            let _ = writeln!(
-                html,
-                "<p class=\"sorane-sheet-caption\">{}</p>",
-                escape(cap)
-            );
-        }
-    }
-    if let Some(note) = &col.note {
-        html.push_str("<p class=\"sorane-sheet-note\">");
-        html.push_str(&escape(note));
-        html.push_str("</p>\n");
-    }
-    html.push_str("</div>\n");
 }
 
 fn render_row_html(html: &mut String, row: &SheetRow) {
     if let Some(banner) = &row.banner {
         render_banner_html(html, banner);
     }
-    if !row.cols.is_empty() {
-        html.push_str("<div class=\"sorane-sheet-grid\">\n");
-        for col in &row.cols {
-            render_col_html(html, col);
-        }
-        html.push_str("</div>\n");
-    }
+    render_cols_grid_html(html, &row.cols);
 }
 
 /// Format an overview sheet specification into readable plain text for RAG indexing.
@@ -449,19 +440,39 @@ pub fn format_sheet_plain_text(spec: &SheetSpec) -> String {
     out
 }
 
-fn append_panel_text(out: &mut String, panel: &SheetPanel) {
-    if let Some(title) = &panel.title {
+fn append_card_header_text(out: &mut String, title: Option<&str>, badge: Option<&str>) {
+    if let Some(title) = title {
         let _ = write!(out, "\n■ {title}");
-        if let Some(badge) = &panel.badge {
+        if let Some(badge) = badge {
             let _ = write!(out, " [{badge}]");
         }
     }
-    for item in &panel.items {
+}
+
+fn append_bullet_items_text(out: &mut String, items: &[String]) {
+    for item in items {
         let _ = write!(out, "\n・ {item}");
     }
-    if let Some(note) = &panel.note {
+}
+
+fn append_indented_note_text(out: &mut String, note: Option<&str>) {
+    if let Some(note) = note {
         let _ = write!(out, "\n  {note}");
     }
+}
+
+fn append_compare_side_text(out: &mut String, label: &str, side: &SheetCompareSide) {
+    if let Some(t) = &side.title {
+        let _ = write!(out, "\n[{label}] {t}");
+    }
+    append_bullet_items_text(out, &side.items);
+    append_indented_note_text(out, side.note.as_deref());
+}
+
+fn append_panel_text(out: &mut String, panel: &SheetPanel) {
+    append_card_header_text(out, panel.title.as_deref(), panel.badge.as_deref());
+    append_bullet_items_text(out, &panel.items);
+    append_indented_note_text(out, panel.note.as_deref());
 }
 
 fn append_row_text(out: &mut String, row: &SheetRow, depth: usize) {
@@ -480,15 +491,8 @@ fn append_col_text(out: &mut String, col: &SheetCol, depth: usize) {
     if depth >= MAX_SHEET_DEPTH {
         return;
     }
-    if let Some(title) = &col.title {
-        let _ = write!(out, "\n■ {title}");
-        if let Some(badge) = &col.badge {
-            let _ = write!(out, " [{badge}]");
-        }
-    }
-    for item in &col.items {
-        let _ = write!(out, "\n・ {item}");
-    }
+    append_card_header_text(out, col.title.as_deref(), col.badge.as_deref());
+    append_bullet_items_text(out, &col.items);
     for panel in &col.panels {
         append_panel_text(out, panel);
     }
@@ -496,24 +500,8 @@ fn append_col_text(out: &mut String, col: &SheetCol, depth: usize) {
         append_row_text(out, row, depth + 1);
     }
     if let Some(cmp) = &col.compare {
-        if let Some(t) = &cmp.before.title {
-            let _ = write!(out, "\n[Before] {t}");
-        }
-        for item in &cmp.before.items {
-            let _ = write!(out, "\n・ {item}");
-        }
-        if let Some(note) = &cmp.before.note {
-            let _ = write!(out, "\n  {note}");
-        }
-        if let Some(t) = &cmp.after.title {
-            let _ = write!(out, "\n[After] {t}");
-        }
-        for item in &cmp.after.items {
-            let _ = write!(out, "\n・ {item}");
-        }
-        if let Some(note) = &cmp.after.note {
-            let _ = write!(out, "\n  {note}");
-        }
+        append_compare_side_text(out, "Before", &cmp.before);
+        append_compare_side_text(out, "After", &cmp.after);
     }
     if let Some(img) = &col.image
         && let Some(cap) = img.caption().or_else(|| img.alt())
@@ -534,9 +522,7 @@ fn append_col_text(out: &mut String, col: &SheetCol, depth: usize) {
             }
         }
     }
-    if let Some(note) = &col.note {
-        let _ = write!(out, "\n  {note}");
-    }
+    append_indented_note_text(out, col.note.as_deref());
 }
 
 #[cfg(test)]

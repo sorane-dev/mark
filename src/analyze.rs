@@ -643,12 +643,12 @@ pub(crate) fn analyze_internal<'a>(
                                 });
                             }
                             Span::Term(raw, offset) => {
-                                if let Some((id, label)) = parse_term(raw, options) {
+                                if let Some(term) = crate::render::Term::read(raw, options) {
                                     let span_range = offset..offset + raw.len();
                                     links.push(AnalyzedLink {
                                         kind: LinkKind::Term,
-                                        target: id.to_owned(),
-                                        text: label.to_owned(),
+                                        target: term.id.to_owned(),
+                                        text: term.label.to_owned(),
                                         span: map_range(
                                             &body,
                                             &normalized,
@@ -870,22 +870,6 @@ fn crossref_label_kind(id: &str) -> LabelKind {
         Some("sec") => LabelKind::Section,
         _ => LabelKind::Heading,
     }
-}
-
-fn parse_term<'a>(raw: &'a str, options: &'a RenderOptions) -> Option<(&'a str, &'a str)> {
-    let inner = raw.strip_prefix("[[term:")?.strip_suffix("]]")?;
-    let (id, label) = inner
-        .split_once('|')
-        .map_or((inner, None), |(id, label)| (id, Some(label)));
-    let id = id.trim();
-    if id.is_empty() {
-        return None;
-    }
-    let label = label
-        .filter(|l| !l.is_empty())
-        .or_else(|| options.glossary.get(id).map(|entry| entry.title.as_str()))
-        .unwrap_or(id);
-    Some((id, label))
 }
 
 fn find_matching_heading(events: &[SpannedEvent<'_>], start: usize) -> usize {
