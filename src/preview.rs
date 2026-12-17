@@ -278,11 +278,11 @@ fn render_tree_preview(config: &RenderConfig<'_>, format: PreviewFormat, data: T
             let mut indices: HashMap<String, usize> = HashMap::new();
             for (path, value) in pairs {
                 let (group_key, field_key) = match format {
-                    PreviewFormat::Jsonl => jsonl_group_and_field(&path),
                     PreviewFormat::Xml => xml_group_and_field(&path),
-                    PreviewFormat::Json | PreviewFormat::Yaml | PreviewFormat::Toml => {
-                        pointer_group_and_field(&path)
-                    }
+                    PreviewFormat::Json
+                    | PreviewFormat::Jsonl
+                    | PreviewFormat::Yaml
+                    | PreviewFormat::Toml => pointer_group_and_field(&path),
                     PreviewFormat::Csv | PreviewFormat::Tsv => unreachable!(),
                 };
                 if let Some(&idx) = indices.get(group_key) {
@@ -334,17 +334,22 @@ fn render_tree_preview(config: &RenderConfig<'_>, format: PreviewFormat, data: T
     }
 }
 
-fn pointer_group_and_field(path: &str) -> (&str, &str) {
-    let Some(after_root) = path.strip_prefix("$/") else {
-        return (path, "Value");
-    };
-    match after_root.find('/') {
-        Some(pos) => (&path[..2 + pos], &after_root[pos + 1..]),
-        None => (path, "Value"),
+fn charge_approx_bytes(
+    approx_bytes: &mut usize,
+    delta: usize,
+    format: PreviewFormat,
+) -> Result<(), PreviewError> {
+    if *approx_bytes + delta > MAX_HTML_BYTES {
+        return Err(PreviewError {
+            format,
+            message: "HTML output exceeds 2 MiB".into(),
+        });
     }
+    *approx_bytes += delta;
+    Ok(())
 }
 
-fn jsonl_group_and_field(path: &str) -> (&str, &str) {
+fn pointer_group_and_field(path: &str) -> (&str, &str) {
     let Some(after_root) = path.strip_prefix("$/") else {
         return (path, "Value");
     };
@@ -453,29 +458,12 @@ impl Table {
                 self.cell(value, false)?;
                 self.push_html("</tr>\n");
             }
-            Sink::Pairs {
-                pairs,
-                approx_bytes,
-            } => {
+            Sink::Pairs { approx_bytes, .. } | Sink::Validate { approx_bytes } => {
                 let delta = escape(path).len() + escape(value).len() + 64;
-                if *approx_bytes + delta > MAX_HTML_BYTES {
-                    return Err(PreviewError {
-                        format: self.format,
-                        message: "HTML output exceeds 2 MiB".into(),
-                    });
+                charge_approx_bytes(approx_bytes, delta, self.format)?;
+                if let Sink::Pairs { pairs, .. } = &mut self.sink {
+                    pairs.push((path.to_owned(), value.to_owned()));
                 }
-                *approx_bytes += delta;
-                pairs.push((path.to_owned(), value.to_owned()));
-            }
-            Sink::Validate { approx_bytes } => {
-                let delta = escape(path).len() + escape(value).len() + 64;
-                if *approx_bytes + delta > MAX_HTML_BYTES {
-                    return Err(PreviewError {
-                        format: self.format,
-                        message: "HTML output exceeds 2 MiB".into(),
-                    });
-                }
-                *approx_bytes += delta;
             }
             Sink::Delimited { .. } => unreachable!("delimited format does not call field()"),
         }
@@ -597,35 +585,17 @@ impl Table {
                 }
                 self.push_html("</tr>\n");
             }
-            Sink::Delimited {
-                headers,
-                rows,
-                approx_bytes,
-            } => {
+            Sink::Delimited { approx_bytes, .. } | Sink::Validate { approx_bytes } => {
                 let delta: usize = record.iter().map(|cell| escape(cell).len() + 24).sum();
-                if *approx_bytes + delta > MAX_HTML_BYTES {
-                    return Err(PreviewError {
-                        format: self.format,
-                        message: "HTML output exceeds 2 MiB".into(),
-                    });
+                charge_approx_bytes(approx_bytes, delta, self.format)?;
+                if let Sink::Delimited { headers, rows, .. } = &mut self.sink {
+                    let cells: Vec<String> = record.iter().map(str::to_owned).collect();
+                    if header {
+                        *headers = cells;
+                    } else {
+                        rows.push(cells);
+                    }
                 }
-                *approx_bytes += delta;
-                let cells: Vec<String> = record.iter().map(str::to_owned).collect();
-                if header {
-                    *headers = cells;
-                } else {
-                    rows.push(cells);
-                }
-            }
-            Sink::Validate { approx_bytes } => {
-                let delta: usize = record.iter().map(|cell| escape(cell).len() + 24).sum();
-                if *approx_bytes + delta > MAX_HTML_BYTES {
-                    return Err(PreviewError {
-                        format: self.format,
-                        message: "HTML output exceeds 2 MiB".into(),
-                    });
-                }
-                *approx_bytes += delta;
             }
             Sink::Pairs { .. } => unreachable!("pairs sink does not call record()"),
         }

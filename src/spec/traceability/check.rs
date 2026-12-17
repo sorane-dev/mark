@@ -91,13 +91,13 @@ fn verify<'a>(
     let Some((path, fragment)) = reference.split_once('#') else {
         return InvalidReference;
     };
-    let Some(fragment) = decode_fragment(fragment) else {
+    let Some(decoded) = crate::util::percent_decode_strict(fragment) else {
         return InvalidReference;
     };
     let fragment = if extension == "feature" {
-        fragment.strip_prefix('@').unwrap_or(&fragment)
+        decoded.strip_prefix('@').unwrap_or(&decoded)
     } else {
-        &fragment
+        &decoded
     };
     if fragment.is_empty()
         || fragment.chars().any(|c| c.is_control() || c == '#')
@@ -122,18 +122,36 @@ fn verify<'a>(
         } else {
             let body = select_body(text, options).ok()?;
             let normalized = crate::myst::normalize(&body.text);
-            Some(
-                crate::render::parser(&normalized.text)
-                    .filter_map(|event| match event {
-                        Event::Start(Tag::Heading { id: Some(id), .. })
-                            if crate::render::valid_id(&id) =>
-                        {
-                            Some(id.into_string())
+            let events: Vec<_> = crate::render::parser(&normalized.text)
+                .into_offset_iter()
+                .collect();
+            let mut ids = HashSet::new();
+            let mut pending_label: Option<String> = None;
+            let mut i = 0usize;
+            while i < events.len() {
+                if let Some(label) =
+                    crate::local_links::heading_label(&events[i..], &normalized.text)
+                {
+                    pending_label = Some(label.to_owned());
+                    i += 3;
+                    continue;
+                }
+                match &events[i].0 {
+                    Event::Start(Tag::Heading { id, .. }) => {
+                        if let Some(explicit) = id.as_ref().filter(|s| crate::render::valid_id(s)) {
+                            ids.insert(explicit.as_ref().to_owned());
+                        } else if let Some(label) = pending_label.take() {
+                            ids.insert(label);
                         }
-                        _ => None,
-                    })
-                    .collect(),
-            )
+                        pending_label = None;
+                    }
+                    _ => {
+                        pending_label = None;
+                    }
+                }
+                i += 1;
+            }
+            Some(ids)
         }
     });
     match index {
@@ -156,25 +174,13 @@ fn scenario_tags(source: &str) -> Option<HashSet<String>> {
         if !scenarios.is_empty() {
             tags.extend(feature.tags.iter().chain(rule_tags).cloned());
         }
-        tags.extend(
-            scenarios
+        tags.extend(scenarios.iter().flat_map(|scenario| {
+            scenario
+                .tags
                 .iter()
-                .flat_map(|scenario| scenario.tags.iter().cloned()),
-        );
+                .chain(scenario.examples.iter().flat_map(|ex| ex.tags.iter()))
+                .cloned()
+        }));
     }
     Some(tags)
-}
-
-fn decode_fragment(fragment: &str) -> Option<String> {
-    let mut bytes = fragment.bytes();
-    let mut decoded = Vec::with_capacity(fragment.len());
-    let hex = |c: u8| char::from(c).to_digit(16).map(|n| n as u8);
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            decoded.push(hex(bytes.next()?)? * 16 + hex(bytes.next()?)?);
-        } else {
-            decoded.push(byte);
-        }
-    }
-    String::from_utf8(decoded).ok()
 }

@@ -148,6 +148,8 @@ let version = "";
 let currentAudience = "";
 let currentTarget = "";
 let refreshTimer = 0;
+let refreshGen = 0;
+let activeController = null;
 function documentUrl() {
   const params = new URLSearchParams();
   if (currentAudience) params.set("audience", currentAudience);
@@ -188,25 +190,35 @@ targetSelect.addEventListener("change", () => {
 });
 async function refresh() {
   clearTimeout(refreshTimer);
+  const gen = ++refreshGen;
+  if (activeController) activeController.abort();
+  const controller = new AbortController();
+  activeController = controller;
   try {
     const res = await fetch(documentUrl(), {
-      headers: version ? {"If-None-Match": version} : {}
+      headers: version ? {"If-None-Match": version} : {},
+      signal: controller.signal
     });
+    if (gen !== refreshGen) return;
     if (res.status !== 304) {
       if (!res.ok) throw Error(res.status);
       const data = await res.json();
+      if (gen !== refreshGen) return;
       document.querySelector("header span").textContent = data.name;
       document.title = data.name + " · soraneMark";
       syncViewMeta(data.meta);
       if (data.html !== null) article.innerHTML = data.html;
       notice.textContent = (data.html === null && version ? "Preview not updated. " : "") + data.message;
-      version = res.headers.get("ETag");
+      version = res.headers.get("ETag") || "";
     }
     statusLabel.textContent = watch ? "Watching" : "Snapshot";
-  } catch {
+  } catch (err) {
+    if (gen !== refreshGen || err?.name === "AbortError") return;
     statusLabel.textContent = "Disconnected";
+  } finally {
+    if (activeController === controller) activeController = null;
   }
-  if (watch) refreshTimer = setTimeout(refresh, 500);
+  if (watch && gen === refreshGen) refreshTimer = setTimeout(refresh, 500);
 }
 refresh();
 </script>

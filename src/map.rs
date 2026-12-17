@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use serde_json::Value;
-use std::{collections::BTreeSet, fmt::Write};
+use std::{collections::HashSet, fmt::Write};
 
 use crate::fence::attribute;
 use crate::inline::escape;
@@ -406,7 +406,7 @@ impl<'a> Map<'a> {
                 .ln()
                 .to_degrees()
         };
-        let (mut minx, mut maxx, mut miny, mut maxy) = (
+        let (mut minx, mut maxx, mut min_lat, mut max_lat) = (
             f64::INFINITY,
             f64::NEG_INFINITY,
             f64::INFINITY,
@@ -415,14 +415,25 @@ impl<'a> Map<'a> {
         let mut lat_sum = 0.0;
         let mut lat_count = 0usize;
         for (x, y) in self.all_points() {
-            lat_sum += y.clamp(-85.051_128_78, 85.051_128_78);
+            let lat = y.clamp(-85.051_128_78, 85.051_128_78);
+            lat_sum += lat;
             lat_count += 1;
-            let (x, y) = (longitude(x), mercator(y));
+            let x = longitude(x);
             minx = minx.min(x);
             maxx = maxx.max(x);
-            miny = miny.min(y);
-            maxy = maxy.max(y);
+            min_lat = min_lat.min(lat);
+            max_lat = max_lat.max(lat);
         }
+        let miny = if min_lat.is_finite() {
+            mercator(min_lat)
+        } else {
+            f64::INFINITY
+        };
+        let maxy = if max_lat.is_finite() {
+            mercator(max_lat)
+        } else {
+            f64::NEG_INFINITY
+        };
         let mid_lat = lat_sum / lat_count as f64;
         let scale = (560.0 / (maxx - minx).max(0.01)).min(360.0 / (maxy - miny).max(0.01));
         let project = |(x, y): Point| {
@@ -441,6 +452,7 @@ impl<'a> Map<'a> {
         );
         let mut names = Vec::new();
         let mut kinds = [false; 4];
+        let mut projected_rings: Vec<Vec<Point>> = Vec::new();
         for shape in shapes {
             let feat = shape.feature();
             let name = feat.name;
@@ -485,20 +497,24 @@ impl<'a> Map<'a> {
                     Some((x, y))
                 }
                 Shape::Line(points, _) => {
-                    let coords = points
-                        .iter()
-                        .map(|p| {
-                            let (x, y) = project(*p);
-                            format!("{x:.2},{y:.2}")
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    svg.push_str("<polyline points=\"");
+                    let middle = points.len() / 2;
+                    let mut mid_prev = (0.0, 0.0);
+                    let mut mid_curr = (0.0, 0.0);
+                    for (idx, p) in points.iter().enumerate() {
+                        if idx > 0 {
+                            svg.push(' ');
+                        }
+                        let pt = project(*p);
+                        if idx + 1 == middle {
+                            mid_prev = pt;
+                        } else if idx == middle {
+                            mid_curr = pt;
+                        }
+                        write!(svg, "{:.2},{:.2}", pt.0, pt.1).unwrap();
+                    }
                     let stroke = feat.stroke.as_deref().unwrap_or(default_stroke);
-                    write!(
-                        svg,
-                        "<polyline points=\"{coords}\" fill=\"none\" stroke=\"{stroke}\""
-                    )
-                    .unwrap();
+                    write!(svg, "\" fill=\"none\" stroke=\"{stroke}\"").unwrap();
                     if let Some(width) = feat.stroke_width {
                         write!(svg, " stroke-width=\"{width:.2}\"").unwrap();
                     } else {
@@ -508,32 +524,62 @@ impl<'a> Map<'a> {
                         write!(svg, " stroke-opacity=\"{opacity:.2}\"").unwrap();
                     }
                     svg.push_str("/>");
-                    let middle = points.len() / 2;
-                    let (x, y) = project(points[middle - 1]);
-                    let (right, bottom) = project(points[middle]);
-                    Some(((x + right) / 2.0, (y + bottom) / 2.0))
+                    Some((
+                        (mid_prev.0 + mid_curr.0) / 2.0,
+                        (mid_prev.1 + mid_curr.1) / 2.0,
+                    ))
                 }
                 Shape::Polygon(rings, _) => {
-                    let path = rings
-                        .iter()
-                        .map(|ring| {
-                            ring.iter()
-                                .enumerate()
-                                .map(|(i, p)| {
-                                    let (x, y) = project(*p);
-                                    format!("{} {x:.2} {y:.2}", if i == 0 { "M" } else { "L" })
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                                + " Z"
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let compute_anchor = options.labels && !name.is_empty() && !background;
+                    if compute_anchor {
+                        projected_rings.clear();
+                    }
+                    svg.push_str("<path d=\"");
+                    for (ring_idx, ring) in rings.iter().enumerate() {
+                        if ring_idx > 0 {
+                            svg.push(' ');
+                        }
+                        if compute_anchor {
+                            projected_rings.push(Vec::with_capacity(ring.len()));
+                            let out_ring = projected_rings.last_mut().unwrap();
+                            for (i, p) in ring.iter().enumerate() {
+                                if i > 0 {
+                                    svg.push(' ');
+                                }
+                                let pt = project(*p);
+                                out_ring.push(pt);
+                                write!(
+                                    svg,
+                                    "{} {:.2} {:.2}",
+                                    if i == 0 { 'M' } else { 'L' },
+                                    pt.0,
+                                    pt.1
+                                )
+                                .unwrap();
+                            }
+                        } else {
+                            for (i, p) in ring.iter().enumerate() {
+                                if i > 0 {
+                                    svg.push(' ');
+                                }
+                                let pt = project(*p);
+                                write!(
+                                    svg,
+                                    "{} {:.2} {:.2}",
+                                    if i == 0 { 'M' } else { 'L' },
+                                    pt.0,
+                                    pt.1
+                                )
+                                .unwrap();
+                            }
+                        }
+                        svg.push_str(" Z");
+                    }
                     let fill = feat.fill.as_deref().unwrap_or(default_fill);
                     let stroke = feat.stroke.as_deref().unwrap_or(default_stroke);
                     write!(
                         svg,
-                        "<path d=\"{path}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{stroke}\""
+                        "\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{stroke}\""
                     )
                     .unwrap();
                     if let Some(opacity) = feat.fill_opacity {
@@ -546,8 +592,8 @@ impl<'a> Map<'a> {
                         write!(svg, " stroke-opacity=\"{opacity:.2}\"").unwrap();
                     }
                     svg.push_str("/>");
-                    if options.labels && !name.is_empty() && !background {
-                        polygon_anchor(rings, project)
+                    if compute_anchor {
+                        polygon_anchor_projected(&projected_rings)
                     } else {
                         None
                     }
@@ -621,16 +667,7 @@ fn resolve_palette(theme: Option<&crate::Theme>) -> [(String, String); 4] {
 }
 
 fn tint_hex(hex: &str, white_weight: f64) -> String {
-    let Some(digits) = hex.strip_prefix('#').filter(|s| s.len() == 6) else {
-        return hex.to_owned();
-    };
-    let Ok(r) = u8::from_str_radix(&digits[0..2], 16) else {
-        return hex.to_owned();
-    };
-    let Ok(g) = u8::from_str_radix(&digits[2..4], 16) else {
-        return hex.to_owned();
-    };
-    let Ok(b) = u8::from_str_radix(&digits[4..6], 16) else {
+    let Some((r, g, b)) = crate::util::parse_hex_rgb(hex) else {
         return hex.to_owned();
     };
     let mix = |channel: u8| -> u8 {
@@ -706,11 +743,7 @@ fn write_north_arrow(svg: &mut String, ink: &str, badge_fill: &str) {
     .unwrap();
 }
 
-fn polygon_anchor(rings: &[Vec<Point>], project: impl Fn(Point) -> Point) -> Option<Point> {
-    let rings: Vec<Vec<Point>> = rings
-        .iter()
-        .map(|ring| ring.iter().copied().map(&project).collect())
-        .collect();
+fn polygon_anchor_projected(rings: &[Vec<Point>]) -> Option<Point> {
     let (top, bottom) = rings[0].iter().fold(
         (f64::INFINITY, f64::NEG_INFINITY),
         |(top, bottom), &(_, y)| (top.min(y), bottom.max(y)),
@@ -746,7 +779,7 @@ fn map_labels(
     halo: Option<&str>,
 ) {
     names.sort_by_key(|&(kind, _, _)| kind);
-    let mut shown = BTreeSet::new();
+    let mut shown = HashSet::new();
     let mut occupied: Vec<(f64, f64, f64, f64)> = reserved.to_vec();
     let halo_attr = halo
         .map(|h| format!(" stroke=\"{h}\" stroke-width=\"3\" paint-order=\"stroke\""))
@@ -758,13 +791,21 @@ fn map_labels(
     .unwrap();
     for (kind, name, (x, y)) in names {
         let name = name.trim();
-        if name.is_empty() || shown.contains(name) || name.chars().take(41).count() > 40 {
+        if name.is_empty() || shown.contains(name) {
             continue;
         }
-        let width = name
-            .chars()
-            .map(|ch| if ch.is_ascii() { 8.0 } else { 14.0 })
-            .sum::<f64>();
+        let mut char_count = 0usize;
+        let mut width = 0.0f64;
+        for ch in name.chars() {
+            char_count += 1;
+            if char_count > 40 {
+                break;
+            }
+            width += if ch.is_ascii() { 8.0 } else { 14.0 };
+        }
+        if char_count > 40 {
+            continue;
+        }
         let candidates = if kind == 0 {
             [
                 (x + 8.0, y + 4.0),

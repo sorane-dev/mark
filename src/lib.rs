@@ -68,7 +68,6 @@ mod trace;
 mod transcript;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
 mod util;
 mod visuals;
 
@@ -92,11 +91,19 @@ pub use fence::{
     FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
 };
+#[cfg(feature = "lsp")]
+pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
     sarif_log,
 };
 pub use lint_fix::{AppliedFix, FixReport, fix_lint};
+#[cfg(feature = "lsp")]
+#[doc(hidden)]
+pub use lint_fix::{
+    diagram_alt_edit, duplicate_heading_id_insert_offset, find_inline_link_fragment_range,
+    heading_level_skip_edit, image_alt_edit,
+};
 pub use lint_workspace::{
     WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
 };
@@ -340,14 +347,18 @@ impl<'a> Renderer<'a> {
         self
     }
 
-    /// Render a Markdown document using built-in fence renderers.
-    pub fn render(&self, source: &str) -> Result<RenderedDocument, MetadataError> {
+    fn render_with_resolver(
+        &self,
+        source: &str,
+        force_dual: bool,
+        mut resolve: impl FnMut(usize, &str, &str, Option<&Theme>) -> Option<Result<String, FenceError>>,
+    ) -> Result<RenderedDocument, MetadataError> {
         match self.theme {
             RendererTheme::None => {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| render_fence(fence_source, info),
+                    &mut |offset, fence_source, info| resolve(offset, fence_source, info, None),
                 )?;
                 Ok(RenderedDocument {
                     document,
@@ -358,7 +369,9 @@ impl<'a> Renderer<'a> {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| render_fence_with_theme(fence_source, info, theme),
+                    &mut |offset, fence_source, info| {
+                        resolve(offset, fence_source, info, Some(theme))
+                    },
                 )?;
                 let themed = theme_document(document, theme);
                 Ok(RenderedDocument {
@@ -370,11 +383,15 @@ impl<'a> Renderer<'a> {
                 let document = render::document(
                     source,
                     self.options.as_ref(),
-                    &mut |_, fence_source, info| {
-                        combine_dual_fence(
-                            render_fence_with_theme(fence_source, info, light),
-                            render_fence_with_theme(fence_source, info, dark),
-                        )
+                    &mut |offset, fence_source, info| {
+                        if force_dual || fence::is_builtin_theme_sensitive(info) {
+                            combine_dual_fence(
+                                resolve(offset, fence_source, info, Some(light)),
+                                resolve(offset, fence_source, info, Some(dark)),
+                            )
+                        } else {
+                            resolve(offset, fence_source, info, None)
+                        }
                     },
                 )?;
                 let themed = dual_theme_document(document, light, dark);
@@ -386,58 +403,24 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Render a Markdown document using built-in fence renderers.
+    pub fn render(&self, source: &str) -> Result<RenderedDocument, MetadataError> {
+        self.render_with_resolver(source, false, |_, fence_source, info, theme| match theme {
+            Some(theme) => render_fence_with_theme(fence_source, info, theme),
+            None => render_fence(fence_source, info),
+        })
+    }
+
     /// Render a Markdown document using host-supplied custom fence renderers and/or cache.
     pub fn render_with_extensions(
         &self,
         source: &str,
         extensions: &mut RenderExtensions<'_>,
     ) -> Result<RenderedDocument, MetadataError> {
-        match self.theme {
-            RendererTheme::None => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        extensions.resolve(offset, fence_source, info, None)
-                    },
-                )?;
-                Ok(RenderedDocument {
-                    document,
-                    stylesheet: None,
-                })
-            }
-            RendererTheme::Single(theme) => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        extensions.resolve(offset, fence_source, info, Some(theme))
-                    },
-                )?;
-                let themed = theme_document(document, theme);
-                Ok(RenderedDocument {
-                    document: themed.document,
-                    stylesheet: Some(themed.stylesheet),
-                })
-            }
-            RendererTheme::Dual { light, dark } => {
-                let document = render::document(
-                    source,
-                    self.options.as_ref(),
-                    &mut |offset, fence_source, info| {
-                        combine_dual_fence(
-                            extensions.resolve(offset, fence_source, info, Some(light)),
-                            extensions.resolve(offset, fence_source, info, Some(dark)),
-                        )
-                    },
-                )?;
-                let themed = dual_theme_document(document, light, dark);
-                Ok(RenderedDocument {
-                    document: themed.document,
-                    stylesheet: Some(themed.stylesheet),
-                })
-            }
-        }
+        let force_dual = extensions.has_custom_renderers();
+        self.render_with_resolver(source, force_dual, |offset, fence_source, info, theme| {
+            extensions.resolve(offset, fence_source, info, theme)
+        })
     }
 
     /// Render a complete standalone printable HTML5 page.
@@ -721,8 +704,10 @@ pub fn render_standalone_with_theme_pair_and_extensions(
         .render_standalone_with_extensions(source, standalone, extensions)
 }
 
-fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
-    let stylesheet = theme.stylesheet();
+fn wrap_themed_document(
+    mut document: Document,
+    stylesheet: theme::ThemeStylesheet,
+) -> ThemedDocument {
     document.html = format!(
         "<div class=\"{}\">\n{}</div>\n",
         stylesheet.class_name, document.html
@@ -733,16 +718,12 @@ fn theme_document(mut document: Document, theme: &Theme) -> ThemedDocument {
     }
 }
 
-fn dual_theme_document(mut document: Document, light: &Theme, dark: &Theme) -> ThemedDocument {
-    let stylesheet = Theme::dual_stylesheet(light, dark);
-    document.html = format!(
-        "<div class=\"{}\">\n{}</div>\n",
-        stylesheet.class_name, document.html
-    );
-    ThemedDocument {
-        document,
-        stylesheet,
-    }
+fn theme_document(document: Document, theme: &Theme) -> ThemedDocument {
+    wrap_themed_document(document, theme.stylesheet())
+}
+
+fn dual_theme_document(document: Document, light: &Theme, dark: &Theme) -> ThemedDocument {
+    wrap_themed_document(document, Theme::dual_stylesheet(light, dark))
 }
 
 fn combine_dual_fence(
@@ -794,12 +775,20 @@ fn merge_dual_picture(light_html: &str, dark_html: &str) -> Option<String> {
 
     let light_img = &light_html[l_start..l_end];
     let dark_img = &dark_html[d_start..d_end];
-    let light_src = extract_img_src(light_img)?;
-    let dark_src = extract_img_src(dark_img)?;
+    let (l_s, l_e, l_q) = extract_img_src(light_img)?;
+    let (d_s, d_e, d_q) = extract_img_src(dark_img)?;
+    if l_q != d_q || light_img[..l_s] != dark_img[..d_s] || light_img[l_e..] != dark_img[d_e..] {
+        return None;
+    }
+
+    let light_src = &light_img[l_s..l_e];
+    let dark_src = &dark_img[d_s..d_e];
     if light_src == dark_src
         || dark_src.is_empty()
         || dark_src.contains(char::is_whitespace)
+        || dark_src.starts_with(',')
         || dark_src.ends_with(',')
+        || dark_src.contains(['"', '\'', '<', '>'])
     {
         return None;
     }
@@ -822,24 +811,115 @@ fn find_tag_end(html: &str, start: usize) -> Option<usize> {
     None
 }
 
-fn extract_img_src(tag: &str) -> Option<&str> {
+fn extract_img_src(tag: &str) -> Option<(usize, usize, u8)> {
     let bytes = tag.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
+    let mut i = bytes.strip_prefix(b"<img").map(|_| 4)?;
+    while i < bytes.len() && !matches!(bytes[i], b'>' | b'/') {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || matches!(bytes[i], b'>' | b'/') {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && !matches!(bytes[i], b'=' | b'>' | b'/')
+        {
+            i += 1;
+        }
+        let name = &tag[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
             }
-            if bytes[j..].starts_with(b"src=\"") {
-                let value_start = j + 5;
-                let value_end = bytes[value_start..].iter().position(|&b| b == b'"')?;
-                return Some(&tag[value_start..value_start + value_end]);
+            if i >= bytes.len() {
+                break;
+            }
+            let quote = bytes[i];
+            if matches!(quote, b'"' | b'\'') {
+                i += 1;
+                let val_start = i;
+                let rel_end = bytes[i..].iter().position(|&b| b == quote)?;
+                let val_end = val_start + rel_end;
+                if name.eq_ignore_ascii_case("src") {
+                    return Some((val_start, val_end, quote));
+                }
+                i = val_end + 1;
+            } else {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
             }
         }
-        i += 1;
     }
     None
+}
+
+#[allow(dead_code)]
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SplitFenceValue {
+    Html(String),
+    Error { error: String },
+}
+
+#[allow(dead_code)]
+pub(crate) fn render_document_with_fence_results_json(
+    source: &str,
+    results_json: &str,
+    options: &RenderOptions,
+    theme: Option<&Theme>,
+) -> Result<Document, String> {
+    let mut results: std::collections::HashMap<String, Option<SplitFenceValue>> =
+        serde_json::from_str(results_json).map_err(|error| error.to_string())?;
+    let mut render_fences = |key: &str, offset: usize, src: &str, info: &str| {
+        let parsed_info = crate::fence::fence_info(info);
+        let language = parsed_info.map_or("", |(lang, _)| lang);
+        let is_module_fence = parsed_info
+            .and_then(|(lang, attrs)| crate::fence::FenceModule::for_parts(lang, attrs))
+            .is_some();
+        let entry = results
+            .remove(key)
+            .or_else(|| results.remove(&offset.to_string()));
+        if let Some(entry) = entry {
+            match entry {
+                Some(SplitFenceValue::Html(html)) => return Some(Ok(html)),
+                Some(SplitFenceValue::Error { error }) => {
+                    let (err_lang, message) = error
+                        .split_once(" fence: ")
+                        .map(|(l, m)| (l.to_owned(), m.to_owned()))
+                        .unwrap_or_else(|| (language.into(), error));
+                    return Some(Err(FenceError {
+                        language: err_lang,
+                        message,
+                    }));
+                }
+                None if is_module_fence => {
+                    return Some(Err(FenceError {
+                        language: language.into(),
+                        message: "fence module did not render the source".into(),
+                    }));
+                }
+                None => {}
+            }
+        } else if is_module_fence {
+            return Some(Err(FenceError {
+                language: language.into(),
+                message: "fence module did not render the source".into(),
+            }));
+        }
+        match theme {
+            Some(theme) => render_fence_with_theme(src, info, theme),
+            None => render_fence(src, info),
+        }
+    };
+    crate::render::document_with_keys(source, options, &mut render_fences)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(all(feature = "wasm-fences", target_arch = "wasm32"))]
@@ -873,13 +953,9 @@ mod wasm {
 
     #[cfg(feature = "wasm")]
     mod document {
-        use std::collections::HashMap;
-
         use super::options;
         use crate::fence::FenceModule;
-        use crate::{
-            FenceError, PreviewFormat, Theme, ThemeTokenSource, preview, render, render_fence,
-        };
+        use crate::{PreviewFormat, Theme, ThemeTokenSource, preview, render};
         use wasm_bindgen::prelude::*;
 
         /// Render to the same JSON representation as `sorane-render --json`.
@@ -1104,7 +1180,8 @@ mod wasm {
                 results_json: &str,
                 options_json: Option<String>,
             ) -> Result<String, JsError> {
-                let document = document_with_fences(source, results_json, options_json)?;
+                let document =
+                    document_with_fences(source, results_json, options_json, Some(&self.0))?;
                 let result = crate::theme_document(document, &self.0);
                 serde_json::to_string(&result).map_err(|error| JsError::new(&error.to_string()))
             }
@@ -1166,58 +1243,19 @@ mod wasm {
             results_json: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let document = document_with_fences(source, results_json, options_json)?;
+            let document = document_with_fences(source, results_json, options_json, None)?;
             serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(untagged)]
-        enum SplitFenceValue {
-            Html(String),
-            Error { error: String },
         }
 
         fn document_with_fences(
             source: &str,
             results_json: &str,
             options_json: Option<String>,
+            theme: Option<&Theme>,
         ) -> Result<crate::Document, JsError> {
             let options = options(options_json)?;
-            let mut results: HashMap<usize, Option<SplitFenceValue>> =
-                serde_json::from_str(results_json)
-                    .map_err(|error| JsError::new(&error.to_string()))?;
-            crate::render::document(source, &options, &mut |offset, source, info| {
-                let language = crate::fence::fence_info(info).map_or("", |(lang, _)| lang);
-                if let Some(entry) = results.remove(&offset) {
-                    match entry {
-                        Some(SplitFenceValue::Html(html)) => return Some(Ok(html)),
-                        Some(SplitFenceValue::Error { error }) => {
-                            let (err_lang, message) = error
-                                .split_once(" fence: ")
-                                .map(|(l, m)| (l.to_owned(), m.to_owned()))
-                                .unwrap_or_else(|| (language.into(), error));
-                            return Some(Err(FenceError {
-                                language: err_lang,
-                                message,
-                            }));
-                        }
-                        None if FenceModule::for_info(info).is_some() => {
-                            return Some(Err(FenceError {
-                                language: language.into(),
-                                message: "fence module did not render the source".into(),
-                            }));
-                        }
-                        None => {}
-                    }
-                } else if FenceModule::for_info(info).is_some() {
-                    return Some(Err(FenceError {
-                        language: language.into(),
-                        message: "fence module did not render the source".into(),
-                    }));
-                }
-                render_fence(source, info)
-            })
-            .map_err(|error| JsError::new(&error.to_string()))
+            crate::render_document_with_fence_results_json(source, results_json, &options, theme)
+                .map_err(|error| JsError::new(&error))
         }
 
         /// Identify the lazy-loaded module for a fence, if any.
@@ -1225,6 +1263,12 @@ mod wasm {
         pub fn fence_module(info: &str) -> Option<String> {
             let module = FenceModule::for_info(info)?;
             Some(module.name().to_owned())
+        }
+
+        /// Return the embedded YAML source for a built-in theme preset (`"light"` or `"dark"`).
+        #[wasm_bindgen]
+        pub fn builtin_theme_yaml(name: &str) -> Option<String> {
+            Theme::builtin_yaml(name).map(str::to_owned)
         }
 
         /// Render structured data to the same JSON as `sorane-render --format FORMAT --json`.
@@ -1250,7 +1294,8 @@ mod wasm {
         feature = "plantuml",
         feature = "maps",
         feature = "grammars",
-        feature = "canvases"
+        feature = "canvases",
+        feature = "browser-mockups"
     ))]
     #[wasm_bindgen]
     pub fn themed_fence_html(
@@ -1278,5 +1323,145 @@ mod wasm {
         output
             .transpose()
             .map_err(|error| JsError::new(&error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_dual_picture_rejects_embedded_src_and_mismatches() {
+        assert_eq!(
+            merge_dual_picture(
+                r#"<img alt='x src="a.png"'>"#,
+                r#"<img alt='x src="a.png"'>"#,
+            ),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(
+                r#"<img class="a" src="light.svg">"#,
+                r#"<img class="b" src="dark.svg">"#,
+            ),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(
+                r#"<img src="light.svg" alt="x">"#,
+                r#"<img src='dark.svg' alt="x">"#,
+            ),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(
+                r#"<img src="light.svg" alt="x">"#,
+                r#"<img src="dark.svg" alt='x'>"#,
+            ),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(r#"<img src="light.svg">"#, r#"<img src=",dark.svg">"#),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(r#"<img src="light.svg">"#, r#"<img src="dark.svg,">"#),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(r#"<img src="light.svg">"#, r#"<img src="dark, 2x.svg">"#),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(r#"<img src="light.svg">"#, r#"<img src="dark 2x.svg">"#),
+            None
+        );
+        assert_eq!(
+            merge_dual_picture(r#"<img src="light.svg">"#, r#"<img src='dark"x.svg'>"#),
+            None
+        );
+
+        let merged = merge_dual_picture(
+            "<img class='diagram' src='light.svg' alt='Chart'>",
+            "<img class='diagram' src='dark.svg' alt='Chart'>",
+        )
+        .expect("matching single-quoted img tags should merge");
+        assert!(merged.starts_with("<picture>"));
+        assert!(merged.contains("dark.svg"));
+        assert!(merged.contains("<img class='diagram' src='light.svg' alt='Chart'>"));
+
+        let data_uri = merge_dual_picture(
+            r#"<img src="data:image/svg+xml;base64,AAA">"#,
+            r#"<img src="data:image/svg+xml;base64,BBB">"#,
+        )
+        .expect("data URI with internal comma should merge");
+        assert!(data_uri.contains(r#"srcset="data:image/svg+xml;base64,BBB""#));
+    }
+
+    #[test]
+    fn split_wasm_render_disambiguates_included_fences_and_supports_legacy_keys_and_themes() {
+        let mut options = RenderOptions::default();
+        options.includes.insert(
+            "inc.md".into(),
+            "```mermaid\ngraph TD; A-->B\n```\n\n```mermaid\ngraph TD; C-->D\n```\n".into(),
+        );
+        let source = "{{include:inc.md}}\n\n```prompt\nhello\n```\n";
+
+        let mut keys = Vec::new();
+        crate::render::document_with_keys(source, &options, &mut |key, offset, _src, info| {
+            if info.starts_with("mermaid") {
+                keys.push((key.to_owned(), offset));
+                Some(Ok(String::new()))
+            } else {
+                None
+            }
+        })
+        .expect("key collection should succeed");
+        assert_eq!(keys.len(), 2);
+        assert!(keys[0].0.starts_with("pos:"));
+        assert!(keys[1].0.starts_with("pos:"));
+        assert_ne!(keys[0].0, keys[1].0);
+        assert_eq!(keys[0].1, keys[1].1);
+
+        let results_json = serde_json::json!({
+            keys[0].0.as_str(): "<div id=\"first\">1</div>",
+            keys[1].0.as_str(): "<div id=\"second\">2</div>",
+        })
+        .to_string();
+        let theme = Theme::dark();
+        let doc =
+            render_document_with_fence_results_json(source, &results_json, &options, Some(&theme))
+                .expect("keyed split render with theme should succeed");
+        assert!(doc.html.contains("<div id=\"first\">1</div>"));
+        assert!(doc.html.contains("<div id=\"second\">2</div>"));
+        assert!(doc.html.contains("<figure class=\"prompt-preview\">"));
+
+        let legacy_src = "```mermaid\ngraph TD; X-->Y\n```\n";
+        let legacy_doc = render_document_with_fence_results_json(
+            legacy_src,
+            r#"{"0":"<div id=\"legacy\">ok</div>"}"#,
+            &RenderOptions::default(),
+            None,
+        )
+        .expect("legacy numeric offset key should remain supported");
+        assert!(legacy_doc.html.contains("<div id=\"legacy\">ok</div>"));
+
+        let err_results = serde_json::json!({
+            "pos:0": { "error": "mermaid fence: syntax error" }
+        })
+        .to_string();
+        let err_doc = render_document_with_fence_results_json(
+            legacy_src,
+            &err_results,
+            &RenderOptions::default(),
+            None,
+        )
+        .expect("error payload should produce diagnostic rather than failing render");
+        assert!(
+            err_doc
+                .diagnostics
+                .iter()
+                .any(|d| d.message.as_deref() == Some("mermaid fence: syntax error"))
+        );
     }
 }

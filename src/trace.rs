@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fmt::Write as _,
 };
@@ -9,12 +10,12 @@ use serde_json::Value;
 
 use crate::{
     disclosure::{
-        self, Cell, Entry, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        render_source_only,
+        self, Cell, Entry, RenderConfig, Section, SvgLayout, append_source_disclosure,
+        parse_include_source, parse_svg_layout, render_source_only,
     },
-    fence::{DiagramImage, attribute, nonempty_attr, render_image, uint_attr},
+    fence::{DiagramImage, nonempty_attr, render_image, uint_attr},
     inline::escape,
-    metadata::parse_yaml,
+    metadata::parse_json_or_yaml_value,
     util::truncate_chars,
 };
 
@@ -23,14 +24,6 @@ const MAX_ATTRS: usize = 16;
 const DEFAULT_PALETTE: &[&str] = &[
     "#2563eb", "#0d9488", "#d97706", "#7c3aed", "#0284c7", "#059669", "#ea580c", "#4f46e5",
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TraceLayout {
-    Svg,
-    Tree,
-    Table,
-    Source,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SpanStatus {
@@ -86,32 +79,17 @@ pub(crate) fn render(
     };
 
     match prepared.layout {
-        TraceLayout::Source => Ok(render_source_only(&config)),
-        TraceLayout::Svg => {
-            let filtered: Vec<(&TraceSpan, usize)> = prepared
-                .filtered
-                .iter()
-                .map(|&(idx, depth)| (&prepared.spans[idx], depth))
-                .collect();
-            let svg = render_svg(
-                &prepared.title,
-                prepared.trace_id.as_deref(),
-                &filtered,
-                prepared.width,
-                theme,
-            );
+        SvgLayout::Source => Ok(render_source_only(&config)),
+        SvgLayout::Svg => {
+            let svg = prepared.render_svg(theme);
             let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
             if prepared.include_source {
                 append_source_disclosure(&mut html, &config);
             }
             Ok(html)
         }
-        TraceLayout::Tree | TraceLayout::Table => {
-            let filtered: Vec<(&TraceSpan, usize)> = prepared
-                .filtered
-                .iter()
-                .map(|&(idx, depth)| (&prepared.spans[idx], depth))
-                .collect();
+        SvgLayout::Tree | SvgLayout::Table => {
+            let filtered = prepared.filtered_spans();
             render_structured(
                 &config,
                 prepared.trace_id.as_deref(),
@@ -128,25 +106,14 @@ pub(crate) fn render_svg_only(
     theme: Option<&crate::Theme>,
 ) -> Result<Option<String>, String> {
     let prepared = prepare_trace(source, attrs)?;
-    if prepared.layout != TraceLayout::Svg {
+    if prepared.layout != SvgLayout::Svg {
         return Ok(None);
     }
-    let filtered: Vec<(&TraceSpan, usize)> = prepared
-        .filtered
-        .iter()
-        .map(|&(idx, depth)| (&prepared.spans[idx], depth))
-        .collect();
-    Ok(Some(render_svg(
-        &prepared.title,
-        prepared.trace_id.as_deref(),
-        &filtered,
-        prepared.width,
-        theme,
-    )))
+    Ok(Some(prepared.render_svg(theme)))
 }
 
 struct PreparedTrace {
-    layout: TraceLayout,
+    layout: SvgLayout,
     include_source: bool,
     width: u32,
     title: String,
@@ -156,8 +123,28 @@ struct PreparedTrace {
     filtered: Vec<(usize, usize)>,
 }
 
+impl PreparedTrace {
+    fn filtered_spans(&self) -> Vec<(&TraceSpan, usize)> {
+        self.filtered
+            .iter()
+            .map(|&(idx, depth)| (&self.spans[idx], depth))
+            .collect()
+    }
+
+    fn render_svg(&self, theme: Option<&crate::Theme>) -> String {
+        let filtered = self.filtered_spans();
+        render_svg(
+            &self.title,
+            self.trace_id.as_deref(),
+            &filtered,
+            self.width,
+            theme,
+        )
+    }
+}
+
 fn prepare_trace(source: &str, attrs: &str) -> Result<PreparedTrace, String> {
-    let layout = parse_trace_layout(attrs)?;
+    let layout = parse_svg_layout(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let service_filter = nonempty_attr(attrs, "service");
     let width = uint_attr(attrs, "width", 840, 480, 1_600, || {
@@ -203,44 +190,21 @@ fn prepare_trace(source: &str, attrs: &str) -> Result<PreparedTrace, String> {
     })
 }
 
-fn parse_trace_layout(attrs: &str) -> Result<TraceLayout, String> {
-    match attribute(attrs, "layout").as_deref() {
-        None | Some("svg") => Ok(TraceLayout::Svg),
-        Some("tree") => Ok(TraceLayout::Tree),
-        Some("table") => Ok(TraceLayout::Table),
-        Some("source") => Ok(TraceLayout::Source),
-        Some(_) => Err("expected layout=svg, tree, table, or source".into()),
-    }
-}
-
-fn parse_trace_value(source: &str) -> Result<(Value, &'static str), String> {
-    if source.trim_start().starts_with('{')
-        && let Ok(parsed) = serde_json::from_str::<Value>(source)
-    {
-        return Ok((parsed, "json"));
-    }
-    parse_yaml(source)
-        .map(|parsed| (parsed, "yaml"))
-        .map_err(|error| error.to_string())
+fn first_trimmed_str<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| value[*key].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn parse_trace(source: &str) -> Result<ParsedTrace, String> {
-    let (root, source_lang) = parse_trace_value(source)?;
+    let (root, source_lang) = parse_json_or_yaml_value(source, false)?;
     if let Some(resource_spans) = root["resourceSpans"].as_array() {
         return parse_otlp(resource_spans, source_lang);
     }
     if let Some(spans) = root["spans"].as_array() {
-        let title = root["title"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let trace_id = root["trace_id"]
-            .as_str()
-            .or_else(|| root["traceId"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+        let title = first_trimmed_str(&root, &["title"]).map(str::to_owned);
+        let trace_id = first_trimmed_str(&root, &["trace_id", "traceId"]).map(str::to_owned);
         return parse_compact(spans, title, trace_id, source_lang);
     }
     Err("expected OTLP JSON resourceSpans or a trace spans array".into())
@@ -280,28 +244,14 @@ fn parse_otlp(resource_spans: &[Value], source_lang: &'static str) -> Result<Par
                 if raw_spans.len() >= MAX_SPANS {
                     return Err("trace preview supports at most 256 spans".into());
                 }
-                let id = span["spanId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                let id = first_trimmed_str(span, &["spanId"])
                     .ok_or("OTLP spans require non-empty spanId")?
                     .to_owned();
-                let parent_id = span["parentSpanId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let parent_id = first_trimmed_str(span, &["parentSpanId"]).map(str::to_owned);
                 if trace_id.is_none() {
-                    trace_id = span["traceId"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    trace_id = first_trimmed_str(span, &["traceId"]).map(str::to_owned);
                 }
-                let name = span["name"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                let name = first_trimmed_str(span, &["name"])
                     .ok_or("OTLP spans require non-empty name")?
                     .to_owned();
                 let start_ns = parse_unix_nano(&span["startTimeUnixNano"], "startTimeUnixNano")?;
@@ -427,16 +377,16 @@ fn parse_otlp_status(status: &Value) -> (SpanStatus, String) {
         Some(2) => SpanStatus::Error,
         Some(1) => SpanStatus::Ok,
         Some(_) => SpanStatus::Unset,
-        None => match status["code"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_uppercase()
-            .as_str()
-        {
-            "STATUS_CODE_ERROR" | "ERROR" => SpanStatus::Error,
-            "STATUS_CODE_OK" | "OK" => SpanStatus::Ok,
-            _ => SpanStatus::Unset,
-        },
+        None => {
+            let s = status["code"].as_str().unwrap_or_default();
+            if s.eq_ignore_ascii_case("STATUS_CODE_ERROR") || s.eq_ignore_ascii_case("ERROR") {
+                SpanStatus::Error
+            } else if s.eq_ignore_ascii_case("STATUS_CODE_OK") || s.eq_ignore_ascii_case("OK") {
+                SpanStatus::Ok
+            } else {
+                SpanStatus::Unset
+            }
+        }
     };
     let message = status["message"]
         .as_str()
@@ -459,14 +409,23 @@ fn parse_span_kind(kind: &Value) -> String {
         .to_owned();
     }
     let raw = kind.as_str().unwrap_or_default().trim();
-    match raw.to_ascii_uppercase().as_str() {
-        "" | "0" | "SPAN_KIND_UNSPECIFIED" => String::new(),
-        "SPAN_KIND_INTERNAL" | "INTERNAL" => "internal".into(),
-        "SPAN_KIND_SERVER" | "SERVER" => "server".into(),
-        "SPAN_KIND_CLIENT" | "CLIENT" => "client".into(),
-        "SPAN_KIND_PRODUCER" | "PRODUCER" => "producer".into(),
-        "SPAN_KIND_CONSUMER" | "CONSUMER" => "consumer".into(),
-        _ => raw.to_owned(),
+    if raw.is_empty() || raw == "0" || raw.eq_ignore_ascii_case("SPAN_KIND_UNSPECIFIED") {
+        String::new()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_INTERNAL") || raw.eq_ignore_ascii_case("INTERNAL")
+    {
+        "internal".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_SERVER") || raw.eq_ignore_ascii_case("SERVER") {
+        "server".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_CLIENT") || raw.eq_ignore_ascii_case("CLIENT") {
+        "client".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_PRODUCER") || raw.eq_ignore_ascii_case("PRODUCER")
+    {
+        "producer".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_CONSUMER") || raw.eq_ignore_ascii_case("CONSUMER")
+    {
+        "consumer".into()
+    } else {
+        raw.to_owned()
     }
 }
 
@@ -481,31 +440,15 @@ fn parse_compact(
     }
     let mut spans = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
-        let name = item["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let name = first_trimmed_str(item, &["name"])
             .ok_or("trace spans require non-empty name")?
             .to_owned();
-        let id = item["id"]
-            .as_str()
-            .or_else(|| item["span_id"].as_str())
-            .or_else(|| item["spanId"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let id = first_trimmed_str(item, &["id", "span_id", "spanId"])
             .map(str::to_owned)
             .unwrap_or_else(|| format!("span-{}", idx + 1));
-        let parent_id = item["parent"]
-            .as_str()
-            .or_else(|| item["parent_id"].as_str())
-            .or_else(|| item["parentSpanId"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let service = item["service"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let parent_id =
+            first_trimmed_str(item, &["parent", "parent_id", "parentSpanId"]).map(str::to_owned);
+        let service = first_trimmed_str(item, &["service"])
             .unwrap_or("default")
             .to_owned();
 
@@ -539,12 +482,12 @@ fn parse_compact(
 
         let mut status = match item["status"].as_str().map(str::trim) {
             None | Some("") => SpanStatus::Unset,
-            Some(s) => match s.to_ascii_lowercase().as_str() {
-                "ok" => SpanStatus::Ok,
-                "unset" => SpanStatus::Unset,
-                "error" | "err" => SpanStatus::Error,
-                _ => return Err(format!("unsupported span status {s}")),
-            },
+            Some(s) if s.eq_ignore_ascii_case("ok") => SpanStatus::Ok,
+            Some(s) if s.eq_ignore_ascii_case("unset") => SpanStatus::Unset,
+            Some(s) if s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("err") => {
+                SpanStatus::Error
+            }
+            Some(s) => return Err(format!("unsupported span status {s}")),
         };
         let mut status_message = item["status_message"]
             .as_str()
@@ -552,11 +495,7 @@ fn parse_compact(
             .unwrap_or_default()
             .trim()
             .to_owned();
-        if let Some(err_str) = item["error"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(err_str) = first_trimmed_str(item, &["error"]) {
             status = SpanStatus::Error;
             if status_message.is_empty() {
                 status_message = err_str.to_owned();
@@ -625,19 +564,6 @@ fn validate_and_order(spans: &[TraceSpan]) -> Result<Vec<(usize, usize)>, String
         parent_indices.push(parent_idx);
     }
 
-    // Cycle check across parent chains.
-    for start in 0..spans.len() {
-        let mut cursor = parent_indices[start];
-        let mut seen = HashSet::new();
-        seen.insert(start);
-        while let Some(parent) = cursor {
-            if !seen.insert(parent) {
-                return Err("trace parent links contain a cycle".into());
-            }
-            cursor = parent_indices[parent];
-        }
-    }
-
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
     let mut roots = Vec::new();
     for (idx, parent_idx) in parent_indices.iter().enumerate() {
@@ -669,7 +595,45 @@ fn validate_and_order(spans: &[TraceSpan]) -> Result<Vec<(usize, usize)>, String
             stack.push((child, depth + 1));
         }
     }
+    if ordered.len() != spans.len() {
+        return Err("trace parent links contain a cycle".into());
+    }
     Ok(ordered)
+}
+
+struct TraceSummary<'a> {
+    services: Vec<&'a str>,
+    error_count: usize,
+    min_start: f64,
+    raw_span: f64,
+}
+
+fn summarize_spans<'a>(spans: &[(&'a TraceSpan, usize)]) -> TraceSummary<'a> {
+    let mut seen_services = HashSet::new();
+    let mut services = Vec::new();
+    let mut error_count = 0usize;
+    let mut min_start = f64::INFINITY;
+    let mut max_end = 0.0_f64;
+
+    for &(span, _) in spans {
+        if seen_services.insert(span.service.as_str()) {
+            services.push(span.service.as_str());
+        }
+        if span.status == SpanStatus::Error {
+            error_count += 1;
+        }
+        min_start = min_start.min(span.start_ms);
+        max_end = max_end.max(span.start_ms + span.duration_ms);
+    }
+    if !min_start.is_finite() {
+        min_start = 0.0;
+    }
+    TraceSummary {
+        services,
+        error_count,
+        min_start,
+        raw_span: (max_end - min_start).max(0.0),
+    }
 }
 
 fn render_svg(
@@ -679,10 +643,7 @@ fn render_svg(
     width: u32,
     theme: Option<&crate::Theme>,
 ) -> String {
-    let palette: Vec<String> = match theme {
-        Some(t) if !t.chart_colors().is_empty() => t.chart_colors().to_vec(),
-        _ => DEFAULT_PALETTE.iter().map(|s| (*s).to_owned()).collect(),
-    };
+    let custom_palette = theme.map(|t| t.chart_colors()).filter(|c| !c.is_empty());
     let ink = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
     let primary = theme.and_then(|t| t.color("primary")).unwrap_or("#2563eb");
     let stripe = theme
@@ -690,28 +651,22 @@ fn render_svg(
         .unwrap_or("#94a3b8");
     let error_color = "#dc2626";
 
-    let mut services: Vec<&str> = Vec::new();
-    let mut service_colors: HashMap<&str, &str> = HashMap::new();
-    let mut error_count = 0usize;
-    let mut min_start = f64::INFINITY;
-    let mut max_end = 0.0_f64;
-
-    for &(span, _) in spans {
-        if span.status == SpanStatus::Error {
-            error_count += 1;
-        }
-        min_start = min_start.min(span.start_ms);
-        max_end = max_end.max(span.start_ms + span.duration_ms);
-        if !service_colors.contains_key(span.service.as_str()) {
-            let color = palette[services.len() % palette.len()].as_str();
-            services.push(span.service.as_str());
-            service_colors.insert(span.service.as_str(), color);
-        }
-    }
-    if !min_start.is_finite() {
-        min_start = 0.0;
-    }
-    let total_span = (max_end - min_start).max(0.001);
+    let trace_summary = summarize_spans(spans);
+    let services = trace_summary.services;
+    let service_colors: HashMap<&str, &str> = services
+        .iter()
+        .enumerate()
+        .map(|(idx, &svc)| {
+            let color = match custom_palette {
+                Some(colors) => colors[idx % colors.len()].as_str(),
+                None => DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()],
+            };
+            (svc, color)
+        })
+        .collect();
+    let error_count = trace_summary.error_count;
+    let min_start = trace_summary.min_start;
+    let total_span = trace_summary.raw_span.max(0.001);
 
     let pad_x = 16.0_f64;
     let total_w = f64::from(width);
@@ -719,7 +674,7 @@ fn render_svg(
 
     // Layout service legend across wrapped rows so chips never collide at width=480.
     let legend_start_y = 52.0_f64;
-    let mut legend_items: Vec<(f64, f64, &str, &str)> = Vec::new();
+    let mut legend_items: Vec<(f64, f64, String, &str)> = Vec::new();
     let mut lx = pad_x;
     let mut ly = legend_start_y;
     for &svc in &services {
@@ -729,7 +684,7 @@ fn render_svg(
             lx = pad_x;
             ly += 18.0;
         }
-        legend_items.push((lx, ly, svc, service_colors[svc]));
+        legend_items.push((lx, ly, label, service_colors[svc]));
         lx += item_w;
     }
     let legend_bottom = if legend_items.is_empty() {
@@ -810,8 +765,7 @@ fn render_svg(
     .unwrap();
 
     // Service legend.
-    for (x, y, svc, color) in legend_items {
-        let label = truncate_chars(svc, 24);
+    for (x, y, label, color) in legend_items {
         writeln!(
             svg,
             "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"9\" height=\"9\" rx=\"2\" fill=\"{color}\"/>",
@@ -884,17 +838,14 @@ fn render_svg(
         let text_x = dot_x + 8.0;
         let max_label_px = (bar_x - 8.0 - text_x).max(40.0);
         let max_chars = ((max_label_px / 6.6) as usize).max(6);
-        let raw_label = if is_err {
-            format!("[ERR] {}", span.name)
+        const ERROR_LABEL_STYLE: &str = " style=\"fill:#dc2626;font-weight:600\"";
+        let raw_label: Cow<'_, str> = if is_err {
+            Cow::Owned(format!("[ERR] {}", span.name))
         } else {
-            span.name.clone()
+            Cow::Borrowed(span.name.as_str())
         };
         let label = truncate_chars(&raw_label, max_chars);
-        let label_style = if is_err {
-            format!(" style=\"fill:{error_color};font-weight:600\"")
-        } else {
-            String::new()
-        };
+        let label_style = if is_err { ERROR_LABEL_STYLE } else { "" };
         writeln!(
             svg,
             "<text class=\"tw-label\" x=\"{text_x:.1}\" y=\"{:.1}\"{label_style}>{}</text>",
@@ -936,50 +887,41 @@ fn render_structured(
     config: &RenderConfig<'_>,
     trace_id: Option<&str>,
     spans: &[(&TraceSpan, usize)],
-    layout: TraceLayout,
+    layout: SvgLayout,
 ) -> Result<String, String> {
-    let mut services = HashSet::new();
-    let mut errors = 0usize;
-    let mut min_start = f64::INFINITY;
-    let mut max_end = 0.0_f64;
-    for &(span, _) in spans {
-        services.insert(span.service.as_str());
-        if span.status == SpanStatus::Error {
-            errors += 1;
-        }
-        min_start = min_start.min(span.start_ms);
-        max_end = max_end.max(span.start_ms + span.duration_ms);
-    }
-    if !min_start.is_finite() {
-        min_start = 0.0;
-    }
-    let total_span = (max_end - min_start).max(0.0);
+    let summary = summarize_spans(spans);
+    let total_span = summary.raw_span;
 
     let entries: Vec<Entry> = spans
         .iter()
         .map(|&(span, depth)| {
-            let indent = "  ".repeat(depth);
+            let mut name = String::with_capacity(depth * 2 + span.name.len());
+            for _ in 0..depth {
+                name.push_str("  ");
+            }
+            name.push_str(&span.name);
             let status_text = if span.status_message.is_empty() {
                 span.status.label().to_owned()
             } else {
                 format!("{}: {}", span.status.label(), span.status_message)
             };
-            let attr_cell = if layout == TraceLayout::Tree {
+            let attr_cell = if layout == SvgLayout::Tree {
                 Cell::Fields {
                     values: span.attributes.clone(),
                     table_labels: true,
                 }
             } else {
-                Cell::Text(
-                    span.attributes
-                        .iter()
-                        .map(|(k, v)| format!("{k}={v}"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
+                let mut text = String::new();
+                for (i, (k, v)) in span.attributes.iter().enumerate() {
+                    if i > 0 {
+                        text.push_str(", ");
+                    }
+                    let _ = write!(text, "{k}={v}");
+                }
+                Cell::Text(text)
             };
             Entry {
-                name: format!("{indent}{}", span.name),
+                name,
                 cells: vec![
                     Cell::Text(span.service.clone()),
                     Cell::Text(format_ms(span.start_ms)),
@@ -1006,8 +948,8 @@ fn render_structured(
     .collect();
 
     let span_count = spans.len().to_string();
-    let svc_count = services.len().to_string();
-    let err_count = errors.to_string();
+    let svc_count = summary.services.len().to_string();
+    let err_count = summary.error_count.to_string();
     let total_dur = format_ms(total_span);
 
     let sections = [Section {
@@ -1025,7 +967,7 @@ fn render_structured(
         ("Errors", err_count.as_str()),
         ("Duration", total_dur.as_str()),
     ]);
-    let view_layout = if layout == TraceLayout::Table {
+    let view_layout = if layout == SvgLayout::Table {
         disclosure::Layout::Table
     } else {
         disclosure::Layout::Tree

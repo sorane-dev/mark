@@ -3,7 +3,7 @@
 //! Pure, read-only document structure extraction for linting, tooling, and indexing.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
 };
 
@@ -163,7 +163,7 @@ impl<'a> LineIndex<'a> {
     }
 
     pub(crate) fn line_col(&self, offset: usize) -> (usize, usize) {
-        let offset = clamp_char_boundary(self.source, offset);
+        let offset = self.source.floor_char_boundary(offset);
         let idx = self
             .starts
             .partition_point(|&start| start <= offset)
@@ -174,8 +174,8 @@ impl<'a> LineIndex<'a> {
     }
 
     pub(crate) fn span_of(&self, start: usize, end: usize) -> TextSpan {
-        let start = clamp_char_boundary(self.source, start);
-        let end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let end = self.source.floor_char_boundary(end.max(start));
         let (line, column) = self.line_col(start);
         let (end_line, end_column) = self.line_col(end);
         TextSpan {
@@ -187,16 +187,6 @@ impl<'a> LineIndex<'a> {
             end_column,
         }
     }
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 pub(crate) struct ProseSegment {
@@ -213,6 +203,8 @@ pub(crate) struct AnalysisContext<'a> {
     pub(crate) heading_body_starts: Vec<usize>,
     pub(crate) prose_segments: Vec<ProseSegment>,
     pub(crate) extra_anchors: HashSet<String>,
+    pub(crate) policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
+    pub(crate) policy_titles: BTreeMap<String, String>,
 }
 
 /// Analyze a Markdown document without rendering fence payloads.
@@ -262,6 +254,8 @@ pub(crate) fn analyze_internal<'a>(
             heading_body_starts: Vec::new(),
             prose_segments: Vec::new(),
             extra_anchors: HashSet::new(),
+            policies: Vec::new(),
+            policy_titles: BTreeMap::new(),
         });
     }
 
@@ -271,8 +265,13 @@ pub(crate) fn analyze_internal<'a>(
         body.original(normalized.original(offset))
     });
     let cited_keys = plan.cited.clone();
-    let citations = plan.load(|_| None, &mut diagnostics);
+    let citations = plan.load(
+        |input| fence::render_fence(&input.source, &input.info),
+        &mut diagnostics,
+    );
     let crossrefs = CrossRefs::collect(&mut events, norm_source, metadata.as_ref());
+    let (policies, policy_titles) =
+        collect_policies_from_events(&events, &body, &normalized, &line_index);
     let mut anchors = Anchors::new(&events, norm_source, &normalized, options.heading_ids);
     anchors.explicit.extend(crossrefs.ids().cloned());
 
@@ -287,6 +286,16 @@ pub(crate) fn analyze_internal<'a>(
     let mut footnotes: BTreeMap<String, AnalyzedFootnote> = BTreeMap::new();
     let mut extra_anchors = HashSet::new();
 
+    for id in policy_titles.keys() {
+        let anchor = crate::policy::policy_anchor_id(id);
+        anchors.used.insert(anchor.clone());
+        extra_anchors.insert(anchor);
+    }
+    for (id, _) in &citations.entries {
+        let anchor = format!("sorane-bib-{id}");
+        anchors.used.insert(anchor.clone());
+        extra_anchors.insert(anchor);
+    }
     for key in &cited_keys {
         extra_anchors.insert(format!("sorane-bib-{key}"));
     }
@@ -295,8 +304,11 @@ pub(crate) fn analyze_internal<'a>(
     let mut image_depth = 0usize;
     let mut link_depth = 0usize;
     let mut code_depth = 0usize;
-    let mut footnote_order: Vec<String> = Vec::new();
-    let mut footnote_ref_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut footnote_ref_order: Vec<String> = Vec::new();
+    let mut footnote_def_order: Vec<String> = Vec::new();
+    let mut footnote_ref_counts: HashMap<String, usize> = HashMap::new();
+    let mut open_footnotes: Vec<(String, usize, usize)> = Vec::new();
+    let mut open_tables: Vec<(usize, usize)> = Vec::new();
 
     let mut index = 0usize;
     while index < events.len() {
@@ -381,8 +393,9 @@ pub(crate) fn analyze_internal<'a>(
                     if generated_myst && language == myst::FIGURE {
                         let opts = myst::Options::read(&content);
                         if let Some(label) = opts.label {
+                            let resolved_id = anchors.next(Some(label), label);
                             labels.push(AnalyzedLabel {
-                                id: label.to_owned(),
+                                id: resolved_id,
                                 kind: LabelKind::Directive,
                                 span: span.clone(),
                             });
@@ -408,8 +421,9 @@ pub(crate) fn analyze_internal<'a>(
                     } else if generated_myst && language == myst::MATH {
                         let opts = myst::Options::read(&content);
                         if let Some(label) = opts.label {
+                            let resolved_id = anchors.next(Some(label), label);
                             labels.push(AnalyzedLabel {
-                                id: label.to_owned(),
+                                id: resolved_id,
                                 kind: LabelKind::Directive,
                                 span: span.clone(),
                             });
@@ -502,39 +516,40 @@ pub(crate) fn analyze_internal<'a>(
                 index += 1;
             }
             Event::Start(Tag::FootnoteDefinition(label)) => {
-                let end_idx = find_matching_end(
-                    &events,
-                    index + 1,
-                    |e| matches!(e, Event::Start(Tag::FootnoteDefinition(_))),
-                    |e| matches!(e, Event::End(TagEnd::FootnoteDefinition)),
-                );
                 let key = label.to_lowercase();
-                if !footnote_order.contains(&key) {
-                    footnote_order.push(key.clone());
-                }
-                let span = map_range(
-                    &body,
-                    &normalized,
-                    &(range.start..events[end_idx].1.end),
-                    &line_index,
-                );
-                footnotes
+                let entry = footnotes
                     .entry(key.clone())
                     .or_insert_with(|| AnalyzedFootnote {
-                        label: key,
+                        label: key.clone(),
                         defined: Vec::new(),
                         references: Vec::new(),
-                    })
+                    });
+                if entry.defined.is_empty() {
+                    footnote_def_order.push(key.clone());
+                }
+                let def_idx = entry.defined.len();
+                entry
                     .defined
-                    .push(span);
+                    .push(map_range(&body, &normalized, range, &line_index));
+                open_footnotes.push((key, def_idx, range.start));
+                index += 1;
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                if let Some((key, def_idx, start_off)) = open_footnotes.pop()
+                    && let Some(entry) = footnotes.get_mut(&key)
+                {
+                    entry.defined[def_idx] =
+                        map_range(&body, &normalized, &(start_off..range.end), &line_index);
+                }
                 index += 1;
             }
             Event::FootnoteReference(label) if image_depth == 0 => {
                 let key = label.to_lowercase();
-                if !footnote_order.contains(&key) {
-                    footnote_order.push(key.clone());
+                let count = footnote_ref_counts.entry(key.clone()).or_insert(0);
+                if *count == 0 {
+                    footnote_ref_order.push(key.clone());
                 }
-                *footnote_ref_counts.entry(key.clone()).or_insert(0) += 1;
+                *count += 1;
                 let span = map_range(&body, &normalized, range, &line_index);
                 footnotes
                     .entry(key.clone())
@@ -548,30 +563,24 @@ pub(crate) fn analyze_internal<'a>(
                 index += 1;
             }
             Event::Start(Tag::Table(_)) => {
-                let end_idx = find_matching_end(
-                    &events,
-                    index + 1,
-                    |e| matches!(e, Event::Start(Tag::Table(_))),
-                    |e| matches!(e, Event::End(TagEnd::Table)),
-                );
-                let table_span = map_range(
-                    &body,
-                    &normalized,
-                    &(range.start..events[end_idx].1.end),
-                    &line_index,
-                );
-                let header_cells = extract_table_header(
-                    &events[index + 1..end_idx],
-                    &body,
-                    &normalized,
-                    &line_index,
-                );
+                let header_cells =
+                    extract_table_header(&events[index + 1..], &body, &normalized, &line_index);
+                let table_idx = tables.len();
                 tables.push(AnalyzedTable {
                     header_cells,
-                    span: table_span,
+                    span: map_range(&body, &normalized, range, &line_index),
                 });
+                open_tables.push((table_idx, range.start));
                 index += 1;
             }
+            Event::End(TagEnd::Table) => {
+                if let Some((table_idx, start_off)) = open_tables.pop() {
+                    tables[table_idx].span =
+                        map_range(&body, &normalized, &(start_off..range.end), &line_index);
+                }
+                index += 1;
+            }
+
             Event::Code(code) if image_depth == 0 && link_depth == 0 => {
                 if local_links::role_prefix(&norm_source[..range.start])
                     && let Some(target) = Target::role(code)
@@ -595,10 +604,10 @@ pub(crate) fn analyze_internal<'a>(
                 if code_depth == 0 {
                     for (ev, ev_range) in &events[index..index + count] {
                         if let Event::Text(text) = ev {
-                            let orig_start = body.original(normalized.original(ev_range.start));
-                            let orig_end = body
-                                .original(normalized.original(ev_range.end))
-                                .max(orig_start);
+                            let body_start = normalized.original(ev_range.start);
+                            let body_end = normalized.original_end(ev_range.start, ev_range.end);
+                            let orig_start = body.original(body_start);
+                            let orig_end = body.original_end(body_start, body_end);
                             let verbatim_in_source =
                                 source.get(orig_start..orig_end) == Some(text.as_ref());
                             prose_segments.push(ProseSegment {
@@ -634,12 +643,12 @@ pub(crate) fn analyze_internal<'a>(
                                 });
                             }
                             Span::Term(raw, offset) => {
-                                if let Some((id, label)) = parse_term(raw, options) {
+                                if let Some(term) = crate::render::Term::read(raw, options) {
                                     let span_range = offset..offset + raw.len();
                                     links.push(AnalyzedLink {
                                         kind: LinkKind::Term,
-                                        target: id.to_owned(),
-                                        text: label.to_owned(),
+                                        target: term.id.to_owned(),
+                                        text: term.label.to_owned(),
                                         span: map_range(
                                             &body,
                                             &normalized,
@@ -697,14 +706,38 @@ pub(crate) fn analyze_internal<'a>(
         }
     }
 
-    for i in 0..headings.len() {
-        let level = headings[i].level;
-        headings[i].section_end = headings[i + 1..]
-            .iter()
-            .find(|next| next.level <= level)
-            .map_or(source.len(), |next| next.span.start);
+    let eof_end = events.last().map_or(0, |(_, r)| r.end);
+    for (key, def_idx, start_off) in open_footnotes.drain(..) {
+        if let Some(entry) = footnotes.get_mut(&key) {
+            entry.defined[def_idx] =
+                map_range(&body, &normalized, &(start_off..eof_end), &line_index);
+        }
+    }
+    for (table_idx, start_off) in open_tables.drain(..) {
+        tables[table_idx].span = map_range(&body, &normalized, &(start_off..eof_end), &line_index);
     }
 
+    let mut open_headings: Vec<usize> = Vec::with_capacity(6);
+    for i in 0..headings.len() {
+        let level = headings[i].level;
+        let start = headings[i].span.start;
+        while let Some(&prev) = open_headings.last() {
+            if headings[prev].level >= level {
+                headings[prev].section_end = start;
+                open_headings.pop();
+            } else {
+                break;
+            }
+        }
+        open_headings.push(i);
+    }
+
+    let mut footnote_order = footnote_ref_order;
+    for key in footnote_def_order {
+        if !footnote_ref_counts.contains_key(&key) {
+            footnote_order.push(key);
+        }
+    }
     for (idx, key) in footnote_order.iter().enumerate() {
         let number = idx + 1;
         extra_anchors.insert(format!("sorane-fn-{number}"));
@@ -714,11 +747,37 @@ pub(crate) fn analyze_internal<'a>(
         }
     }
 
-    let mut policy_titles: BTreeMap<String, String> = BTreeMap::new();
-    for (item, _) in crate::policy::extract_policies_from_fences(&fences) {
-        extra_anchors.insert(crate::policy::policy_anchor_id(&item.id));
-        policy_titles.entry(item.id).or_insert(item.title);
+    if citations.auto_heading && !citations.entries.is_empty() {
+        let has_bib_marker = events.windows(3).any(|w| {
+            matches!(
+                w,
+                [
+                    (Event::Start(Tag::Paragraph), _),
+                    (Event::Text(text), _),
+                    (Event::End(TagEnd::Paragraph), _)
+                ] if crate::bibliography::is_marker(text)
+            )
+        });
+        if !has_bib_marker {
+            let title = if crossrefs.japanese {
+                "参考文献"
+            } else {
+                "References"
+            };
+            let id = anchors.next(None, title);
+            extra_anchors.insert(id);
+        }
     }
+
+    for (id, range) in crate::references::collect_numbered_labels(&events, &anchors.used) {
+        extra_anchors.insert(id.clone());
+        labels.push(AnalyzedLabel {
+            id,
+            kind: LabelKind::Directive,
+            span: map_range(&body, &normalized, &range, &line_index),
+        });
+    }
+
     if !policy_titles.is_empty() {
         for link in &mut links {
             if link.kind == LinkKind::CrossRef
@@ -755,7 +814,32 @@ pub(crate) fn analyze_internal<'a>(
         heading_body_starts,
         prose_segments,
         extra_anchors,
+        policies,
+        policy_titles,
     })
+}
+
+fn collect_policies_from_events(
+    events: &[SpannedEvent<'_>],
+    body: &SelectedBody<'_>,
+    normalized: &myst::Normalized<'_>,
+    line_index: &LineIndex<'_>,
+) -> (
+    Vec<(crate::policy::PolicyItem, TextSpan)>,
+    BTreeMap<String, String>,
+) {
+    let mut policies = Vec::new();
+    let mut policy_titles = BTreeMap::new();
+    crate::policy::for_each_policy_fence(events, |items, range| {
+        let span = map_range(body, normalized, &range, line_index);
+        for item in items {
+            policy_titles
+                .entry(item.id.clone())
+                .or_insert_with(|| item.title.clone());
+            policies.push((item, span.clone()));
+        }
+    });
+    (policies, policy_titles)
 }
 
 fn map_range(
@@ -764,8 +848,10 @@ fn map_range(
     range: &Range<usize>,
     line_index: &LineIndex<'_>,
 ) -> TextSpan {
-    let start = body.original(normalized.original(range.start));
-    let end = body.original(normalized.original(range.end)).max(start);
+    let body_start = normalized.original(range.start);
+    let body_end = normalized.original_end(range.start, range.end);
+    let start = body.original(body_start);
+    let end = body.original_end(body_start, body_end);
     line_index.span_of(start, end)
 }
 
@@ -784,22 +870,6 @@ fn crossref_label_kind(id: &str) -> LabelKind {
         Some("sec") => LabelKind::Section,
         _ => LabelKind::Heading,
     }
-}
-
-fn parse_term<'a>(raw: &'a str, options: &'a RenderOptions) -> Option<(&'a str, &'a str)> {
-    let inner = raw.strip_prefix("[[term:")?.strip_suffix("]]")?;
-    let (id, label) = inner
-        .split_once('|')
-        .map_or((inner, None), |(id, label)| (id, Some(label)));
-    let id = id.trim();
-    if id.is_empty() {
-        return None;
-    }
-    let label = label
-        .filter(|l| !l.is_empty())
-        .or_else(|| options.glossary.get(id).map(|entry| entry.title.as_str()))
-        .unwrap_or(id);
-    Some((id, label))
 }
 
 fn find_matching_heading(events: &[SpannedEvent<'_>], start: usize) -> usize {
@@ -859,7 +929,6 @@ struct HeaderCellRaw {
     text: String,
     empty: bool,
     colspan: Option<usize>,
-    vmerge_continue: bool,
     has_markers: bool,
     span: TextSpan,
 }
@@ -879,6 +948,7 @@ fn extract_table_header(
                 head_end = Some(i);
                 break;
             }
+            Event::End(TagEnd::Table) => break,
             _ => {}
         }
     }
@@ -900,17 +970,16 @@ fn extract_table_header(
             let mut text = String::new();
             let mut empty = true;
             let mut colspan = None;
-            let mut vmerge_continue = false;
+            let mut colspan_count = 0usize;
             let mut has_markers = false;
             for (inner, _) in &head_events[cell_start + 1..end_idx] {
                 match inner {
                     Event::InlineHtml(raw) => {
                         if let Some(marker) = table_spans::marker(raw) {
                             has_markers = true;
-                            match marker {
-                                Marker::Columns(width) => colspan = Some(width),
-                                Marker::Continue => vmerge_continue = true,
-                                Marker::Start => {}
+                            if let Marker::Columns(width) = marker {
+                                colspan = Some(width);
+                                colspan_count += 1;
                             }
                         } else {
                             empty = false;
@@ -923,12 +992,13 @@ fn extract_table_header(
                         text.push_str(value);
                     }
                     Event::Code(value) | Event::InlineMath(value) | Event::DisplayMath(value) => {
-                        if !value.trim().is_empty() {
-                            empty = false;
-                        }
+                        empty = false;
                         text.push_str(value);
                     }
-                    Event::SoftBreak | Event::HardBreak => text.push(' '),
+                    Event::SoftBreak | Event::HardBreak => {
+                        empty = false;
+                        text.push(' ');
+                    }
                     _ => empty = false,
                 }
             }
@@ -941,8 +1011,7 @@ fn extract_table_header(
             raw_cells.push(HeaderCellRaw {
                 text: text.trim().to_owned(),
                 empty,
-                colspan,
-                vmerge_continue,
+                colspan: if colspan_count == 1 { colspan } else { None },
                 has_markers,
                 span,
             });
@@ -955,9 +1024,6 @@ fn extract_table_header(
     let mut covered = vec![false; raw_cells.len()];
     let mut col = 0usize;
     while col < raw_cells.len() {
-        if raw_cells[col].vmerge_continue && raw_cells[col].empty {
-            covered[col] = true;
-        }
         if let Some(width) = raw_cells[col].colspan {
             let end = col + width;
             if width > 1

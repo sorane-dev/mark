@@ -2,7 +2,11 @@
 
 //! Workspace-wide cross-file Markdown and Wiki link linting.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
 
 use serde::Serialize;
 
@@ -67,24 +71,33 @@ pub fn lint_workspace_with_known_paths(
         norm_path: String,
         analysis: DocumentAnalysis,
         extra_anchors: HashSet<String>,
+        heading_texts_ascii_lower: OnceCell<HashSet<String>>,
         include_refs: Vec<(String, TextSpan)>,
+        policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
     }
 
     let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
     let mut indexed = Vec::with_capacity(files.len());
     let mut reports = Vec::with_capacity(files.len());
-    let mut path_to_idx: HashMap<String, usize> = HashMap::new();
-    let mut path_stem_to_idx: HashMap<String, usize> = HashMap::new();
-    let mut file_stem_counts: HashMap<String, usize> = HashMap::new();
-    let mut file_stem_to_idx: HashMap<String, usize> = HashMap::new();
+    let mut path_to_idx: HashMap<String, usize> = HashMap::with_capacity(files.len());
+    let mut path_stem_to_idx: HashMap<String, usize> = HashMap::with_capacity(files.len());
+    let mut file_stem_counts: HashMap<String, usize> = HashMap::with_capacity(files.len());
+    let mut file_stem_to_idx: HashMap<String, usize> = HashMap::with_capacity(files.len());
 
-    let norm_existing: HashSet<String> = existing_paths
-        .iter()
-        .map(|p| normalize_workspace_path(p))
-        .collect();
+    let mut norm_existing = HashSet::with_capacity(existing_paths.len());
+    let mut existing_path_stems = HashSet::with_capacity(existing_paths.len());
+    let mut existing_file_stems = HashSet::with_capacity(existing_paths.len());
+    for p in existing_paths {
+        let norm = normalize_workspace_path(p);
+        let lower = strip_markdown_ext(&norm).to_lowercase();
+        let leaf = lower.rsplit('/').next().unwrap_or(&lower).to_owned();
+        existing_file_stems.insert(leaf);
+        existing_path_stems.insert(lower);
+        norm_existing.insert(norm);
+    }
 
     for &(raw_path, source) in files {
-        let ctx = analyze_internal(source, render_options)?;
+        let mut ctx = analyze_internal(source, render_options)?;
         let report = lint_with_context(
             source,
             render_options,
@@ -94,6 +107,16 @@ pub fn lint_workspace_with_known_paths(
             false,
         )?;
         let include_refs = extract_include_refs(&ctx);
+        for h in &ctx.analysis.headings {
+            if !h.id.is_empty() {
+                ctx.extra_anchors.insert(h.id.clone());
+            }
+        }
+        for l in &ctx.analysis.labels {
+            if !l.id.is_empty() {
+                ctx.extra_anchors.insert(l.id.clone());
+            }
+        }
         let norm_path = normalize_workspace_path(raw_path);
         let idx = indexed.len();
         path_to_idx.entry(norm_path.clone()).or_insert(idx);
@@ -109,7 +132,9 @@ pub fn lint_workspace_with_known_paths(
             norm_path,
             analysis: ctx.analysis,
             extra_anchors: ctx.extra_anchors,
+            heading_texts_ascii_lower: OnceCell::new(),
             include_refs,
+            policies: ctx.policies,
         });
         reports.push((raw_path.to_owned(), report));
     }
@@ -118,95 +143,63 @@ pub fn lint_workspace_with_known_paths(
 
     let dup_sev = effective_severity(lint_options, "duplicate-policy-id", LintSeverity::Error);
     let ref_sev = effective_severity(lint_options, "unresolved-policy-ref", LintSeverity::Error);
-    if dup_sev.is_some() || ref_sev.is_some() {
-        let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
-        for (file_idx, entry) in indexed.iter().enumerate() {
-            for (item, span) in crate::policy::extract_policies_from_fences(&entry.analysis.fences)
-            {
-                if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
-                    if let Some(severity) = dup_sev {
-                        let message = if first_file_idx == file_idx {
-                            format!(
-                                "duplicate policy id {:?} (first defined at line {first_line})",
-                                item.id
-                            )
-                        } else {
-                            format!(
-                                "duplicate policy id {:?} (first defined in {} at line {first_line})",
-                                item.id, indexed[first_file_idx].norm_path
-                            )
-                        };
-                        push_span_issue(
-                            &mut reports[file_idx].1.issues,
-                            "duplicate-policy-id",
-                            severity,
-                            &span,
-                            message,
-                        );
-                        added[file_idx] = true;
-                    }
-                } else {
-                    defined_policies.insert(item.id, (file_idx, span.line));
-                }
-            }
-        }
-        if !defined_policies.is_empty() {
-            for file_idx in 0..indexed.len() {
-                let before = reports[file_idx].1.issues.len();
-                reports[file_idx].1.issues.retain(|issue| {
-                    if issue.rule == "render-diagnostic"
-                        && let Some((_, id)) = issue
-                            .message
-                            .rsplit_once("unresolved cross-reference @policy:")
-                        && defined_policies.contains_key(id.trim())
-                    {
-                        return false;
-                    }
-                    true
-                });
-                if reports[file_idx].1.issues.len() != before {
+    let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
+    for (file_idx, entry) in indexed.iter().enumerate() {
+        for (item, span) in &entry.policies {
+            if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
+                if let Some(severity) = dup_sev {
+                    let message = if first_file_idx == file_idx {
+                        format!(
+                            "duplicate policy id {:?} (first defined at line {first_line})",
+                            item.id
+                        )
+                    } else {
+                        format!(
+                            "duplicate policy id {:?} (first defined in {} at line {first_line})",
+                            item.id, indexed[first_file_idx].norm_path
+                        )
+                    };
+                    push_span_issue(
+                        &mut reports[file_idx].1.issues,
+                        "duplicate-policy-id",
+                        severity,
+                        span,
+                        message,
+                    );
                     added[file_idx] = true;
                 }
+            } else {
+                defined_policies.insert(item.id.clone(), (file_idx, span.line));
             }
         }
-        if let Some(severity) = ref_sev {
-            for (file_idx, entry) in indexed.iter().enumerate() {
-                for fence in &entry.analysis.fences {
-                    if fence.language == "policy-refs"
-                        && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
-                    {
-                        for id in ref_ids {
-                            if !defined_policies.contains_key(&id) {
-                                push_span_issue(
-                                    &mut reports[file_idx].1.issues,
-                                    "unresolved-policy-ref",
-                                    severity,
-                                    &fence.span,
-                                    format!(
-                                        "unresolved policy reference {id:?} in policy-refs fence"
-                                    ),
-                                );
-                                added[file_idx] = true;
-                            }
-                        }
-                    }
+    }
+    if !defined_policies.is_empty() {
+        for file_idx in 0..indexed.len() {
+            let before = reports[file_idx].1.issues.len();
+            reports[file_idx].1.issues.retain(|issue| {
+                if issue.rule == "render-diagnostic"
+                    && let Some((_, id)) = issue
+                        .message
+                        .rsplit_once("unresolved cross-reference @policy:")
+                    && defined_policies.contains_key(id.trim())
+                {
+                    return false;
                 }
-                for link in &entry.analysis.links {
-                    if link.kind == LinkKind::CrossRef
-                        && let Some(id) = link.target.strip_prefix("policy:")
-                        && !defined_policies.contains_key(id)
-                    {
-                        push_span_issue(
-                            &mut reports[file_idx].1.issues,
-                            "unresolved-policy-ref",
-                            severity,
-                            &link.span,
-                            format!("unresolved inline policy reference @policy:{id}"),
-                        );
-                        added[file_idx] = true;
-                    }
-                }
+                true
+            });
+            if reports[file_idx].1.issues.len() != before {
+                added[file_idx] = true;
             }
+        }
+    }
+    if let Some(severity) = ref_sev {
+        for (file_idx, entry) in indexed.iter().enumerate() {
+            added[file_idx] |= crate::lint::check_unresolved_policy_refs(
+                &entry.analysis,
+                &defined_policies,
+                severity,
+                &mut reports[file_idx].1.issues,
+            );
         }
     }
 
@@ -224,19 +217,29 @@ pub fn lint_workspace_with_known_paths(
                     let Some((path_part, frag_opt)) = split_link_target(&link.target) else {
                         continue;
                     };
-                    if path_part.is_empty()
-                        || has_uri_scheme(path_part)
-                        || !is_markdown_path(path_part)
-                    {
+                    if path_part.is_empty() || has_uri_scheme(path_part) {
                         continue;
                     }
-                    let resolved = resolve_relative_path(&entry.norm_path, path_part);
+                    let decoded_path = crate::lint::percent_decode(path_part);
+                    if !is_markdown_path(&decoded_path) && !is_markdown_path(path_part) {
+                        continue;
+                    }
+                    let resolved_decoded = resolve_relative_path(&entry.norm_path, &decoded_path);
+                    let resolved = if path_to_idx.contains_key(&resolved_decoded)
+                        || norm_existing.contains(&resolved_decoded)
+                        || decoded_path == path_part
+                    {
+                        resolved_decoded
+                    } else {
+                        resolve_relative_path(&entry.norm_path, path_part)
+                    };
                     if let Some(&target_idx) = path_to_idx.get(&resolved) {
                         if let Some(frag) = frag_opt
                             && let Some(severity) = frag_severity
-                            && !target_has_fragment(
+                            && !target_has_fragment_in_anchors(
                                 &indexed[target_idx].analysis,
                                 &indexed[target_idx].extra_anchors,
+                                &indexed[target_idx].heading_texts_ascii_lower,
                                 frag,
                                 false,
                             )
@@ -294,9 +297,10 @@ pub fn lint_workspace_with_known_paths(
                     if let Some(target_idx) = target_idx {
                         if let Some(frag) = frag_opt
                             && let Some(severity) = frag_severity
-                            && !target_has_fragment(
+                            && !target_has_fragment_in_anchors(
                                 &indexed[target_idx].analysis,
                                 &indexed[target_idx].extra_anchors,
+                                &indexed[target_idx].heading_texts_ascii_lower,
                                 frag,
                                 true,
                             )
@@ -313,12 +317,9 @@ pub fn lint_workspace_with_known_paths(
                             );
                             added[file_idx] = true;
                         }
-                    } else if norm_existing.iter().any(|existing| {
-                        let lower = strip_markdown_ext(existing).to_lowercase();
-                        lower == norm_note
-                            || (!norm_note.contains('/')
-                                && lower.rsplit('/').next() == Some(norm_note.as_str()))
-                    }) {
+                    } else if existing_path_stems.contains(&norm_note)
+                        || (!norm_note.contains('/') && existing_file_stems.contains(&norm_note))
+                    {
                         // Note exists outside the linted set.
                     } else if let Some(severity) = rel_severity {
                         push_span_issue(
@@ -379,16 +380,19 @@ pub fn lint_workspace_with_known_paths(
             indexed: &[IndexedFile],
             color: &mut [u8],
             stack: &mut Vec<usize>,
+            stack_pos: &mut [usize],
             reports: &mut [(String, LintReport)],
             added: &mut [bool],
             severity: LintSeverity,
         ) {
             color[u] = 1;
+            stack_pos[u] = stack.len();
             stack.push(u);
             for (v, span) in &include_edges[u] {
                 let v = *v;
                 if color[v] == 1 {
-                    if let Some(pos) = stack.iter().position(|&node| node == v) {
+                    let pos = stack_pos[v];
+                    if pos < stack.len() {
                         let mut parts: Vec<&str> = stack[pos..]
                             .iter()
                             .map(|&idx| indexed[idx].norm_path.as_str())
@@ -411,18 +415,21 @@ pub fn lint_workspace_with_known_paths(
                         indexed,
                         color,
                         stack,
+                        stack_pos,
                         reports,
                         added,
                         severity,
                     );
                 }
             }
+            stack_pos[u] = usize::MAX;
             stack.pop();
             color[u] = 2;
         }
 
         let mut color = vec![0u8; indexed.len()];
         let mut stack = Vec::new();
+        let mut stack_pos = vec![usize::MAX; indexed.len()];
         for idx in 0..indexed.len() {
             if color[idx] == 0 {
                 dfs(
@@ -431,6 +438,7 @@ pub fn lint_workspace_with_known_paths(
                     &indexed,
                     &mut color,
                     &mut stack,
+                    &mut stack_pos,
                     &mut reports,
                     &mut added,
                     severity,
@@ -480,11 +488,9 @@ fn recompute_summary(report: &mut LintReport) {
     report.summary = summary;
 }
 
-fn normalize_workspace_path(raw: &str) -> String {
-    let replaced = raw.trim().replace('\\', "/");
-    let is_abs = replaced.starts_with('/');
+fn normalize_segments<'a>(is_abs: bool, parts: impl Iterator<Item = &'a str>) -> String {
     let mut stack: Vec<&str> = Vec::new();
-    for part in replaced.split('/') {
+    for part in parts {
         match part {
             "" | "." => {}
             ".." => {
@@ -503,19 +509,28 @@ fn normalize_workspace_path(raw: &str) -> String {
     if is_abs { format!("/{joined}") } else { joined }
 }
 
+fn normalize_workspace_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let is_abs = trimmed.starts_with(['/', '\\']);
+    normalize_segments(is_abs, trimmed.split(['/', '\\']))
+}
+
 fn resolve_relative_path(from_norm_file: &str, rel_target: &str) -> String {
-    let replaced = rel_target.trim().replace('\\', "/");
-    if replaced.starts_with('/') {
-        return normalize_workspace_path(&replaced);
+    let trimmed = rel_target.trim();
+    if trimmed.starts_with(['/', '\\']) {
+        return normalize_segments(true, trimmed.split(['/', '\\']));
     }
     let base_dir = match from_norm_file.rfind('/') {
         Some(pos) => &from_norm_file[..pos],
         None => "",
     };
     if base_dir.is_empty() {
-        normalize_workspace_path(&replaced)
+        normalize_segments(false, trimmed.split(['/', '\\']))
     } else {
-        normalize_workspace_path(&format!("{base_dir}/{replaced}"))
+        normalize_segments(
+            base_dir.starts_with('/'),
+            base_dir.split('/').chain(trimmed.split(['/', '\\'])),
+        )
     }
 }
 
@@ -538,41 +553,49 @@ fn has_uri_scheme(path: &str) -> bool {
 }
 
 fn is_markdown_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.ends_with(".md") || lower.ends_with(".markdown")
+    strip_markdown_ext(path).len() != path.len()
 }
 
 fn strip_markdown_ext(path: &str) -> &str {
-    if path.len() >= 9 && path[path.len() - 9..].eq_ignore_ascii_case(".markdown") {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 9 && bytes[bytes.len() - 9..].eq_ignore_ascii_case(b".markdown") {
         &path[..path.len() - 9]
-    } else if path.len() >= 3 && path[path.len() - 3..].eq_ignore_ascii_case(".md") {
+    } else if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
         &path[..path.len() - 3]
     } else {
         path
     }
 }
 
-fn target_has_fragment(
+fn target_has_fragment_in_anchors(
     analysis: &DocumentAnalysis,
     extra_anchors: &HashSet<String>,
+    heading_texts_ascii_lower: &OnceCell<HashSet<String>>,
     frag: &str,
     allow_heading_text: bool,
 ) -> bool {
-    let decoded = percent_decode(frag);
-    if analysis.headings.iter().any(|h| {
-        h.id == frag
-            || h.id == decoded
-            || (allow_heading_text
-                && (h.text.eq_ignore_ascii_case(frag) || h.text.eq_ignore_ascii_case(&decoded)))
-    }) {
+    let decoded: Cow<'_, str> = if frag.as_bytes().contains(&b'%') {
+        Cow::Owned(percent_decode(frag))
+    } else {
+        Cow::Borrowed(frag)
+    };
+    if extra_anchors.contains(frag) || extra_anchors.contains(decoded.as_ref()) {
         return true;
     }
-    if analysis
-        .labels
-        .iter()
-        .any(|l| l.id == frag || l.id == decoded)
-    {
-        return true;
+    if allow_heading_text {
+        let texts = heading_texts_ascii_lower.get_or_init(|| {
+            analysis
+                .headings
+                .iter()
+                .map(|h| h.text.to_ascii_lowercase())
+                .collect()
+        });
+        if texts.contains(&frag.to_ascii_lowercase()) {
+            return true;
+        }
+        if let Cow::Owned(ref dec) = decoded {
+            return texts.contains(&dec.to_ascii_lowercase());
+        }
     }
-    extra_anchors.contains(frag) || extra_anchors.contains(decoded.as_str())
+    false
 }

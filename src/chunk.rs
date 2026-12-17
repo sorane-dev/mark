@@ -130,14 +130,13 @@ pub fn chunk(
     let body_text = ctx.body.text.as_ref();
     let max_level = chunk_options.max_heading_level.clamp(1, 6);
     let max_chars = chunk_options.max_chars.filter(|&n| n > 0);
-    let policy_titles = collect_policy_titles(body_text);
     let (footnote_defs, footnote_refs) = if chunk_options.attach_referenced_footnotes {
         collect_footnotes(
             body_text,
             options,
             chunk_options.include_code_in_text,
             chunk_options.expand_structured_fences,
-            &policy_titles,
+            &ctx.policy_titles,
         )
     } else {
         (HashMap::new(), Vec::new())
@@ -153,7 +152,7 @@ pub fn chunk(
         .zip(ctx.heading_body_starts.iter())
     {
         if heading.level <= max_level {
-            let start = clamp_char_boundary(body_text, raw_start.max(prev_start));
+            let start = body_text.floor_char_boundary(raw_start.max(prev_start));
             prev_start = start;
             splitting.push((heading, start));
         }
@@ -214,10 +213,11 @@ pub fn chunk(
             options,
             chunk_options.include_code_in_text,
             chunk_options.expand_structured_fences,
-            &policy_titles,
+            &ctx.policy_titles,
         );
         let full_chars = full_text.chars().count();
 
+        let mut single_chunk_text = None;
         let subranges: Vec<SubChunkRange> = match max_chars {
             Some(limit) if full_chars > limit => split_section_ranges(
                 slice,
@@ -225,15 +225,18 @@ pub fn chunk(
                 limit,
                 options,
                 chunk_options,
-                &policy_titles,
+                &ctx.policy_titles,
             ),
-            _ => vec![SubChunkRange {
-                range: Range {
-                    start: trim_start,
-                    end: trim_end,
-                },
-                table_header: None,
-            }],
+            _ => {
+                single_chunk_text = Some(full_text);
+                vec![SubChunkRange {
+                    range: Range {
+                        start: trim_start,
+                        end: trim_end,
+                    },
+                    table_header: None,
+                }]
+            }
         };
 
         let multi = subranges.len() > 1;
@@ -249,13 +252,21 @@ pub fn chunk(
                 }
                 _ => raw_markdown.to_owned(),
             };
-            let primary_text = plain_text_with_options(
-                &markdown,
-                options,
-                chunk_options.include_code_in_text,
-                chunk_options.expand_structured_fences,
-                &policy_titles,
-            );
+            let primary_text = if let Some(cached) = single_chunk_text.take()
+                && sub.table_header.is_none()
+                && seg_start == trim_start
+                && seg_end == trim_end
+            {
+                cached
+            } else {
+                plain_text_with_options(
+                    &markdown,
+                    options,
+                    chunk_options.include_code_in_text,
+                    chunk_options.expand_structured_fences,
+                    &ctx.policy_titles,
+                )
+            };
             let mut text = if part > 0 && chunk_options.overlap_chars > 0 {
                 if let Some(prev) = &prev_primary_text {
                     let overlap = tail_overlap(prev, chunk_options.overlap_chars);
@@ -286,7 +297,7 @@ pub fn chunk(
 
             let char_count = text.chars().count();
             let orig_start = ctx.body.original(seg_start);
-            let orig_end = ctx.body.original(seg_end).max(orig_start);
+            let orig_end = ctx.body.original_end(seg_start, seg_end);
             let span = ctx.line_index.span_of(orig_start, orig_end);
             let id = if multi {
                 format!("{}#{}", section.base_id, part + 1)
@@ -326,10 +337,10 @@ fn split_section_ranges(
     limit: usize,
     options: &RenderOptions,
     chunk_options: &ChunkOptions,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
 ) -> Vec<SubChunkRange> {
     let block_ranges = top_level_blocks(slice);
-    let mut atomic_blocks: Vec<(Range<usize>, bool, Option<String>)> = Vec::new();
+    let mut atomic_blocks: Vec<(Range<usize>, bool, Option<String>, usize)> = Vec::new();
 
     for (range, is_code) in block_ranges {
         let block = &slice[range.clone()];
@@ -355,16 +366,21 @@ fn split_section_ranges(
                 policy_titles,
                 table_header.as_deref(),
             );
-            for (sub_idx, sub) in subs.into_iter().enumerate() {
+            for (sub_idx, (sub, sub_chars)) in subs.into_iter().enumerate() {
                 let hdr = if sub_idx > 0 {
                     table_header.clone()
                 } else {
                     None
                 };
-                atomic_blocks.push((range.start + sub.start..range.start + sub.end, false, hdr));
+                atomic_blocks.push((
+                    range.start + sub.start..range.start + sub.end,
+                    false,
+                    hdr,
+                    sub_chars,
+                ));
             }
         } else {
-            atomic_blocks.push((range, is_code, None));
+            atomic_blocks.push((range, is_code, None, count));
         }
     }
 
@@ -382,20 +398,18 @@ fn split_section_ranges(
     let mut group_start = atomic_blocks[0].0.start;
     let mut group_end = atomic_blocks[0].0.end;
     let mut group_hdr = atomic_blocks[0].2.clone();
+    let mut group_chars = atomic_blocks[0].3;
 
-    for (range, _, hdr) in atomic_blocks.into_iter().skip(1) {
-        let candidate = &slice[group_start..range.end];
-        let count = plain_text_with_options(
-            candidate,
-            options,
-            chunk_options.include_code_in_text,
-            chunk_options.expand_structured_fences,
-            policy_titles,
-        )
-        .chars()
-        .count();
-        if count <= limit && hdr.is_none() {
+    for (range, _, hdr, block_chars) in atomic_blocks.into_iter().skip(1) {
+        let sep = if group_chars > 0 && block_chars > 0 {
+            2
+        } else {
+            0
+        };
+        let candidate_chars = group_chars + sep + block_chars;
+        if candidate_chars <= limit && hdr.is_none() {
             group_end = range.end;
+            group_chars = candidate_chars;
         } else {
             groups.push(SubChunkRange {
                 range: base_offset + group_start..base_offset + group_end,
@@ -404,6 +418,7 @@ fn split_section_ranges(
             group_start = range.start;
             group_end = range.end;
             group_hdr = hdr;
+            group_chars = block_chars;
         }
     }
     groups.push(SubChunkRange {
@@ -423,7 +438,7 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
-                    start = clamp_char_boundary(slice, range.start);
+                    start = slice.floor_char_boundary(range.start);
                     is_code = matches!(tag, Tag::CodeBlock(_));
                 }
                 depth += 1;
@@ -431,7 +446,7 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
             Event::End(_) => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    let end = clamp_char_boundary(slice, range.end.max(start));
+                    let end = slice.floor_char_boundary(range.end.max(start));
                     if end > start {
                         blocks.push((start..end, is_code));
                     }
@@ -439,8 +454,8 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
                 }
             }
             Event::Rule | Event::Html(_) if depth == 0 => {
-                let s = clamp_char_boundary(slice, range.start);
-                let e = clamp_char_boundary(slice, range.end.max(s));
+                let s = slice.floor_char_boundary(range.start);
+                let e = slice.floor_char_boundary(range.end.max(s));
                 if e > s {
                     blocks.push((s..e, false));
                 }
@@ -460,13 +475,13 @@ fn split_oversized_block(
     limit: usize,
     options: &RenderOptions,
     chunk_options: &ChunkOptions,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
     table_header: Option<&str>,
-) -> Vec<Range<usize>> {
+) -> Vec<(Range<usize>, usize)> {
     let mut out = Vec::new();
     let mut cur_start = 0usize;
     let mut cur_end = 0usize;
-    let header_len = table_header.map_or(0, |h| h.len());
+    let header_len = table_header.map_or(0, str::len);
     let header_chars = table_header.map_or(0, |h| {
         plain_text_with_options(
             h,
@@ -478,6 +493,11 @@ fn split_oversized_block(
         .chars()
         .count()
     });
+    let mut cur_chars = if table_header.is_some() {
+        header_chars
+    } else {
+        0
+    };
 
     for line in block.split_inclusive('\n') {
         let line_start = cur_end;
@@ -495,46 +515,105 @@ fn split_oversized_block(
         )
         .chars()
         .count();
-        let effective_limit = if table_header.is_some() && !out.is_empty() {
+        let has_repeated_header = table_header.is_some() && !out.is_empty();
+        let effective_limit = if has_repeated_header {
             limit.saturating_sub(header_chars).max(16)
         } else {
             limit
         };
         if line_chars > effective_limit {
             if cur_end > cur_start {
-                out.push(cur_start..cur_end);
+                let total_chars = if has_repeated_header {
+                    header_chars
+                        + if header_chars > 0 && cur_chars > 0 {
+                            2
+                        } else {
+                            0
+                        }
+                        + cur_chars
+                } else {
+                    cur_chars
+                };
+                out.push((cur_start..cur_end, total_chars));
             }
             for sub in split_long_line_at_sentence(line, effective_limit) {
-                out.push(line_start + sub.start..line_start + sub.end);
+                let sub_chars = line[sub.start..sub.end].chars().count();
+                let sub_has_repeated = table_header.is_some() && !out.is_empty();
+                let total_chars = if sub_has_repeated {
+                    header_chars
+                        + if header_chars > 0 && sub_chars > 0 {
+                            2
+                        } else {
+                            0
+                        }
+                        + sub_chars
+                } else {
+                    sub_chars
+                };
+                out.push((line_start + sub.start..line_start + sub.end, total_chars));
             }
             cur_start = line_end;
             cur_end = line_end;
+            cur_chars = 0;
             continue;
         }
 
         if cur_end > cur_start {
-            let candidate_chars = plain_text_with_options(
-                &block[cur_start..line_end],
-                options,
-                chunk_options.include_code_in_text,
-                chunk_options.expand_structured_fences,
-                policy_titles,
-            )
-            .chars()
-            .count();
-            if candidate_chars > effective_limit {
-                out.push(cur_start..cur_end);
+            let sep = if cur_chars > 0 && line_chars > 0 {
+                if table_header.is_some() { 2 } else { 1 }
+            } else {
+                0
+            };
+            if cur_chars + sep + line_chars > effective_limit {
+                let total_chars = if has_repeated_header {
+                    header_chars
+                        + if header_chars > 0 && cur_chars > 0 {
+                            2
+                        } else {
+                            0
+                        }
+                        + cur_chars
+                } else {
+                    cur_chars
+                };
+                out.push((cur_start..cur_end, total_chars));
                 cur_start = line_start;
+                cur_chars = line_chars;
+            } else {
+                cur_chars += sep + line_chars;
             }
+        } else {
+            cur_chars = line_chars;
         }
         cur_end = line_end;
     }
 
     if cur_end > cur_start {
-        out.push(cur_start..cur_end);
+        let has_repeated_header = table_header.is_some() && !out.is_empty();
+        let total_chars = if has_repeated_header {
+            header_chars
+                + if header_chars > 0 && cur_chars > 0 {
+                    2
+                } else {
+                    0
+                }
+                + cur_chars
+        } else {
+            cur_chars
+        };
+        out.push((cur_start..cur_end, total_chars));
     }
     if out.is_empty() && !block.is_empty() {
-        out.push(0..block.len());
+        let block_chars = plain_text_with_options(
+            block,
+            options,
+            chunk_options.include_code_in_text,
+            chunk_options.expand_structured_fences,
+            policy_titles,
+        )
+        .chars()
+        .count();
+        out.push((0..block.len(), block_chars));
     }
     out
 }
@@ -574,7 +653,8 @@ fn split_long_line_at_sentence(line: &str, limit: usize) -> Vec<Range<usize>> {
         } else {
             strong_break.or(weak_break).unwrap_or(hard_end)
         };
-        let end = (pos + rel_end).max(pos + 1).min(line.len());
+        let min_end = pos + rest.chars().next().map_or(0, char::len_utf8);
+        let end = (pos + rel_end).max(min_end).min(line.len());
         out.push(pos..end);
         pos = end;
     }
@@ -587,7 +667,7 @@ fn pipe_table_header_prefix(block: &str) -> Option<String> {
     let second = lines.next()?;
     let t1 = first.trim();
     let t2 = second.trim();
-    if !t1.starts_with('|') || !t2.starts_with('|') {
+    if !t1.contains('|') || !t2.contains('|') {
         return None;
     }
     let is_delim = t2.trim_matches('|').split('|').all(|cell| {
@@ -626,7 +706,7 @@ fn plain_text_with_options(
     options: &RenderOptions,
     include_code: bool,
     expand_fences: bool,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
 ) -> String {
     let normalized = crate::myst::normalize(slice);
     let events = document_events(&normalized.text);
@@ -648,7 +728,7 @@ fn plain_text_from_events(
     options: &RenderOptions,
     include_code: bool,
     expand_fences: bool,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
 ) -> String {
     let mut out = String::new();
     let mut code_block = false;
@@ -796,7 +876,7 @@ fn plain_text_from_events(
 fn expand_fence_text(
     lang: &str,
     source: &str,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
 ) -> Option<String> {
     match lang {
         "policy" | "policy-list" => {
@@ -867,21 +947,30 @@ fn format_roadmap_plain_text(source: &str) -> Option<String> {
                 if label.is_empty() {
                     continue;
                 }
-                let start = item.get("start").and_then(Value::as_u64).unwrap_or(1) as usize;
-                let span = item.get("span").and_then(Value::as_u64).unwrap_or(1) as usize;
+                let start = item
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, u64::from(u32::MAX)) as usize;
+                let span = item
+                    .get("span")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .min(u64::from(u32::MAX)) as usize;
                 let milestone = item
                     .get("milestone")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let span_end = start.saturating_add(span.saturating_sub(1));
                 let period_desc = if !periods.is_empty() && start >= 1 && start <= periods.len() {
-                    let end = (start + span.saturating_sub(1)).min(periods.len());
+                    let end = span_end.min(periods.len()).max(start);
                     if start == end {
                         periods[start - 1].clone()
                     } else {
                         format!("{}〜{}", periods[start - 1], periods[end - 1])
                     }
                 } else {
-                    format!("{start}..{}", start + span.saturating_sub(1))
+                    format!("{start}..{span_end}")
                 };
                 let mark = if milestone {
                     " [マイルストーン]"
@@ -954,38 +1043,6 @@ fn scalar_as_string(v: &Value) -> Option<String> {
     }
 }
 
-fn collect_policy_titles(body_text: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let events = document_events(body_text);
-    let mut i = 0usize;
-    while i < events.len() {
-        if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = &events[i].0 {
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            if matches!(lang, "policy" | "policy-list") {
-                let mut content = String::new();
-                let mut j = i + 1;
-                while j < events.len() {
-                    match &events[j].0 {
-                        Event::Text(t) => content.push_str(t),
-                        Event::End(TagEnd::CodeBlock) => break,
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                if let Ok(items) = parse_policy_fence(&content) {
-                    for item in items {
-                        map.entry(item.id).or_insert(item.title);
-                    }
-                }
-                i = j + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    map
-}
-
 struct FootnoteRefOccurrence {
     range: Range<usize>,
     key: String,
@@ -996,7 +1053,7 @@ fn collect_footnotes(
     options: &RenderOptions,
     include_code: bool,
     expand_fences: bool,
-    policy_titles: &HashMap<String, String>,
+    policy_titles: &BTreeMap<String, String>,
 ) -> (
     HashMap<String, (String, String)>,
     Vec<FootnoteRefOccurrence>,
@@ -1298,14 +1355,4 @@ fn trimmed_subrange(source: &str, range: Range<usize>) -> Option<(usize, usize)>
     let start = range.start + lead;
     let end = start + trimmed.len();
     Some((start, end))
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }

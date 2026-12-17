@@ -26,3 +26,11 @@ path = "fuzz_targets/highlight_and_theme.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fences_and_workspace"
+path = "fuzz_targets/fences_and_workspace.rs"
+test = false
+doc = false
+bench = false
+

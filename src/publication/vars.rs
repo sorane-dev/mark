@@ -26,7 +26,7 @@ pub(super) fn expand<'a>(
     let Some(vars) = merge_vars(host_vars, fm_vars) else {
         return Ok((body, review));
     };
-    if !body.text.contains("{{") {
+    if !body.text.contains("{{") && review.is_empty() {
         return Ok((body, review));
     }
     let mut edits = Edits {
@@ -53,37 +53,77 @@ pub(super) fn expand<'a>(
         }
         edits.replace(whole.range(), &value);
     }
-    if edits.cursor == 0 {
-        return Ok((body, review));
+    let (out_body, mut out_review) = if edits.cursor == 0 {
+        (body, review)
+    } else {
+        edits.copy_to(body.text.len());
+        review.remap(&edits.spans);
+        let expanded = SelectedBody {
+            text: Cow::Owned(edits.text),
+            spans: compose(&body.spans, edits.spans),
+        };
+        // Substitution can expose a publication marker at the start of a line
+        // or assemble an inline redaction. Apply the same edition rules again.
+        let checked = select(
+            &expanded.text,
+            &Edition {
+                parent: Some(&expanded),
+                start: 0,
+                ..edition
+            },
+        )?;
+        if let Cow::Owned(text) = checked.text {
+            review.remap(&checked.spans);
+            (
+                SelectedBody {
+                    text: Cow::Owned(text),
+                    spans: compose(&expanded.spans, checked.spans),
+                },
+                review,
+            )
+        } else {
+            (expanded, review)
+        }
+    };
+
+    if !out_review.is_empty() {
+        out_review.expand_vars(|text, escape_html| {
+            let mut rev_edits = Edits {
+                source: text,
+                ..Edits::default()
+            };
+            for captures in PLACEHOLDER.captures_iter(text) {
+                let whole = captures.get(0).expect("whole placeholder");
+                if captures[1].contains(':') || escaped(text, whole.start()) {
+                    continue;
+                }
+                let Some(value) = lookup(&vars, &captures[1]) else {
+                    continue;
+                };
+                generated += value.len();
+                if generated > MAX_EXPANDED_BYTES {
+                    return Err(Edition {
+                        parent: Some(&out_body),
+                        ..edition
+                    }
+                    .error(0, "expanded variables exceed 1 MiB"));
+                }
+                if escape_html {
+                    rev_edits.replace(whole.range(), &crate::inline::escape(&value));
+                } else {
+                    rev_edits.replace(whole.range(), &value);
+                }
+            }
+            if rev_edits.cursor == 0 {
+                Ok(None)
+            } else {
+                rev_edits.copy_to(text.len());
+                Ok(Some(rev_edits.text))
+            }
+        })?;
     }
 
-    edits.copy_to(body.text.len());
-    review.remap(&edits.spans);
-    let expanded = SelectedBody {
-        text: Cow::Owned(edits.text),
-        spans: compose(&body.spans, edits.spans),
-    };
-    // Substitution can expose a publication marker at the start of a line
-    // or assemble an inline redaction. Apply the same edition rules again.
-    let checked = select(
-        &expanded.text,
-        &Edition {
-            parent: Some(&expanded),
-            start: 0,
-            ..edition
-        },
-    )?;
-    if let Cow::Owned(text) = checked.text {
-        review.remap(&checked.spans);
-        return Ok((
-            SelectedBody {
-                text: Cow::Owned(text),
-                spans: compose(&expanded.spans, checked.spans),
-            },
-            review,
-        ));
-    }
-    Ok((expanded, review))
+    Ok((out_body, out_review))
 }
 
 fn merge_vars(host_vars: &BTreeMap<String, Value>, fm_vars: Option<&Value>) -> Option<Value> {

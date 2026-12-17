@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -16,22 +18,48 @@ pub(crate) struct Range {
 
 pub(crate) struct Utf16Index<'a> {
     source: &'a str,
-    starts: Vec<usize>,
+    starts: Cow<'a, [usize]>,
+}
+
+pub(crate) fn compute_line_starts(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let mut starts = vec![0];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            i += if bytes.get(i + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            starts.push(i);
+        } else if bytes[i] == b'\n' {
+            i += 1;
+            starts.push(i);
+        } else {
+            i += 1;
+        }
+    }
+    starts
 }
 
 impl<'a> Utf16Index<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
-        let mut starts = vec![0];
-        for (index, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                starts.push(index + 1);
-            }
+        Self {
+            source,
+            starts: Cow::Owned(compute_line_starts(source)),
         }
-        Self { source, starts }
+    }
+
+    pub(crate) fn with_starts(source: &'a str, starts: &'a [usize]) -> Self {
+        Self {
+            source,
+            starts: Cow::Borrowed(starts),
+        }
     }
 
     pub(crate) fn byte_to_position(&self, offset: usize) -> Position {
-        let offset = clamp_char_boundary(self.source, offset);
+        let offset = self.source.floor_char_boundary(offset);
         let line_idx = self
             .starts
             .partition_point(|&start| start <= offset)
@@ -72,8 +100,8 @@ impl<'a> Utf16Index<'a> {
     }
 
     pub(crate) fn span_to_range(&self, start: usize, end: usize) -> Range {
-        let start = clamp_char_boundary(self.source, start);
-        let end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let end = self.source.floor_char_boundary(end.max(start));
         Range {
             start: self.byte_to_position(start),
             end: self.byte_to_position(end),
@@ -81,8 +109,8 @@ impl<'a> Utf16Index<'a> {
     }
 
     pub(crate) fn diagnostic_range(&self, start: usize, end: usize) -> Range {
-        let start = clamp_char_boundary(self.source, start);
-        let mut end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let mut end = self.source.floor_char_boundary(end.max(start));
         if start == end
             && let Some(ch) = self.source[start..].chars().next()
             && ch != '\n'
@@ -107,16 +135,6 @@ fn trim_line_ending(line: &str) -> usize {
         len -= 1;
     }
     len
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 #[cfg(test)]
@@ -198,6 +216,57 @@ mod tests {
                     character: 5
                 }
             }
+        );
+    }
+
+    #[test]
+    fn maps_standalone_cr_and_mixed_line_endings() {
+        let doc = "alpha\rbeta\r\ngamma\nδ🦀";
+        let idx = Utf16Index::new(doc);
+
+        assert_eq!(
+            idx.byte_to_position(6),
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 1,
+                character: 2
+            }),
+            8
+        );
+        assert_eq!(
+            idx.byte_to_position(12),
+            Position {
+                line: 2,
+                character: 0
+            }
+        );
+        let emoji_start = "alpha\rbeta\r\ngamma\nδ".len();
+        assert_eq!(
+            idx.byte_to_position(emoji_start),
+            Position {
+                line: 3,
+                character: 1
+            }
+        );
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 3,
+                character: 3
+            }),
+            doc.len()
+        );
+        // Past end of standalone CR line excludes \r.
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 0,
+                character: 99
+            }),
+            5
         );
     }
 }

@@ -4,11 +4,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::{Rendered, attribute, items, nonempty_attr, repr, table, text};
-use crate::disclosure::{
-    self, Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure,
-    parse_include_source, parse_layout, render_source_only, render_tree,
+use super::{
+    Rendered, SpecLayout, attribute, items, nonempty_attr, push_section, repr, table, text,
 };
+use crate::disclosure::{self, Cell, Entry, Layout};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let root: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
@@ -23,19 +22,13 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ) {
         return Err("expected view=all, components, crypto, or dependencies".into());
     }
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| format!("CycloneDX {version}"));
-    let config = RenderConfig {
-        prefix: "cyclonedx",
-        title: &title,
-        source,
-        source_lang: "json",
-        source_label: disclosure::source_label_for_lang("json"),
-        include_source,
-    };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    let disclosure = spec_layout
+        .view(&title, source, "json", "json")
+        .with_prefix("cyclonedx");
+    if disclosure.is_source() {
+        return Ok(disclosure.render_source());
     }
 
     let subject = &root["metadata"]["component"];
@@ -64,12 +57,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let (crypto, software): (Vec<_>, Vec<_>) = components
         .into_iter()
         .partition(|entry| text(&entry["type"]) == "cryptographic-asset");
-    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
-    if !software.is_empty() && matches!(view.as_str(), "all" | "components") {
-        sections.push(Section {
-            title: "Software components".into(),
-            columns: cols(&[
+    if matches!(view.as_str(), "all" | "components") {
+        push_section(
+            &mut sections,
+            "Software components",
+            &[
                 "Name",
                 "Version",
                 "Type",
@@ -78,72 +71,71 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 "Licenses",
                 "Package URL",
                 "Reference",
-            ]),
-            entries: software
+            ],
+            software
                 .iter()
                 .map(|component| software_entry(component))
                 .collect(),
-        });
+        );
     }
-    if !crypto.is_empty() && matches!(view.as_str(), "all" | "crypto") {
-        sections.push(Section {
-            title: "Cryptographic assets".into(),
-            columns: cols(&[
+    if matches!(view.as_str(), "all" | "crypto") {
+        push_section(
+            &mut sections,
+            "Cryptographic assets",
+            &[
                 "Name",
                 "Asset type",
                 "Details",
                 "OID",
                 "Description",
                 "Properties",
-            ]),
-            entries: crypto
+            ],
+            crypto
                 .iter()
                 .map(|component| crypto_entry(component))
                 .collect(),
-        });
+        );
     }
     if matches!(view.as_str(), "all" | "dependencies") {
         let entries = dependencies(&root["dependencies"], &names)?;
-        if !entries.is_empty() {
-            sections.push(Section {
-                title: "Dependencies".into(),
-                columns: cols(&["Component", "Relation", "Target"]),
-                entries,
-            });
-        }
-    }
-
-    if layout == Layout::Table {
-        let mut html = table(
-            &title,
-            &["Subject", "Version", "Components", "Cryptographic assets"],
-            [vec![
-                repr(&subject["name"]),
-                repr(&subject["version"]),
-                (software.len() + crypto.len()).to_string(),
-                crypto.len().to_string(),
-            ]],
+        push_section(
+            &mut sections,
+            "Dependencies",
+            &["Component", "Relation", "Target"],
+            entries,
         );
-        disclosure::append_section_tables(&mut html, &sections);
-        if include_source {
-            append_source_disclosure(&mut html, &config);
-        }
-        return Ok(html);
     }
 
     let subject_version = repr(&subject["version"]);
     let spec_version = format!("CycloneDX {version}");
     let revision = repr(&root["version"]);
-    Ok(render_tree(
-        &config,
-        &[
-            ("Subject", text(&subject["name"])),
-            ("Subject version", &subject_version),
-            ("Specification", &spec_version),
-            ("BOM revision", &revision),
-        ],
-        &sections,
-    ))
+    disclosure.render_with_table(
+        |html| {
+            *html = table(
+                &title,
+                &["Subject", "Version", "Components", "Cryptographic assets"],
+                [vec![
+                    repr(&subject["name"]),
+                    subject_version.clone(),
+                    (software.len() + crypto.len()).to_string(),
+                    crypto.len().to_string(),
+                ]],
+            );
+            disclosure::append_section_tables(html, &sections);
+            Ok(())
+        },
+        || {
+            Ok(disclosure.render_tree(
+                &[
+                    ("Subject", text(&subject["name"])),
+                    ("Subject version", &subject_version),
+                    ("Specification", &spec_version),
+                    ("BOM revision", &revision),
+                ],
+                &sections,
+            ))
+        },
+    )
 }
 
 fn software_entry(component: &Value) -> Entry {

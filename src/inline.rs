@@ -16,8 +16,10 @@ pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec
     let mut open = None;
     for (event, range) in events {
         match &event {
-            Event::InlineHtml(tag) if tag.as_ref() == "<kbd>" => open = Some(output.len()),
-            Event::InlineHtml(tag) if tag.as_ref() == "</kbd>" => {
+            Event::InlineHtml(tag) if tag.eq_ignore_ascii_case("<kbd>") => {
+                open = Some(output.len())
+            }
+            Event::InlineHtml(tag) if tag.eq_ignore_ascii_case("</kbd>") => {
                 if let Some(index) = open.take() {
                     let mut key = String::new();
                     for (item, _) in &output[index + 1..] {
@@ -234,18 +236,31 @@ pub(crate) fn html(value: String) -> Event<'static> {
     Event::InlineHtml(value.into())
 }
 
+pub(crate) fn escape_into(output: &mut String, value: &str) {
+    let mut last = 0usize;
+    for (idx, ch) in value.char_indices() {
+        let replacement = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\0' => "\u{fffd}",
+            _ => continue,
+        };
+        if idx > last {
+            output.push_str(&value[last..idx]);
+        }
+        output.push_str(replacement);
+        last = idx + ch.len_utf8();
+    }
+    if last < value.len() {
+        output.push_str(&value[last..]);
+    }
+}
+
 pub(crate) fn escape(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\0' => output.push('\u{fffd}'),
-            _ => output.push(ch),
-        }
-    }
+    escape_into(&mut output, value);
     output
 }
 
@@ -276,8 +291,10 @@ pub(crate) fn web_url(url: CowStr<'_>) -> CowStr<'_> {
         return url;
     };
     if extension.eq_ignore_ascii_case(".md") {
-        format!("{}.html{suffix}", &path[..path.len() - 3]).into()
-    } else {
-        url
+        let stem = &path[..path.len() - 3];
+        if !stem.is_empty() && !stem.ends_with('/') {
+            return format!("{stem}.html{suffix}").into();
+        }
     }
+    url
 }

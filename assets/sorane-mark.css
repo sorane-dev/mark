@@ -215,29 +215,6 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 @media (max-width: 600px) {
   .diagram { margin-inline: 0; }
 }
-.grammar-source {
-  box-sizing: border-box;
-  margin-block: .5rem 1rem;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-.grammar-source > summary {
-  cursor: pointer;
-  border-block-start: 1px solid var(--sorane-rule);
-  padding-block-start: .45rem;
-  font-weight: 650;
-}
-.grammar-source > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
-.grammar-source pre {
-  max-block-size: 24rem;
-  overflow: auto;
-  padding: .6rem;
-  background: var(--sorane-wash);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  border-radius: var(--sorane-radius);
-}
-.grammar-source pre code { white-space: inherit; overflow-wrap: inherit; }
 .sorane-spec, .sorane-data-preview {
   max-inline-size: 100%;
   border-collapse: collapse;
@@ -288,7 +265,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .cyclonedx-preview figcaption,
 .spec-preview figcaption { font-weight: bold; }
 .cyclonedx-source,
-.spec-source {
+.spec-source,
+.grammar-source {
   --spec-rule: var(--sorane-rule);
   --spec-wash: var(--sorane-wash);
   box-sizing: border-box;
@@ -296,14 +274,17 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
   max-inline-size: 100%;
   overflow-wrap: anywhere;
 }
+.grammar-source { margin-block-start: .5rem; }
 .cyclonedx-preview summary,
 .spec-preview summary,
 .cyclonedx-source > summary,
-.spec-source > summary { cursor: pointer; }
+.spec-source > summary,
+.grammar-source > summary { cursor: pointer; }
 .cyclonedx-preview summary:focus-visible,
 .spec-preview summary:focus-visible,
 .cyclonedx-source > summary:focus-visible,
-.spec-source > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
+.spec-source > summary:focus-visible,
+.grammar-source > summary:focus-visible { outline: 2px solid var(--sm-primary, currentColor); outline-offset: 2px; }
 .cyclonedx-section,
 .spec-section,
 .cyclonedx-preview > .cyclonedx-source,
@@ -311,7 +292,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .cyclonedx-section > summary,
 .cyclonedx-source > summary,
 .spec-section > summary,
-.spec-source > summary {
+.spec-source > summary,
+.grammar-source > summary {
   border-block-start: 1px solid var(--spec-rule);
   padding-block-start: .45rem;
   font-weight: 650;
@@ -338,7 +320,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .cyclonedx-preview pre,
 .spec-preview pre,
 .cyclonedx-source pre,
-.spec-source pre {
+.spec-source pre,
+.grammar-source pre {
   max-block-size: 24rem;
   overflow: auto;
   padding: .6rem;
@@ -350,7 +333,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .cyclonedx-preview pre code,
 .spec-preview pre code,
 .cyclonedx-source pre code,
-.spec-source pre code { white-space: inherit; overflow-wrap: inherit; }
+.spec-source pre code,
+.grammar-source pre code { white-space: inherit; overflow-wrap: inherit; }
 
 .amendment-preview {
   box-sizing: border-box;
@@ -462,12 +446,17 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 }
 .sorane-dual-dark { display: none; }
 @media (prefers-color-scheme: dark) {
-  .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
-  .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
+  .sorane-dual-light:not([data-theme="light"] .sorane-dual-light):not([data-bg="light"] .sorane-dual-light) { display: none; }
+  .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark):not([data-bg="light"] .sorane-dual-dark) { display: block; }
 }
-[data-theme="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
-[data-theme="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
-:root {
+[data-theme="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light):not([data-bg="light"] .sorane-dual-light),
+[data-bg="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
+[data-theme="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark):not([data-bg="light"] .sorane-dual-dark),
+[data-bg="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
+:root,
+:host,
+[data-theme="light"],
+[data-bg="light"] {
   --sm-hl-kw: #9333ea;
   --sm-hl-ty: #0369a1;
   --sm-hl-str: #15803d;
@@ -483,7 +472,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
   --sm-hl-hdr: #0369a1;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-bg="light"]),
+  :host(:not([data-theme="light"])) {
     --sm-hl-kw: #c084fc;
     --sm-hl-ty: #38bdf8;
     --sm-hl-str: #86efac;
@@ -499,7 +489,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
     --sm-hl-hdr: #7dd3fc;
   }
 }
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-bg="dark"] {
   --sm-hl-kw: #c084fc;
   --sm-hl-ty: #38bdf8;
   --sm-hl-str: #86efac;
@@ -706,13 +697,6 @@ pre.sorane-code code {
 .sorane-tab-input:checked + .sorane-tab-label + .sorane-tab-panel {
   display: block;
 }
-.sorane-tab-panel > :first-child,
-.sorane-tab-print-title + * {
-  margin-block-start: 0;
-}
-.sorane-tab-panel > :last-child {
-  margin-block-end: 0;
-}
 .sorane-tab-print-title {
   display: none;
   margin: 0 0 .45rem;
@@ -743,21 +727,24 @@ pre.sorane-code code {
   padding-inline-start: 1.6rem;
   margin-block: .65rem;
 }
-.sorane-steps > ol > li::before {
-  content: counter(sorane-step-li);
-  position: absolute;
-  inset-inline-start: -2.05rem;
-  inset-block-start: .05rem;
+.sorane-steps > ol > li::before,
+.sorane-steps > :is(h2, h3, h4)::before {
   inline-size: 1.45rem;
   block-size: 1.45rem;
   border-radius: 999px;
   background: var(--sm-primary, currentColor);
   color: var(--sm-surface, #fff);
-  font-size: .8em;
   font-weight: 700;
-  display: grid;
   place-items: center;
   font-variant-numeric: tabular-nums;
+}
+.sorane-steps > ol > li::before {
+  content: counter(sorane-step-li);
+  position: absolute;
+  inset-inline-start: -2.05rem;
+  inset-block-start: .05rem;
+  font-size: .8em;
+  display: grid;
 }
 .sorane-steps > :is(h2, h3, h4) {
   position: relative;
@@ -766,17 +753,9 @@ pre.sorane-code code {
 .sorane-steps > :is(h2, h3, h4)::before {
   content: counter(sorane-step-h);
   display: inline-grid;
-  place-items: center;
-  inline-size: 1.45rem;
-  block-size: 1.45rem;
   margin-inline-end: .5rem;
-  border-radius: 999px;
-  background: var(--sm-primary, currentColor);
-  color: var(--sm-surface, #fff);
   font-size: .78em;
-  font-weight: 700;
   vertical-align: middle;
-  font-variant-numeric: tabular-nums;
 }
 
 .sorane-columns {
@@ -804,8 +783,6 @@ pre.sorane-code code {
 .sorane-column {
   min-inline-size: 0;
 }
-.sorane-column > :first-child { margin-block-start: 0; }
-.sorane-column > :last-child { margin-block-end: 0; }
 
 .sorane-cards {
   display: grid;
@@ -827,8 +804,6 @@ pre.sorane-code code {
   page-break-inside: avoid;
   overflow-wrap: anywhere;
 }
-.sorane-card > :first-child { margin-block-start: 0; }
-.sorane-card > :last-child { margin-block-end: 0; }
 .sorane-card-title {
   margin: 0 0 .45rem;
   font-weight: 700;
@@ -840,8 +815,19 @@ pre.sorane-code code {
   color: var(--sorane-muted);
   margin-block: .75rem 1.15rem;
 }
-.sorane-lead > :first-child { margin-block-start: 0; }
-.sorane-lead > :last-child { margin-block-end: 0; }
+.sorane-tab-panel > :first-child,
+.sorane-tab-print-title + *,
+.sorane-column > :first-child,
+.sorane-card > :first-child,
+.sorane-lead > :first-child {
+  margin-block-start: 0;
+}
+.sorane-tab-panel > :last-child,
+.sorane-column > :last-child,
+.sorane-card > :last-child,
+.sorane-lead > :last-child {
+  margin-block-end: 0;
+}
 
 .sorane-align-left { text-align: start; }
 .sorane-align-center { text-align: center; }

@@ -155,7 +155,8 @@ impl Theme {
                 feature = "plantuml",
                 feature = "maps",
                 feature = "grammars",
-                feature = "canvases"
+                feature = "canvases",
+                feature = "browser-mockups"
             ),
             target_arch = "wasm32"
         )),
@@ -287,48 +288,45 @@ impl Theme {
     /// assert!(dark.is_dark());
     /// ```
     pub fn is_dark(&self) -> bool {
-        if let Some(luma) = self.color("surface").and_then(hex_luma) {
+        if let Some(luma) = self.color("surface").and_then(crate::util::hex_luma) {
             return luma < 128.0;
         }
-        if let Some(luma) = self.color("surface_subtle").and_then(hex_luma) {
+        if let Some(luma) = self.color("surface_subtle").and_then(crate::util::hex_luma) {
             return luma < 128.0;
         }
         self.color("text")
-            .and_then(hex_luma)
+            .and_then(crate::util::hex_luma)
             .is_some_and(|luma| luma >= 128.0)
+    }
+
+    #[cfg(any(feature = "diagrams", feature = "plantuml"))]
+    pub(crate) fn has_diagram_roles(&self) -> bool {
+        self.color("primary").is_some()
+            || self.color("surface_subtle").is_some()
+            || self.color("text").is_some()
     }
 
     /// Deterministic 64-bit fingerprint of the theme's resolved tokens and palette.
     pub fn fingerprint(&self) -> u64 {
-        let mut hash = 0xcbf29ce484222325_u64;
-        let mut feed = |bytes: &[u8]| {
-            for &byte in &(bytes.len() as u64).to_le_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-            }
-            for &byte in bytes {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-            }
-        };
+        let mut hasher = crate::util::Fnv1a64::new();
         for (property, value) in &self.properties {
-            feed(property.as_bytes());
-            feed(value.as_bytes());
+            hasher.update_len_prefixed(property.as_bytes());
+            hasher.update_len_prefixed(value.as_bytes());
         }
-        feed(b"chart");
+        hasher.update_len_prefixed(b"chart");
         for color in &self.chart_colors {
-            feed(color.as_bytes());
+            hasher.update_len_prefixed(color.as_bytes());
         }
-        hash
+        hasher.finish()
     }
 
     /// Generate a deterministic, document-scoped stylesheet.
     pub fn stylesheet(&self) -> ThemeStylesheet {
         let declarations = self.css_declarations();
         // Stable FNV-1a over the CSS variables. The identifier provides CSS scoping, not authentication.
-        let id = declarations
-            .bytes()
-            .fold(0xcbf29ce484222325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            });
+        let mut hasher = crate::util::Fnv1a64::new();
+        hasher.update(declarations.as_bytes());
+        let id = hasher.finish();
         let class_name = format!("sorane-theme-{id:016x}");
         let scope = format!(":where(.{class_name})");
         let mut css = String::new();
@@ -458,6 +456,20 @@ impl Theme {
         }
     }
 
+    const LIGHT_YAML: &str = include_str!("../assets/themes/light.yaml");
+    const DARK_YAML: &str = include_str!("../assets/themes/dark.yaml");
+
+    /// Return the embedded YAML source for a built-in theme preset (`"light"` or `"dark"`).
+    ///
+    /// Returns `None` for any unknown preset name.
+    pub fn builtin_yaml(name: &str) -> Option<&'static str> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Self::LIGHT_YAML),
+            "dark" => Some(Self::DARK_YAML),
+            _ => None,
+        }
+    }
+
     /// Built-in light document theme preset (`assets/themes/light.yaml`).
     ///
     /// # Examples
@@ -469,8 +481,7 @@ impl Theme {
     /// assert!(!light.is_dark());
     /// ```
     pub fn light() -> Self {
-        Self::from_yaml(include_str!("../assets/themes/light.yaml"))
-            .expect("built-in light theme preset is valid")
+        Self::from_yaml(Self::LIGHT_YAML).expect("built-in light theme preset is valid")
     }
 
     /// Built-in dark document theme preset (`assets/themes/dark.yaml`).
@@ -484,8 +495,7 @@ impl Theme {
     /// assert!(dark.is_dark());
     /// ```
     pub fn dark() -> Self {
-        Self::from_yaml(include_str!("../assets/themes/dark.yaml"))
-            .expect("built-in dark theme preset is valid")
+        Self::from_yaml(Self::DARK_YAML).expect("built-in dark theme preset is valid")
     }
 
     /// Build a dual light/dark stylesheet scoped to a deterministic wrapper class.
@@ -523,16 +533,11 @@ impl Theme {
 
         let light_decls = light.css_declarations();
         let dark_decls = dark.css_declarations();
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in light_decls
-            .as_bytes()
-            .iter()
-            .chain(b"\0")
-            .chain(dark_decls.as_bytes())
-        {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x100_0000_01b3);
-        }
+        let mut hasher = crate::util::Fnv1a64::new();
+        hasher.update(light_decls.as_bytes());
+        hasher.update_byte(0);
+        hasher.update(dark_decls.as_bytes());
+        let hash = hasher.finish();
         let class_name = format!("sorane-theme-{hash:016x}");
         let light_scope = format!(":where(.{class_name})");
         let auto_scope = format!(
@@ -615,17 +620,6 @@ fn font(value: &str) -> Result<String, ThemeError> {
     Ok(result)
 }
 
-fn hex_luma(hex: &str) -> Option<f64> {
-    let digits = hex.strip_prefix('#')?;
-    if digits.len() != 6 || !digits.is_ascii() {
-        return None;
-    }
-    let r = f64::from(u8::from_str_radix(&digits[0..2], 16).ok()?);
-    let g = f64::from(u8::from_str_radix(&digits[2..4], 16).ok()?);
-    let b = f64::from(u8::from_str_radix(&digits[4..6], 16).ok()?);
-    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::Theme;
@@ -660,6 +654,15 @@ mod tests {
 
     #[test]
     fn built_in_presets_and_dual_stylesheet_work() {
+        assert_eq!(
+            Theme::builtin_yaml("light"),
+            Some(include_str!("../assets/themes/light.yaml"))
+        );
+        assert_eq!(
+            Theme::builtin_yaml(" DARK "),
+            Some(include_str!("../assets/themes/dark.yaml"))
+        );
+        assert_eq!(Theme::builtin_yaml("sepia"), None);
         let light = Theme::light();
         let dark = Theme::dark();
         assert!(!light.is_dark());

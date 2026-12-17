@@ -154,17 +154,18 @@ fn plantuml(source: &str, theme: Option<&crate::Theme>) -> Result<String, String
     {
         return Err("PlantUML preprocessor directives are disabled in Markdown fences".into());
     }
-    let active_theme = theme.filter(|t| {
-        t.color("primary").is_some()
-            || t.color("surface_subtle").is_some()
-            || t.color("text").is_some()
-            || t.is_dark()
-    });
+    let active_theme = theme.filter(|t| t.has_diagram_roles() || t.is_dark());
     let (mut svg, explicit_background) = if is_specialized_source(source) {
         let svg = puml::render_source_to_svg(source).map_err(|error| error.message)?;
         let header = source.trim_start().lines().next().unwrap_or_default();
+        let lower_header = header.to_ascii_lowercase();
         let ditaa_bg = starts_with_ignore_ascii_case(header, "@startditaa")
-            && header.to_ascii_lowercase().contains("background=");
+            && lower_header.find("background=").is_some_and(|pos| {
+                header[pos + "background=".len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_whitespace())
+            });
         (svg, ditaa_bg)
     } else {
         let mut document = puml::parse(source).map_err(|error| error.message)?;

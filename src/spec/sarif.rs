@@ -4,14 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, text,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, items, join_nonempty, nonempty_attr,
+    nonempty_str, push_section, text,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -36,8 +33,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Err("expected level=error, warning, note, or none".into());
     }
     let rule_filter = attribute(attrs, "rule");
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
 
     let mut tool_names = Vec::new();
     let mut findings = Vec::new();
@@ -77,6 +73,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 rules_catalog
                     .entry(id.to_owned())
                     .or_insert((name, default_level, desc, help));
+                if rules_catalog.len() > MAX_SPEC_ROWS {
+                    return Err("SARIF preview exceeds 1024 rules".into());
+                }
             }
         }
 
@@ -86,27 +85,44 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 return Err("SARIF preview exceeds 1024 results".into());
             }
 
-            let rule_index = result["ruleIndex"]
+            let rule_index = result["rule"]["toolComponent"]["index"]
                 .as_u64()
-                .or_else(|| result["rule"]["index"].as_u64())
-                .and_then(|idx| usize::try_from(idx).ok())
-                .and_then(|idx| driver_rules.get(idx).copied());
+                .and_then(|ext_idx| usize::try_from(ext_idx).ok())
+                .and_then(|ext_idx| {
+                    let r_idx = result["rule"]["index"]
+                        .as_u64()
+                        .or_else(|| result["ruleIndex"].as_u64())
+                        .and_then(|idx| usize::try_from(idx).ok())?;
+                    items(&run["tool"]["extensions"])
+                        .nth(ext_idx)
+                        .and_then(|ext| items(&ext["rules"]).nth(r_idx))
+                })
+                .or_else(|| {
+                    result["ruleIndex"]
+                        .as_u64()
+                        .or_else(|| result["rule"]["index"].as_u64())
+                        .and_then(|idx| usize::try_from(idx).ok())
+                        .and_then(|idx| driver_rules.get(idx).copied())
+                });
 
-            let rule_id = result["ruleId"]
-                .as_str()
-                .or_else(|| result["rule"]["id"].as_str())
-                .or_else(|| rule_index.and_then(|rule| rule["id"].as_str()))
-                .filter(|id| !id.trim().is_empty())
+            let rule_id = nonempty_str(&result["ruleId"])
+                .or_else(|| nonempty_str(&result["rule"]["id"]))
+                .or_else(|| rule_index.and_then(|rule| nonempty_str(&rule["id"])))
                 .unwrap_or("(unspecified)");
 
             let rule_meta = rule_index.or_else(|| rules_by_id.get(rule_id).copied());
-            let level = result["level"]
-                .as_str()
+            let kind = nonempty_str(&result["kind"]).unwrap_or("fail");
+            let level = nonempty_str(&result["level"])
                 .or_else(|| {
-                    rule_meta.and_then(|rule| rule["defaultConfiguration"]["level"].as_str())
+                    (kind == "fail")
+                        .then(|| {
+                            rule_meta.and_then(|rule| {
+                                nonempty_str(&rule["defaultConfiguration"]["level"])
+                            })
+                        })
+                        .flatten()
                 })
-                .filter(|lvl| !lvl.trim().is_empty())
-                .unwrap_or("warning");
+                .unwrap_or(if kind == "fail" { "warning" } else { "none" });
 
             match level {
                 "error" => error_count += 1,
@@ -128,22 +144,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 continue;
             }
 
-            let suppressed = result["suppressions"]
-                .as_array()
-                .is_some_and(|list| !list.is_empty());
+            let suppressed = result["suppressions"].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|s| s["status"].as_str().is_none_or(|st| st == "accepted"))
+            });
             let level_display = if suppressed {
                 format!("{level} [suppressed]")
             } else {
                 level.to_owned()
             };
 
-            let message = join_nonempty(
-                &[
-                    text(&result["message"]["text"]),
-                    text(&result["message"]["markdown"]),
-                ],
-                " ",
-            );
+            let message = first_nonempty(
+                text(&result["message"]["text"]),
+                text(&result["message"]["markdown"]),
+            )
+            .to_owned();
             let physical = &result["locations"][0]["physicalLocation"];
             let location = format_location(physical);
             let snippet = crate::util::truncate_single_line(
@@ -174,23 +189,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         Some(tool) => format!("SARIF 2.1.0 ({tool})"),
         None => "SARIF 2.1.0".into(),
     });
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "json",
-        source_label: source_label_for_lang("json"),
-        include_source,
-    };
 
-    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
-    if matches!(view.as_str(), "findings" | "all") && !findings.is_empty() {
-        sections.push(Section {
-            title: "Findings".into(),
-            columns: cols(&["Rule", "Level", "Location", "Message", "Snippet", "Tool"]),
-            entries: findings,
-        });
+    if matches!(view.as_str(), "findings" | "all") {
+        push_section(
+            &mut sections,
+            "Findings",
+            &["Rule", "Level", "Location", "Message", "Snippet", "Tool"],
+            findings,
+        );
     }
     if matches!(view.as_str(), "rules" | "all") {
         let rule_entries: Vec<Entry> = rules_catalog
@@ -204,13 +211,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .collect(),
             })
             .collect();
-        if !rule_entries.is_empty() {
-            sections.push(Section {
-                title: "Rules".into(),
-                columns: cols(&["Rule", "Name", "Default level", "Description", "Help URL"]),
-                entries: rule_entries,
-            });
-        }
+        push_section(
+            &mut sections,
+            "Rules",
+            &["Rule", "Name", "Default level", "Description", "Help URL"],
+            rule_entries,
+        );
     }
 
     let tools_summary = tool_names.join(", ");
@@ -230,9 +236,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Notes", notes_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "json", "json")
+        .render(&overview, &sections))
 }
 
 fn format_location(physical: &Value) -> String {

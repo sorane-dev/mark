@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use sorane_mark::{Audience, RenderOptions, Theme};
+
+use super::{args::*, html::*, snapshot::*};
+use crate::cli_support::theme::LoadedTheme;
+
+fn os_args(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
+#[test]
+fn parse_args_supports_theme_and_tokens() {
+    let parsed = parse_args(
+        os_args(&[
+            "--watch",
+            "--no-open",
+            "--highlight",
+            "--cache-dir",
+            ".sorane-cache",
+            "--theme",
+            "assets/themes/dads.yaml",
+            "--theme-tokens-css",
+            "tokens.css",
+            "doc.md",
+        ]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        parsed,
+        ParsedArgs::Run(CliArgs {
+            watch: true,
+            launch: false,
+            highlight: true,
+            input: PathBuf::from("doc.md"),
+            config_file: None,
+            no_config: false,
+            profile: None,
+            targets: Vec::new(),
+            vars_files: Vec::new(),
+            include_dir: None,
+            cache_dir: Some(PathBuf::from(".sorane-cache")),
+            no_cache: false,
+            options_file: None,
+            theme_file: Some(PathBuf::from("assets/themes/dads.yaml")),
+            token_file: Some((true, PathBuf::from("tokens.css"))),
+        })
+    );
+
+    let dtcg = parse_args(
+        os_args(&[
+            "--theme",
+            "theme.yaml",
+            "--theme-tokens-json",
+            "tokens.json",
+            "--zed-file",
+        ]),
+        Some(OsString::from("note.md")),
+    )
+    .unwrap();
+    assert_eq!(
+        dtcg,
+        ParsedArgs::Run(CliArgs {
+            watch: false,
+            launch: true,
+            highlight: false,
+            input: PathBuf::from("note.md"),
+            config_file: None,
+            no_config: false,
+            profile: None,
+            targets: Vec::new(),
+            vars_files: Vec::new(),
+            include_dir: None,
+            cache_dir: None,
+            no_cache: false,
+            options_file: None,
+            theme_file: Some(PathBuf::from("theme.yaml")),
+            token_file: Some((false, PathBuf::from("tokens.json"))),
+        })
+    );
+}
+
+#[test]
+fn parse_args_supports_single_source_flags_and_validation() {
+    let parsed = parse_args(
+        os_args(&[
+            "--profile",
+            "partner",
+            "--target",
+            "doc,slides",
+            "--target",
+            "Slides,summary",
+            "--vars",
+            "base.yaml",
+            "--vars",
+            "override.json",
+            "--include-dir",
+            "includes",
+            "guide.md",
+        ]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        parsed,
+        ParsedArgs::Run(CliArgs {
+            watch: false,
+            launch: true,
+            highlight: false,
+            input: PathBuf::from("guide.md"),
+            config_file: None,
+            no_config: false,
+            profile: Some("partner".into()),
+            targets: vec!["doc".into(), "slides".into(), "summary".into()],
+            vars_files: vec![PathBuf::from("base.yaml"), PathBuf::from("override.json")],
+            include_dir: Some(PathBuf::from("includes")),
+            cache_dir: None,
+            no_cache: false,
+            options_file: None,
+            theme_file: None,
+            token_file: None,
+        })
+    );
+    assert!(
+        parse_args(
+            os_args(&["--profile", "partner", "--no-config", "doc.md"]),
+            None
+        )
+        .is_err()
+    );
+    assert!(parse_args(os_args(&["--profile", "   ", "doc.md"]), None).is_err());
+}
+
+#[test]
+fn parse_document_query_decodes_audience_and_target() {
+    assert_eq!(parse_document_query(""), DocumentViewOverride::default());
+    assert_eq!(
+        parse_document_query("audience=internal&target=Slides%20Deck"),
+        DocumentViewOverride {
+            audience: Some(Audience::Internal),
+            target: Some("slides deck".into()),
+        }
+    );
+    assert_eq!(
+        parse_document_query("audience=unknown&target="),
+        DocumentViewOverride::default()
+    );
+}
+
+#[test]
+fn parse_args_rejects_invalid_theme_flag_combinations() {
+    assert!(parse_args(os_args(&["--theme-tokens-css", "a.css", "doc.md"]), None).is_err());
+    assert!(parse_args(os_args(&["--cache-dir", "c", "--no-cache", "doc.md"]), None).is_err());
+    assert!(
+        parse_args(
+            os_args(&["--theme", "a.yaml", "--theme", "b.yaml", "doc.md"]),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        parse_args(
+            os_args(&[
+                "--theme",
+                "a.yaml",
+                "--theme-tokens-css",
+                "a.css",
+                "--theme-tokens-json",
+                "a.json",
+                "doc.md"
+            ]),
+            None
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn snapshot_update_reuses_fence_cache_when_prose_changes() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let file = env::temp_dir().join(format!("sorane-preview-cache-{unique}.md"));
+    let _cleanup = Cleanup(&file);
+
+    fs::write(&file, "# One\n\n```qr\nhttps://sorane.dev\n```\n").unwrap();
+    let mut snapshot = Snapshot::new();
+    let options = RenderOptions::default();
+    snapshot.update(&file, &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 1);
+    assert_eq!(snapshot.cache.misses(), 1);
+    assert_eq!(snapshot.cache.hits(), 0);
+
+    fs::write(
+        &file,
+        "# Two\n\nExtra prose line.\n\n```qr\nhttps://sorane.dev\n```\n",
+    )
+    .unwrap();
+    snapshot.update(&file, &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 2);
+    assert!(snapshot.cache.hits() >= 1);
+    assert!(snapshot.json.contains("Two"));
+}
+
+#[test]
+fn snapshot_watches_include_dir_and_switches_views_in_memory() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir().join(format!("sorane-preview-ss-{unique}"));
+    let inc_dir = root.join("includes");
+    fs::create_dir_all(&inc_dir).unwrap();
+    let _cleanup = CleanupDir(&root);
+
+    let main = root.join("main.md");
+    let snippet = inc_dir.join("snippet.md");
+    fs::write(&snippet, "Initial snippet.\n").unwrap();
+    fs::write(
+        &main,
+        concat!(
+            ":::only doc\nDoc edition.\n:::\n\n",
+            ":::only slides\nSlides edition.\n:::\n\n",
+            ":::internal-only\nInternal note.\n:::\n\n",
+            "{{include:snippet.md}}\n",
+        ),
+    )
+    .unwrap();
+
+    let mut snapshot = Snapshot::new();
+    let options = RenderOptions::default();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 1);
+    assert!(snapshot.available_targets.contains(&"doc".to_owned()));
+    assert!(snapshot.available_targets.contains(&"slides".to_owned()));
+    assert!(snapshot.json.contains("Initial snippet."));
+    assert!(!snapshot.json.contains("Internal note."));
+
+    // Non-watch view switch renders from cached source & includes even if disk changes/vanishes.
+    let orig_main = fs::read_to_string(&main).unwrap();
+    fs::remove_file(&main).unwrap();
+    let (slides_json, slides_tag) = snapshot.render_for_view(
+        &main,
+        &options,
+        &LoadedTheme::None,
+        &DocumentViewOverride {
+            audience: Some(Audience::Internal),
+            target: Some("slides".into()),
+        },
+    );
+    assert_eq!(slides_tag, "\"1:internal:slides\"");
+    assert!(slides_json.contains("Slides edition."));
+    assert!(slides_json.contains("Internal note."));
+    assert!(slides_json.contains("Initial snippet."));
+
+    // Restore main.md with original content, then update only the included file under watch.
+    fs::write(&main, orig_main).unwrap();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    let prev_rev = snapshot.revision;
+    fs::write(&snippet, "Updated snippet content that changed size.\n").unwrap();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert!(snapshot.revision > prev_rev);
+    assert!(snapshot.json.contains("Updated snippet content"));
+}
+
+#[test]
+fn build_page_html_injects_theme_chrome_and_preserves_header_selectors() {
+    let unthemed = build_page_html(false, "abc123", None);
+    assert!(unthemed.contains(r#"data-bg="auto" data-theme-dark="false""#));
+    assert!(unthemed.contains(r#"class="bg-toggle""#));
+    assert!(unthemed.contains("<b>soraneMark</b><span></span>"));
+    assert!(unthemed.contains("</div><small></small></header>"));
+    assert_eq!(unthemed.matches("<header>").count(), 1);
+
+    let dark = Theme::from_yaml(include_str!("../../../assets/themes/dark.yaml")).unwrap();
+    let themed = build_page_html(true, "def456", Some(&dark));
+    assert!(themed.contains(r#"data-bg="auto" data-theme-dark="true""#));
+    assert!(themed.contains("--preview-bg: #0f172a;"));
+    assert!(themed.contains(&dark.stylesheet().class_name));
+}
+
+#[test]
+fn collect_available_targets_handles_multibyte_container_directives() {
+    let options = RenderOptions::default();
+    let targets = collect_available_targets(
+        "# Title\n\n:::note 事項\n本文\n:::\n\n:::only doc,slides\nx\n:::\n",
+        &options,
+        None,
+    );
+    assert_eq!(targets, vec!["doc".to_owned(), "slides".to_owned()]);
+
+    let dialects_targets = collect_available_targets(
+        include_str!("../../../tests/fixtures/compatibility/dialects.md"),
+        &options,
+        None,
+    );
+    assert!(!dialects_targets.contains(&"事項".to_owned()));
+
+    let parsed =
+        sorane_mark::parse_metadata("targets: [Exec, Ops]\n", sorane_mark::MetadataFormat::Yaml)
+            .unwrap();
+    let from_meta = collect_available_targets("# Head\n", &options, Some(&parsed));
+    assert_eq!(from_meta, vec!["exec".to_owned(), "ops".to_owned()]);
+}
+
+#[test]
+fn snapshot_watches_only_referenced_includes_transitively_and_on_creation() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir().join(format!("sorane-preview-refwatch-{unique}"));
+    let inc_dir = root.join("includes");
+    fs::create_dir_all(&inc_dir).unwrap();
+    let _cleanup = CleanupDir(&root);
+
+    let main = root.join("main.md");
+    let a_md = inc_dir.join("a.md");
+    let b_md = inc_dir.join("b.md");
+    let unrelated = inc_dir.join("unrelated.md");
+    let future = inc_dir.join("future.md");
+
+    fs::write(&b_md, "Leaf B v1\n").unwrap();
+    fs::write(&a_md, "Part A -> {{include:b.md}}\n").unwrap();
+    fs::write(&unrelated, "Unrelated v1\n").unwrap();
+    fs::write(
+        &main,
+        "# Root\n\n{{include:a.md}}\n\n::: include future.md\n",
+    )
+    .unwrap();
+
+    let mut snapshot = Snapshot::new();
+    let options = RenderOptions::default();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 1);
+    assert!(snapshot.json.contains("Leaf B v1"));
+
+    // Unrelated file modification must not invalidate stamp or bump revision.
+    fs::write(&unrelated, "Unrelated v2 with much longer body!\n").unwrap();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 1);
+
+    // Transitive include change triggers reload.
+    fs::write(&b_md, "Leaf B v2 updated\n").unwrap();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 2);
+    assert!(snapshot.json.contains("Leaf B v2 updated"));
+
+    // Creating a previously missing referenced include triggers reload.
+    fs::write(&future, "Future content arrived\n").unwrap();
+    snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
+    assert_eq!(snapshot.revision, 3);
+    assert!(snapshot.json.contains("Future content arrived"));
+}
+
+#[test]
+fn etag_for_view_hashes_non_ascii_and_caps_view_cache() {
+    let mut snap = Snapshot::new();
+    snap.revision = 3;
+    snap.cached_source = Some("# Hi\n".into());
+
+    let clean = DocumentViewOverride {
+        audience: Some(Audience::Internal),
+        target: Some("slides".into()),
+    };
+    assert_eq!(snap.etag_for_view(&clean), "\"3:internal:slides\"");
+
+    let hostile = DocumentViewOverride {
+        audience: Some(Audience::External),
+        target: Some("slides\"\r\nX-Inject: 1 日本語".into()),
+    };
+    let tag = snap.etag_for_view(&hostile);
+    assert!(tag.starts_with("\"3:external:h-"), "{tag}");
+    assert!(tiny_http::Header::from_bytes(&b"ETag"[..], tag.as_bytes()).is_ok());
+
+    for i in 0..40 {
+        let view = DocumentViewOverride {
+            audience: None,
+            target: Some(format!("target-{i}")),
+        };
+        snap.render_for_view(
+            Path::new("doc.md"),
+            &RenderOptions::default(),
+            &LoadedTheme::None,
+            &view,
+        );
+    }
+    assert!(snap.view_cache.len() <= 32, "len={}", snap.view_cache.len());
+}
+
+struct Cleanup<'a>(&'a Path);
+impl Drop for Cleanup<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0);
+    }
+}
+
+struct CleanupDir<'a>(&'a Path);
+impl Drop for CleanupDir<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0);
+    }
+}

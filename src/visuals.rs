@@ -174,6 +174,9 @@ pub(crate) fn render_era_timeline_html(raw: &str) -> Result<String, String> {
 /// Render an `annotated-image` block as semantic HTML.
 pub(crate) fn render_annotated_image_html(raw: &str) -> Result<String, String> {
     let spec = parse_annotated_image_fence(raw)?;
+    if !crate::inline::safe_url(&spec.src, true) {
+        return Err("annotated image URL uses an unsupported or unsafe scheme".into());
+    }
     let mut html = String::from("<figure class=\"sorane-annotated-image\">\n");
     let alt = spec.alt.as_deref().unwrap_or("");
     let _ = writeln!(

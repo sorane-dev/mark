@@ -95,7 +95,7 @@ pub fn resolve_markdown(
     if !fm.ends_with('\n') {
         out.push('\n');
     }
-    if !fm.ends_with("\n\n") {
+    if !fm.ends_with("\n\n") && !fm.ends_with("\r\n\r\n") {
         out.push('\n');
     }
     out.push_str(&body);
@@ -104,72 +104,47 @@ pub fn resolve_markdown(
 
 fn normalize_blank_lines(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut fence: Option<(u8, usize)> = None;
+    let mut fence = crate::util::MarkdownFenceScanner::default();
     let mut pending_blank = false;
     let mut saw_content = false;
 
     for line in input.split_inclusive('\n') {
         let stripped = line.trim_end_matches(['\r', '\n']);
-        if let Some((marker, width)) = fence {
-            out.push_str(line);
-            if is_closing_fence(stripped, marker, width) {
-                fence = None;
+        match fence.step(stripped) {
+            crate::util::FenceState::Inside | crate::util::FenceState::Closed => {
+                out.push_str(line);
+                saw_content = true;
+                pending_blank = false;
             }
-            saw_content = true;
-            pending_blank = false;
-            continue;
-        }
-        if let Some((marker, width)) = opening_fence(stripped) {
-            if saw_content && pending_blank {
-                out.push('\n');
+            crate::util::FenceState::Opened => {
+                if saw_content && pending_blank {
+                    out.push('\n');
+                }
+                pending_blank = false;
+                saw_content = true;
+                out.push_str(line);
             }
-            pending_blank = false;
-            saw_content = true;
-            fence = Some((marker, width));
-            out.push_str(line);
-            continue;
-        }
-        if stripped.trim().is_empty() {
-            if saw_content {
-                pending_blank = true;
+            crate::util::FenceState::Outside => {
+                if stripped.trim().is_empty() {
+                    if saw_content {
+                        pending_blank = true;
+                    }
+                    continue;
+                }
+                if saw_content && pending_blank {
+                    out.push('\n');
+                }
+                pending_blank = false;
+                saw_content = true;
+                out.push_str(line);
             }
-            continue;
         }
-        if saw_content && pending_blank {
-            out.push('\n');
-        }
-        pending_blank = false;
-        saw_content = true;
-        out.push_str(line);
     }
 
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
     out
-}
-
-fn opening_fence(line: &str) -> Option<(u8, usize)> {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let marker = *trimmed.as_bytes().first()?;
-    if !matches!(marker, b'`' | b'~') {
-        return None;
-    }
-    let width = trimmed.bytes().take_while(|&b| b == marker).count();
-    let info = &trimmed[width..];
-    (width >= 3 && (marker != b'`' || !info.contains('`'))).then_some((marker, width))
-}
-
-fn is_closing_fence(line: &str, marker: u8, min_width: usize) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return false;
-    }
-    let width = trimmed.bytes().take_while(|&b| b == marker).count();
-    width >= min_width && trimmed[width..].trim().is_empty()
 }
 
 /// Options for [`render_standalone`] and [`standalone_html_from_document`].
@@ -273,7 +248,7 @@ pub(crate) fn standalone_html_parts(
                 .filter(|s| !s.trim().is_empty())
         })
         .unwrap_or_else(|| {
-            if has_japanese(title) || has_japanese(html) {
+            if crate::util::has_japanese(title) || crate::util::has_japanese(html) {
                 "ja"
             } else {
                 "en"
@@ -327,7 +302,19 @@ pub(crate) fn standalone_html_parts(
     }
     css.push_str(STANDALONE_LAYOUT_CSS);
     if let Some(theme_css) = theme_css {
-        css.push_str(theme_css);
+        // Escape </style sequences so caller-provided CSS cannot close the enclosing <style> element.
+        let bytes = theme_css.as_bytes();
+        let mut cursor = 0;
+        while let Some(rel) = bytes[cursor..]
+            .windows(7)
+            .position(|window| window.eq_ignore_ascii_case(b"</style"))
+        {
+            let hit = cursor + rel;
+            css.push_str(&theme_css[cursor..hit]);
+            css.push_str("\\3c ");
+            cursor = hit + 1;
+        }
+        css.push_str(&theme_css[cursor..]);
         if !css.ends_with('\n') {
             css.push('\n');
         }
@@ -374,7 +361,23 @@ fn extract_theme_var<'a>(theme_css: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn has_japanese(text: &str) -> bool {
-    text.chars()
-        .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_html_parts_neutralizes_style_breakout() {
+        let html = standalone_html_parts(
+            "<p>ok</p>",
+            None,
+            &[],
+            Some("body{color:red}</style><script>alert(1)</script></STYLE >"),
+            &StandaloneOptions::default(),
+        );
+        let lower = html.to_ascii_lowercase();
+        assert_eq!(lower.matches("</style").count(), 1, "{html}");
+        assert!(html.contains("\\3c /style"), "{html}");
+        let after_style = lower.split_once("</style>").unwrap().1;
+        assert!(!after_style.contains("<script"), "{html}");
+    }
 }

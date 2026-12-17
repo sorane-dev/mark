@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use charts_rs::{Color, Position, YAxisConfig};
+use charts_rs::{Color, Position, Series, YAxisConfig};
 use serde::Deserialize;
 
-use crate::fence::attribute;
+use crate::fence::optional_uint_attr;
 
 use super::advanced::{CalendarDayInput, StatItemInput, WordCloudInput};
 use super::extended::{
-    BulletInput, CandleInput, GanttTaskInput, HierarchyItem, LinkInput, Moment, NodeInput,
-    StepItem, TimelinePeriodInput,
+    BulletInput, CandleInput, GanttTaskInput, HierarchyItem, Moment, StepItem, TimelinePeriodInput,
 };
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct Chart {
     #[serde(rename = "type", alias = "kind", alias = "chart", default)]
     pub(super) kind: Option<String>,
@@ -143,6 +142,51 @@ impl ChartCommon {
             })
         })
     }
+
+    pub(in crate::chart) fn apply_y_axis(&self, y_axes: &mut Vec<YAxisConfig>) {
+        apply_y_axis(
+            y_axes,
+            &self.y_title,
+            self.y_min,
+            self.y_max,
+            self.y_formatter.as_deref(),
+            self.y_axis_text(),
+        );
+    }
+}
+
+macro_rules! draw_chart {
+    ($chart:expr, $common:expr) => {{
+        let mut plot = $chart;
+        $crate::chart::config::apply_common_base(&mut plot, $common);
+        plot.svg().map_err(|error| error.to_string())
+    }};
+}
+pub(in crate::chart) use draw_chart;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(in crate::chart) enum NodeInput {
+    Name(String),
+    Detailed {
+        name: String,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        value: Option<f32>,
+        #[serde(default)]
+        category: Option<usize>,
+    },
+}
+
+#[derive(Deserialize)]
+pub(in crate::chart) struct LinkInput {
+    #[serde(alias = "from")]
+    pub(in crate::chart) source: String,
+    #[serde(alias = "to")]
+    pub(in crate::chart) target: String,
+    #[serde(default)]
+    pub(in crate::chart) value: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -210,16 +254,202 @@ pub(in crate::chart) fn nullable_scalars(
 }
 
 pub(super) fn optional_u32_attr(attrs: &str, name: &str) -> Result<Option<u32>, String> {
-    let Some(value) = attribute(attrs, name) else {
+    optional_uint_attr(attrs, name, || format!("expected integer {name} attribute"))
+}
+
+pub(in crate::chart) fn parse_finite(value: f32, label: &str) -> Result<f32, String> {
+    if value.is_finite() && value.abs() <= 1e15 {
+        Ok(value)
+    } else {
+        Err(format!("{label} must be finite"))
+    }
+}
+
+pub(in crate::chart) fn parse_optional_color(raw: Option<&str>) -> Result<Option<Color>, String> {
+    let Some(raw) = trimmed_nonempty(raw) else {
         return Ok(None);
     };
-    value
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| value.parse::<u32>().ok())
-        .flatten()
-        .map(Some)
-        .ok_or_else(|| format!("expected integer {name} attribute"))
+    crate::theme::color_literal(raw)
+        .map(|hex| Some(Color::from(hex.as_str())))
+        .ok_or_else(|| format!("unsupported color {raw}"))
+}
+
+pub(in crate::chart) fn trimmed_nonempty(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub(in crate::chart) fn parse_enum_opt<T: Copy>(
+    raw: Option<&str>,
+    label: &str,
+    allowed: &[(&str, T)],
+) -> Result<Option<T>, String> {
+    let Some(raw) = trimmed_nonempty(raw) else {
+        return Ok(None);
+    };
+    allowed
+        .iter()
+        .find(|(name, _)| raw.eq_ignore_ascii_case(name))
+        .map(|(_, value)| Some(*value))
+        .ok_or_else(|| format!("unsupported {label} {raw}"))
+}
+
+pub(in crate::chart) fn single_category_series<'a>(
+    categories: &[String],
+    inputs: &'a [(String, Vec<Option<Sample>>)],
+) -> Option<(&'a str, &'a [Option<Sample>])> {
+    (!categories.is_empty() && inputs.len() == 1 && inputs[0].1.len() == categories.len())
+        .then(|| (inputs[0].0.as_str(), inputs[0].1.as_slice()))
+}
+
+pub(in crate::chart) fn build_series(
+    inputs: &[(String, Vec<Option<Sample>>)],
+    require_complete: bool,
+    show_values: bool,
+    stacked: bool,
+) -> Result<Vec<Series>, String> {
+    inputs
+        .iter()
+        .map(|(name, samples)| {
+            let mut s = if require_complete {
+                Series::from((name.as_str(), scalars(samples)?))
+            } else {
+                Series::from((name.as_str(), nullable_scalars(samples)?))
+            };
+            s.label_show = show_values;
+            if stacked {
+                s.stack = Some("total".into());
+            }
+            Ok(s)
+        })
+        .collect()
+}
+
+pub(in crate::chart) struct NetworkSpec<'a> {
+    pub(in crate::chart) kind: &'static str,
+    pub(in crate::chart) allow_self_loop: bool,
+    pub(in crate::chart) missing_link_value_err: Option<&'static str>,
+    pub(in crate::chart) require_positive_link_value: bool,
+    pub(in crate::chart) node_categories: Option<&'a [String]>,
+}
+
+pub(in crate::chart) struct ParsedNode {
+    pub(in crate::chart) name: String,
+    pub(in crate::chart) color: Option<Color>,
+    pub(in crate::chart) value: f32,
+    pub(in crate::chart) category: Option<usize>,
+}
+
+pub(in crate::chart) struct ParsedLink {
+    pub(in crate::chart) source: String,
+    pub(in crate::chart) target: String,
+    pub(in crate::chart) value: f32,
+}
+
+pub(in crate::chart) fn parse_network(
+    input_nodes: Vec<NodeInput>,
+    input_links: Vec<LinkInput>,
+    spec: NetworkSpec<'_>,
+) -> Result<(Vec<ParsedNode>, Vec<ParsedLink>), String> {
+    let mut seen_nodes = HashSet::new();
+    let mut nodes = Vec::new();
+    for node in input_nodes {
+        let (name, color, value, category) = match node {
+            NodeInput::Name(name) => (name, None, None, None),
+            NodeInput::Detailed {
+                name,
+                color,
+                value,
+                category,
+            } => (name, color, value, category),
+        };
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(format!("{} nodes require non-empty names", spec.kind));
+        }
+        if !seen_nodes.insert(name.clone()) {
+            return Err(format!("duplicate {} node {name}", spec.kind));
+        }
+        let node_value = if let Some(cats) = spec.node_categories {
+            let v = match value {
+                Some(v) => {
+                    let finite = parse_finite(v, "graph node value")?;
+                    if finite < 0.0 {
+                        return Err("graph node values must be nonnegative".into());
+                    }
+                    finite
+                }
+                None => 0.0,
+            };
+            if let Some(idx) = category
+                && !cats.is_empty()
+                && idx >= cats.len()
+            {
+                return Err(format!(
+                    "{} node {name} category {idx} is out of range",
+                    spec.kind
+                ));
+            }
+            v
+        } else {
+            0.0
+        };
+        nodes.push(ParsedNode {
+            name,
+            color: parse_optional_color(color.as_deref())?,
+            value: node_value,
+            category: spec.node_categories.is_some().then_some(category).flatten(),
+        });
+    }
+    let mut links = Vec::with_capacity(input_links.len());
+    for link in input_links {
+        let source = link.source.trim().to_owned();
+        let target = link.target.trim().to_owned();
+        if source.is_empty() || target.is_empty() {
+            return Err(format!(
+                "{} links require non-empty source and target",
+                spec.kind
+            ));
+        }
+        if !spec.allow_self_loop && source == target {
+            return Err(format!("{} links cannot self-loop on {source}", spec.kind));
+        }
+        let value = match link.value {
+            Some(raw_value) => {
+                let value = parse_finite(raw_value, &format!("{} link value", spec.kind))?;
+                if spec.require_positive_link_value {
+                    if value <= 0.0 {
+                        return Err(format!("{} link values must be positive", spec.kind));
+                    }
+                } else if value < 0.0 {
+                    return Err(format!("{} link values must be nonnegative", spec.kind));
+                }
+                value
+            }
+            None => match spec.missing_link_value_err {
+                Some(err) => return Err(err.to_owned()),
+                None => 0.0,
+            },
+        };
+        for endpoint in [&source, &target] {
+            if seen_nodes.insert(endpoint.clone()) {
+                nodes.push(ParsedNode {
+                    name: endpoint.clone(),
+                    color: None,
+                    value: 0.0,
+                    category: None,
+                });
+            }
+        }
+        links.push(ParsedLink {
+            source,
+            target,
+            value,
+        });
+    }
+    if nodes.len() > 64 {
+        return Err(format!("{} charts support at most 64 nodes", spec.kind));
+    }
+    Ok((nodes, links))
 }
 
 pub(super) fn parse_legend_str(raw: &str) -> Result<(Option<bool>, Option<Position>), String> {
@@ -283,7 +513,7 @@ pub(in crate::chart) fn apply_common_base(base: &mut charts_rs::ChartBase, commo
     }
 }
 
-pub(in crate::chart) fn apply_y_axis(
+fn apply_y_axis(
     y_axes: &mut Vec<YAxisConfig>,
     y_title: &str,
     y_min: Option<f32>,
@@ -355,52 +585,8 @@ pub(super) fn from_csv(source: &str) -> Result<Chart, String> {
         })
         .collect::<Result<_, _>>()?;
     Ok(Chart {
-        kind: None,
-        title: String::new(),
-        subtitle: String::new(),
-        x_title: String::new(),
-        y_title: String::new(),
-        unit: String::new(),
-        y_min: None,
-        y_max: None,
-        width: None,
-        height: None,
-        legend: None,
-        smooth: false,
-        show_values: false,
-        bins: None,
         categories,
         series,
-        value: None,
-        min: None,
-        max: None,
-        thresholds: Vec::new(),
-        sort: None,
-        totals: Vec::new(),
-        steps: Vec::new(),
-        nodes: Vec::new(),
-        links: Vec::new(),
-        items: Vec::new(),
-        bullets: Vec::new(),
-        candles: Vec::new(),
-        tasks: Vec::new(),
-        now: None,
-        periods: Vec::new(),
-        start_date: None,
-        end_date: None,
-        days: Vec::new(),
-        cards: Vec::new(),
-        columns: None,
-        sparkline_type: None,
-        link_gradient: None,
-        link_opacity: None,
-        start_angle: None,
-        orient: None,
-        layout: None,
-        edge_shape: None,
-        category_axis: None,
-        round_cap: None,
-        words: Vec::new(),
-        seed: None,
+        ..Default::default()
     })
 }

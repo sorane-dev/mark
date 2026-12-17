@@ -101,11 +101,14 @@ document, while page chrome and webfont delivery belong to the host.
   - `Renderer::render_with_extensions`, `Renderer::render_standalone_with_extensions`
     (alongside the existing `render_*_with_extensions` free functions)
   - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
-    FNV-1a key covering crate version, theme fingerprint, fence info, and source.
+    SHA-256 key covering crate version, active feature flags, theme fingerprint,
+    fence info, and source.
 - **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
   complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`, `./themes/*`).
   `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, and `fenceHtml`
-  accept `{ customFence, cache }` as an optional trailing `extensions` object.
+  accept `{ customFence, cache }` as an optional trailing `extensions` object,
+  and `builtinThemeYaml(name)` exposes the embedded `"light"` / `"dark"` preset
+  YAML from Rust (`Theme::builtin_yaml`).
 - **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
   Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
   theming, supporting `value`, `audience`, `manual-profile`, `heading-ids`,

@@ -3,22 +3,18 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Map, Value};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, format_utc_epoch, items, join_nonempty,
-    nonempty_attr, render_disclosure_view, repr, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, entries, format_utc_epoch, items,
+    join_nonempty, nonempty_attr, push_section, repr, value_with_lang,
 };
 
 const REDACTED_JWK_FIELDS: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 const TIMESTAMP_CLAIMS: &[&str] = &["exp", "nbf", "iat", "auth_time"];
 
 pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JWT inspection".into());
     let redact_raw = attribute(attrs, "redact").unwrap_or_default();
     let redacted_claims: Vec<&str> = redact_raw
@@ -71,6 +67,10 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
     for (key, value) in &header_map {
         let shown = if redacted_claims.iter().any(|r| r == key) {
             "<redacted>".to_owned()
+        } else if key == "jwk" && value.is_object() {
+            let mut sanitized = value.clone();
+            redact_jwk_object(&mut sanitized);
+            repr(&sanitized)
         } else {
             repr(value)
         };
@@ -79,13 +79,12 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
             cells: vec![Cell::Text(shown)],
         });
     }
-    if !header_entries.is_empty() {
-        sections.push(Section {
-            title: "Header".into(),
-            columns: vec!["Parameter".into(), "Value".into()],
-            entries: header_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Header",
+        &["Parameter", "Value"],
+        header_entries,
+    );
 
     let mut payload_entries = Vec::with_capacity(payload_map.len());
     for (key, value) in &payload_map {
@@ -103,19 +102,19 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
             cells: vec![Cell::Text(shown)],
         });
     }
-    if !payload_entries.is_empty() {
-        sections.push(Section {
-            title: "Payload claims".into(),
-            columns: vec!["Claim".into(), "Value".into()],
-            entries: payload_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Payload claims",
+        &["Claim", "Value"],
+        payload_entries,
+    );
 
     if !warnings.is_empty() {
-        sections.push(Section {
-            title: "Security notices".into(),
-            columns: vec!["Check".into(), "Detail".into()],
-            entries: warnings
+        push_section(
+            &mut sections,
+            "Security notices",
+            &["Check", "Detail"],
+            warnings
                 .iter()
                 .enumerate()
                 .map(|(idx, msg)| Entry {
@@ -123,33 +122,48 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
                     cells: vec![Cell::Text(msg.clone())],
                 })
                 .collect(),
-        });
+        );
     }
 
-    let lifetime = match (nbf.or(iat), exp) {
-        (Some(start), Some(end)) if end > start => format_duration(end - start),
-        _ => String::new(),
+    let is_redacted = |claim: &str| redacted_claims.contains(&claim);
+    let start_claim = if nbf.is_some() { "nbf" } else { "iat" };
+    let lifetime = if is_redacted("exp") || is_redacted(start_claim) {
+        String::new()
+    } else {
+        match (nbf.or(iat), exp) {
+            (Some(start), Some(end)) if end > start => {
+                format_duration(i128::from(end) - i128::from(start))
+            }
+            _ => String::new(),
+        }
     };
-    let alg_label = alg.unwrap_or_else(|| "missing".into());
-    let typ_label = header_map
-        .get("typ")
-        .and_then(Value::as_str)
-        .unwrap_or("JWT")
-        .to_owned();
-    let sub_label = payload_map.get("sub").map(repr).unwrap_or_default();
+    let alg_label = if is_redacted("alg") {
+        "<redacted>".into()
+    } else {
+        alg.unwrap_or_else(|| "missing".into())
+    };
+    let typ_label = if is_redacted("typ") {
+        "<redacted>".into()
+    } else {
+        header_map
+            .get("typ")
+            .and_then(Value::as_str)
+            .unwrap_or("JWT")
+            .to_owned()
+    };
+    let sub_label = if is_redacted("sub") {
+        if payload_map.contains_key("sub") {
+            "<redacted>".into()
+        } else {
+            String::new()
+        }
+    } else {
+        payload_map.get("sub").map(repr).unwrap_or_default()
+    };
     let sig_label = if signature_present {
         "Present (unverified)"
     } else {
         "Empty"
-    };
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "jwt",
-        source_label: source_label_for_lang("jwt"),
-        include_source,
     };
 
     let overview = [
@@ -161,14 +175,13 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
         ("Lifetime", lifetime.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "jwt", "jwt")
+        .render(&overview, &sections))
 }
 
 pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Web Key Set".into());
     let filter_kid = attribute(attrs, "kid");
     let filter_kty = attribute(attrs, "kty");
@@ -292,27 +305,25 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !key_entries.is_empty() {
-        sections.push(Section {
-            title: "Keys".into(),
-            columns: vec![
-                "Key ID".into(),
-                "Type".into(),
-                "Algorithm".into(),
-                "Use / Ops".into(),
-                "Parameters".into(),
-                "Secret material".into(),
-            ],
-            entries: key_entries,
-        });
-    }
-    if !sensitive_notes.is_empty() {
-        sections.push(Section {
-            title: "Security notices".into(),
-            columns: vec!["Key".into(), "Notice".into()],
-            entries: sensitive_notes,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Keys",
+        &[
+            "Key ID",
+            "Type",
+            "Algorithm",
+            "Use / Ops",
+            "Parameters",
+            "Secret material",
+        ],
+        key_entries,
+    );
+    push_section(
+        &mut sections,
+        "Security notices",
+        &["Key", "Notice"],
+        sensitive_notes,
+    );
 
     let total_str = keys.len().to_string();
     let redaction_status = if redacted_any {
@@ -321,13 +332,14 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
         "Public parameters only"
     };
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("jwks"),
-        include_source,
+    let redacted_source;
+    let (disclosed_source, effective_lang) = if redacted_any {
+        let mut sanitized = root.clone();
+        redact_jwks_value(&mut sanitized);
+        redacted_source = serde_json::to_string_pretty(&sanitized).unwrap_or_else(|_| "{}".into());
+        (redacted_source.as_str(), "json")
+    } else {
+        (source, src_lang)
     };
 
     let overview = [
@@ -335,9 +347,31 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
         ("Secret handling", redaction_status),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, disclosed_source, effective_lang, "jwks")
+        .render(&overview, &sections))
+}
+
+fn redact_jwk_object(value: &mut Value) {
+    if let Some(map) = value.as_object_mut() {
+        for &field in REDACTED_JWK_FIELDS {
+            if let Some(slot) = map.get_mut(field)
+                && !slot.is_null()
+            {
+                *slot = Value::String("<redacted>".into());
+            }
+        }
+    }
+}
+
+fn redact_jwks_value(root: &mut Value) {
+    if let Some(keys) = root.get_mut("keys").and_then(Value::as_array_mut) {
+        for key in keys {
+            redact_jwk_object(key);
+        }
+    } else {
+        redact_jwk_object(root);
+    }
 }
 
 struct ParsedJwtInput {
@@ -353,16 +387,18 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
         return Err("expected a compact JWT or structured header/payload mapping".into());
     }
 
-    let unbearer = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+    let unbearer = if trimmed
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bearer "))
+    {
         trimmed[7..].trim()
     } else {
         trimmed
     };
 
     let segments: Vec<&str> = unbearer.split('.').collect();
-    if !unbearer.starts_with('{')
-        && segments.len() == 3
-        && !segments[0].contains(char::is_whitespace)
+    if !unbearer.starts_with('{') && segments.len() == 3 && !unbearer.contains(char::is_whitespace)
     {
         if segments[0].is_empty() || segments[1].is_empty() {
             return Err("compact JWT requires non-empty header and payload segments".into());
@@ -388,7 +424,12 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
             let _ = decode_base64url(segments[2])
                 .map_err(|err| format!("invalid JWT signature encoding: {err}"))?;
         }
-        let alg = header.get("alg").and_then(Value::as_str).map(str::to_owned);
+        let alg = header
+            .get("alg")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         return Ok(ParsedJwtInput {
             header,
             payload,
@@ -418,6 +459,8 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
     let alg = entries(obj.get("header").unwrap_or(&Value::Null))
         .find(|(k, _)| *k == "alg")
         .and_then(|(_, v)| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_owned);
     Ok(ParsedJwtInput {
         header,
@@ -444,9 +487,14 @@ fn claim_i64(value: Option<&Value>) -> Option<i64> {
     let val = value?;
     val.as_i64()
         .or_else(|| val.as_u64().and_then(|u| i64::try_from(u).ok()))
+        .or_else(|| {
+            val.as_f64()
+                .filter(|f| f.is_finite() && *f >= i64::MIN as f64 && *f < i64::MAX as f64)
+                .map(|f| f.trunc() as i64)
+        })
 }
 
-fn format_duration(mut secs: i64) -> String {
+fn format_duration(mut secs: i128) -> String {
     let days = secs / 86_400;
     secs %= 86_400;
     let hours = secs / 3_600;

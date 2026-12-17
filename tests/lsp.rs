@@ -1041,12 +1041,19 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
         "```sheet\n",
         "banner: Executive Summary\n",
         "```\n\n",
-        "```pol\n",
-        "```over\n",
-        "C_POL: @p\n",
-        ":::include s\n",
-        "C_INC2: {{include:s\n",
-        ":::only s\n",
+    );
+    let typing_text = format!(
+        "{main_text}{}",
+        concat!(
+            "```pol\n",
+            "```\n\n",
+            "```over\n",
+            "```\n\n",
+            "C_POL: @p\n",
+            ":::include s\n",
+            "C_INC2: {{include:s\n",
+            ":::only s\n",
+        )
     );
 
     std::fs::write(&policies_path, policies_text).unwrap();
@@ -1114,6 +1121,19 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
     assert!(!codes.contains(&"unresolved-include"), "{codes:?}");
     assert!(!codes.contains(&"circular-include"), "{codes:?}");
 
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": main_uri, "version": 2 },
+                "contentChanges": [{ "text": typing_text }]
+            }
+        }),
+    );
+    let _typing_diag = read_msg(&mut reader);
+
     // Fence completions: policy*, sheet*, overview-sheet
     send_msg(
         &mut writer,
@@ -1123,7 +1143,7 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
             "method": "textDocument/completion",
             "params": {
                 "textDocument": { "uri": main_uri },
-                "position": find_pos_after(main_text, "```pol")
+                "position": find_pos_after(&typing_text, "```pol")
             }
         }),
     );
@@ -1146,7 +1166,7 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
             "method": "textDocument/completion",
             "params": {
                 "textDocument": { "uri": main_uri },
-                "position": find_pos_after(main_text, "```over")
+                "position": find_pos_after(&typing_text, "```over")
             }
         }),
     );
@@ -1183,23 +1203,23 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
 
     // Completions: @policy:, policy-refs body, :::include, {{include:}}, :::only
     for (req_id, pos, expected) in [
-        (5, find_pos_after(main_text, "C_POL: @p"), "policy:POL-1"),
+        (5, find_pos_after(&typing_text, "C_POL: @p"), "policy:POL-1"),
         (
             6,
-            find_pos_after(main_text, "```policy-refs\n- POL-2\n- "),
+            find_pos_after(&typing_text, "```policy-refs\n- POL-2\n- "),
             "POL-1",
         ),
         (
             7,
-            find_pos_after(main_text, ":::include s"),
+            find_pos_after(&typing_text, ":::include s"),
             "snippets/tip.md",
         ),
         (
             8,
-            find_pos_after(main_text, "C_INC2: {{include:s"),
+            find_pos_after(&typing_text, "C_INC2: {{include:s"),
             "snippets/tip.md",
         ),
-        (9, find_pos_after(main_text, ":::only s"), "slides"),
+        (9, find_pos_after(&typing_text, ":::only s"), "slides"),
     ] {
         send_msg(
             &mut writer,
@@ -1225,6 +1245,19 @@ fn lsp_single_source_policy_sheet_include_and_target_support() {
             "req {req_id} missing {expected} in {labels:?}"
         );
     }
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": main_uri, "version": 3 },
+                "contentChanges": [{ "text": main_text }]
+            }
+        }),
+    );
+    let _restored_diag = read_msg(&mut reader);
 
     // Cross-file definitions
     for (req_id, needle, expected_uri) in [
@@ -1773,6 +1806,809 @@ fn lsp_phase3_references_rename_inlay_links_folding_and_incremental_sync() {
     send_msg(
         &mut writer,
         &json!({ "jsonrpc": "2.0", "id": 15, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
+
+#[test]
+fn lsp_loads_workspace_config_merges_settings_guards_didchange_and_skips_inline_code_and_closing_fences()
+ {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base =
+        std::env::temp_dir().join(format!("sorane-lsp-p123-{}-{unique}", std::process::id()));
+    let cwd_dir = base.join("other-cwd");
+    let ws_dir = base.join("workspace");
+    std::fs::create_dir_all(&cwd_dir).unwrap();
+    std::fs::create_dir_all(ws_dir.join("vars")).unwrap();
+    let _guard = LspTempDir(base.clone());
+
+    std::fs::write(
+        ws_dir.join("sorane-mark.toml"),
+        concat!(
+            "vars_files = [\"vars/ws.yaml\"]\n\n",
+            "[options.vars]\n",
+            "from_file = \"OverrideMe\"\n",
+            "keep_opt = \"KeepMe\"\n\n",
+            "[lint.rules]\n",
+            "broken-fragment-link = \"error\"\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(ws_dir.join("vars/ws.yaml"), "from_file: \"LoadedFromWs\"\n").unwrap();
+
+    let doc_path = ws_dir.join("doc.md");
+    let initial = concat!(
+        "---\n",
+        "vars:\n",
+        "  title: \"Orig\"\n",
+        "---\n\n",
+        "# Top {#sec-a}\n\n",
+        "Vars: {{vars.from_file}} {{vars.keep_opt}} {{vars.init_only}} {{vars.title}}\n",
+        "Code: `{{vars.title}}` `@policy:P-1` `[x](#sec-a)`\n",
+        "Real: @policy:P-1 [link](#sec-a) [broken](#missing)\n\n",
+        "```policy\n",
+        "id: P-1\n",
+        "title: Rule One\n",
+        "```\n\n",
+        "```cs\n",
+        "```\n\n",
+        "```async\n",
+        "```\n\n",
+        "```ad\n",
+        "```\n\n",
+        "```db\n",
+        "```\n\n",
+        "```icalend\n",
+        "```\n\n",
+        "```rust\n",
+        "fn main() {}\n",
+        "```\n",
+    );
+    std::fs::write(&doc_path, initial).unwrap();
+    let doc_uri = path_to_uri(&doc_path);
+
+    // Spawn outside ws_dir so config must come from initialize rootUri.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .current_dir(&cwd_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "rootUri": path_to_uri(&ws_dir),
+                "initializationOptions": {
+                    "unknownTopLevelKey": { "ignored": true },
+                    "options": {
+                        "vars": { "init_only": "FromInit" }
+                    }
+                },
+                "capabilities": {}
+            }
+        }),
+    );
+    let _init = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": doc_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": initial
+                }
+            }
+        }),
+    );
+    let open_diag = read_msg(&mut reader);
+    let open_diags = open_diag["params"]["diagnostics"].as_array().unwrap();
+    let broken_diag = open_diags
+        .iter()
+        .find(|d| d["code"] == "broken-fragment-link")
+        .expect("workspace lint rule should apply on open");
+    assert_eq!(broken_diag["severity"], 1);
+
+    // Partial didChangeConfiguration preserves ws config vars & broken-fragment-link rule.
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeConfiguration",
+            "params": {
+                "settings": {
+                    "options": { "vars": { "runtime": "Added" } },
+                    "lint": { "rules": { "draft-marker": "error" } }
+                }
+            }
+        }),
+    );
+    let cfg_diag = read_msg(&mut reader);
+    let cfg_diags = cfg_diag["params"]["diagnostics"].as_array().unwrap();
+    assert!(
+        cfg_diags
+            .iter()
+            .any(|d| d["code"] == "broken-fragment-link" && d["severity"] == 1),
+        "partial lint update wiped prior rule: {cfg_diags:?}"
+    );
+
+    // Check merged vars on hover: ws.yaml + options.vars + initializationOptions.
+    for (needle, expected) in [
+        ("vars.from_file", "LoadedFromWs"),
+        ("vars.keep_opt", "KeepMe"),
+        ("vars.init_only", "FromInit"),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": { "uri": doc_uri },
+                    "position": find_pos(initial, needle)
+                }
+            }),
+        );
+        let h = read_msg(&mut reader);
+        let val = h["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(val.contains(expected), "hover for {needle}: {h}");
+    }
+
+    // Malformed didChange (inverted range & invalid range type) must NOT wipe document.
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": doc_uri, "version": 2 },
+                "contentChanges": [{
+                    "range": {
+                        "start": { "line": 5, "character": 4 },
+                        "end": { "line": 5, "character": 1 }
+                    },
+                    "text": "WIPED"
+                }]
+            }
+        }),
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": doc_uri, "version": 3 },
+                "contentChanges": [{
+                    "range": "not-an-object",
+                    "text": "WIPED"
+                }]
+            }
+        }),
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "textDocument/documentSymbol",
+            "params": { "textDocument": { "uri": doc_uri } }
+        }),
+    );
+    let syms = read_msg(&mut reader);
+    assert!(
+        syms["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"].as_str().is_some_and(|n| n.contains("Top"))),
+        "document corrupted by malformed didChange: {syms}"
+    );
+
+    // prepareRename must ignore tokens inside inline code spans.
+    for code_needle in ["{{vars.title}}", "@policy:P-1", "#sec-a"] {
+        let code_line_offset = initial.find("Code: ").unwrap();
+        let rel = initial[code_line_offset..].find(code_needle).unwrap();
+        let abs = code_line_offset + rel + 2;
+        let before = &initial[..abs];
+        let pos = json!({
+            "line": before.bytes().filter(|&b| b == b'\n').count(),
+            "character": initial[before.rfind('\n').map_or(0, |p| p + 1)..abs].chars().map(char::len_utf16).sum::<usize>()
+        });
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "textDocument/prepareRename",
+                "params": {
+                    "textDocument": { "uri": doc_uri },
+                    "position": pos
+                }
+            }),
+        );
+        let prep = read_msg(&mut reader);
+        assert!(
+            prep["result"].is_null(),
+            "prepareRename unexpectedly accepted inline code for {code_needle}: {prep}"
+        );
+    }
+
+    // Rename real @policy:P-1 -> edits real def & real ref, skips `@policy:P-1` in code.
+    let real_policy_pos = {
+        let off = initial.find("Real: @policy:P-1").unwrap() + "Real: @policy:P".len();
+        let before = &initial[..off];
+        json!({
+            "line": before.bytes().filter(|&b| b == b'\n').count(),
+            "character": initial[before.rfind('\n').map_or(0, |p| p + 1)..off].chars().map(char::len_utf16).sum::<usize>()
+        })
+    };
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 23,
+            "method": "textDocument/rename",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": real_policy_pos,
+                "newName": "P-2"
+            }
+        }),
+    );
+    let pol_rename = read_msg(&mut reader);
+    let pol_edits = pol_rename["result"]["changes"][&doc_uri]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        pol_edits.len(),
+        2,
+        "expected only real def+ref: {pol_rename}"
+    );
+    let code_line = initial[..initial.find("Code: ").unwrap()]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count() as u64;
+    assert!(
+        pol_edits
+            .iter()
+            .all(|e| e["range"]["start"]["line"].as_u64() != Some(code_line)),
+        "inline code line touched by rename: {pol_edits:?}"
+    );
+
+    // Rename real #sec-a -> skips `[x](#sec-a)` in inline code.
+    let real_anchor_pos = {
+        let off = initial.find("# Top {#sec-a}").unwrap() + "# Top {#".len();
+        let before = &initial[..off];
+        json!({
+            "line": before.bytes().filter(|&b| b == b'\n').count(),
+            "character": initial[before.rfind('\n').map_or(0, |p| p + 1)..off].chars().map(char::len_utf16).sum::<usize>()
+        })
+    };
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 24,
+            "method": "textDocument/rename",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": real_anchor_pos,
+                "newName": "sec-b"
+            }
+        }),
+    );
+    let anc_rename = read_msg(&mut reader);
+    let anc_edits = anc_rename["result"]["changes"][&doc_uri]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        anc_edits.len(),
+        2,
+        "expected def+real link only: {anc_rename}"
+    );
+    assert!(
+        anc_edits
+            .iter()
+            .all(|e| e["range"]["start"]["line"].as_u64() != Some(code_line)),
+        "inline code anchor touched by rename: {anc_edits:?}"
+    );
+
+    // Rename real {{vars.title}} -> skips `{{vars.title}}` in inline code.
+    let real_var_pos = {
+        let off = initial.find("Vars: ").unwrap()
+            + "Vars: {{vars.from_file}} {{vars.keep_opt}} {{vars.init_only}} {{vars.t".len();
+        let before = &initial[..off];
+        json!({
+            "line": before.bytes().filter(|&b| b == b'\n').count(),
+            "character": initial[before.rfind('\n').map_or(0, |p| p + 1)..off].chars().map(char::len_utf16).sum::<usize>()
+        })
+    };
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 29,
+            "method": "textDocument/rename",
+            "params": {
+                "textDocument": { "uri": doc_uri },
+                "position": real_var_pos,
+                "newName": "heading_title"
+            }
+        }),
+    );
+    let var_rename = read_msg(&mut reader);
+    let var_edits = var_rename["result"]["changes"][&doc_uri]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        var_edits.len(),
+        2,
+        "expected front matter def+real placeholder only: {var_rename}"
+    );
+    assert!(
+        var_edits
+            .iter()
+            .all(|e| e["range"]["start"]["line"].as_u64() != Some(code_line)),
+        "inline code var touched by rename: {var_edits:?}"
+    );
+
+    // Completions: csv, asyncapi, adr, dbml, icalendar preview, and nothing on closing fence.
+    for (needle, want_label, forbid_label) in [
+        ("```cs", "csv", Some("csv preview")),
+        ("```async", "asyncapi", Some("asyncapi preview")),
+        ("```ad", "adr", None),
+        ("```db", "dbml", None),
+        ("```icalend", "icalendar preview", None),
+    ] {
+        send_msg(
+            &mut writer,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 25,
+                "method": "textDocument/completion",
+                "params": {
+                    "textDocument": { "uri": doc_uri },
+                    "position": find_pos_after(initial, needle)
+                }
+            }),
+        );
+        let resp = read_msg(&mut reader);
+        let labels: Vec<&str> = resp["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&want_label),
+            "missing {want_label} in {labels:?}"
+        );
+        if let Some(bad) = forbid_label {
+            assert!(!labels.contains(&bad), "unexpected {bad} in {labels:?}");
+        }
+    }
+
+    // Closing ``` of the final ```rust block must NOT offer completions or hover.
+    let closing_pos = find_pos_after(initial, "fn main() {}\n```");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 26,
+            "method": "textDocument/completion",
+            "params": { "textDocument": { "uri": doc_uri }, "position": closing_pos }
+        }),
+    );
+    let close_comp = read_msg(&mut reader);
+    let close_arr = close_comp["result"].as_array().unwrap();
+    assert!(
+        !close_arr.iter().any(|i| i["label"] == "mermaid"),
+        "closing fence offered fence completions: {close_arr:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 27,
+            "method": "textDocument/hover",
+            "params": { "textDocument": { "uri": doc_uri }, "position": closing_pos }
+        }),
+    );
+    let close_hover = read_msg(&mut reader);
+    assert!(close_hover["result"].is_null(), "{close_hover}");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 28, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
+
+struct LspTempWorkspace {
+    dir: std::path::PathBuf,
+}
+
+impl LspTempWorkspace {
+    fn new(prefix: &str) -> Self {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let raw = std::env::temp_dir().join(format!("sorane_lsp_{prefix}_{pid}_{seq}"));
+        let _ = std::fs::remove_dir_all(&raw);
+        std::fs::create_dir_all(&raw).unwrap();
+        let dir = raw.canonicalize().unwrap_or(raw);
+        Self { dir }
+    }
+
+    fn write(&self, rel: &str, content: &str) -> std::path::PathBuf {
+        let path = self.dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn uri_for(&self, rel: &str) -> String {
+        format!("file://{}", self.dir.join(rel).display())
+    }
+
+    fn root_uri(&self) -> String {
+        format!("file://{}", self.dir.display())
+    }
+}
+
+impl Drop for LspTempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn read_publish_diagnostics(reader: &mut impl BufRead, expected_uri: &str) -> Vec<Value> {
+    loop {
+        let msg = read_msg(reader);
+        if msg["method"] == "textDocument/publishDiagnostics"
+            && msg["params"]["uri"] == expected_uri
+        {
+            return msg["params"]["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+}
+
+#[test]
+fn lsp_incremental_cross_file_diagnostics_cover_links_policies_and_includes() {
+    let ws = LspTempWorkspace::new("inc_cross");
+    ws.write(
+        "defs.md",
+        "# Definitions\n\n```policy\n- id: POL-EXT\n  title: External Policy\n```\n",
+    );
+    ws.write("other.md", "# Other Doc\n\n## Target Heading\n");
+    ws.write("cycle.md", "# Cycle Target\n\n:::include entry.md\n:::\n");
+
+    let clean_entry = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-EXT.\n\n",
+        "[Valid Link](other.md#target-heading)\n\n",
+        "[[other#Target Heading]]\n\n",
+        "```policy-refs\nPOL-EXT\n```\n\n",
+        ":::include other.md\n:::\n",
+    );
+    ws.write("entry.md", clean_entry);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "rootUri": ws.root_uri(),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(init_resp["id"], 1);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    let entry_uri = ws.uri_for("entry.md");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": entry_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": clean_entry
+                }
+            }
+        }),
+    );
+    let clean_diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert!(
+        clean_diags.is_empty(),
+        "expected no diagnostics for clean workspace links/policies/includes, got: {clean_diags:?}"
+    );
+
+    // Introduce every cross-file diagnostic + local duplicate policy via didChange.
+    let broken_entry = concat!(
+        "# Entry\n\n",
+        "[Broken Relative](missing.md)\n\n",
+        "[Broken Fragment](other.md#missing-anchor)\n\n",
+        "[[missing-note]]\n\n",
+        "[[other#Missing Heading]]\n\n",
+        "```policy\n- id: POL-EXT\n  title: Cross File Dup\n- id: POL-DUP\n  title: Local First\n- id: POL-DUP\n  title: Local Second\n```\n\n",
+        "```policy-refs\nPOL-EXT\nPOL-MISSING\n```\n\n",
+        ":::include missing-inc.md\n:::\n\n",
+        ":::include cycle.md\n:::\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 2 },
+                "contentChanges": [{ "text": broken_entry }]
+            }
+        }),
+    );
+    let diags = read_publish_diagnostics(&mut reader, &entry_uri);
+
+    let has_code = |code: &str, needle: &str| {
+        diags
+            .iter()
+            .any(|d| d["code"] == code && d["message"].as_str().is_some_and(|m| m.contains(needle)))
+    };
+
+    assert!(
+        has_code("broken-relative-link", "missing.md"),
+        "missing relative md link diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-relative-link", "missing-note"),
+        "missing wiki note diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-fragment-link", "missing-anchor"),
+        "missing cross-file md fragment diag in {diags:?}"
+    );
+    assert!(
+        has_code("broken-fragment-link", "Missing Heading"),
+        "missing cross-file wiki fragment diag in {diags:?}"
+    );
+    assert!(
+        has_code("duplicate-policy-id", "POL-EXT") && has_code("duplicate-policy-id", "defs.md"),
+        "missing cross-file duplicate policy diag in {diags:?}"
+    );
+    assert!(
+        has_code("duplicate-policy-id", "POL-DUP"),
+        "missing local duplicate policy diag in {diags:?}"
+    );
+    assert!(
+        has_code("unresolved-policy-ref", "POL-MISSING"),
+        "missing unresolved policy ref diag in {diags:?}"
+    );
+    assert!(
+        !has_code("unresolved-policy-ref", "POL-EXT"),
+        "POL-EXT should stay resolved in workspace: {diags:?}"
+    );
+    assert!(
+        has_code("unresolved-include", "missing-inc.md"),
+        "missing unresolved include diag in {diags:?}"
+    );
+    assert!(
+        !has_code("unresolved-include", "cycle.md"),
+        "cycle.md exists in workspace and should not be unresolved-include: {diags:?}"
+    );
+    assert!(
+        has_code("circular-include", "cycle.md"),
+        "missing circular include diag in {diags:?}"
+    );
+
+    // Fix entry incrementally (full range replacement) and confirm diagnostics clear.
+    let end_line = broken_entry.bytes().filter(|&b| b == b'\n').count() as u32;
+    let last_line_start = broken_entry.rfind('\n').map_or(0, |p| p + 1);
+    let end_char: u32 = broken_entry[last_line_start..]
+        .chars()
+        .map(|c| c.len_utf16() as u32)
+        .sum();
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 3 },
+                "contentChanges": [{
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": end_line, "character": end_char }
+                    },
+                    "text": clean_entry
+                }]
+            }
+        }),
+    );
+    let fixed_diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert!(
+        fixed_diags.is_empty(),
+        "expected diagnostics to clear after fixing entry, got: {fixed_diags:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
+
+#[test]
+fn lsp_incremental_diagnostics_work_beyond_200_workspace_files() {
+    let ws = LspTempWorkspace::new("over_200");
+    for i in 0..204 {
+        ws.write(
+            &format!("note-{i:03}.md"),
+            &format!("# Note {i}\n\nBody for note {i}.\n"),
+        );
+    }
+    ws.write(
+        "note-204.md",
+        "# Deep Target\n\n## Deep Heading\n\n```policy\n- id: POL-204\n  title: Policy Beyond 200\n```\n",
+    );
+
+    let entry_text = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-204.\n\n",
+        "[Valid Deep Link](note-204.md#deep-heading)\n\n",
+        "[Broken Deep Link](does-not-exist.md)\n",
+    );
+    ws.write("entry.md", entry_text);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut writer = BufWriter::new(child.stdin.take().unwrap());
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "rootUri": ws.root_uri(),
+                "capabilities": {}
+            }
+        }),
+    );
+    let init_resp = read_msg(&mut reader);
+    assert_eq!(init_resp["id"], 1);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    let entry_uri = ws.uri_for("entry.md");
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": entry_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": entry_text
+                }
+            }
+        }),
+    );
+    let diags = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert_eq!(
+        diags.len(),
+        1,
+        "expected only the single broken relative link in >200-file workspace, got: {diags:?}"
+    );
+    assert_eq!(diags[0]["code"], "broken-relative-link");
+
+    // Incremental didChange adding a broken cross-file fragment in the 206-file workspace.
+    let updated_entry = concat!(
+        "# Entry\n\n",
+        "Reference @policy:POL-204.\n\n",
+        "[Valid Deep Link](note-204.md#deep-heading)\n\n",
+        "[Broken Deep Frag](note-204.md#missing-anchor)\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": entry_uri, "version": 2 },
+                "contentChanges": [{ "text": updated_entry }]
+            }
+        }),
+    );
+    let diags2 = read_publish_diagnostics(&mut reader, &entry_uri);
+    assert_eq!(
+        diags2.len(),
+        1,
+        "expected only broken-fragment-link after fixing relative link, got: {diags2:?}"
+    );
+    assert_eq!(diags2[0]["code"], "broken-fragment-link");
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
     );
     let _shutdown = read_msg(&mut reader);
     send_msg(

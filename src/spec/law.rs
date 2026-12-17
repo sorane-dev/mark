@@ -8,13 +8,12 @@ use serde_json::Value;
 use crate::{
     disclosure::{
         Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        render_disclosure_view, render_source_only, source_label_for_lang,
     },
     fence::{attribute, nonempty_attr, parse_xml, table},
     inline::escape,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, detect_source_lang, repr, value_with_lang};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr, value_with_lang};
 
 const MAX_XML_NODES: u32 = 8_192;
 const MAX_SUBITEM_DEPTH: usize = 16;
@@ -99,18 +98,55 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     } else {
         detect_source_lang(source)
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(language),
+    let spec_layout = SpecLayout {
+        layout: match layout {
+            LawLayout::Source => Layout::Source,
+            LawLayout::Tree => Layout::Tree,
+            LawLayout::Table | LawLayout::Provision => Layout::Table,
+        },
         include_source,
     };
+    let view = spec_layout.view(&title, source, source_lang, language);
 
-    match layout {
-        LawLayout::Source => Ok(render_source_only(&config)),
-        LawLayout::Tree => {
+    if layout == LawLayout::Provision {
+        return Ok(render_provision_html(
+            &doc,
+            &title,
+            &view.config,
+            include_source,
+        ));
+    }
+
+    view.render_with_table(
+        |html| {
+            let mut rows = Vec::new();
+            for article in &doc.articles {
+                let art_label = format_article_heading(article);
+                if article.paragraphs.is_empty() {
+                    rows.push(vec![art_label, String::new(), String::new(), String::new()]);
+                    continue;
+                }
+                for (p_idx, para) in article.paragraphs.iter().enumerate() {
+                    let p_label = if para.num_label.is_empty() {
+                        format!("{}", p_idx + 1)
+                    } else {
+                        para.num_label.clone()
+                    };
+                    if !para.text.is_empty() || para.items.is_empty() {
+                        rows.push(vec![
+                            art_label.clone(),
+                            p_label.clone(),
+                            String::new(),
+                            para.text.clone(),
+                        ]);
+                    }
+                    push_item_rows(&art_label, &p_label, "", &para.items, &mut rows);
+                }
+            }
+            *html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
+            Ok(())
+        },
+        || {
             let mut overview = Vec::new();
             if let Some(law_num) = &doc.law_num {
                 overview.push(("Law Number", law_num.as_str()));
@@ -132,65 +168,38 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             };
                             let mut cells = vec![Cell::Text(para.text.clone())];
                             if !para.items.is_empty() {
-                                let items_summary = para
-                                    .items
-                                    .iter()
-                                    .map(|item| {
-                                        if item.title.is_empty() {
-                                            item.text.clone()
-                                        } else {
-                                            format!("{} {}", item.title, item.text)
-                                        }
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                                cells.push(Cell::Text(items_summary));
+                                let mut item_lines = Vec::new();
+                                append_tree_items(&para.items, 0, &mut item_lines);
+                                cells.push(Cell::Text(item_lines.join("\n")));
                             }
                             Entry { name: label, cells }
                         })
                         .collect();
-                    Section {
-                        title: heading,
-                        columns: vec!["Paragraph".into(), "Text".into(), "Items".into()],
-                        entries,
-                    }
+                    Section::new(heading, &["Paragraph", "Text", "Items"], entries)
                 })
                 .collect();
-            Ok(render_disclosure_view(
-                Layout::Tree,
-                &config,
-                &overview,
-                &sections,
-            ))
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
+}
+
+fn append_tree_items(items: &[LawItem], depth: usize, lines: &mut Vec<String>) {
+    if depth >= 16 {
+        return;
+    }
+    let indent = "  ".repeat(depth);
+    for item in items {
+        let label = if item.title.is_empty() {
+            item.text.clone()
+        } else if item.text.is_empty() {
+            item.title.clone()
+        } else {
+            format!("{} {}", item.title, item.text)
+        };
+        if !label.is_empty() {
+            lines.push(format!("{indent}{label}"));
         }
-        LawLayout::Table => {
-            let mut rows = Vec::new();
-            for article in &doc.articles {
-                let art_label = format_article_heading(article);
-                for (p_idx, para) in article.paragraphs.iter().enumerate() {
-                    let p_label = if para.num_label.is_empty() {
-                        format!("{}", p_idx + 1)
-                    } else {
-                        para.num_label.clone()
-                    };
-                    if !para.text.is_empty() || para.items.is_empty() {
-                        rows.push(vec![
-                            art_label.clone(),
-                            p_label.clone(),
-                            String::new(),
-                            para.text.clone(),
-                        ]);
-                    }
-                    push_item_rows(&art_label, &p_label, "", &para.items, &mut rows);
-                }
-            }
-            let mut html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        LawLayout::Provision => Ok(render_provision_html(&doc, &title, &config, include_source)),
+        append_tree_items(&item.subitems, depth + 1, lines);
     }
 }
 
@@ -237,30 +246,41 @@ fn render_provision_html(
             .unwrap();
         }
         html.push_str("<div class=\"law-body\">\n");
-        for (p_idx, para) in article.paragraphs.iter().enumerate() {
-            html.push_str("<div class=\"law-paragraph\"><p>");
-            if p_idx == 0 && !article.title.trim().is_empty() {
-                write!(
+        if article.paragraphs.is_empty() {
+            if !article.title.trim().is_empty() {
+                writeln!(
                     html,
-                    "<strong class=\"law-article-title\">{}</strong> ",
+                    "<div class=\"law-paragraph\"><p><strong class=\"law-article-title\">{}</strong></p></div>",
                     escape(article.title.trim())
                 )
                 .unwrap();
             }
-            if !para.num_label.trim().is_empty() {
-                write!(
-                    html,
-                    "<span class=\"law-paragraph-num\">{}</span> ",
-                    escape(para.num_label.trim())
-                )
-                .unwrap();
+        } else {
+            for (p_idx, para) in article.paragraphs.iter().enumerate() {
+                html.push_str("<div class=\"law-paragraph\"><p>");
+                if p_idx == 0 && !article.title.trim().is_empty() {
+                    write!(
+                        html,
+                        "<strong class=\"law-article-title\">{}</strong> ",
+                        escape(article.title.trim())
+                    )
+                    .unwrap();
+                }
+                if !para.num_label.trim().is_empty() {
+                    write!(
+                        html,
+                        "<span class=\"law-paragraph-num\">{}</span> ",
+                        escape(para.num_label.trim())
+                    )
+                    .unwrap();
+                }
+                html.push_str(&escape(para.text.trim()));
+                html.push_str("</p>\n");
+                if !para.items.is_empty() {
+                    append_items_html(&mut html, &para.items, false);
+                }
+                html.push_str("</div>\n");
             }
-            html.push_str(&escape(para.text.trim()));
-            html.push_str("</p>\n");
-            if !para.items.is_empty() {
-                append_items_html(&mut html, &para.items, false);
-            }
-            html.push_str("</div>\n");
         }
         html.push_str("</div>\n</article>\n");
     }
@@ -329,7 +349,16 @@ fn format_article_heading(article: &LawArticle) -> String {
 }
 
 fn count_rows(doc: &LawDoc, budget: &mut usize) -> Result<(), String> {
+    if doc.articles.len() > MAX_SPEC_ROWS {
+        return Err(format!("legal document exceeds {MAX_SPEC_ROWS} articles"));
+    }
     for article in &doc.articles {
+        if article.paragraphs.is_empty() {
+            *budget = budget
+                .checked_sub(1)
+                .ok_or_else(|| format!("legal document exceeds {MAX_SPEC_ROWS} rows"))?;
+            continue;
+        }
         for para in &article.paragraphs {
             *budget = budget
                 .checked_sub(1)
@@ -524,19 +553,26 @@ fn child_sentence_text(parent: Node<'_, '_>, sentence_tag: &str) -> String {
 }
 
 fn collect_clean_text(node: Node<'_, '_>) -> String {
-    fn walk(node: Node<'_, '_>, out: &mut String) {
-        if node.is_element() && matches!(node.tag_name().name(), "Rt" | "Rp") {
-            return;
+    const MAX_XML_DEPTH: usize = 64;
+    let mut out = String::new();
+    let mut stack = vec![(node, 0usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if current.is_element() && matches!(current.tag_name().name(), "Rt" | "Rp") {
+            continue;
         }
-        if let Some(text) = node.text() {
+        if current.is_text()
+            && let Some(text) = current.text()
+        {
             out.push_str(text);
         }
-        for child in node.children() {
-            walk(child, out);
+        if depth >= MAX_XML_DEPTH {
+            continue;
+        }
+        let mut children: Vec<_> = current.children().collect();
+        while let Some(child) = children.pop() {
+            stack.push((child, depth + 1));
         }
     }
-    let mut out = String::new();
-    walk(node, &mut out);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

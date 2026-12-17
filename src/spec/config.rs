@@ -2,12 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use super::{
+    Cell, Entry, Layout, MAX_SPEC_ROWS, Rendered, Section, SpecLayout, attribute, bool_attr,
+    nonempty_attr,
 };
-
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
 
 const SENSITIVE_KEY_TOKENS: &[&str] = &[
     "SECRET",
@@ -27,20 +25,36 @@ const SENSITIVE_KEY_TOKENS: &[&str] = &[
     "MASTER_KEY",
 ];
 
-pub(super) fn parse_mask_attr(attrs: &str) -> Result<bool, String> {
-    match attribute(attrs, "mask").as_deref() {
-        None | Some("true") => Ok(true),
-        Some("false") => Ok(false),
-        Some(_) => Err("expected mask=true or false".into()),
+fn normalize_secret_byte(byte: u8) -> u8 {
+    match byte {
+        b'-' | b'.' => b'_',
+        _ => byte.to_ascii_uppercase(),
     }
+}
+
+pub(super) fn is_sensitive_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    SENSITIVE_KEY_TOKENS.iter().any(|tok| {
+        let token = tok.as_bytes();
+        bytes.len() >= token.len()
+            && bytes.windows(token.len()).any(|window| {
+                window
+                    .iter()
+                    .zip(token.iter())
+                    .all(|(&actual, &expected)| normalize_secret_byte(actual) == expected)
+            })
+    })
+}
+
+pub(super) fn is_sensitive_secret(key: &str, value: &str) -> bool {
+    (!value.is_empty() && is_sensitive_key(key)) || url_password_span(value).is_some()
 }
 
 pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (String, bool) {
     if !mask {
         return (value.to_owned(), false);
     }
-    let upper = key.to_ascii_uppercase();
-    if !value.is_empty() && SENSITIVE_KEY_TOKENS.iter().any(|tok| upper.contains(tok)) {
+    if !value.is_empty() && is_sensitive_key(key) {
         return ("********".into(), true);
     }
     if let Some(masked_dsn) = redact_url_password(value) {
@@ -49,9 +63,10 @@ pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (S
     (value.to_owned(), false)
 }
 
-fn redact_url_password(value: &str) -> Option<String> {
+fn url_password_span(value: &str) -> Option<(usize, usize)> {
     let scheme_end = value.find("://")?;
-    let after_scheme = &value[scheme_end + 3..];
+    let base = scheme_end + 3;
+    let after_scheme = &value[base..];
     let authority_end = after_scheme
         .find(['/', '?', '#'])
         .unwrap_or(after_scheme.len());
@@ -62,18 +77,17 @@ fn redact_url_password(value: &str) -> Option<String> {
     if colon_pos + 1 >= userinfo.len() {
         return None;
     }
-    let user = &userinfo[..colon_pos];
-    let host_and_rest = &after_scheme[at_pos..];
-    Some(format!(
-        "{}://{user}:********{host_and_rest}",
-        &value[..scheme_end]
-    ))
+    Some((base + colon_pos + 1, base + at_pos))
+}
+
+pub(super) fn redact_url_password(value: &str) -> Option<String> {
+    let (start, end) = url_password_span(value)?;
+    Some(format!("{}********{}", &value[..start], &value[end..]))
 }
 
 pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let prefix_filter = attribute(attrs, "prefix");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Environment variables".into());
 
@@ -130,11 +144,11 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one KEY=VALUE entry in .env".into());
     }
 
-    let sections = vec![Section {
-        title: "Variables".into(),
-        columns: vec!["Key".into(), "Value".into(), "Handling".into()],
-        entries: entries_list,
-    }];
+    let sections = vec![Section::new(
+        "Variables",
+        &["Key", "Value", "Handling"],
+        entries_list,
+    )];
 
     let total_str = seen.len().to_string();
     let masked_str = masked_count.to_string();
@@ -144,30 +158,19 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         String::new()
     };
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "dotenv",
-        source_label: source_label_for_lang("dotenv"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "dotenv", "dotenv");
     let overview = [
         ("Variables", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
         ("Duplicate keys", dup_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let section_filter = attribute(attrs, "section");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "INI configuration".into());
 
@@ -208,8 +211,7 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
         if key.is_empty() {
             return Err(format!("empty INI key on line {}", line_idx + 1));
         }
-        let raw_val = strip_ini_comment(trimmed[eq_or_colon + 1..].trim()).trim();
-        let value = unquote_ini(raw_val);
+        let value = parse_ini_value(trimmed[eq_or_colon + 1..].trim());
 
         if rows.len() >= MAX_SPEC_ROWS {
             return Err("INI preview exceeds 1024 entries".into());
@@ -233,38 +235,23 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one section or key in INI".into());
     }
 
-    let sections = vec![Section {
-        title: "Settings".into(),
-        columns: vec!["Section".into(), "Key".into(), "Value".into()],
-        entries: rows,
-    }];
+    let sections = vec![Section::new("Settings", &["Section", "Key", "Value"], rows)];
 
     let sec_str = section_names.len().to_string();
     let masked_str = masked_count.to_string();
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "ini",
-        source_label: source_label_for_lang("ini"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "ini", "ini");
     let overview = [
         ("Sections", sec_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let prefix_filter = attribute(attrs, "prefix");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Java properties".into());
 
@@ -302,32 +289,18 @@ pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one key-value entry in properties".into());
     }
 
-    let sections = vec![Section {
-        title: "Properties".into(),
-        columns: vec!["Key".into(), "Value".into()],
-        entries: rows,
-    }];
+    let sections = vec![Section::new("Properties", &["Key", "Value"], rows)];
 
     let total_str = total.to_string();
     let masked_str = masked_count.to_string();
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "properties",
-        source_label: source_label_for_lang("properties"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "properties", "properties");
     let overview = [
         ("Properties", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 fn parse_env_value(raw: &str) -> Result<String, String> {
@@ -382,14 +355,20 @@ fn parse_env_value(raw: &str) -> Result<String, String> {
 
 fn strip_ini_comment(raw: &str) -> &str {
     let mut quote: Option<char> = None;
+    let mut escaped = false;
     for (idx, ch) in raw.char_indices() {
         if let Some(q) = quote {
-            if ch == q {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
                 quote = None;
             }
             continue;
         }
-        if ch == '"' || ch == '\'' {
+        if (ch == '"' || ch == '\'') && (idx == 0 || raw.as_bytes()[idx - 1].is_ascii_whitespace())
+        {
             quote = Some(ch);
         } else if (ch == '#' || ch == ';')
             && (idx == 0 || raw.as_bytes()[idx - 1].is_ascii_whitespace())
@@ -400,15 +379,38 @@ fn strip_ini_comment(raw: &str) -> &str {
     raw
 }
 
-fn unquote_ini(raw: &str) -> String {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        raw[1..raw.len() - 1].to_owned()
-    } else {
-        raw.to_owned()
+fn parse_ini_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(q) = trimmed.chars().next().filter(|&c| c == '"' || c == '\'') {
+        let mut out = String::new();
+        let mut escaped = false;
+        let mut close_idx = None;
+        for (rel_idx, ch) in trimmed[1..].char_indices() {
+            if escaped {
+                escaped = false;
+                if ch == q || ch == '\\' {
+                    out.push(ch);
+                } else {
+                    out.push('\\');
+                    out.push(ch);
+                }
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                close_idx = Some(1 + rel_idx);
+                break;
+            } else {
+                out.push(ch);
+            }
+        }
+        if let Some(end_idx) = close_idx {
+            let tail = trimmed[end_idx + 1..].trim();
+            if tail.is_empty() || tail.starts_with('#') || tail.starts_with(';') {
+                return out;
+            }
+        }
     }
+    strip_ini_comment(trimmed).trim().to_owned()
 }
 
 fn join_property_continuations(source: &str) -> Vec<String> {
@@ -441,35 +443,44 @@ fn join_property_continuations(source: &str) -> Vec<String> {
 
 fn parse_property_line(line: &str) -> Result<(String, String), String> {
     let mut key = String::new();
-    let mut chars = line.char_indices().peekable();
+    let mut pos = 0usize;
     let mut sep_idx = line.len();
 
-    while let Some((idx, ch)) = chars.next() {
+    while pos < line.len() {
+        let ch = line[pos..].chars().next().expect("valid utf8 boundary");
         match ch {
             '\\' => {
-                if let Some((_, escaped)) = chars.next() {
-                    key.push(unescape_prop_char(escaped, &mut chars));
+                if pos + 1 >= line.len() {
+                    break;
                 }
+                let (decoded, next_pos) = decode_prop_escape(line, pos)?;
+                key.push(decoded);
+                pos = next_pos;
             }
             '=' | ':' => {
-                sep_idx = idx + ch.len_utf8();
+                sep_idx = pos + ch.len_utf8();
                 break;
             }
             c if c.is_ascii_whitespace() => {
-                while let Some(&(_, next_ch)) = chars.peek() {
+                pos += c.len_utf8();
+                while pos < line.len() {
+                    let next_ch = line[pos..].chars().next().expect("valid utf8 boundary");
                     if next_ch.is_ascii_whitespace() {
-                        chars.next();
+                        pos += next_ch.len_utf8();
                     } else if next_ch == '=' || next_ch == ':' {
-                        chars.next();
+                        pos += next_ch.len_utf8();
                         break;
                     } else {
                         break;
                     }
                 }
-                sep_idx = chars.peek().map_or(line.len(), |&(next_i, _)| next_i);
+                sep_idx = pos;
                 break;
             }
-            other => key.push(other),
+            other => {
+                key.push(other);
+                pos += other.len_utf8();
+            }
         }
     }
 
@@ -478,43 +489,77 @@ fn parse_property_line(line: &str) -> Result<(String, String), String> {
     }
 
     let raw_val = line[sep_idx..].trim_start();
-    let val = unescape_prop_str(raw_val);
+    let val = unescape_prop_str(raw_val)?;
     Ok((key, val))
 }
 
-fn unescape_prop_char<I: Iterator<Item = (usize, char)>>(ch: char, chars: &mut I) -> char {
+fn decode_prop_escape(slice: &str, backslash_idx: usize) -> Result<(char, usize), String> {
+    let next_start = backslash_idx + 1;
+    let ch = slice[next_start..]
+        .chars()
+        .next()
+        .ok_or("trailing backslash in Java properties")?;
+    let after_ch = next_start + ch.len_utf8();
     match ch {
-        'n' => '\n',
-        'r' => '\r',
-        't' => '\t',
-        'f' => '\u{0c}',
+        'n' => Ok(('\n', after_ch)),
+        'r' => Ok(('\r', after_ch)),
+        't' => Ok(('\t', after_ch)),
+        'f' => Ok(('\u{0c}', after_ch)),
         'u' => {
-            let mut hex = String::with_capacity(4);
-            for _ in 0..4 {
-                if let Some((_, digit)) = chars.next() {
-                    hex.push(digit);
+            let hex = slice
+                .get(after_ch..after_ch + 4)
+                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| "invalid '\\uXXXX' escape in Java properties".to_owned())?;
+            let code = u16::from_str_radix(hex, 16)
+                .map_err(|_| "invalid '\\uXXXX' escape in Java properties")?;
+            let after_u = after_ch + 4;
+            if (0xD800..=0xDBFF).contains(&code) {
+                if slice.get(after_u..after_u + 2) != Some("\\u") {
+                    return Err("unpaired UTF-16 surrogate in Java properties".into());
                 }
+                let lo_hex = slice
+                    .get(after_u + 2..after_u + 6)
+                    .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or_else(|| "unpaired UTF-16 surrogate in Java properties".to_owned())?;
+                let lo = u16::from_str_radix(lo_hex, 16)
+                    .map_err(|_| "unpaired UTF-16 surrogate in Java properties")?;
+                if !(0xDC00..=0xDFFF).contains(&lo) {
+                    return Err("unpaired UTF-16 surrogate in Java properties".into());
+                }
+                let cp = 0x10000 + (((u32::from(code) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                Ok((
+                    char::from_u32(cp).expect("valid combined surrogate"),
+                    after_u + 6,
+                ))
+            } else if (0xDC00..=0xDFFF).contains(&code) {
+                Err("unpaired UTF-16 surrogate in Java properties".into())
+            } else {
+                Ok((
+                    char::from_u32(u32::from(code)).expect("BMP scalar"),
+                    after_u,
+                ))
             }
-            u32::from_str_radix(&hex, 16)
-                .ok()
-                .and_then(char::from_u32)
-                .unwrap_or('?')
         }
-        other => other,
+        other => Ok((other, after_ch)),
     }
 }
 
-fn unescape_prop_str(raw: &str) -> String {
+fn unescape_prop_str(raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.char_indices();
-    while let Some((_, ch)) = chars.next() {
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let ch = raw[pos..].chars().next().expect("valid utf8 boundary");
         if ch == '\\' {
-            if let Some((_, next_ch)) = chars.next() {
-                out.push(unescape_prop_char(next_ch, &mut chars));
+            if pos + 1 >= raw.len() {
+                break;
             }
+            let (decoded, next_pos) = decode_prop_escape(raw, pos)?;
+            out.push(decoded);
+            pos = next_pos;
         } else {
             out.push(ch);
+            pos += ch.len_utf8();
         }
     }
-    out
+    Ok(out)
 }

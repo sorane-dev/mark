@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod anchors;
+mod blocks;
+mod callout;
+mod fences;
+
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::LazyLock,
 };
 
-use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
+use math_core::{LatexToMathML, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
 use crate::citations::{Citations, Plan};
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::local_links::{self, Pending, Target, WikiImage};
-use crate::notes::{Footnotes, NOTE_PREFIX, REFERENCE_PREFIX};
+use crate::notes::Footnotes;
 use crate::publication::Review;
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, HeadingIds, Metadata,
-    MetadataError, RenderOptions,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, MetadataError,
+    RenderOptions,
 };
 use crate::{SelectedBody, crossrefs::CrossRefs};
+
+pub(crate) use anchors::{Anchors, Term, heading_text, valid_id};
+pub(crate) use blocks::collect_policy_titles;
+use blocks::parse_toc_directive;
+use callout::{Callout, callout_title};
+pub(crate) use fences::fence_key;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub(crate) use fences::{AllFenceRequest, FenceRequest, all_fence_requests, fence_requests};
 
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
@@ -39,7 +52,11 @@ pub(crate) fn parser(source: &str) -> Parser<'_> {
 
 pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
     let events = parser(source).into_offset_iter();
-    if source.contains("<kbd>") {
+    if source
+        .as_bytes()
+        .windows(5)
+        .any(|w| w.eq_ignore_ascii_case(b"<kbd>"))
+    {
         crate::inline::keycaps(events)
     } else {
         events.collect()
@@ -47,11 +64,23 @@ pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
 }
 
 type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
+pub(crate) type KeyedFenceRenderer<'a> =
+    dyn FnMut(&str, usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
 
 pub(crate) fn document<'f>(
     source: &str,
     options: &RenderOptions,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &mut FenceRenderer<'f>,
+) -> Result<Document, MetadataError> {
+    document_with_keys(source, options, &mut |_, offset, src, info| {
+        fences(offset, src, info)
+    })
+}
+
+pub(crate) fn document_with_keys(
+    source: &str,
+    options: &RenderOptions,
+    fences: &mut KeyedFenceRenderer<'_>,
 ) -> Result<Document, MetadataError> {
     let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
     Ok(document_at_depth(
@@ -59,11 +88,11 @@ pub(crate) fn document<'f>(
     ))
 }
 
-fn document_at_depth<'f>(
+fn document_at_depth<'r, 'f>(
     body: &SelectedBody<'_>,
     metadata: Option<Metadata>,
     options: &RenderOptions,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &'r mut KeyedFenceRenderer<'f>,
     table_depth: usize,
     review: Review,
 ) -> Document {
@@ -90,7 +119,14 @@ fn document_at_depth<'f>(
         body.original(normalized.original(offset))
     })
     .load(
-        |input| fences(input.offset, &input.source, &input.info),
+        |input| {
+            fences(
+                &fence_key(table_depth, input.event_start),
+                input.offset,
+                &input.source,
+                &input.info,
+            )
+        },
         &mut diagnostics,
     );
     let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
@@ -214,166 +250,22 @@ fn document_at_depth<'f>(
     } else if !renderer.citations.entries.is_empty() {
         crate::bibliography::resolve(&mut renderer.output, &renderer.citations.entries, true);
     }
+    let has_table = renderer
+        .output
+        .iter()
+        .any(|event| matches!(event, Event::Start(Tag::Table(_))));
     push_html(&mut renderer.document.html, renderer.output.into_iter());
-    if let std::borrow::Cow::Owned(html) =
-        TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
+    if has_table
+        && renderer.document.html.contains("style=\"text-align:")
+        && let std::borrow::Cow::Owned(html) =
+            TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
     {
         renderer.document.html = html;
     }
     renderer.document
 }
 
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-#[derive(serde::Serialize)]
-pub(crate) struct FenceRequest {
-    offset: usize,
-    module: &'static str,
-    info: String,
-    source: String,
-}
-
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-pub(crate) fn fence_requests(
-    source: &str,
-    options: &RenderOptions,
-) -> Result<Vec<FenceRequest>, MetadataError> {
-    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
-    let normalized = crate::myst::normalize(&body.text);
-    let mut events = document_events(&normalized.text);
-    if review.mark_events(&mut events, &normalized).is_err() {
-        return Ok(Vec::new());
-    }
-    let plan = Plan::new(
-        &events,
-        &normalized.text,
-        metadata.as_ref(),
-        options,
-        |offset| body.original(normalized.original(offset)),
-    );
-    let mut requests: Vec<_> = plan
-        .inputs
-        .into_iter()
-        .map(|input| FenceRequest {
-            offset: input.offset,
-            module: crate::fence::FenceModule::References.name(),
-            info: input.info,
-            source: input.source,
-        })
-        .collect();
-    let mut events = events.into_iter();
-    while let Some((event, range)) = events.next() {
-        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
-            continue;
-        };
-        let Some(module) = crate::fence::FenceModule::for_info(&info) else {
-            continue;
-        };
-        if module == crate::fence::FenceModule::References {
-            continue;
-        }
-        let mut source = String::new();
-        for (event, _) in events.by_ref() {
-            match event {
-                Event::Text(text) => source.push_str(&text),
-                Event::End(TagEnd::CodeBlock) => break,
-                _ => {}
-            }
-        }
-        requests.push(FenceRequest {
-            offset: body.original(normalized.original(range.start)),
-            module: module.name(),
-            info: info.into_string(),
-            source,
-        });
-    }
-    requests.sort_by_key(|request| request.offset);
-    Ok(requests)
-}
-
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-#[derive(serde::Serialize)]
-pub(crate) struct AllFenceRequest {
-    offset: usize,
-    module: Option<&'static str>,
-    language: String,
-    info: String,
-    source: String,
-}
-
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-pub(crate) fn all_fence_requests(
-    source: &str,
-    options: &RenderOptions,
-) -> Result<Vec<AllFenceRequest>, MetadataError> {
-    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
-    let normalized = crate::myst::normalize(&body.text);
-    let mut events = document_events(&normalized.text);
-    if review.mark_events(&mut events, &normalized).is_err() {
-        return Ok(Vec::new());
-    }
-    let plan = Plan::new(
-        &events,
-        &normalized.text,
-        metadata.as_ref(),
-        options,
-        |offset| body.original(normalized.original(offset)),
-    );
-    let mut requests: Vec<_> = plan
-        .inputs
-        .into_iter()
-        .map(|input| {
-            let language = input
-                .info
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_owned();
-            AllFenceRequest {
-                offset: input.offset,
-                module: Some(crate::fence::FenceModule::References.name()),
-                language,
-                info: input.info,
-                source: input.source,
-            }
-        })
-        .collect();
-    let norm_source = normalized.text.as_ref();
-    let mut events = events.into_iter();
-    while let Some((event, range)) = events.next() {
-        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
-            continue;
-        };
-        let mut content = String::new();
-        for (event, _) in events.by_ref() {
-            match event {
-                Event::Text(text) => content.push_str(&text),
-                Event::End(TagEnd::CodeBlock) => break,
-                _ => {}
-            }
-        }
-        let language = info.split_whitespace().next().unwrap_or_default();
-        let generated_myst = normalized.is_generated_fence(range.start);
-        if (generated_myst && matches!(language, crate::myst::FIGURE | crate::myst::MATH))
-            || matches!(language, "math" | "latex" | "tex")
-            || crate::bibliography::is_academic_fence(language)
-            || (language == crate::bibliography::LEGACY
-                && norm_source[..range.start].trim().is_empty())
-        {
-            continue;
-        }
-        requests.push(AllFenceRequest {
-            offset: body.original(normalized.original(range.start)),
-            module: crate::fence::FenceModule::for_info(&info).map(crate::fence::FenceModule::name),
-            language: language.to_owned(),
-            info: info.into_string(),
-            source: content,
-        });
-    }
-    requests.sort_by_key(|request| request.offset);
-    Ok(requests)
-}
-
-struct Renderer<'a, 'f> {
+struct Renderer<'a, 'r, 'f> {
     source: &'a str,
     body: &'a SelectedBody<'a>,
     normalized: &'a crate::myst::Normalized<'a>,
@@ -400,10 +292,10 @@ struct Renderer<'a, 'f> {
     citations: Citations,
     pending_dt: bool,
     in_dt_paragraph: bool,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &'r mut KeyedFenceRenderer<'f>,
 }
 
-impl<'a> Renderer<'a, '_> {
+impl<'a> Renderer<'a, '_, '_> {
     fn original(&self, offset: usize) -> usize {
         self.body.original(self.normalized.original(offset))
     }
@@ -445,8 +337,9 @@ impl<'a> Renderer<'a, '_> {
                     events = &tail[2..];
                     continue;
                 }
-                Event::Start(Tag::Paragraph) if parse_toc_directive(raw.trim()).is_some() => {
-                    let max_depth = parse_toc_directive(raw.trim()).unwrap_or(6);
+                Event::Start(Tag::Paragraph)
+                    if let Some(max_depth) = parse_toc_directive(raw.trim()) =>
+                {
                     let Some(end) = tail
                         .iter()
                         .position(|(event, _)| *event == Event::End(TagEnd::Paragraph))
@@ -682,7 +575,7 @@ impl<'a> Renderer<'a, '_> {
                         let academic = crate::bibliography::is_academic_fence(language);
                         let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
-                        if academic && self.citations.consumed.contains(&original) {
+                        if academic && self.citations.consumed.contains(&range.start) {
                             rendered = Some(String::new());
                         } else if language == crate::bibliography::LEGACY
                             && self.source[..range.start].trim().is_empty()
@@ -707,7 +600,12 @@ impl<'a> Renderer<'a, '_> {
                             rendered = Some(format!("{markup}\n"));
                         } else if language != crate::bibliography::LEGACY
                             && !academic
-                            && let Some(result) = (self.fences)(original, &content, info)
+                            && let Some(result) = (self.fences)(
+                                &fence_key(self.table_depth, Some(range.start)),
+                                original,
+                                &content,
+                                info,
+                            )
                         {
                             match result {
                                 Ok(markup) => {
@@ -903,563 +801,4 @@ impl<'a> Renderer<'a, '_> {
             self.output.push(output);
         }
     }
-
-    fn nested_table(&mut self, source: &str, offset: usize) -> Option<String> {
-        let events: Vec<_> = parser(source).collect();
-        if !matches!(
-            events.as_slice(),
-            [Event::Start(Tag::Table(_)), .., Event::End(TagEnd::Table)]
-        ) || events
-            .iter()
-            .filter(|event| **event == Event::End(TagEnd::Table))
-            .count()
-            != 1
-        {
-            return None;
-        }
-        let document = document_at_depth(
-            &SelectedBody::literal(source, 0),
-            None,
-            self.options,
-            self.fences,
-            self.table_depth + 1,
-            Review::default(),
-        );
-        for diagnostic in document.diagnostics {
-            self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
-        }
-        Some(document.html)
-    }
-
-    fn myst(&mut self, language: &str, content: &str, offset: usize) -> Option<String> {
-        let options = crate::myst::Options::read(content);
-        let id = if let Some(label) = options.label {
-            let id = self.anchors.next(Some(label), label);
-            self.directive_labels
-                .entry(label.into())
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(id.clone()));
-            format!(" id=\"{}\"", escape(&id))
-        } else {
-            String::new()
-        };
-        if language == crate::myst::MATH {
-            let math = self.math(options.body, MathDisplay::Block, offset);
-            return Some(format!("<div class=\"myst-math\"{id}>{math}</div>\n"));
-        }
-        let src = options.src?;
-        let src = match self.options.image_links.get(src) {
-            Some(url) if crate::inline::safe_url(url, true) => url.as_str(),
-            Some(_) => {
-                self.diagnostic_with_message(
-                    DiagnosticKind::UnsafeUrl,
-                    offset,
-                    "unsafe URL scheme stripped",
-                );
-                src
-            }
-            None => src,
-        };
-        let class = options.align.map_or_else(String::new, |align| {
-            format!(" class=\"myst-align-{align}\"")
-        });
-        let width = options
-            .width
-            .map_or_else(String::new, |value| format!(" width=\"{value}\""));
-        let height = options
-            .height
-            .map_or_else(String::new, |value| format!(" height=\"{value}\""));
-        let caption = if options.body.is_empty() {
-            String::new()
-        } else {
-            // A caption is a paragraph with inline Markdown.
-            let events: Vec<_> = parser(options.body).collect();
-            let paragraph = matches!(
-                events.as_slice(),
-                [
-                    Event::Start(Tag::Paragraph),
-                    ..,
-                    Event::End(TagEnd::Paragraph)
-                ]
-            ) && events
-                .iter()
-                .filter(|event| **event == Event::End(TagEnd::Paragraph))
-                .count()
-                == 1;
-            let rendered = if paragraph {
-                let document = document_at_depth(
-                    &SelectedBody::literal(options.body, 0),
-                    None,
-                    self.options,
-                    self.fences,
-                    self.table_depth,
-                    Review::default(),
-                );
-                for diagnostic in document.diagnostics {
-                    self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
-                }
-                document.html
-            } else {
-                escape(options.body)
-            };
-            format!("<figcaption>{rendered}</figcaption>")
-        };
-        Some(format!(
-            "<figure{id}{class}><img src=\"{}\" alt=\"{}\"{width}{height}>{caption}</figure>\n",
-            escape(src),
-            escape(options.alt)
-        ))
-    }
-
-    fn math(&mut self, source: &str, display: MathDisplay, offset: usize) -> String {
-        let converter = self.math.get_or_insert_with(|| {
-            LatexToMathML::new(MathCoreConfig::default(), Vec::new())
-                .expect("default math configuration")
-        });
-        match converter.convert_with_local_state(source.trim(), display) {
-            Ok(converted) => converted.mathml,
-            Err(err) => {
-                self.diagnostic_with_message(DiagnosticKind::InvalidMath, offset, err.to_string());
-                let delimiter = if display == MathDisplay::Inline {
-                    "$"
-                } else {
-                    "$$"
-                };
-                format!(
-                    "<code class=\"math-source\">{delimiter}{}{delimiter}</code>",
-                    escape(source.trim())
-                )
-            }
-        }
-    }
-
-    fn term(&mut self, term: Term<'_>, offset: usize) -> Event<'static> {
-        let label = escape(term.label);
-        let term_id = escape(term.id);
-        match term.entry {
-            Some(entry) if safe_url(&entry.href, false) => html(format!(
-                "<a class=\"glossary-term-link\" data-sorane-term=\"{term_id}\" href=\"{}\" title=\"{}\">{label}</a>",
-                escape(&entry.href),
-                escape(entry.description.as_deref().unwrap_or(&entry.title)),
-            )),
-            entry => {
-                if entry.is_some() {
-                    self.diagnostic_with_message(
-                        DiagnosticKind::UnsafeUrl,
-                        offset,
-                        "unsafe URL scheme stripped",
-                    );
-                } else {
-                    self.diagnostic_with_message(
-                        DiagnosticKind::UnknownTerm,
-                        offset,
-                        format!("unknown glossary term {:?}", term.id),
-                    );
-                }
-                html(format!(
-                    "<span class=\"glossary-term-unresolved\" data-sorane-term=\"{term_id}\">{label}</span>"
-                ))
-            }
-        }
-    }
-
-    fn diagnostic_with_message(
-        &mut self,
-        kind: DiagnosticKind,
-        offset: usize,
-        message: impl Into<String>,
-    ) {
-        self.diagnostic_propagated(kind, offset, Some(message.into()));
-    }
-
-    fn diagnostic_propagated(
-        &mut self,
-        kind: DiagnosticKind,
-        offset: usize,
-        message: Option<String>,
-    ) {
-        self.document.diagnostics.push(Diagnostic {
-            kind,
-            offset: self.original(offset),
-            message,
-        });
-    }
-}
-
-fn parse_toc_directive(trimmed: &str) -> Option<u8> {
-    if matches!(trimmed, "[TOC]" | "::: toc") {
-        return Some(6);
-    }
-    let rest = trimmed.strip_prefix("::: toc").or_else(|| {
-        trimmed
-            .strip_prefix("[TOC")
-            .and_then(|s| s.strip_suffix(']'))
-    })?;
-    if !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    for tok in rest.split_whitespace() {
-        if let Some(val) = tok.strip_prefix("depth=")
-            && let Ok(d) = val.parse::<u8>()
-            && (1..=6).contains(&d)
-        {
-            return Some(d);
-        }
-    }
-    Some(6)
-}
-
-fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let mut index = 0usize;
-    while index < events.len() {
-        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), _) = &events[index] {
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            if matches!(lang, "policy" | "policy-list") {
-                let mut content = String::new();
-                let mut end = index + 1;
-                while end < events.len() {
-                    match &events[end].0 {
-                        Event::Text(text) => content.push_str(text),
-                        Event::End(TagEnd::CodeBlock) => break,
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                if let Ok(items) = crate::policy::parse_policy_fence(&content) {
-                    for item in items {
-                        map.entry(item.id).or_insert(item.title);
-                    }
-                }
-                index = end + 1;
-                continue;
-            }
-        }
-        index += 1;
-    }
-    map
-}
-
-struct Term<'a> {
-    id: &'a str,
-    label: &'a str,
-    entry: Option<&'a crate::GlossaryTerm>,
-}
-
-impl<'a> Term<'a> {
-    fn read(raw: &'a str, options: &'a RenderOptions) -> Option<Self> {
-        let term = raw.strip_prefix("[[term:")?.strip_suffix("]]")?;
-        let (id, label) = term
-            .split_once('|')
-            .map_or((term, None), |(id, label)| (id, Some(label)));
-        let id = id.trim();
-        if id.is_empty() {
-            return None;
-        }
-        let entry = options.glossary.get(id);
-        let label = label
-            .filter(|label| !label.is_empty())
-            .or(entry.map(|entry| entry.title.as_str()))
-            .unwrap_or(id);
-        Some(Self { id, label, entry })
-    }
-}
-
-pub(crate) fn heading_text(
-    mut events: &[SpannedEvent<'_>],
-    source: &str,
-    options: &RenderOptions,
-    crossrefs: &CrossRefs,
-    citations: &Citations,
-) -> String {
-    let mut text = String::new();
-    let mut literal = 0usize;
-    while let Some(((event, _), tail)) = events.split_first() {
-        match event {
-            Event::End(TagEnd::Heading(_)) => break,
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => literal += 1,
-            Event::End(TagEnd::Link | TagEnd::Image) => literal -= 1,
-            Event::Text(_) => {
-                let (run, count) = TextRun::read(events, source);
-                for span in run.spans() {
-                    let label = match span {
-                        Span::Citation(raw, _) if literal == 0 && citations.declared => {
-                            text.push_str(&citations.format(raw, false).0);
-                            continue;
-                        }
-                        Span::CrossRef(raw, _) if literal == 0 => {
-                            crossrefs.label(&raw[1..]).unwrap_or(raw)
-                        }
-                        Span::Term(raw, _) => {
-                            Term::read(raw, options).map_or(raw, |term| term.label)
-                        }
-                        _ => span.text(),
-                    };
-                    text.push_str(label);
-                }
-                events = &events[count..];
-                continue;
-            }
-            Event::Code(code) | Event::InlineMath(code) | Event::DisplayMath(code) => {
-                text.push_str(code)
-            }
-            Event::SoftBreak | Event::HardBreak => text.push(' '),
-            _ => {}
-        }
-        events = tail;
-    }
-    text.trim().to_owned()
-}
-
-pub(crate) struct Anchors {
-    policy: HeadingIds,
-    pub(crate) used: HashSet<String>,
-    pub(crate) explicit: HashSet<String>,
-    suffix: HashMap<String, usize>,
-}
-
-impl Anchors {
-    pub(crate) fn new(
-        events: &[SpannedEvent<'_>],
-        source: &str,
-        normalized: &crate::myst::Normalized<'_>,
-        policy: HeadingIds,
-    ) -> Self {
-        let explicit = events
-            .iter()
-            .filter_map(|(event, _)| match event {
-                Event::Start(Tag::Heading { id: Some(id), .. }) if valid_id(id) => {
-                    Some(id.to_string())
-                }
-                _ => None,
-            })
-            .chain((0..events.len()).filter_map(|index| {
-                local_links::heading_label(&events[index..], source).map(str::to_owned)
-            }))
-            .chain(
-                events
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, (event, range))| {
-                        let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event
-                        else {
-                            return None;
-                        };
-                        if !normalized.is_generated_fence(range.start)
-                            || !matches!(info.as_ref(), crate::myst::FIGURE | crate::myst::MATH)
-                        {
-                            return None;
-                        }
-                        let mut source = String::new();
-                        for (event, _) in &events[index + 1..] {
-                            match event {
-                                Event::Text(text) => source.push_str(text),
-                                Event::End(TagEnd::CodeBlock) => break,
-                                _ => {}
-                            }
-                        }
-                        crate::myst::Options::read(&source).label.map(str::to_owned)
-                    }),
-            )
-            .collect();
-        Self {
-            policy,
-            used: HashSet::new(),
-            explicit,
-            suffix: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn next(&mut self, id: Option<&str>, text: &str) -> String {
-        if let Some(id) = id.filter(|id| valid_id(id))
-            && self.used.insert(id.to_owned())
-        {
-            return id.to_owned();
-        }
-        let base = id
-            .filter(|id| valid_id(id))
-            .map_or_else(|| slug(text, self.policy), str::to_owned);
-        if !self.explicit.contains(&base) && self.used.insert(base.clone()) {
-            return base;
-        }
-        let count = self
-            .suffix
-            .entry(base.clone())
-            .or_insert(match self.policy {
-                HeadingIds::Sites => 1,
-                HeadingIds::Docs => 0,
-            });
-        loop {
-            *count += 1;
-            let candidate = format!("{base}-{count}");
-            if !self.explicit.contains(&candidate) && self.used.insert(candidate.clone()) {
-                return candidate;
-            }
-        }
-    }
-}
-
-fn reserved_id(id: &str) -> bool {
-    id.starts_with(NOTE_PREFIX) || id.starts_with(REFERENCE_PREFIX)
-}
-
-pub(crate) fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && !reserved_id(id)
-        && id
-            .chars()
-            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
-}
-
-fn slug(text: &str, policy: HeadingIds) -> String {
-    let mut id = match policy {
-        HeadingIds::Sites => sites_slug(text),
-        HeadingIds::Docs => docs_slug(text),
-    };
-    // Mark always publishes a usable target, even for punctuation-only headings.
-    if id.is_empty() {
-        id.push_str("section");
-    }
-    if reserved_id(&id) {
-        id.insert_str(0, "section-");
-    }
-    id
-}
-
-fn docs_slug(text: &str) -> String {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    let mut id = String::new();
-    for cluster in text.to_lowercase().graphemes(true) {
-        match cluster.chars().next() {
-            Some(' ' | '-') => id.push('-'),
-            Some(c) if c.is_alphanumeric() || c == '_' => id.push_str(cluster),
-            _ => {}
-        }
-    }
-    id
-}
-
-fn sites_slug(text: &str) -> String {
-    let mut slug = String::new();
-    for ch in text.chars().flat_map(char::to_lowercase) {
-        if ch == '-' || ch.is_whitespace() {
-            if !slug.is_empty() && !slug.ends_with('-') {
-                slug.push('-');
-            }
-        } else if matches!(ch, 'a'..='z' | '0'..='9' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}')
-        {
-            slug.push(ch);
-        }
-    }
-    if slug.ends_with('-') {
-        slug.pop();
-    }
-    slug
-}
-
-struct Callout<'a> {
-    kind: String,
-    tone: &'static str,
-    title: &'a str,
-    fold: Option<bool>,
-}
-
-impl<'a> Callout<'a> {
-    fn parse(line: &'a str, definitions: Option<&'a serde_json::Value>) -> Option<Self> {
-        let data = line
-            .trim_start()
-            .strip_prefix('>')?
-            .trim_start()
-            .strip_prefix("[!")?;
-        let (kind, rest) = data.split_once(']')?;
-        if !kind.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-            || !kind
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
-        {
-            return None;
-        }
-        let (fold, rest) = if let Some(title) = rest.strip_prefix('+') {
-            (Some(true), title)
-        } else if let Some(title) = rest.strip_prefix('-') {
-            (Some(false), title)
-        } else {
-            (None, rest)
-        };
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-            return None;
-        }
-        let kind_lower = kind.to_ascii_lowercase();
-        let rule = definitions.and_then(|rules| rules.get(&kind_lower));
-        let tone_override = rule
-            .and_then(|rule| rule.get("tone"))
-            .and_then(serde_json::Value::as_str);
-        let tone = match tone_override
-            .unwrap_or(&kind_lower)
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "tip" | "hint" => "tip",
-            "important" => "important",
-            "warning" | "attention" => "warning",
-            "caution" => "caution",
-            _ => "note",
-        };
-        let title = if rest.trim().is_empty() {
-            rule.and_then(|rule| rule.get("title"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(kind)
-        } else {
-            rest.trim()
-        };
-        Some(Self {
-            kind: kind_lower,
-            tone,
-            title,
-            fold,
-        })
-    }
-
-    fn html(&self) -> (String, &'static str) {
-        let attrs = format!(
-            "class=\"callout callout-{}\" data-callout=\"{}\"",
-            self.tone, self.kind
-        );
-        let title = escape(self.title);
-        if let Some(open) = self.fold {
-            let open = if open { " open" } else { "" };
-            (
-                format!("<details {attrs}{open}>\n<summary>{title}</summary>\n"),
-                "</details>\n",
-            )
-        } else {
-            (
-                format!("<aside {attrs}>\n<p class=\"callout-title\">{title}</p>\n"),
-                "</aside>\n",
-            )
-        }
-    }
-}
-
-fn callout_title(events: &[SpannedEvent<'_>], line_end: usize) -> Option<(usize, bool)> {
-    let (Event::Start(Tag::Paragraph), paragraph) = events.first()? else {
-        return None;
-    };
-    if paragraph.start >= line_end {
-        return None;
-    }
-    for (index, (event, span)) in events.iter().enumerate().skip(1) {
-        match event {
-            Event::SoftBreak | Event::HardBreak if span.start <= line_end => {
-                return Some((index + 1, true));
-            }
-            Event::End(TagEnd::Paragraph) if span.end <= line_end + 2 => {
-                return Some((index + 1, false));
-            }
-            _ if span.end > line_end => return None,
-            _ => {}
-        }
-    }
-    None
 }

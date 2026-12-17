@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::LazyLock};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use regex::Regex;
 
-use crate::inline::{escape, html};
+use crate::inline::{escape_into, html};
 
 #[cfg(feature = "legacy-word-bibliography")]
 mod word;
@@ -72,7 +72,7 @@ pub(crate) fn has_marker(events: &[Event<'_>]) -> bool {
     })
 }
 
-fn is_marker(text: &str) -> bool {
+pub(crate) fn is_marker(text: &str) -> bool {
     matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
 }
 
@@ -84,7 +84,6 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
         .enumerate()
         .map(|(idx, (id, _))| (id.as_str(), idx + 1))
         .collect();
-    let list = list_html(entries, academic);
     let mut output = Vec::with_capacity(events.len());
     let mut iter = std::mem::take(events).into_iter().peekable();
     let mut literal_depth = 0usize;
@@ -105,7 +104,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
                     output.pop();
                     iter.next();
                     if !printed {
-                        output.push(html(list.clone()));
+                        output.push(html(list_html(entries, academic)));
                     }
                     printed = true;
                     continue;
@@ -156,7 +155,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
         output.push(event);
     }
     if (cited || academic) && !printed {
-        output.push(html(list));
+        output.push(html(list_html(entries, academic)));
     }
     *events = output;
 }
@@ -176,16 +175,17 @@ pub(crate) fn list_with_labels(
         "<ol class=\"bibliography\">"
     });
     for (index, (id, description)) in entries.iter().enumerate() {
-        let label = labels.get(index).map_or_else(String::new, |label| {
-            format!(" data-author-year=\"{}\"", escape(label))
-        });
-        use std::fmt::Write;
-        write!(
-            list,
-            "<li id=\"sorane-bib-{id}\"{label}>{}</li>",
-            escape(description)
-        )
-        .unwrap();
+        list.push_str("<li id=\"sorane-bib-");
+        list.push_str(id);
+        list.push('"');
+        if let Some(label) = labels.get(index) {
+            list.push_str(" data-author-year=\"");
+            escape_into(&mut list, label);
+            list.push('"');
+        }
+        list.push('>');
+        escape_into(&mut list, description);
+        list.push_str("</li>");
     }
     list.push_str("</ol>\n");
     list

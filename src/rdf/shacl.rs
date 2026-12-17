@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt::Write as _,
+};
 
 use oxrdf::{Literal, Term, Triple, vocab::rdf};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
-use crate::fence::{attribute, nonempty_attr, table};
+use crate::disclosure::{Cell, Entry, Layout, Section, render_source_only, render_tree};
+use crate::fence::{attribute, table};
 
-use super::{blank, choose, subject};
+use super::{RdfViewConfig, blank, subject};
 
 const SH: &str = "http://www.w3.org/ns/shacl#";
 
@@ -27,19 +27,29 @@ impl Object {
         }
     }
 
-    fn display(&self) -> String {
+    fn write_display(&self, out: &mut String) {
         match self {
-            Self::Node(id) => id.clone(),
-            Self::Literal(literal) => literal.to_string(),
+            Self::Node(id) => out.push_str(id),
+            Self::Literal(literal) => {
+                let _ = write!(out, "{literal}");
+            }
         }
     }
 }
 
-struct Graph(BTreeMap<String, Vec<(String, Object)>>);
+#[derive(Default)]
+struct SubjectProps {
+    sh: HashMap<String, Vec<Object>>,
+    rdf_type: Vec<Object>,
+    rdf_first: Vec<Object>,
+    rdf_rest: Vec<Object>,
+}
+
+struct Graph(BTreeMap<String, SubjectProps>);
 
 impl Graph {
     fn from_triples(triples: Vec<Triple>) -> Self {
-        let mut graph = BTreeMap::<String, Vec<_>>::new();
+        let mut graph = BTreeMap::<String, SubjectProps>::new();
         let mut blank_ids = HashMap::new();
         for triple in triples {
             let subject = subject(&triple.subject, &mut blank_ids);
@@ -48,53 +58,49 @@ impl Graph {
                 Term::BlankNode(node) => Object::Node(blank(node.as_str(), &mut blank_ids)),
                 Term::Literal(value) => Object::Literal(value),
             };
-            graph
-                .entry(subject)
-                .or_default()
-                .push((triple.predicate.into_string(), object));
+            let entry = graph.entry(subject).or_default();
+            let pred = triple.predicate.as_str();
+            if let Some(sh_prop) = pred.strip_prefix(SH) {
+                entry.sh.entry(sh_prop.to_owned()).or_default().push(object);
+            } else if pred == rdf::TYPE.as_str() {
+                entry.rdf_type.push(object);
+            } else if pred == rdf::FIRST.as_str() {
+                entry.rdf_first.push(object);
+            } else if pred == rdf::REST.as_str() {
+                entry.rdf_rest.push(object);
+            }
         }
         Self(graph)
     }
 
-    fn objects<'a>(&'a self, id: &str, iri: &'a str) -> impl Iterator<Item = &'a Object> {
+    fn values(&self, id: &str, property: &str) -> std::slice::Iter<'_, Object> {
         self.0
             .get(id)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(predicate, value)| (predicate == iri).then_some(value))
-    }
-
-    fn values<'a, 'p>(
-        &'a self,
-        id: &str,
-        property: &'p str,
-    ) -> impl Iterator<Item = &'a Object> + use<'a, 'p> {
-        self.0
-            .get(id)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(predicate, value)| {
-                (predicate.strip_prefix(SH) == Some(property)).then_some(value)
-            })
+            .and_then(|props| props.sh.get(property))
+            .map_or([].iter(), |vec| vec.iter())
     }
 
     fn has_type(&self, id: &str, kind: &str) -> bool {
-        self.objects(id, rdf::TYPE.as_str())
-            .any(|object| object.node().and_then(|node| node.strip_prefix(SH)) == Some(kind))
+        self.0.get(id).is_some_and(|props| {
+            props
+                .rdf_type
+                .iter()
+                .any(|object| object.node().and_then(|node| node.strip_prefix(SH)) == Some(kind))
+        })
     }
 
     fn localized(&self, id: &str, field: &str, lang: &str) -> String {
-        let values = self
-            .values(id, field)
-            .filter_map(|value| match value {
-                Object::Literal(literal) => Some((
-                    literal.language().unwrap_or_default().to_owned(),
-                    literal.value().to_owned(),
-                )),
+        super::pick_localized(
+            self.values(id, field).filter_map(|value| match value {
+                Object::Literal(literal) => {
+                    Some((literal.language().unwrap_or_default(), literal.value()))
+                }
                 Object::Node(_) => None,
-            })
-            .collect::<Vec<_>>();
-        choose(&values, lang).unwrap_or_default().into()
+            }),
+            lang,
+        )
+        .unwrap_or_default()
+        .to_owned()
     }
 
     fn label(&self, id: &str, lang: &str) -> String {
@@ -114,12 +120,13 @@ impl Graph {
             if values.len() == 64 || !seen.insert(current) {
                 return Err("SHACL list is cyclic or exceeds 64 items".into());
             }
-            let mut first = self.objects(current, rdf::FIRST.as_str());
+            let cell = self.0.get(current);
+            let mut first = cell.into_iter().flat_map(|c| c.rdf_first.iter());
             let value = first.next().ok_or("SHACL list requires rdf:first")?;
             if first.next().is_some() {
                 return Err("SHACL list cell has multiple rdf:first values".into());
             }
-            let mut rest = self.objects(current, rdf::REST.as_str());
+            let mut rest = cell.into_iter().flat_map(|c| c.rdf_rest.iter());
             current = rest
                 .next()
                 .and_then(Object::node)
@@ -189,28 +196,41 @@ impl Graph {
     }
 
     fn summarize(&self, id: &str, properties: &[&str]) -> Result<String, String> {
-        let mut result = Vec::new();
+        let Some(props) = self.0.get(id) else {
+            return Ok(String::new());
+        };
+        if props.sh.is_empty() {
+            return Ok(String::new());
+        }
+        let mut out = String::new();
         for property in properties {
-            for value in self.values(id, property) {
-                let value = if matches!(
-                    *property,
-                    "in" | "languageIn" | "ignoredProperties" | "and" | "or" | "xone"
-                ) {
+            let Some(values) = props.sh.get(*property) else {
+                continue;
+            };
+            let is_list = matches!(
+                *property,
+                "in" | "languageIn" | "ignoredProperties" | "and" | "or" | "xone"
+            );
+            for value in values {
+                if !out.is_empty() {
+                    out.push_str(" · ");
+                }
+                out.push_str("sh:");
+                out.push_str(property);
+                out.push(' ');
+                if is_list {
                     let list = self.list(value.node().ok_or("expected a SHACL list")?)?;
-                    format!(
-                        "[{}]",
-                        list.into_iter()
-                            .map(Object::display)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                    out.push('[');
+                    super::append_comma_joined(&mut out, list, |out, item| {
+                        item.write_display(out);
+                    });
+                    out.push(']');
                 } else {
-                    value.display()
-                };
-                result.push(format!("sh:{property} {value}"));
+                    value.write_display(&mut out);
+                }
             }
         }
-        Ok(result.join(" · "))
+        Ok(out)
     }
 }
 
@@ -261,11 +281,9 @@ pub(super) fn render(
     language: &str,
     attrs: &str,
 ) -> Result<String, String> {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let view = RdfViewConfig::parse(attrs, language, "SHACL shapes")?;
     let graph = Graph::from_triples(triples);
     let lang = attribute(attrs, "lang").unwrap_or_else(|| "ja".into());
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "SHACL shapes".into());
     let mut owners = BTreeMap::<&str, BTreeSet<&str>>::new();
     let mut nodes = Vec::new();
     for id in graph.0.keys() {
@@ -298,7 +316,8 @@ pub(super) fn render(
     }
     let mut budget = 1_024;
     let mut properties = Vec::new();
-    for (id, owners) in owners {
+    let mut owner_labels: HashMap<&str, String> = HashMap::new();
+    for (id, prop_owners) in owners {
         let mut paths = graph.values(id, "path");
         let path = paths
             .next()
@@ -315,12 +334,14 @@ pub(super) fn render(
             }
             constraints.push_str(&targets);
         }
+        let owner_summary = super::join_comma_with(prop_owners, |out, owner| {
+            let lbl = owner_labels
+                .entry(owner)
+                .or_insert_with(|| graph.label(owner, &lang));
+            out.push_str(lbl);
+        });
         properties.push(vec![
-            owners
-                .into_iter()
-                .map(|owner| graph.label(owner, &lang))
-                .collect::<Vec<_>>()
-                .join(", "),
+            owner_summary,
             graph.label(id, &lang),
             graph.path(path, 0, &mut budget)?,
             counts(&graph, id, "minCount"),
@@ -332,33 +353,20 @@ pub(super) fn render(
     if nodes.is_empty() && properties.is_empty() {
         return Err("no SHACL shapes found".into());
     }
-    let source_lang = if language == "ntriples" {
-        "ntriples"
-    } else {
-        "turtle"
-    };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
+    match view.layout {
+        Layout::Source => Ok(render_source_only(&view.render_config(source))),
         Layout::Table => {
             let mut html = String::new();
             if !nodes.is_empty() {
                 html.push_str(&table(
-                    &title,
+                    &view.title,
                     &["Node shape", "Targets", "Constraints", "Description"],
                     nodes,
                 ));
             }
             if !properties.is_empty() {
                 let caption = if html.is_empty() {
-                    title.as_str()
+                    view.title.as_str()
                 } else {
                     "SHACL property shapes"
                 };
@@ -376,10 +384,7 @@ pub(super) fn render(
                     properties,
                 ));
             }
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            Ok(view.finish_table(html, source))
         }
         Layout::Tree => {
             let nodes_count = nodes.len().to_string();
@@ -438,18 +443,18 @@ pub(super) fn render(
                     entries: prop_entries,
                 });
             }
-            Ok(render_tree(&config, &overview, &sections))
+            Ok(render_tree(
+                &view.render_config(source),
+                &overview,
+                &sections,
+            ))
         }
     }
 }
 
 fn counts(graph: &Graph, id: &str, property: &str) -> String {
-    graph
-        .values(id, property)
-        .map(|value| match value {
-            Object::Literal(value) => value.value().to_owned(),
-            Object::Node(id) => id.clone(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    super::join_comma_with(graph.values(id, property), |out, value| match value {
+        Object::Literal(value) => out.push_str(value.value()),
+        Object::Node(id) => out.push_str(id),
+    })
 }

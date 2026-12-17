@@ -3,14 +3,16 @@
 use std::collections::{BTreeMap, HashSet};
 
 use charts_rs::{
-    AxisType, Bullet, BulletChart, CandlestickChart, CandlestickStyle, Color, FunnelChart,
-    GanttChart, GanttTask, GaugeChart, SankeyChart, SankeyLink, SankeyNode, Series, SunburstChart,
+    AxisType, Bullet, BulletChart, CandlestickChart, CandlestickStyle, FunnelChart, GanttChart,
+    GanttTask, GaugeChart, SankeyChart, SankeyLink, SankeyNode, Series, SunburstChart,
     SunburstData, TimelineChart, TimelinePeriod, TreemapChart, WaterfallChart, WaterfallData,
 };
 use serde::Deserialize;
 
-use super::{ChartCommon, Sample, apply_y_axis, scalars};
-pub(super) use crate::util::days_from_civil;
+use super::config::{
+    ChartCommon, LinkInput, NetworkSpec, NodeInput, Sample, draw_chart, parse_finite,
+    parse_network, parse_optional_color, scalars, single_category_series,
+};
 
 pub(super) struct ExtendedInput {
     pub(super) sort: Option<String>,
@@ -38,31 +40,6 @@ pub(super) struct StepItem {
     value: f32,
     #[serde(default, alias = "is_total")]
     total: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum NodeInput {
-    Name(String),
-    Detailed {
-        name: String,
-        #[serde(default)]
-        color: Option<String>,
-        #[serde(default)]
-        value: Option<f32>,
-        #[serde(default)]
-        category: Option<usize>,
-    },
-}
-
-#[derive(Deserialize)]
-pub(super) struct LinkInput {
-    #[serde(alias = "from")]
-    pub(super) source: String,
-    #[serde(alias = "to")]
-    pub(super) target: String,
-    #[serde(default)]
-    pub(super) value: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -173,14 +150,6 @@ pub(super) fn render(
     inputs: &[(String, Vec<Option<Sample>>)],
     common: ChartCommon,
 ) -> Result<String, String> {
-    macro_rules! draw {
-        ($chart:expr) => {{
-            let mut plot = $chart;
-            super::apply_common_base(&mut plot, common);
-            plot.svg().map_err(|error| error.to_string())
-        }};
-    }
-
     match common.kind.as_str() {
         "waterfall" => {
             let steps = std::mem::take(&mut chart.steps);
@@ -203,18 +172,9 @@ pub(super) fn render(
                     });
                 }
                 (data, labels)
-            } else {
-                if inputs.len() != 1
-                    || categories.is_empty()
-                    || inputs[0].1.len() != categories.len()
-                {
-                    return Err(
-                        "waterfall charts require steps or categories with one scalar series"
-                            .into(),
-                    );
-                }
+            } else if let Some((_, samples)) = single_category_series(&categories, inputs) {
                 let total_names: HashSet<&str> = chart.totals.iter().map(String::as_str).collect();
-                let values = scalars(&inputs[0].1)?;
+                let values = scalars(samples)?;
                 let data = categories
                     .iter()
                     .zip(values)
@@ -224,6 +184,10 @@ pub(super) fn render(
                     })
                     .collect();
                 (data, categories)
+            } else {
+                return Err(
+                    "waterfall charts require steps or categories with one scalar series".into(),
+                );
             };
             let y_axis_text = common.y_axis_text();
             let mut plot = if !common.y_title.is_empty()
@@ -275,7 +239,7 @@ pub(super) fn render(
                 plot.total_color = common.palette.get(2).copied().unwrap_or(common.palette[0]);
             }
             plot.label_show = common.show_values || plot.label_show;
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "funnel" => {
             let sort_ascending = match chart.sort.as_deref().map(str::trim) {
@@ -306,11 +270,8 @@ pub(super) fn render(
                         Ok((label, value))
                     })
                     .collect::<Result<Vec<_>, String>>()?
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
-            {
-                let values = scalars(&inputs[0].1)?;
+            } else if let Some((_, values)) = single_category_series(&categories, inputs) {
+                let values = scalars(values)?;
                 if values.iter().any(|value| *value < 0.0) {
                     return Err("funnel stage values must be nonnegative".into());
                 }
@@ -348,68 +309,41 @@ pub(super) fn render(
                 .collect();
             let mut plot = FunnelChart::new(series);
             plot.sort_ascending = sort_ascending;
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "sankey" => {
             let input_links = std::mem::take(&mut chart.links);
             if input_links.is_empty() || input_links.len() > 200 {
                 return Err("sankey charts require 1–200 links".into());
             }
-            let mut seen_nodes = HashSet::new();
-            let mut nodes = Vec::new();
-            for node in std::mem::take(&mut chart.nodes) {
-                let (name, color) = match node {
-                    NodeInput::Name(name) => (name, None),
-                    NodeInput::Detailed { name, color, .. } => (name, color),
-                };
-                let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return Err("sankey nodes require non-empty names".into());
-                }
-                if !seen_nodes.insert(name.clone()) {
-                    return Err(format!("duplicate sankey node {name}"));
-                }
-                nodes.push(SankeyNode {
-                    name,
-                    color: parse_optional_color(color.as_deref())?,
-                });
-            }
-            let mut links = Vec::with_capacity(input_links.len());
-            for link in input_links {
-                let source = link.source.trim().to_owned();
-                let target = link.target.trim().to_owned();
-                if source.is_empty() || target.is_empty() {
-                    return Err("sankey links require non-empty source and target".into());
-                }
-                if source == target {
-                    return Err(format!("sankey links cannot self-loop on {source}"));
-                }
-                let raw_value = link
-                    .value
-                    .ok_or_else(|| "sankey links require a value".to_owned())?;
-                let value = parse_finite(raw_value, "sankey link value")?;
-                if value <= 0.0 {
-                    return Err("sankey link values must be positive".into());
-                }
-                for endpoint in [&source, &target] {
-                    if seen_nodes.insert(endpoint.clone()) {
-                        nodes.push(SankeyNode {
-                            name: endpoint.clone(),
-                            color: None,
-                        });
-                    }
-                }
-                links.push(SankeyLink {
-                    source,
-                    target,
-                    value,
-                });
-            }
-            if nodes.len() > 64 {
-                return Err("sankey charts support at most 64 nodes".into());
-            }
+            let (parsed_nodes, parsed_links) = parse_network(
+                std::mem::take(&mut chart.nodes),
+                input_links,
+                NetworkSpec {
+                    kind: "sankey",
+                    allow_self_loop: false,
+                    missing_link_value_err: Some("sankey links require a value"),
+                    require_positive_link_value: true,
+                    node_categories: None,
+                },
+            )?;
+            let nodes = parsed_nodes
+                .into_iter()
+                .map(|node| SankeyNode {
+                    name: node.name,
+                    color: node.color,
+                })
+                .collect::<Vec<_>>();
+            let links = parsed_links
+                .into_iter()
+                .map(|link| SankeyLink {
+                    source: link.source,
+                    target: link.target,
+                    value: link.value,
+                })
+                .collect::<Vec<_>>();
             check_sankey_acyclic(&nodes, &links)?;
-            draw!(SankeyChart::new(nodes, links))
+            draw_chart!(SankeyChart::new(nodes, links), common)
         }
         "treemap" | "sunburst" => {
             let mut has_children = false;
@@ -421,11 +355,8 @@ pub(super) fn render(
                     return Err(format!("{} charts require at least one item", common.kind));
                 }
                 nodes
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
-            {
-                let values = scalars(&inputs[0].1)?;
+            } else if let Some((_, samples)) = single_category_series(&categories, inputs) {
+                let values = scalars(samples)?;
                 if values.iter().any(|value| *value <= 0.0) {
                     return Err(format!("{} values must be positive", common.kind));
                 }
@@ -449,9 +380,9 @@ pub(super) fn render(
                 let mut plot = TreemapChart::new(vec![]);
                 plot.series_data = tree_nodes;
                 plot.show_group_header = has_children;
-                return draw!(plot);
+                return draw_chart!(plot, common);
             }
-            draw!(SunburstChart::new(tree_nodes))
+            draw_chart!(SunburstChart::new(tree_nodes), common)
         }
         "gauge" => {
             let min = chart.min.or(common.y_min).unwrap_or(0.0);
@@ -527,7 +458,7 @@ pub(super) fn render(
             if multi_ring {
                 plot.multi_ring = true;
             }
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "bullet" => {
             let input_bullets = std::mem::take(&mut chart.bullets);
@@ -576,15 +507,8 @@ pub(super) fn render(
             }
             let mut plot = BulletChart::new(bullets);
             plot.label_show = common.show_values || plot.label_show;
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "candlestick" | "ohlc" => {
             let input_candles = std::mem::take(&mut chart.candles);
@@ -616,12 +540,10 @@ pub(super) fn render(
                     flat.extend([open, close, low, high]);
                 }
                 (common.kind.as_str(), labels, flat)
-            } else if !categories.is_empty()
-                && inputs.len() == 1
-                && inputs[0].1.len() == categories.len()
+            } else if let Some((series_name, samples)) = single_category_series(&categories, inputs)
             {
                 let mut flat = Vec::with_capacity(categories.len() * 4);
-                for sample in &inputs[0].1 {
+                for sample in samples {
                     let Some(sample) = sample else {
                         return Err("candlestick samples must be [open, close, low, high]".into());
                     };
@@ -636,7 +558,7 @@ pub(super) fn render(
                     }
                     flat.extend([open, close, low, high]);
                 }
-                (inputs[0].0.as_str(), categories, flat)
+                (series_name, categories, flat)
             } else {
                 return Err(
                     "candlestick charts require candles/ohlc or categories with [open, close, low, high] tuples"
@@ -653,15 +575,8 @@ pub(super) fn render(
                 plot.candlestick_down_color = common.palette[1];
                 plot.candlestick_down_border_color = common.palette[1];
             }
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "gantt" => {
             let input_tasks = std::mem::take(&mut chart.tasks);
@@ -729,7 +644,7 @@ pub(super) fn render(
                 plot.x_axis.kind = AxisType::Value;
             }
             plot.now = now;
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "timeline" => {
             let input_periods = std::mem::take(&mut chart.periods);
@@ -755,7 +670,7 @@ pub(super) fn render(
             let mut plot = TimelineChart::new(periods);
             let auto_height = plot.natural_height().clamp(120.0, 1200.0);
             let has_height = common.height.is_some();
-            super::apply_common_base(&mut plot, common);
+            super::config::apply_common_base(&mut plot, common);
             if !has_height {
                 plot.height = auto_height;
             }
@@ -763,23 +678,6 @@ pub(super) fn render(
         }
         _ => unreachable!("handled by is_extended_kind"),
     }
-}
-
-pub(super) fn parse_finite(value: f32, label: &str) -> Result<f32, String> {
-    if value.is_finite() && value.abs() <= 1e15 {
-        Ok(value)
-    } else {
-        Err(format!("{label} must be finite"))
-    }
-}
-
-pub(super) fn parse_optional_color(raw: Option<&str>) -> Result<Option<Color>, String> {
-    let Some(raw) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
-        return Ok(None);
-    };
-    crate::theme::color_literal(raw)
-        .map(|hex| Some(Color::from(hex.as_str())))
-        .ok_or_else(|| format!("unsupported color {raw}"))
 }
 
 fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
@@ -798,7 +696,7 @@ fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
                 None => (text, None),
             };
             let (year, month, day) = parse_iso_date(date_str)?;
-            let mut seconds = days_from_civil(year, month, day) as f64 * 86_400.0;
+            let mut seconds = crate::util::days_from_civil(year, month, day) as f64 * 86_400.0;
             if let Some(time_raw) = time_str {
                 let time = time_raw.strip_suffix(['Z', 'z']).unwrap_or(time_raw);
                 let parts: Vec<&str> = time.split(':').collect();
@@ -832,40 +730,12 @@ fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
     }
 }
 
-pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), String> {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !bytes[..4].iter().all(u8::is_ascii_digit)
-        || !bytes[5..7].iter().all(u8::is_ascii_digit)
-        || !bytes[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return Err(format!("invalid gantt date {raw}"));
-    }
-    let year: i64 = raw[..4]
-        .parse()
-        .map_err(|_| format!("invalid year in {raw}"))?;
-    let month: u32 = raw[5..7]
-        .parse()
-        .map_err(|_| format!("invalid month in {raw}"))?;
-    let day: u32 = raw[8..10]
-        .parse()
-        .map_err(|_| format!("invalid day in {raw}"))?;
-    if !(1..=12).contains(&month) {
-        return Err(format!("invalid month in {raw}"));
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let max_day = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if !(1..=max_day).contains(&day) {
-        return Err(format!("invalid day in {raw}"));
-    }
-    Ok((year, month, day))
+fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), String> {
+    crate::util::parse_iso_date(raw).map_err(|err| match err {
+        crate::util::IsoDateError::Format => format!("invalid gantt date {raw}"),
+        crate::util::IsoDateError::Month => format!("invalid month in {raw}"),
+        crate::util::IsoDateError::Day => format!("invalid day in {raw}"),
+    })
 }
 
 fn check_sankey_acyclic(nodes: &[SankeyNode], links: &[SankeyLink]) -> Result<(), String> {

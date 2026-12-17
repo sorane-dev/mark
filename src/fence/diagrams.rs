@@ -151,11 +151,7 @@ fn source_diagram(
 
 fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
     static DEFAULT_OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
-    let themed = theme.filter(|t| {
-        t.color("primary").is_some()
-            || t.color("surface_subtle").is_some()
-            || t.color("text").is_some()
-    });
+    let themed = theme.filter(|t| t.has_diagram_roles());
     let custom_options = themed.map(|t| {
         let mut opts = RenderOptions::default();
         if let Some(primary) = t.color("primary") {
@@ -285,11 +281,9 @@ fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String>
     if let Some(explicit_bg) = zenuml_background {
         svg = normalize_zenuml_svg(svg, explicit_bg.as_deref(), themed);
     }
-    Ok(if super::validate_svg(&svg).is_err() {
-        normalize_svg(svg)
-    } else {
-        svg
-    })
+    let needs_fix = (svg.contains("<br>") || svg.contains("&nbsp;") || svg.contains("xlink:"))
+        && super::parse_xml(&svg, 32_768).is_err();
+    Ok(if needs_fix { normalize_svg(svg) } else { svg })
 }
 
 fn normalize_zenuml_svg(

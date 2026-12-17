@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "shared/project_config.rs"]
-mod project_config;
+#[path = "shared/mod.rs"]
+mod cli_support;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "preview/server.rs"]
-mod server;
+#[path = "preview/mod.rs"]
+mod preview;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
-    match server::run() {
+    match preview::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("sorane-preview: {error}");

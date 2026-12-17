@@ -31,6 +31,26 @@ pub(crate) fn parse_layout(
     }
 }
 
+#[cfg(any(feature = "canvases", feature = "diagrams"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SvgLayout {
+    Svg,
+    Tree,
+    Table,
+    Source,
+}
+
+#[cfg(any(feature = "canvases", feature = "diagrams"))]
+pub(crate) fn parse_svg_layout(attrs: &str) -> Result<SvgLayout, String> {
+    match attribute(attrs, "layout").as_deref() {
+        None | Some("svg") => Ok(SvgLayout::Svg),
+        Some("tree") => Ok(SvgLayout::Tree),
+        Some("table") => Ok(SvgLayout::Table),
+        Some("source") => Ok(SvgLayout::Source),
+        Some(_) => Err("expected layout=svg, tree, table, or source".into()),
+    }
+}
+
 pub(crate) fn parse_include_source(attrs: &str) -> Result<bool, String> {
     match attribute(attrs, "source").as_deref() {
         None => Ok(false),
@@ -80,6 +100,17 @@ pub(crate) struct Section {
     pub(crate) title: String,
     pub(crate) columns: Vec<String>,
     pub(crate) entries: Vec<Entry>,
+}
+
+#[cfg(feature = "specifications")]
+impl Section {
+    pub(crate) fn new(title: impl Into<String>, columns: &[&str], entries: Vec<Entry>) -> Self {
+        Self {
+            title: title.into(),
+            columns: columns.iter().map(|&col| col.to_owned()).collect(),
+            entries,
+        }
+    }
 }
 
 pub(crate) struct RenderConfig<'a> {

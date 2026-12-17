@@ -4,24 +4,20 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
+use super::config::mask_secret_if_sensitive;
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, entries, items, join_nonempty,
+    nonempty_attr, push_section, text, value_with_lang,
 };
 
 const MAX_DIFF_ATTRS: usize = 16;
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
-    let show_noop = parse_noop_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
+    let mask = bool_attr(attrs, "mask", true)?;
+    let show_noop = bool_attr(attrs, "noop", false)?;
     let action_filter = attribute(attrs, "action");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -165,25 +161,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !resource_entries.is_empty() {
-        sections.push(Section {
-            title: "Resource changes".into(),
-            columns: vec![
-                "Resource".into(),
-                "Action".into(),
-                "Type".into(),
-                "Changes".into(),
-            ],
-            entries: resource_entries,
-        });
-    }
-    if !output_entries.is_empty() {
-        sections.push(Section {
-            title: "Output changes".into(),
-            columns: vec!["Output".into(), "Action".into(), "Value".into()],
-            entries: output_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Resource changes",
+        &["Resource", "Action", "Type", "Changes"],
+        resource_entries,
+    );
+    push_section(
+        &mut sections,
+        "Output changes",
+        &["Output", "Action", "Value"],
+        output_entries,
+    );
 
     let mut summary_parts = vec![
         format!("{add_count} to add"),
@@ -221,27 +210,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_note.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: src_lang,
-            source_label: source_label_for_lang("tfplan"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
-}
-
-fn parse_noop_attr(attrs: &str) -> Result<bool, String> {
-    match attribute(attrs, "noop").as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err("expected noop=true or false".into()),
-    }
+    Ok(spec_layout
+        .view(&title, source, src_lang, "tfplan")
+        .render(&overview, &sections))
 }
 
 fn matches_action_filter(action_key: &str, filter: Option<&str>, show_noop: bool) -> bool {
@@ -343,15 +314,19 @@ fn summarize_resource_diff(
         let b_val = b_obj.and_then(|m| m.get(&key));
         let a_val = a_obj.and_then(|m| m.get(&key));
         let u_val = u_obj.and_then(|m| m.get(&key));
+        let b_norm = b_val.filter(|v| !v.is_null());
+        let a_norm = a_val.filter(|v| !v.is_null());
         let b_sens = whole_b_sens || is_sensitive(bs_obj.and_then(|m| m.get(&key)));
         let a_sens = whole_a_sens || is_sensitive(as_obj.and_then(|m| m.get(&key)));
         let a_unk = whole_unknown || is_unknown(u_val);
+        let b_sens_eff = b_norm.is_some() && b_sens;
+        let a_sens_eff = (a_norm.is_some() || a_unk) && a_sens;
 
         let changed = match action_key {
-            "create" => a_val.is_some_and(|v| !v.is_null()) || a_unk || a_sens,
-            "delete" => b_val.is_some_and(|v| !v.is_null()) || b_sens,
+            "create" => a_norm.is_some() || a_unk,
+            "delete" => b_norm.is_some(),
             "no-op" => false,
-            _ => b_val != a_val || a_unk || b_sens != a_sens,
+            _ => b_norm != a_norm || a_unk || b_sens_eff != a_sens_eff,
         };
         if !changed {
             continue;
@@ -369,16 +344,16 @@ fn summarize_resource_diff(
         };
         let line = match action_key {
             "create" => {
-                let after_str = format_side(&key, a_val, a_sens, a_unk, mask, masked_count);
+                let after_str = format_side(&key, a_val, a_sens_eff, a_unk, mask, masked_count);
                 format!("{key} = {after_str}{forces}")
             }
             "delete" => {
-                let before_str = format_side(&key, b_val, b_sens, false, mask, masked_count);
+                let before_str = format_side(&key, b_val, b_sens_eff, false, mask, masked_count);
                 format!("{key} = {before_str}")
             }
             _ => {
-                let before_str = format_side(&key, b_val, b_sens, false, mask, masked_count);
-                let after_str = format_side(&key, a_val, a_sens, a_unk, mask, masked_count);
+                let before_str = format_side(&key, b_val, b_sens_eff, false, mask, masked_count);
+                let after_str = format_side(&key, a_val, a_sens_eff, a_unk, mask, masked_count);
                 format!("{key}: {before_str} -> {after_str}{forces}")
             }
         };
@@ -397,18 +372,21 @@ fn summarize_resource_diff(
         if let Some(reason) = action_reason.filter(|s| !s.is_empty()) {
             return reason.replace('_', " ");
         }
-        if let (Some(b), Some(a)) = (before, after)
-            && (!b.is_object() || !a.is_object())
-        {
-            let b_str = format_side("value", Some(b), whole_b_sens, false, mask, masked_count);
+        let b_is_obj = before.is_some_and(Value::is_object);
+        let a_is_obj = after.is_some_and(Value::is_object);
+        if (before.is_some() || after.is_some() || whole_unknown) && (!b_is_obj || !a_is_obj) {
+            let b_str = format_side("value", before, whole_b_sens, false, mask, masked_count);
             let a_str = format_side(
                 "value",
-                Some(a),
+                after,
                 whole_a_sens,
                 whole_unknown,
                 mask,
                 masked_count,
             );
+            if action_key == "create" && (after.is_some_and(|v| !v.is_null()) || whole_unknown) {
+                return a_str;
+            }
             if b_str != a_str {
                 return format!("{b_str} -> {a_str}");
             }
@@ -461,7 +439,7 @@ fn format_side(
     mask: bool,
     masked_count: &mut usize,
 ) -> String {
-    if mask && sensitive {
+    if mask && sensitive && (val.is_some_and(|v| !v.is_null()) || unknown) {
         *masked_count += 1;
         return "(sensitive value)".into();
     }
@@ -486,8 +464,12 @@ fn format_side(
             if was_masked {
                 *masked_count += 1;
                 shown
-            } else if unknown && matches!(v, Value::Array(_) | Value::Object(_)) {
-                format!("{shown} (partial; known after apply)")
+            } else if unknown {
+                if matches!(v, Value::Array(_) | Value::Object(_)) {
+                    format!("{shown} (partial; known after apply)")
+                } else {
+                    "(known after apply)".into()
+                }
             } else {
                 crate::util::truncate_within(&shown, 80)
             }

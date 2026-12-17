@@ -1,60 +1,30 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-import { renderJson, renderThemedJson } from "./loader.mjs";
+import { builtinThemeYaml, renderJson, renderThemedJson } from "./loader.mjs";
 
 const BaseElement = globalThis.HTMLElement ?? class {};
 const CSS_URL = new URL("./sorane-mark.css", import.meta.url).href;
 
-const BUILTIN_THEMES = {
-  light: `name: light
-colors:
-  primary: "#0f5ea8"
-  secondary: "#1e3a5f"
-  surface: "#ffffff"
-  surface_subtle: "#f1f5f9"
-  text: "#0f172a"
-  text_muted: "#475569"
-  link: "#0f5ea8"
-  visited_link: "#6d28d9"
-  info: "#0284c7"
-  success: "#15803d"
-  warning: "#b45309"
-  danger: "#b91c1c"
-  code_text: "#0f172a"
-  code_background: "#f1f5f9"
-  chart:
-    - "#0f5ea8"
-    - "#0d9488"
-    - "#d97706"
-    - "#7c3aed"
-    - "#dc2626"
-    - "#0284c7"
-`,
-  dark: `name: dark
-colors:
-  primary: "#60a5fa"
-  secondary: "#93c5fd"
-  surface: "#0f172a"
-  surface_subtle: "#1e293b"
-  text: "#f1f5f9"
-  text_muted: "#94a3b8"
-  link: "#60a5fa"
-  visited_link: "#c084fc"
-  info: "#38bdf8"
-  success: "#4ade80"
-  warning: "#fbbf24"
-  danger: "#f87171"
-  code_text: "#e2e8f0"
-  code_background: "#1e293b"
-  chart:
-    - "#60a5fa"
-    - "#34d399"
-    - "#fbbf24"
-    - "#c084fc"
-    - "#f87171"
-    - "#38bdf8"
-`,
-};
+const builtinThemeCache = new Map();
+
+async function resolveBuiltinTheme(name) {
+  let pending = builtinThemeCache.get(name);
+  if (!pending) {
+    pending = builtinThemeYaml(name).then((yaml) => {
+      if (typeof yaml !== "string") {
+        throw new Error(`missing built-in theme preset "${name}"`);
+      }
+      return yaml;
+    });
+    builtinThemeCache.set(name, pending);
+  }
+  try {
+    return await pending;
+  } catch (error) {
+    builtinThemeCache.delete(name);
+    throw error;
+  }
+}
 
 export class SoraneMarkElement extends BaseElement {
   static get observedAttributes() {
@@ -108,7 +78,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set markdown(value) {
     this.#markdown = value == null ? null : String(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get options() {
@@ -117,7 +87,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set options(value) {
     this.#options = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get theme() {
@@ -127,7 +97,7 @@ export class SoraneMarkElement extends BaseElement {
   set theme(value) {
     this.#theme = value == null ? null : String(value);
     this.#syncMediaListener();
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get themeYaml() {
@@ -135,8 +105,8 @@ export class SoraneMarkElement extends BaseElement {
   }
 
   set themeYaml(value) {
-    this.#themeYaml = value ?? null;
-    void this.render();
+    this.#themeYaml = value == null ? null : String(value);
+    this.render().catch(() => {});
   }
 
   get themeTokens() {
@@ -145,7 +115,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set themeTokens(value) {
     this.#themeTokens = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get highlight() {
@@ -154,7 +124,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set highlight(value) {
     this.#highlight = value == null ? null : Boolean(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get targets() {
@@ -169,7 +139,7 @@ export class SoraneMarkElement extends BaseElement {
     } else {
       this.#targets = String(value);
     }
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get preserveSpeakerNotes() {
@@ -178,7 +148,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set preserveSpeakerNotes(value) {
     this.#preserveSpeakerNotes = value == null ? null : Boolean(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get extensions() {
@@ -187,7 +157,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set extensions(value) {
     this.#extensions = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get document() {
@@ -196,17 +166,18 @@ export class SoraneMarkElement extends BaseElement {
 
   connectedCallback() {
     this.#syncMediaListener();
-    void this.render();
+    this.render().catch(() => {});
   }
 
   disconnectedCallback() {
+    ++this.#seq;
     this.#syncMediaListener();
   }
 
   attributeChangedCallback() {
     this.#syncMediaListener();
     if (this.isConnected) {
-      void this.render();
+      this.render().catch(() => {});
     }
   }
 
@@ -299,7 +270,7 @@ export class SoraneMarkElement extends BaseElement {
       const mq = globalThis.matchMedia("(prefers-color-scheme: dark)");
       const handler = () => {
         if (this.isConnected) {
-          void this.render();
+          this.render().catch(() => {});
         }
       };
       if (typeof mq.addEventListener === "function") {
@@ -324,23 +295,17 @@ export class SoraneMarkElement extends BaseElement {
     const explicitYaml = this.#themeYaml
       ?? (typeof this.getAttribute === "function" ? this.getAttribute("theme-yaml") : null);
     if (explicitYaml !== null) {
-      return { yaml: explicitYaml, dataTheme: null };
+      return { yaml: explicitYaml, preset: null, dataTheme: null };
     }
     const mode = this.#effectiveThemeMode();
-    if (mode === "light") {
-      return { yaml: BUILTIN_THEMES.light, dataTheme: "light" };
-    }
-    if (mode === "dark") {
-      return { yaml: BUILTIN_THEMES.dark, dataTheme: "dark" };
+    if (mode === "light" || mode === "dark") {
+      return { yaml: null, preset: mode, dataTheme: mode };
     }
     if (mode === "auto") {
-      const dark = this.#prefersDark();
-      return {
-        yaml: dark ? BUILTIN_THEMES.dark : BUILTIN_THEMES.light,
-        dataTheme: dark ? "dark" : "light",
-      };
+      const preset = this.#prefersDark() ? "dark" : "light";
+      return { yaml: null, preset, dataTheme: preset };
     }
-    return { yaml: null, dataTheme: null };
+    return { yaml: null, preset: null, dataTheme: null };
   }
 
   #applyThemeCss(css) {
@@ -375,11 +340,22 @@ export class SoraneMarkElement extends BaseElement {
       return null;
     }
     const seq = ++this.#seq;
+    await Promise.resolve();
+    if (seq !== this.#seq || (!this.isConnected && !this.#container)) {
+      return null;
+    }
     const source = this.#sourceMarkdown();
     const optionsJson = this.#effectiveOptionsJson();
-    const { yaml: themeYaml, dataTheme } = this.#effectiveTheme();
+    const { yaml: explicitThemeYaml, preset, dataTheme } = this.#effectiveTheme();
 
     try {
+      let themeYaml = explicitThemeYaml;
+      if (themeYaml === null && preset !== null) {
+        themeYaml = await resolveBuiltinTheme(preset);
+        if (seq !== this.#seq) {
+          return null;
+        }
+      }
       const json = (themeYaml !== null || this.#themeTokens !== null)
         ? await renderThemedJson(
             source,

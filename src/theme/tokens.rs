@@ -98,7 +98,12 @@ fn css_color<'a>(
     if let Some(color) = color_literal(text) {
         return Some(color);
     }
-    let args = text.trim().strip_prefix("var(")?.strip_suffix(')')?;
+    let trimmed = text.trim();
+    let args = (trimmed.len() >= 5
+        && trimmed.is_char_boundary(4)
+        && trimmed[..4].eq_ignore_ascii_case("var(")
+        && trimmed.ends_with(')'))
+    .then(|| &trimmed[4..trimmed.len() - 1])?;
     let (name, fallback) = args
         .split_once(',')
         .map_or((args, None), |(name, value)| (name, Some(value)));

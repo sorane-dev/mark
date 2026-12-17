@@ -55,6 +55,7 @@ export function fenceHtml(
   themeTokens?: { format: "css" | "dtcg"; source: string },
   extensions?: RenderExtensions,
 ): Promise<string | undefined>;
+export function builtinThemeYaml(name: string): Promise<string | undefined>;
 export function previewJson(source: string, format: string): Promise<string>;
 export function renderStandaloneHtml(
   source: string,

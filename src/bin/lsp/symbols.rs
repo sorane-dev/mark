@@ -1,18 +1,38 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use serde_json::{Value, json};
-use sorane_mark::{LabelKind, RenderOptions, analyze};
+use sorane_mark::{DocumentAnalysis, LabelKind, RenderOptions, analyze};
 
 use super::{
     utf16::{Range, Utf16Index},
     workspace::WorkspaceIndex,
 };
 
-pub(super) fn document_symbols(text: &str, render_options: &RenderOptions) -> Vec<Value> {
-    let Ok(analysis) = analyze(text, render_options) else {
-        return Vec::new();
+pub(super) fn document_symbols(
+    text: &str,
+    render_options: &RenderOptions,
+    cached_analysis: Option<&DocumentAnalysis>,
+    cached_index: Option<&Utf16Index<'_>>,
+) -> Vec<Value> {
+    let owned_analysis;
+    let analysis = match cached_analysis {
+        Some(a) => a,
+        None => {
+            let Ok(a) = analyze(text, render_options) else {
+                return Vec::new();
+            };
+            owned_analysis = a;
+            &owned_analysis
+        }
     };
-    let index = Utf16Index::new(text);
+    let owned_index;
+    let index = match cached_index {
+        Some(idx) => idx,
+        None => {
+            owned_index = Utf16Index::new(text);
+            &owned_index
+        }
+    };
 
     struct Node {
         level: u8,
@@ -39,11 +59,11 @@ pub(super) fn document_symbols(text: &str, render_options: &RenderOptions) -> Ve
 
     let mut roots: Vec<Node> = Vec::new();
     let mut stack: Vec<Node> = Vec::new();
-    for heading in analysis.headings {
+    for heading in &analysis.headings {
         let name = if heading.text.is_empty() {
             format!("#{}", heading.id)
         } else {
-            heading.text
+            heading.text.clone()
         };
         let node = Node {
             level: heading.level,
@@ -81,7 +101,7 @@ pub(super) fn workspace_symbols(workspace: &WorkspaceIndex, raw_query: &str) -> 
         let Some(analysis) = &doc.analysis else {
             continue;
         };
-        let index = Utf16Index::new(&doc.text);
+        let index = doc.utf16_index();
         for heading in &analysis.headings {
             let name = if heading.text.trim().is_empty() {
                 format!("#{}", heading.id)

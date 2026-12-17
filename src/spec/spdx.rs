@@ -4,12 +4,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    render_source_only, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::{Rendered, attribute, items, nonempty_attr, render_disclosure_view, repr, text};
+use super::{Rendered, SpecLayout, attribute, items, nonempty_attr, push_section, repr, text};
 
 const MAX_SPDX_ITEMS: usize = 512;
 const MAX_SPDX_RELS: usize = 2_048;
@@ -28,8 +25,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ) {
         return Err("expected view=all, packages, files, or relationships".into());
     }
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
 
     let doc_name = text(&root["name"]);
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| {
@@ -39,16 +35,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             doc_name.to_owned()
         }
     });
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "json",
-        source_label: source_label_for_lang("json"),
-        include_source,
-    };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    let disclosure = spec_layout.view(&title, source, "json", "json");
+    if disclosure.is_source() {
+        return Ok(disclosure.render_source());
     }
 
     let packages = items(&root["packages"]).collect::<Vec<_>>();
@@ -176,12 +165,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         });
     }
 
-    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
-    if !package_entries.is_empty() && matches!(view.as_str(), "all" | "packages") {
-        sections.push(Section {
-            title: "Packages".into(),
-            columns: cols(&[
+    if matches!(view.as_str(), "all" | "packages") {
+        push_section(
+            &mut sections,
+            "Packages",
+            &[
                 "Name",
                 "Version",
                 "Concluded license",
@@ -189,29 +178,31 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 "Supplier",
                 "Package URL",
                 "SPDX ID",
-            ]),
-            entries: package_entries,
-        });
+            ],
+            package_entries,
+        );
     }
-    if !file_entries.is_empty() && matches!(view.as_str(), "all" | "files") {
-        sections.push(Section {
-            title: "Files".into(),
-            columns: cols(&[
+    if matches!(view.as_str(), "all" | "files") {
+        push_section(
+            &mut sections,
+            "Files",
+            &[
                 "File",
                 "Concluded license",
                 "Copyright",
                 "Checksum",
                 "SPDX ID",
-            ]),
-            entries: file_entries,
-        });
+            ],
+            file_entries,
+        );
     }
-    if !rel_entries.is_empty() && matches!(view.as_str(), "all" | "relationships") {
-        sections.push(Section {
-            title: "Relationships".into(),
-            columns: cols(&["Element", "Relationship", "Related element", "Comment"]),
-            entries: rel_entries,
-        });
+    if matches!(view.as_str(), "all" | "relationships") {
+        push_section(
+            &mut sections,
+            "Relationships",
+            &["Element", "Relationship", "Related element", "Comment"],
+            rel_entries,
+        );
     }
 
     let data_license = repr(&root["dataLicense"]);
@@ -233,7 +224,5 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Relationships", rel_count.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(disclosure.render(&overview, &sections))
 }

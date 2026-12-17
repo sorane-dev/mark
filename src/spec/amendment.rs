@@ -6,15 +6,13 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    disclosure::{
-        Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-        render_disclosure_view, source_label_for_lang,
-    },
+    disclosure::{Cell, Entry, Layout, Section, append_source_disclosure},
     fence::{attribute, nonempty_attr},
-    inline::escape,
+    inline::{escape, escape_into},
+    util::has_japanese,
 };
 
-use super::{Rendered, detect_source_lang, repr, value_with_lang};
+use super::{Rendered, SpecLayout, bool_attr, repr, value_with_lang};
 
 const MAX_AMENDMENT_ITEMS: usize = 256;
 const MAX_LCS_CELLS: usize = 250_000;
@@ -33,13 +31,8 @@ enum ColumnOrder {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let diff_enabled = match attribute(attrs, "diff").as_deref() {
-        None | Some("true") => true,
-        Some("false") => false,
-        Some(_) => return Err("expected diff=true or false".into()),
-    };
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let diff_enabled = bool_attr(attrs, "diff", true)?;
     let attr_order = match attribute(attrs, "order").as_deref() {
         None => None,
         Some("after-first") => Some(ColumnOrder::AfterFirst),
@@ -47,7 +40,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         Some(_) => return Err("expected order=after-first or before-first".into()),
     };
 
-    let (parsed, _) = value_with_lang(source)?;
+    let (parsed, parsed_lang) = value_with_lang(source)?;
     let mut doc_title: Option<String> = None;
     let mut doc_before_label: Option<String> = None;
     let mut doc_after_label: Option<String> = None;
@@ -195,27 +188,26 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let has_article = items.iter().any(|item| !item.article.trim().is_empty());
     let has_note = items.iter().any(|item| !item.note.trim().is_empty());
-    let source_lang = detect_source_lang(source);
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang("amendment"),
-        include_source,
+    let source_lang = if parsed_lang == "json" && parsed.is_object() {
+        "json"
+    } else {
+        "yaml"
     };
-
-    if matches!(layout, Layout::Tree | Layout::Source) {
-        let mut columns = vec![if japanese { "条項" } else { "Provision" }.into()];
+    let view = spec_layout.view(&title, source, source_lang, "amendment");
+    if view.is_source() {
+        return Ok(view.render_source());
+    }
+    if view.layout == Layout::Tree {
+        let mut columns = vec![if japanese { "条項" } else { "Provision" }];
         if order == ColumnOrder::AfterFirst {
-            columns.push(after_label.clone());
-            columns.push(before_label.clone());
+            columns.push(after_label.as_str());
+            columns.push(before_label.as_str());
         } else {
-            columns.push(before_label.clone());
-            columns.push(after_label.clone());
+            columns.push(before_label.as_str());
+            columns.push(after_label.as_str());
         }
         if has_note {
-            columns.push(if japanese { "備考" } else { "Notes" }.into());
+            columns.push(if japanese { "備考" } else { "Notes" });
         }
         let entries = items
             .iter()
@@ -243,12 +235,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 Entry { name, cells }
             })
             .collect();
-        let section = Section {
-            title: title.clone(),
-            columns,
-            entries,
-        };
-        return Ok(render_disclosure_view(layout, &config, &[], &[section]));
+        let section = Section::new(title.as_str(), &columns, entries);
+        return Ok(view.render_tree(&[], &[section]));
     }
 
     let mut html = format!(
@@ -326,7 +314,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         html.push_str("</tr>\n");
     }
     html.push_str("</tbody>\n</table>\n");
-    crate::disclosure::maybe_append_source(&mut html, source, "amendment", attrs)?;
+    if view.config.include_source {
+        let src_view = spec_layout.view("", source, "amendment", "amendment");
+        append_source_disclosure(&mut html, &src_view.config);
+    }
     html.push_str("</figure>\n");
     Ok(html)
 }
@@ -373,11 +364,13 @@ fn render_diff_pair(
     }
     if !diff_enabled || before_trim == after_trim {
         let plain = format_multiline(before_trim);
-        return (plain.clone(), format_multiline(after_trim));
+        if before_trim == after_trim {
+            return (plain.clone(), plain);
+        }
+        return (plain, format_multiline(after_trim));
     }
 
-    let a_units = split_diff_units(before_trim, after_trim);
-    let b_units = split_diff_units(after_trim, before_trim);
+    let (a_units, b_units) = split_diff_pair(before_trim, after_trim);
     let ops = compute_lcs_ops(&a_units, &b_units);
 
     let mut before_out = String::new();
@@ -386,14 +379,14 @@ fn render_diff_pair(
     while i < ops.len() {
         match ops[i] {
             DiffOp::Equal(s) => {
-                before_out.push_str(&format_multiline(s));
-                after_out.push_str(&format_multiline(s));
+                append_escaped_diff_chunk(&mut before_out, s);
+                append_escaped_diff_chunk(&mut after_out, s);
                 i += 1;
             }
             DiffOp::Delete(_) => {
                 before_out.push_str("<del class=\"amendment-del\">");
                 while let Some(DiffOp::Delete(s)) = ops.get(i).copied() {
-                    before_out.push_str(&format_multiline(s));
+                    append_escaped_diff_chunk(&mut before_out, s);
                     i += 1;
                 }
                 before_out.push_str("</del>");
@@ -401,7 +394,7 @@ fn render_diff_pair(
             DiffOp::Insert(_) => {
                 after_out.push_str("<ins class=\"amendment-ins\">");
                 while let Some(DiffOp::Insert(s)) = ops.get(i).copied() {
-                    after_out.push_str(&format_multiline(s));
+                    append_escaped_diff_chunk(&mut after_out, s);
                     i += 1;
                 }
                 after_out.push_str("</ins>");
@@ -411,28 +404,32 @@ fn render_diff_pair(
     (before_out, after_out)
 }
 
-fn split_diff_units<'a>(primary: &'a str, other: &str) -> Vec<&'a str> {
-    let g_primary: Vec<&str> = primary.graphemes(true).collect();
-    let g_other_count = other.graphemes(true).count();
-    if g_primary.len().saturating_mul(g_other_count) <= MAX_LCS_CELLS {
-        return g_primary;
-    }
+fn split_word_chunks(text: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
     let mut start = 0;
-    for (idx, ch) in primary.char_indices() {
+    for (idx, ch) in text.char_indices() {
         if ch.is_whitespace() || matches!(ch, '。' | '、' | '，' | '．' | '.' | ',' | ';') {
             if idx > start {
-                chunks.push(&primary[start..idx]);
+                chunks.push(&text[start..idx]);
             }
             let end = idx + ch.len_utf8();
-            chunks.push(&primary[idx..end]);
+            chunks.push(&text[idx..end]);
             start = end;
         }
     }
-    if start < primary.len() {
-        chunks.push(&primary[start..]);
+    if start < text.len() {
+        chunks.push(&text[start..]);
     }
     chunks
+}
+
+fn split_diff_pair<'a>(before: &'a str, after: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
+    let g_a: Vec<&str> = before.graphemes(true).collect();
+    let g_b: Vec<&str> = after.graphemes(true).collect();
+    if g_a.len().saturating_mul(g_b.len()) <= MAX_LCS_CELLS {
+        return (g_a, g_b);
+    }
+    (split_word_chunks(before), split_word_chunks(after))
 }
 
 #[derive(Clone, Copy)]
@@ -453,11 +450,23 @@ fn compute_lcs_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<DiffOp<'a>> {
             .chain(b.iter().copied().map(DiffOp::Insert))
             .collect();
     }
-    let cols = m + 1;
-    let mut dp = vec![0u32; (n + 1) * cols];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            dp[i * cols + j] = if a[i] == b[j] {
+    let mut prefix = 0usize;
+    while prefix < n && prefix < m && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut ops = Vec::with_capacity(n + m);
+    for &tok in &a[..prefix] {
+        ops.push(DiffOp::Equal(tok));
+    }
+    let a_tail = &a[prefix..];
+    let b_tail = &b[prefix..];
+    let tn = a_tail.len();
+    let tm = b_tail.len();
+    let cols = tm + 1;
+    let mut dp = vec![0u32; (tn + 1) * cols];
+    for i in (0..tn).rev() {
+        for j in (0..tm).rev() {
+            dp[i * cols + j] = if a_tail[i] == b_tail[j] {
                 dp[(i + 1) * cols + (j + 1)] + 1
             } else {
                 dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
@@ -465,30 +474,38 @@ fn compute_lcs_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<DiffOp<'a>> {
         }
     }
 
-    let mut ops = Vec::with_capacity(n + m);
     let (mut i, mut j) = (0usize, 0usize);
-    while i < n && j < m {
-        if a[i] == b[j] {
-            ops.push(DiffOp::Equal(a[i]));
+    while i < tn && j < tm {
+        if a_tail[i] == b_tail[j] {
+            ops.push(DiffOp::Equal(a_tail[i]));
             i += 1;
             j += 1;
         } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
-            ops.push(DiffOp::Delete(a[i]));
+            ops.push(DiffOp::Delete(a_tail[i]));
             i += 1;
         } else {
-            ops.push(DiffOp::Insert(b[j]));
+            ops.push(DiffOp::Insert(b_tail[j]));
             j += 1;
         }
     }
-    while i < n {
-        ops.push(DiffOp::Delete(a[i]));
+    while i < tn {
+        ops.push(DiffOp::Delete(a_tail[i]));
         i += 1;
     }
-    while j < m {
-        ops.push(DiffOp::Insert(b[j]));
+    while j < tm {
+        ops.push(DiffOp::Insert(b_tail[j]));
         j += 1;
     }
     ops
+}
+
+fn append_escaped_diff_chunk(out: &mut String, text: &str) {
+    for (idx, line) in text.split('\n').enumerate() {
+        if idx > 0 {
+            out.push_str("<br>");
+        }
+        escape_into(out, line.strip_suffix('\r').unwrap_or(line));
+    }
 }
 
 fn format_multiline(text: &str) -> String {
@@ -496,11 +513,14 @@ fn format_multiline(text: &str) -> String {
     if !trimmed.contains('\n') {
         return escape(trimmed);
     }
-    trimmed
-        .lines()
-        .map(|line| escape(line.trim_end_matches('\r')))
-        .collect::<Vec<_>>()
-        .join("<br>")
+    let mut out = String::with_capacity(trimmed.len());
+    for (idx, line) in trimmed.lines().enumerate() {
+        if idx > 0 {
+            out.push_str("<br>");
+        }
+        escape_into(&mut out, line.trim_end_matches('\r'));
+    }
+    out
 }
 
 fn first_nonempty(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -514,10 +534,6 @@ fn first_nonempty(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option
 }
 
 fn first_repr(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| map.get(*k).map(repr))
-}
-
-fn has_japanese(text: &str) -> bool {
-    text.chars()
-        .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
+    keys.iter()
+        .find_map(|k| map.get(*k).filter(|v| !v.is_null()).map(repr))
 }

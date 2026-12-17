@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::{collections::HashSet, fmt::Write as _};
+
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{catalog_title, nonempty_attr, table};
 
-use super::{MAX_SPEC_ROWS, Rendered, value_with_lang};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, value_with_lang};
 
 pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let caption = catalog_title(language).expect("supported specification");
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title_attr = nonempty_attr(attrs, "title");
     let (data, source_lang) = value_with_lang(source)?;
     // A top-level list is one table. Keep the original source for disclosure
@@ -41,23 +39,13 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     if object.is_empty() {
         return Err("expected at least one specification field".into());
     }
-    let title = title_attr
-        .as_deref()
-        .or_else(|| {
-            data["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or(caption);
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
+    let header_title = data["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let skip_title_key = header_title.is_some();
+    let title = title_attr.as_deref().or(header_title).unwrap_or(caption);
+    let view = spec_layout.view(title, source, source_lang, source_lang);
 
     let mut summaries = Vec::new();
     let mut tables = String::new();
@@ -67,7 +55,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let mut total_cells = 0usize;
 
     for (name, field) in object {
-        if name == "title" {
+        if name == "title" && skip_title_key {
             continue;
         }
         if let Some(rows) = field
@@ -75,10 +63,14 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
         {
             let mut headers = Vec::new();
+            let mut header_set = HashSet::new();
             for row in rows {
                 for key in row.as_object().expect("object row").keys() {
-                    if !headers.contains(&key.as_str()) {
+                    if header_set.insert(key.as_str()) {
                         headers.push(key.as_str());
+                        if headers.len().saturating_mul(rows.len()) > 1_000 {
+                            return Err(format!("too many table cells in {name}"));
+                        }
                     }
                 }
             }
@@ -86,14 +78,11 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                 continue;
             }
             let cell_count = headers.len().saturating_mul(rows.len());
-            if cell_count > 1_000 {
-                return Err(format!("too many table cells in {name}"));
-            }
             total_cells = total_cells.saturating_add(cell_count);
             if total_cells > 4_096 {
                 return Err("catalog tables exceed 4096 cells".into());
             }
-            match layout {
+            match view.layout {
                 Layout::Source => {}
                 Layout::Table => {
                     let table_caption = if list {
@@ -111,26 +100,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                 Layout::Tree => {
                     let summary_idx = headers
                         .iter()
-                        .position(|header| {
-                            matches!(
-                                header.to_ascii_lowercase().as_str(),
-                                "id" | "name"
-                                    | "title"
-                                    | "term"
-                                    | "task"
-                                    | "rule"
-                                    | "endpoint"
-                                    | "path"
-                                    | "state"
-                                    | "role"
-                                    | "field"
-                                    | "action"
-                                    | "metric"
-                                    | "component"
-                                    | "service"
-                                    | "item"
-                            )
-                        })
+                        .position(|header| is_summary_header(header))
                         .unwrap_or(0);
                     let summary_col = headers[summary_idx];
                     let other_cols: Vec<&str> = headers
@@ -139,8 +109,8 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                         .filter_map(|(index, header)| (index != summary_idx).then_some(*header))
                         .collect();
                     let mut columns = Vec::with_capacity(headers.len());
-                    columns.push(summary_col.to_owned());
-                    columns.extend(other_cols.iter().map(|header| (*header).to_owned()));
+                    columns.push(summary_col);
+                    columns.extend(other_cols.iter().copied());
                     let entries = rows
                         .iter()
                         .enumerate()
@@ -161,14 +131,10 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                             }
                         })
                         .collect();
-                    sections.push(Section {
-                        title: name.clone(),
-                        columns,
-                        entries,
-                    });
+                    sections.push(Section::new(name.clone(), &columns, entries));
                 }
             }
-        } else if layout == Layout::Tree
+        } else if view.layout == Layout::Tree
             && let Some(map) = field.as_object().filter(|map| !map.is_empty())
         {
             total_cells = total_cells.saturating_add(map.len());
@@ -179,46 +145,41 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                 .iter()
                 .map(|(key, value)| (key.clone(), catalog_cell(value)))
                 .collect();
-            sections.push(Section {
-                title: name.clone(),
-                columns: vec!["Section".into(), "Fields".into()],
-                entries: vec![Entry {
+            sections.push(Section::new(
+                name.clone(),
+                &["Section", "Fields"],
+                vec![Entry {
                     name: name.clone(),
                     cells: vec![Cell::Fields {
                         values,
                         table_labels: false,
                     }],
                 }],
-            });
+            ));
         } else {
             summary_count += 1;
             if summary_count > MAX_SPEC_ROWS {
                 return Err("catalog exceeds 1024 summary fields".into());
             }
-            let rendered = catalog_cell(field);
-            match layout {
+            match view.layout {
                 Layout::Source => {}
-                Layout::Table => summaries.push(vec![name.clone(), rendered]),
-                Layout::Tree => scalars.push((name.clone(), rendered)),
+                Layout::Table => summaries.push(vec![name.clone(), catalog_cell(field)]),
+                Layout::Tree => scalars.push((name.clone(), catalog_cell(field))),
             }
         }
     }
 
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let mut html = if summaries.is_empty() && !tables.is_empty() {
+    view.render_with_table(
+        |html| {
+            *html = if summaries.is_empty() && !tables.is_empty() {
                 String::new()
             } else {
                 table(title, &["Field", "Value"], summaries)
             };
             html.push_str(&tables);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+            Ok(())
+        },
+        || {
             if sections.is_empty() && !scalars.is_empty() {
                 let count = scalars.len().to_string();
                 let overview = [("Fields", count.as_str())];
@@ -229,21 +190,41 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                         table_labels: false,
                     }],
                 }];
-                let sections = [Section {
-                    title: "Fields".into(),
-                    columns: vec!["Section".into(), "Fields".into()],
-                    entries,
-                }];
-                Ok(render_tree(&config, &overview, &sections))
+                let sections = [Section::new("Fields", &["Section", "Fields"], entries)];
+                Ok(view.render_tree(&overview, &sections))
             } else {
                 let overview: Vec<(&str, &str)> = scalars
                     .iter()
                     .map(|(key, value)| (key.as_str(), value.as_str()))
                     .collect();
-                Ok(render_tree(&config, &overview, &sections))
+                Ok(view.render_tree(&overview, &sections))
             }
-        }
-    }
+        },
+    )
+}
+
+fn is_summary_header(header: &str) -> bool {
+    const SUMMARY_HEADERS: &[&str] = &[
+        "id",
+        "name",
+        "title",
+        "term",
+        "task",
+        "rule",
+        "endpoint",
+        "path",
+        "state",
+        "role",
+        "field",
+        "action",
+        "metric",
+        "component",
+        "service",
+        "item",
+    ];
+    SUMMARY_HEADERS
+        .iter()
+        .any(|cand| header.eq_ignore_ascii_case(cand))
 }
 
 fn catalog_cell(value: &Value) -> String {
@@ -252,24 +233,36 @@ fn catalog_cell(value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Bool(flag) => flag.to_string(),
         Value::Number(num) => num.to_string(),
-        Value::Array(items) if items.iter().all(is_primitive) => items
-            .iter()
-            .map(catalog_cell)
-            .filter(|part| !part.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join(", "),
+        Value::Array(items) if items.iter().all(is_primitive) => {
+            let mut out = String::new();
+            for item in items {
+                let rendered = catalog_cell(item);
+                if rendered.trim().is_empty() {
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push_str(", ");
+                }
+                out.push_str(&rendered);
+            }
+            out
+        }
         Value::Object(map) if !map.is_empty() && map.values().all(is_primitive) => {
-            let parts: Vec<String> = map
-                .iter()
-                .filter_map(|(key, val)| {
-                    let rendered = catalog_cell(val);
-                    (!rendered.trim().is_empty()).then(|| format!("{key}: {rendered}"))
-                })
-                .collect();
-            if parts.is_empty() {
+            let mut out = String::new();
+            for (key, val) in map {
+                let rendered = catalog_cell(val);
+                if rendered.trim().is_empty() {
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push_str(" · ");
+                }
+                let _ = write!(out, "{key}: {rendered}");
+            }
+            if out.is_empty() {
                 value.to_string()
             } else {
-                parts.join(" · ")
+                out
             }
         }
         _ => value.to_string(),

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, nonempty_attr, push_section};
 
 #[derive(Default)]
 struct FamilyMeta {
@@ -27,15 +24,14 @@ struct MetricSample {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Prometheus / OpenMetrics".into());
     let filter_metric = attribute(attrs, "metric").or_else(|| attribute(attrs, "name"));
     let filter_type = attribute(attrs, "type");
 
     let mut families: BTreeMap<String, FamilyMeta> = BTreeMap::new();
     let mut samples = Vec::new();
-    let mut labels_seen = BTreeSet::new();
+    let mut labels_seen = HashSet::new();
 
     for (idx, raw_line) in source.lines().enumerate() {
         let line = raw_line.trim();
@@ -45,10 +41,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         if let Some(comment) = line.strip_prefix('#') {
             let body = comment.trim_start();
             if let Some(rest) = body.strip_prefix("HELP ") {
-                let (name, text) = split_meta_pair(rest, idx + 1)?;
+                let (name, text) = split_meta_pair(rest, idx + 1, true)?;
                 families.entry(name).or_default().help = text.to_owned();
             } else if let Some(rest) = body.strip_prefix("TYPE ") {
-                let (name, ty) = split_meta_pair(rest, idx + 1)?;
+                let (name, ty) = split_meta_pair(rest, idx + 1, false)?;
                 let kind = ty.trim().to_ascii_lowercase();
                 if !matches!(
                     kind.as_str(),
@@ -69,7 +65,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 }
                 families.entry(name).or_default().kind = kind;
             } else if let Some(rest) = body.strip_prefix("UNIT ") {
-                let (name, unit) = split_meta_pair(rest, idx + 1)?;
+                let (name, unit) = split_meta_pair(rest, idx + 1, true)?;
                 families.entry(name).or_default().unit = unit.trim().to_owned();
             }
             continue;
@@ -82,8 +78,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         samples.push(sample);
     }
 
+    let declared_families: HashSet<String> = families.keys().cloned().collect();
     for sample in &mut samples {
-        sample.family = resolve_sample_family(&sample.name, &families);
+        sample.family = resolve_sample_family(&sample.name, &declared_families);
         families
             .entry(sample.family.clone())
             .or_default()
@@ -92,6 +89,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     if samples.is_empty() && families.is_empty() {
         return Err("expected at least one metric family or sample".into());
+    }
+    if families.len() > MAX_SPEC_ROWS {
+        return Err("metrics preview exceeds 1024 metric families".into());
     }
 
     fn family_kind(meta: &FamilyMeta) -> &str {
@@ -102,11 +102,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
     }
 
+    let matching_sample_families: Option<HashSet<&str>> = filter_metric.as_deref().map(|m| {
+        samples
+            .iter()
+            .filter(|s| s.name == m)
+            .map(|s| s.family.as_str())
+            .collect()
+    });
     let family_entries: Vec<Entry> = families
         .iter()
         .filter(|(name, meta)| {
             filter_metric.as_deref().is_none_or(|m| {
-                m == name.as_str() || samples.iter().any(|s| s.family == **name && s.name == m)
+                m == name.as_str()
+                    || matching_sample_families
+                        .as_ref()
+                        .is_some_and(|set| set.contains(name.as_str()))
             }) && filter_type
                 .as_deref()
                 .is_none_or(|t| family_kind(meta).eq_ignore_ascii_case(t))
@@ -121,9 +131,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ],
         })
         .collect();
+    drop(matching_sample_families);
 
+    let sample_count = samples.len().to_string();
     let sample_entries: Vec<Entry> = samples
-        .iter()
+        .into_iter()
         .filter(|s| {
             let kind = families.get(&s.family).map_or("untyped", family_kind);
             filter_metric
@@ -134,56 +146,32 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .is_none_or(|t| kind.eq_ignore_ascii_case(t))
         })
         .map(|s| Entry {
-            name: s.name.clone(),
+            name: s.name,
             cells: vec![
-                Cell::Text(s.labels.clone()),
-                Cell::Text(s.value.clone()),
-                Cell::Text(s.timestamp.clone()),
-                Cell::Text(s.exemplar.clone()),
+                Cell::Text(s.labels),
+                Cell::Text(s.value),
+                Cell::Text(s.timestamp),
+                Cell::Text(s.exemplar),
             ],
         })
         .collect();
 
     let mut sections = Vec::new();
-    if !family_entries.is_empty() {
-        sections.push(Section {
-            title: "Metric families".into(),
-            columns: vec![
-                "Metric".into(),
-                "Type".into(),
-                "Unit".into(),
-                "Samples".into(),
-                "Help".into(),
-            ],
-            entries: family_entries,
-        });
-    }
-    if !sample_entries.is_empty() {
-        sections.push(Section {
-            title: "Samples".into(),
-            columns: vec![
-                "Metric".into(),
-                "Labels".into(),
-                "Value".into(),
-                "Timestamp".into(),
-                "Exemplar".into(),
-            ],
-            entries: sample_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Metric families",
+        &["Metric", "Type", "Unit", "Samples", "Help"],
+        family_entries,
+    );
+    push_section(
+        &mut sections,
+        "Samples",
+        &["Metric", "Labels", "Value", "Timestamp", "Exemplar"],
+        sample_entries,
+    );
 
     let family_count = families.len().to_string();
-    let sample_count = samples.len().to_string();
     let label_count = labels_seen.len().to_string();
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "prometheus",
-        source_label: source_label_for_lang("prometheus"),
-        include_source,
-    };
 
     let overview = [
         ("Families", family_count.as_str()),
@@ -191,16 +179,26 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Label keys", label_count.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "prometheus", "prometheus")
+        .render(&overview, &sections))
 }
 
-fn split_meta_pair(rest: &str, line_no: usize) -> Result<(String, &str), String> {
+fn split_meta_pair(
+    rest: &str,
+    line_no: usize,
+    allow_empty_value: bool,
+) -> Result<(String, &str), String> {
     let trimmed = rest.trim_start();
-    let split = trimmed
-        .find(char::is_whitespace)
-        .ok_or_else(|| format!("expected metric name and value on line {line_no}"))?;
+    let Some(split) = trimmed.find(char::is_whitespace) else {
+        if allow_empty_value {
+            if !is_metric_name(trimmed) {
+                return Err(format!("invalid metric name '{trimmed}' on line {line_no}"));
+            }
+            return Ok((trimmed.to_owned(), ""));
+        }
+        return Err(format!("expected metric name and value on line {line_no}"));
+    };
     let name = &trimmed[..split];
     if !is_metric_name(name) {
         return Err(format!("invalid metric name '{name}' on line {line_no}"));
@@ -208,10 +206,10 @@ fn split_meta_pair(rest: &str, line_no: usize) -> Result<(String, &str), String>
     Ok((name.to_owned(), trimmed[split..].trim_start()))
 }
 
-fn parse_sample_line(
-    line: &str,
+fn parse_sample_line<'a>(
+    line: &'a str,
     line_no: usize,
-    labels_seen: &mut BTreeSet<String>,
+    labels_seen: &mut HashSet<&'a str>,
 ) -> Result<MetricSample, String> {
     let (sample_part, exemplar) = split_exemplar(line);
     let trimmed = sample_part.trim();
@@ -234,10 +232,11 @@ fn parse_sample_line(
     let val_tok = value_tokens
         .next()
         .ok_or_else(|| format!("missing metric value on line {line_no}"))?;
-    if !matches!(
-        val_tok.to_ascii_lowercase().as_str(),
-        "+inf" | "-inf" | "inf" | "nan"
-    ) && val_tok.parse::<f64>().is_err()
+    if !val_tok.eq_ignore_ascii_case("+inf")
+        && !val_tok.eq_ignore_ascii_case("-inf")
+        && !val_tok.eq_ignore_ascii_case("inf")
+        && !val_tok.eq_ignore_ascii_case("nan")
+        && !val_tok.parse::<f64>().is_ok_and(f64::is_finite)
     {
         return Err(format!(
             "invalid metric value '{val_tok}' on line {line_no}"
@@ -245,7 +244,7 @@ fn parse_sample_line(
     }
     let timestamp = match value_tokens.next() {
         Some(ts) => {
-            if ts.parse::<f64>().is_err() {
+            if !ts.parse::<f64>().is_ok_and(f64::is_finite) {
                 return Err(format!("invalid metric timestamp '{ts}' on line {line_no}"));
             }
             ts.to_owned()
@@ -290,13 +289,13 @@ fn split_exemplar(line: &str) -> (&str, String) {
 fn parse_label_block<'a>(
     mut rest: &'a str,
     line_no: usize,
-    labels_seen: &mut BTreeSet<String>,
+    labels_seen: &mut HashSet<&'a str>,
 ) -> Result<(String, &'a str), String> {
-    let mut pairs = Vec::new();
+    let mut labels = String::new();
     loop {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix('}') {
-            return Ok((pairs.join(", "), after));
+            return Ok((labels, after));
         }
         let eq = rest
             .find('=')
@@ -314,31 +313,38 @@ fn parse_label_block<'a>(
         let after_quote = rest
             .strip_prefix('"')
             .ok_or_else(|| format!("label value must be quoted on line {line_no}"))?;
-        let mut value = String::new();
+        if !labels.is_empty() {
+            labels.push_str(", ");
+        }
+        labels.push_str(key);
+        labels.push('=');
         let mut end_idx = None;
         let mut chars = after_quote.char_indices();
         while let Some((idx, ch)) = chars.next() {
             match ch {
                 '\\' => match chars.next() {
-                    Some((_, 'n')) => value.push('\n'),
-                    Some((_, '\\')) => value.push('\\'),
-                    Some((_, '"')) => value.push('"'),
-                    Some((_, other)) => value.push(other),
+                    Some((_, 'n')) => labels.push('\n'),
+                    Some((_, '\\')) => labels.push('\\'),
+                    Some((_, '"')) => labels.push('"'),
+                    Some((_, other)) => labels.push(other),
                     None => return Err(format!("unterminated escape on line {line_no}")),
                 },
                 '"' => {
                     end_idx = Some(idx + 1);
                     break;
                 }
-                other => value.push(other),
+                other => labels.push(other),
             }
         }
         let consumed = end_idx.ok_or_else(|| format!("unclosed label quote on line {line_no}"))?;
-        labels_seen.insert(key.to_owned());
-        pairs.push(format!("{key}={value}"));
+        labels_seen.insert(key);
         rest = after_quote[consumed..].trim_start();
         if let Some(after_comma) = rest.strip_prefix(',') {
             rest = after_comma;
+        } else if !rest.starts_with('}') {
+            return Err(format!(
+                "expected ',' or '}}' in label block on line {line_no}"
+            ));
         }
     }
 }
@@ -352,15 +358,15 @@ fn is_metric_name(name: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
 }
 
-fn resolve_sample_family(sample_name: &str, families: &BTreeMap<String, FamilyMeta>) -> String {
-    if families.contains_key(sample_name) {
+fn resolve_sample_family(sample_name: &str, declared: &HashSet<String>) -> String {
+    if declared.contains(sample_name) {
         return sample_name.to_owned();
     }
     for suffix in [
         "_bucket", "_sum", "_count", "_total", "_created", "_info", "_gcount", "_gsum",
     ] {
         if let Some(stem) = sample_name.strip_suffix(suffix)
-            && families.contains_key(stem)
+            && declared.contains(stem)
         {
             return stem.to_owned();
         }

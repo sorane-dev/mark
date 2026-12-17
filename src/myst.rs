@@ -118,21 +118,21 @@ fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
 }
 
 fn closing(lines: &[Line<'_>], fence_style: &Fence<'_>) -> Option<usize> {
+    if fence_style.marker != b':' {
+        return lines.iter().position(|line| {
+            line.marker().is_some_and(|marker| {
+                marker.marker == fence_style.marker
+                    && marker.width >= fence_style.width
+                    && marker.info.is_empty()
+            })
+        });
+    }
     let mut code = None::<(u8, usize)>;
     let mut colons = vec![fence_style.width];
     for (index, line) in lines.iter().enumerate() {
         let Some(marker) = line.marker() else {
             continue;
         };
-        if fence_style.marker != b':' {
-            if marker.marker == fence_style.marker
-                && marker.width >= fence_style.width
-                && marker.info.is_empty()
-            {
-                return Some(index);
-            }
-            continue;
-        }
         if let Some((kind, width)) = code {
             if marker.marker == kind && marker.width >= width && marker.info.is_empty() {
                 code = None;
@@ -290,6 +290,7 @@ struct Output {
     generated_fences: HashSet<usize>,
     layout_markers: HashMap<usize, LayoutMarker>,
     tab_group_seq: usize,
+    has_def_marker: bool,
     changed: bool,
 }
 
@@ -344,37 +345,63 @@ impl Output {
     fn lines(&mut self, mut lines: &[Line<'_>], prefix: &str, depth: usize) {
         while let Some((line, rest)) = lines.split_first() {
             let Some(open) = line.marker() else {
-                if depth < 8
-                    && let Some((groups, consumed)) = parse_definition_list(lines)
-                {
-                    self.changed = true;
-                    self.push_layout_marker(
-                        prefix,
-                        line.offset,
-                        "<dl class=\"sorane-dl\">\n".to_owned(),
-                        None,
-                    );
-                    for group in groups {
-                        for term in group.terms {
-                            self.push_dt_marker(prefix, term.offset);
-                            self.push(prefix, term.offset, false);
-                            self.push(term.text, term.offset, true);
-                            if !term.text.ends_with('\n') {
-                                self.push("\n", term.offset, false);
+                if self.has_def_marker && depth < 8 {
+                    match probe_definition_list(lines) {
+                        DefListProbe::Matched(groups, consumed) => {
+                            self.changed = true;
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                "<dl class=\"sorane-dl\">\n".to_owned(),
+                                None,
+                            );
+                            for group in groups {
+                                for term in group.terms {
+                                    self.push_dt_marker(prefix, term.offset);
+                                    self.push(prefix, term.offset, false);
+                                    self.push(term.text, term.offset, true);
+                                    if !term.text.ends_with('\n') {
+                                        self.push("\n", term.offset, false);
+                                    }
+                                    self.push(&format!("{prefix}\n"), term.offset, false);
+                                }
+                                for dd_lines in group.defs {
+                                    let dd_start =
+                                        dd_lines.first().map_or(line.offset, |l| l.offset);
+                                    let dd_end = dd_lines.last().map_or(dd_start, |l| l.offset);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        dd_start,
+                                        "<dd>\n".to_owned(),
+                                        None,
+                                    );
+                                    self.lines(&dd_lines, prefix, depth + 1);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        dd_end,
+                                        "</dd>\n".to_owned(),
+                                        None,
+                                    );
+                                }
                             }
-                            self.push(&format!("{prefix}\n"), term.offset, false);
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                "</dl>\n".to_owned(),
+                                None,
+                            );
+                            lines = &lines[consumed..];
+                            continue;
                         }
-                        for dd_lines in group.defs {
-                            let dd_start = dd_lines.first().map_or(line.offset, |l| l.offset);
-                            let dd_end = dd_lines.last().map_or(dd_start, |l| l.offset);
-                            self.push_layout_marker(prefix, dd_start, "<dd>\n".to_owned(), None);
-                            self.lines(&dd_lines, prefix, depth + 1);
-                            self.push_layout_marker(prefix, dd_end, "</dd>\n".to_owned(), None);
+                        DefListProbe::NoMatch(skip) => {
+                            for plain in &lines[..skip] {
+                                self.push(prefix, plain.offset, false);
+                                self.push(plain.text, plain.offset, true);
+                            }
+                            lines = &lines[skip..];
+                            continue;
                         }
                     }
-                    self.push_layout_marker(prefix, line.offset, "</dl>\n".to_owned(), None);
-                    lines = &lines[consumed..];
-                    continue;
                 }
                 self.push(prefix, line.offset, false);
                 self.push(line.text, line.offset, true);
@@ -725,6 +752,25 @@ impl Normalized<'_> {
         original + if copied { offset - start } else { 0 }
     }
 
+    pub(crate) fn original_end(&self, start: usize, end: usize) -> usize {
+        let orig_start = self.original(start);
+        if end <= start {
+            return orig_start;
+        }
+        if self.offsets.is_empty() {
+            return end.max(orig_start);
+        }
+        let index = self
+            .offsets
+            .partition_point(|&(entry_start, _, _)| entry_start < end);
+        if index == 0 {
+            return end.max(orig_start);
+        }
+        let (entry_start, original, copied) = self.offsets[index - 1];
+        let mapped = original + if copied { end - entry_start } else { 0 };
+        mapped.max(orig_start)
+    }
+
     pub(crate) fn is_generated_fence(&self, offset: usize) -> bool {
         self.generated_fences.contains(&offset)
     }
@@ -867,10 +913,16 @@ fn update_dd_fence(dd_fence: &mut Option<(u8, usize)>, stripped: &mut Line<'_>) 
     }
 }
 
-fn parse_definition_list<'a>(lines: &'a [Line<'a>]) -> Option<(Vec<DefGroup<'a>>, usize)> {
+enum DefListProbe<'a> {
+    Matched(Vec<DefGroup<'a>>, usize),
+    NoMatch(usize),
+}
+
+fn probe_definition_list<'a>(lines: &'a [Line<'a>]) -> DefListProbe<'a> {
     let mut groups = Vec::new();
     let mut pos = 0usize;
     let mut committed = 0usize;
+    let mut no_match_skip = 1usize;
 
     while pos < lines.len() {
         let mut cursor = pos;
@@ -880,12 +932,18 @@ fn parse_definition_list<'a>(lines: &'a [Line<'a>]) -> Option<(Vec<DefGroup<'a>>
             cursor += 1;
         }
         if terms.is_empty() {
+            if groups.is_empty() {
+                no_match_skip = 1;
+            }
             break;
         }
         if cursor < lines.len() && lines[cursor].text.trim().is_empty() {
             cursor += 1;
         }
         if cursor >= lines.len() || strip_def_marker(&lines[cursor]).is_none() {
+            if groups.is_empty() {
+                no_match_skip = cursor.max(1);
+            }
             break;
         }
 
@@ -970,17 +1028,22 @@ fn parse_definition_list<'a>(lines: &'a [Line<'a>]) -> Option<(Vec<DefGroup<'a>>
         }
     }
 
-    (!groups.is_empty()).then_some((groups, committed))
+    if groups.is_empty() {
+        DefListProbe::NoMatch(no_match_skip)
+    } else {
+        DefListProbe::Matched(groups, committed)
+    }
 }
 
 fn has_definition_list_line(source: &str) -> bool {
-    source.lines().any(|line| {
-        let trimmed = line.trim_start_matches(' ');
-        line.len() - trimmed.len() <= 3
-            && trimmed
-                .strip_prefix(':')
-                .is_some_and(|rest| rest.starts_with([' ', '\t']))
-    })
+    source.contains(':')
+        && source.lines().any(|line| {
+            let trimmed = line.trim_start_matches(' ');
+            line.len() - trimmed.len() <= 3
+                && trimmed
+                    .strip_prefix(':')
+                    .is_some_and(|rest| rest.starts_with([' ', '\t']))
+        })
 }
 
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
@@ -1014,7 +1077,10 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             line
         })
         .collect::<Vec<_>>();
-    let mut output = Output::default();
+    let mut output = Output {
+        has_def_marker: lines.iter().any(|line| strip_def_marker(line).is_some()),
+        ..Default::default()
+    };
     output.lines(&lines, "", 0);
     if output.changed {
         Normalized {

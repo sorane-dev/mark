@@ -16,8 +16,8 @@ mod diagram_theme;
 mod extended;
 
 use config::{
-    Chart, ChartCommon, InputSeries, Label, LegendOption, Sample, apply_common_base, apply_y_axis,
-    from_csv, nullable_scalars, optional_u32_attr, parse_legend_str, scalars,
+    Chart, ChartCommon, InputSeries, Label, LegendOption, Sample, build_series, draw_chart,
+    from_csv, optional_u32_attr, parse_finite, parse_legend_str, scalars,
 };
 pub(crate) use diagram_theme::{quote, render_diagram};
 
@@ -47,31 +47,18 @@ pub(crate) fn render(
         .kind
         .or_else(|| attribute(attrs, "type"))
         .unwrap_or_else(|| "column".into());
-    let title = if chart.title.is_empty() {
-        nonempty_attr(attrs, "title").unwrap_or_default()
-    } else {
-        chart.title
+    let fill_attr = |val: String, attr: &str| {
+        if val.is_empty() {
+            nonempty_attr(attrs, attr).unwrap_or_default()
+        } else {
+            val
+        }
     };
-    let subtitle = if chart.subtitle.is_empty() {
-        nonempty_attr(attrs, "subtitle").unwrap_or_default()
-    } else {
-        chart.subtitle
-    };
-    let x_title = if chart.x_title.is_empty() {
-        nonempty_attr(attrs, "x_title").unwrap_or_default()
-    } else {
-        chart.x_title
-    };
-    let y_title = if chart.y_title.is_empty() {
-        nonempty_attr(attrs, "y_title").unwrap_or_default()
-    } else {
-        chart.y_title
-    };
-    let unit = if chart.unit.is_empty() {
-        nonempty_attr(attrs, "unit").unwrap_or_default()
-    } else {
-        chart.unit
-    };
+    let title = fill_attr(chart.title, "title");
+    let subtitle = fill_attr(chart.subtitle, "subtitle");
+    let x_title = fill_attr(chart.x_title, "x_title");
+    let y_title = fill_attr(chart.y_title, "y_title");
+    let unit = fill_attr(chart.unit, "unit");
     let attr_width = optional_u32_attr(attrs, "width")?;
     let attr_height = optional_u32_attr(attrs, "height")?;
     let width = chart.width.or(attr_width);
@@ -88,10 +75,8 @@ pub(crate) fn render(
     let show_values = chart.show_values || attribute(attrs, "values").as_deref() == Some("true");
 
     for (name, val) in [("y_min", chart.y_min), ("y_max", chart.y_max)] {
-        if let Some(v) = val
-            && (!v.is_finite() || v.abs() > 1e15)
-        {
-            return Err(format!("{name} must be finite"));
+        if let Some(v) = val {
+            parse_finite(v, name)?;
         }
     }
     if let (Some(min), Some(max)) = (chart.y_min, chart.y_max)
@@ -233,14 +218,6 @@ pub(crate) fn render(
         );
     }
 
-    macro_rules! draw {
-        ($chart:expr) => {{
-            let mut plot = $chart;
-            apply_common_base(&mut plot, common);
-            plot.svg().map_err(|error| error.to_string())
-        }};
-    }
-
     if inputs.is_empty() {
         return Err("expected at most 100 categories and 1–24 series".into());
     }
@@ -266,25 +243,11 @@ pub(crate) fn render(
                 })
                 .collect::<Result<_, _>>()?;
             let mut plot = ScatterChart::new(series);
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            return draw!(plot);
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            return draw_chart!(plot, common);
         }
         "histogram" => {
-            let series = inputs
-                .iter()
-                .map(|(name, samples)| {
-                    let mut s = Series::from((name.as_str(), scalars(samples)?));
-                    s.label_show = common.show_values;
-                    Ok::<_, String>(s)
-                })
-                .collect::<Result<_, _>>()?;
+            let series = build_series(&inputs, true, common.show_values, false)?;
             let mut plot = HistogramChart::new(series);
             if let Some(bins) = chart.bins {
                 if !(1..=100).contains(&bins) {
@@ -292,15 +255,8 @@ pub(crate) fn render(
                 }
                 plot.bin_count = bins;
             }
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            return draw!(plot);
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            return draw_chart!(plot, common);
         }
         _ => {}
     }
@@ -340,15 +296,8 @@ pub(crate) fn render(
             })
             .collect::<Result<_, _>>()?;
         let mut plot = BoxPlotChart::new(series, categories);
-        apply_y_axis(
-            &mut plot.y_axis_configs,
-            &common.y_title,
-            common.y_min,
-            common.y_max,
-            common.y_formatter.as_deref(),
-            common.y_axis_text(),
-        );
-        return draw!(plot);
+        common.apply_y_axis(&mut plot.y_axis_configs);
+        return draw_chart!(plot, common);
     }
     if common.kind == "heatmap" {
         let mut rows = Vec::with_capacity(inputs.len());
@@ -377,7 +326,7 @@ pub(crate) fn render(
         } else {
             max
         };
-        return draw!(plot);
+        return draw_chart!(plot, common);
     }
 
     let percent = matches!(
@@ -389,18 +338,12 @@ pub(crate) fn render(
     );
     let require_complete =
         percent || matches!(common.kind.as_str(), "pie" | "doughnut" | "donut" | "radar");
-    let mut series = inputs
-        .iter()
-        .map(|(name, samples)| {
-            let mut s = if require_complete {
-                Series::from((name.as_str(), scalars(samples)?))
-            } else {
-                Series::from((name.as_str(), nullable_scalars(samples)?))
-            };
-            s.label_show = common.show_values;
-            Ok::<_, String>(s)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut series = build_series(
+        &inputs,
+        require_complete,
+        common.show_values,
+        common.kind.contains("stacked"),
+    )?;
 
     if percent {
         for index in 0..categories.len() {
@@ -420,11 +363,6 @@ pub(crate) fn render(
             }
         }
     }
-    if common.kind.contains("stacked") {
-        for series in &mut series {
-            series.stack = Some("total".into());
-        }
-    }
 
     match common.kind.as_str() {
         "column"
@@ -433,41 +371,20 @@ pub(crate) fn render(
         | "percent-stacked-column"
         | "100%-stacked-column" => {
             let mut plot = BarChart::new(series, categories);
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "bar" | "clustered-bar" | "stacked-bar" | "percent-stacked-bar" | "100%-stacked-bar" => {
             let mut plot = HorizontalBarChart::new(series, categories);
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "line" | "stacked-line" | "area" | "stacked-area" => {
             let mut plot = LineChart::new(series, categories);
             plot.series.fill = common.kind.ends_with("area");
             plot.series.smooth = smooth;
-            apply_y_axis(
-                &mut plot.y_axis_configs,
-                &common.y_title,
-                common.y_min,
-                common.y_max,
-                common.y_formatter.as_deref(),
-                common.y_axis_text(),
-            );
-            draw!(plot)
+            common.apply_y_axis(&mut plot.y_axis_configs);
+            draw_chart!(plot, common)
         }
         "pie" | "doughnut" | "donut" => {
             if series.len() != 1
@@ -491,7 +408,7 @@ pub(crate) fn render(
             let mut plot = PieChart::new(slices);
             plot.rose_type = Some(false);
             plot.inner_radius = if common.kind == "pie" { 0.0 } else { 30.0 };
-            draw!(plot)
+            draw_chart!(plot, common)
         }
         "radar" => {
             if categories.len() < 3
@@ -513,7 +430,7 @@ pub(crate) fn render(
                     ..Default::default()
                 })
                 .collect();
-            draw!(RadarChart::new(series, indicators))
+            draw_chart!(RadarChart::new(series, indicators), common)
         }
         _ => Err(format!("unsupported chart type {}", common.kind)),
     }

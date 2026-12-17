@@ -2,30 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::config::mask_secret_if_sensitive;
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, bool_attr,
+    findings_section, findings_summary_count, nonempty_attr, push_section,
 };
-
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
 
 struct Directive {
     section: String,
@@ -34,17 +17,9 @@ struct Directive {
     notes: Vec<String>,
 }
 
-struct Finding {
-    title: String,
-    severity: Severity,
-    section: String,
-    detail: String,
-}
-
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let section_filter = attribute(attrs, "section");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -116,10 +91,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             shown_val = masked_env;
             if any_secret {
                 notes.push("sensitive value".into());
-                findings.push(Finding {
+                findings.push(AuditFinding {
                     title: "Inline secret in Environment=".into(),
                     severity: Severity::Medium,
-                    section: sec.to_owned(),
+                    subject: sec.to_owned(),
                     detail:
                         "Inline secret in Environment=; consider LoadCredential or EnvironmentFile"
                             .into(),
@@ -144,14 +119,17 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 "PrivateTmp" => private_tmp = is_systemd_truthy(val_trimmed),
                 "Restart" => restart_policy = val_trimmed.to_ascii_lowercase(),
                 "ExecStart" => {
-                    if let Some(cmd_raw) = val_trimmed.split_whitespace().next() {
-                        let cmd = cmd_raw.trim_start_matches(['-', '@', '+', '!', ':']);
+                    let stripped = val_trimmed.trim_start_matches(['-', '@', '+', '!', ':']);
+                    if let Some(first_tok) = split_quoted_tokens(stripped).into_iter().next() {
+                        let cmd = first_tok
+                            .unquoted
+                            .trim_start_matches(['-', '@', '+', '!', ':']);
                         if !cmd.is_empty() && !cmd.starts_with('/') {
                             notes.push("relative ExecStart".into());
-                            findings.push(Finding {
+                            findings.push(AuditFinding {
                                 title: "Non-absolute ExecStart".into(),
                                 severity: Severity::High,
-                                section: "Service".into(),
+                                subject: "Service".into(),
                                 detail: format!(
                                     "ExecStart must use an absolute executable path, found '{cmd}'"
                                 ),
@@ -181,47 +159,47 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 || service_user.eq_ignore_ascii_case("root")
                 || service_user == "0")
         {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Service runs as root".into(),
                 severity: Severity::High,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "Set a dedicated User= or DynamicUser=yes instead of running as root"
                     .into(),
             });
         }
         if !no_new_privileges {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Missing NoNewPrivileges=true".into(),
                 severity: Severity::Medium,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail:
                     "Missing NoNewPrivileges=true allows privilege escalation via setuid/file caps"
                         .into(),
             });
         }
         if !matches!(protect_system.as_str(), "strict" | "full") {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "ProtectSystem not hardened".into(),
                 severity: Severity::Medium,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "ProtectSystem is not set to strict or full".into(),
             });
         }
         if !private_tmp {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Missing PrivateTmp=true".into(),
                 severity: Severity::Info,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "Missing PrivateTmp=true shares /tmp and /var/tmp with the host".into(),
             });
         }
         if (restart_policy.is_empty() || restart_policy == "no")
             && !service_type.eq_ignore_ascii_case("oneshot")
         {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "No automatic Restart policy".into(),
                 severity: Severity::Info,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "No automatic Restart policy configured".into(),
             });
         }
@@ -245,47 +223,22 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .filter(|f| {
-            section_filter
-                .as_deref()
-                .is_none_or(|want| f.section.eq_ignore_ascii_case(want))
-        })
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.section.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !directive_entries.is_empty() {
-        sections.push(Section {
-            title: "Directives".into(),
-            columns: vec![
-                "Key".into(),
-                "Section".into(),
-                "Value".into(),
-                "Notes".into(),
-            ],
-            entries: directive_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Hardening findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Section".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Directives",
+        &["Key", "Section", "Value", "Notes"],
+        directive_entries,
+    );
+    let want_section = section_filter.as_deref();
+    if let Some(section) = findings_section(
+        "Hardening findings",
+        "Section",
+        findings
+            .iter()
+            .filter(|f| want_section.is_none_or(|want| f.subject.eq_ignore_ascii_case(want))),
+    ) {
+        sections.push(section);
     }
 
     let title = custom_title.unwrap_or_else(|| {
@@ -306,11 +259,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     };
     let sections_list = sections_seen.into_iter().collect::<Vec<_>>().join(", ");
     let directives_count = directives.len().to_string();
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_summary = findings_summary_count(findings.len());
     let masked_summary = if masked_count > 0 {
         format!("{masked_count} secret values")
     } else {
@@ -327,19 +276,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "systemd",
-            source_label: source_label_for_lang("systemd"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "systemd", "systemd")
+        .render(&overview, &sections))
 }
 
 fn parse_unit_lines(source: &str) -> Vec<(usize, String)> {
@@ -351,8 +290,11 @@ fn parse_unit_lines(source: &str) -> Vec<(usize, String)> {
         let line_no = idx + 1;
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         let trimmed = line.trim();
+        if trimmed.starts_with(['#', ';']) {
+            continue;
+        }
         if buf.is_empty() {
-            if trimmed.is_empty() || trimmed.starts_with(['#', ';']) {
+            if trimmed.is_empty() {
                 continue;
             }
             cur_line = line_no;
@@ -395,6 +337,12 @@ fn is_systemd_truthy(val: &str) -> bool {
     )
 }
 
+struct EnvToken {
+    raw: String,
+    unquoted: String,
+    outer_quote: Option<char>,
+}
+
 fn mask_environment_assignments(raw: &str, mask: bool, masked_count: &mut usize) -> (String, bool) {
     let tokens = split_quoted_tokens(raw);
     if tokens.is_empty() {
@@ -402,37 +350,32 @@ fn mask_environment_assignments(raw: &str, mask: bool, masked_count: &mut usize)
     }
     let mut out = Vec::with_capacity(tokens.len());
     let mut any_secret = false;
-    for (tok, was_quoted) in tokens {
-        if let Some((k, v)) = tok.split_once('=') {
-            let (masked_v, sensitive) = mask_secret_if_sensitive(k.trim(), v.trim(), true);
-            if sensitive {
+    for tok in tokens {
+        if let Some((k, v)) = tok.unquoted.split_once('=') {
+            let (k_trim, v_trim) = (k.trim(), v.trim());
+            if super::config::is_sensitive_secret(k_trim, v_trim) {
                 any_secret = true;
-                let shown_v = if mask {
+                if mask {
                     *masked_count += 1;
-                    masked_v
+                    let (masked_v, _) = mask_secret_if_sensitive(k_trim, v_trim, true);
+                    match tok.outer_quote {
+                        Some(q) => out.push(format!("{q}{k}={masked_v}{q}")),
+                        None => out.push(format!("{k}={masked_v}")),
+                    }
                 } else {
-                    v.to_owned()
-                };
-                if was_quoted {
-                    out.push(format!("\"{k}={shown_v}\""));
-                } else {
-                    out.push(format!("{k}={shown_v}"));
+                    out.push(tok.raw);
                 }
-            } else if was_quoted {
-                out.push(format!("\"{tok}\""));
             } else {
-                out.push(tok);
+                out.push(tok.raw);
             }
-        } else if was_quoted {
-            out.push(format!("\"{tok}\""));
         } else {
-            out.push(tok);
+            out.push(tok.raw);
         }
     }
     (out.join(" "), any_secret)
 }
 
-fn split_quoted_tokens(input: &str) -> Vec<(String, bool)> {
+fn split_quoted_tokens(input: &str) -> Vec<EnvToken> {
     let mut out = Vec::new();
     let mut chars = input.chars().peekable();
     while let Some(&ch) = chars.peek() {
@@ -440,32 +383,58 @@ fn split_quoted_tokens(input: &str) -> Vec<(String, bool)> {
             chars.next();
             continue;
         }
-        if ch == '"' {
-            chars.next();
-            let mut buf = String::new();
-            while let Some(c) = chars.next() {
-                if c == '\\' {
-                    if let Some(esc) = chars.next() {
-                        buf.push(esc);
-                    }
-                } else if c == '"' {
-                    break;
-                } else {
-                    buf.push(c);
-                }
-            }
-            out.push((buf, true));
+        let mut raw = String::new();
+        let mut unquoted = String::new();
+        let mut quote: Option<char> = None;
+        let outer_quote = if (ch == '"' || ch == '\'') && chars.clone().nth(1).is_some() {
+            Some(ch)
         } else {
-            let mut buf = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() {
-                    break;
-                }
-                buf.push(c);
-                chars.next();
+            None
+        };
+        let mut first = true;
+        let mut ended_with_outer_quote = false;
+        while let Some(&c) = chars.peek() {
+            if quote.is_none() && c.is_whitespace() {
+                break;
             }
-            out.push((buf, false));
+            chars.next();
+            raw.push(c);
+            match quote {
+                Some(q) if c == q => {
+                    quote = None;
+                    if !first && chars.peek().is_none_or(|n| n.is_whitespace()) {
+                        ended_with_outer_quote = true;
+                    }
+                }
+                Some('"') if c == '\\' => {
+                    if let Some(esc) = chars.next() {
+                        raw.push(esc);
+                        unquoted.push(esc);
+                    }
+                }
+                Some(_) => unquoted.push(c),
+                None if c == '"' || c == '\'' => {
+                    quote = Some(c);
+                }
+                None if c == '\\' => {
+                    if let Some(esc) = chars.next() {
+                        raw.push(esc);
+                        unquoted.push(esc);
+                    }
+                }
+                None => unquoted.push(c),
+            }
+            first = false;
         }
+        out.push(EnvToken {
+            raw,
+            unquoted,
+            outer_quote: if ended_with_outer_quote {
+                outer_quote
+            } else {
+                None
+            },
+        });
     }
     out
 }

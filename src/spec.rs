@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::borrow::Cow;
+use std::collections::HashSet;
 
 use serde_json::Value;
 
-pub(super) use crate::disclosure::render_disclosure_view;
-use crate::fence::{attribute, nonempty_attr, table};
-use crate::metadata::parse_yaml;
+pub(super) use crate::disclosure::{Cell, Entry, Layout, Section};
+use crate::disclosure::{
+    RenderConfig, append_source_disclosure, parse_include_source, parse_layout,
+    render_disclosure_view, render_source_only, render_tree, source_label_for_lang,
+};
+use crate::fence::uint_attr;
+pub(super) use crate::fence::{attribute, nonempty_attr, table};
 
 mod amendment;
 mod asyncapi;
@@ -43,6 +47,202 @@ mod vex;
 type Rendered = Result<String, String>;
 
 const MAX_SPEC_ROWS: usize = 1_024;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Severity {
+    Info,
+    Medium,
+    High,
+}
+
+impl Severity {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+}
+
+pub(super) struct AuditFinding {
+    pub(super) title: String,
+    pub(super) severity: Severity,
+    pub(super) subject: String,
+    pub(super) detail: String,
+}
+
+pub(super) fn findings_section<'a>(
+    title: &str,
+    subject_column: &str,
+    findings: impl IntoIterator<Item = &'a AuditFinding>,
+) -> Option<Section> {
+    let entries: Vec<Entry> = findings
+        .into_iter()
+        .map(|finding| Entry {
+            name: finding.title.clone(),
+            cells: vec![
+                Cell::Text(finding.severity.label().into()),
+                Cell::Text(finding.subject.clone()),
+                Cell::Text(finding.detail.clone()),
+            ],
+        })
+        .collect();
+    (!entries.is_empty()).then(|| {
+        Section::new(
+            title,
+            &["Finding", "Severity", subject_column, "Detail"],
+            entries,
+        )
+    })
+}
+
+pub(super) fn findings_summary_count(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!("{count} issues")
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SpecLayout {
+    pub(super) layout: Layout,
+    pub(super) include_source: bool,
+}
+
+impl SpecLayout {
+    pub(super) fn parse(attrs: &str, default: Layout, json_alias: bool) -> Result<Self, String> {
+        Ok(Self {
+            layout: parse_layout(attrs, default, json_alias)?,
+            include_source: parse_include_source(attrs)?,
+        })
+    }
+
+    pub(super) fn view<'a>(
+        self,
+        title: &'a str,
+        source: &'a str,
+        source_lang: &'a str,
+        source_label_lang: &str,
+    ) -> SpecView<'a> {
+        SpecView {
+            layout: self.layout,
+            config: RenderConfig {
+                prefix: "spec",
+                title,
+                source,
+                source_lang,
+                source_label: source_label_for_lang(source_label_lang),
+                include_source: self.include_source,
+            },
+        }
+    }
+}
+
+pub(super) struct SpecView<'a> {
+    pub(super) layout: Layout,
+    pub(super) config: RenderConfig<'a>,
+}
+
+impl<'a> SpecView<'a> {
+    pub(super) fn with_prefix(mut self, prefix: &'a str) -> Self {
+        self.config.prefix = prefix;
+        self
+    }
+
+    pub(super) fn is_source(&self) -> bool {
+        self.layout == Layout::Source
+    }
+
+    pub(super) fn render_source(&self) -> String {
+        render_source_only(&self.config)
+    }
+
+    pub(super) fn render_tree(&self, overview: &[(&str, &str)], sections: &[Section]) -> String {
+        render_tree(&self.config, overview, sections)
+    }
+
+    pub(super) fn render(&self, overview: &[(&str, &str)], sections: &[Section]) -> String {
+        render_disclosure_view(self.layout, &self.config, overview, sections)
+    }
+
+    pub(super) fn render_with_table<FTab, FTree>(
+        &self,
+        render_table: FTab,
+        render_tree_view: FTree,
+    ) -> Rendered
+    where
+        FTab: FnOnce(&mut String) -> Result<(), String>,
+        FTree: FnOnce() -> Rendered,
+    {
+        match self.layout {
+            Layout::Source => Ok(render_source_only(&self.config)),
+            Layout::Table => {
+                let mut html = String::new();
+                render_table(&mut html)?;
+                if self.config.include_source {
+                    append_source_disclosure(&mut html, &self.config);
+                }
+                Ok(html)
+            }
+            Layout::Tree => render_tree_view(),
+        }
+    }
+}
+
+pub(super) fn bool_attr(attrs: &str, name: &str, default: bool) -> Result<bool, String> {
+    match attribute(attrs, name).as_deref() {
+        None => Ok(default),
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(_) => Err(format!("expected {name}=true or false")),
+    }
+}
+
+pub(super) fn usize_attr(
+    attrs: &str,
+    name: &str,
+    default: usize,
+    min: usize,
+    max: usize,
+    label: &str,
+) -> Result<usize, String> {
+    uint_attr(attrs, name, default as u32, min as u32, max as u32, || {
+        format!("expected {label} between {min} and {max}")
+    })
+    .map(|value| value as usize)
+}
+
+pub(super) fn push_section(
+    sections: &mut Vec<Section>,
+    title: impl Into<String>,
+    columns: &[&str],
+    entries: Vec<Entry>,
+) {
+    if !entries.is_empty() {
+        sections.push(Section::new(title, columns, entries));
+    }
+}
+
+pub(super) fn nonempty_str(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
+pub(super) fn is_unpinned_image(image: &str) -> bool {
+    let image = image.trim();
+    if image
+        .split_once("@sha256:")
+        .is_some_and(|(_, d)| !d.is_empty())
+    {
+        return false;
+    }
+    let last_segment = image.rsplit('/').next().unwrap_or(image);
+    match last_segment.split_once(':') {
+        None => true,
+        Some((_, tag)) => tag.is_empty() || tag.eq_ignore_ascii_case("latest"),
+    }
+}
 
 pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     match language {
@@ -92,18 +292,13 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
 }
 
 pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), String> {
-    if source.trim_start().starts_with(['{', '['])
-        && let Ok(parsed) = serde_json::from_str(source)
-    {
-        return Ok((parsed, "json"));
-    }
-    parse_yaml(source)
-        .map(|parsed| (parsed, "yaml"))
-        .map_err(|error| error.to_string())
+    crate::metadata::parse_json_or_yaml_value(source, true)
 }
 
 fn detect_source_lang(source: &str) -> &'static str {
-    if source.trim_start().starts_with('{') && serde_json::from_str::<Value>(source).is_ok() {
+    if source.trim_start().starts_with('{')
+        && serde_json::from_str::<serde::de::IgnoredAny>(source).is_ok()
+    {
         "json"
     } else {
         "yaml"
@@ -122,6 +317,13 @@ fn repr(value: &Value) -> String {
     }
 }
 
+fn literal_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        _ => repr(value),
+    }
+}
+
 fn entries(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
     value
         .as_object()
@@ -135,36 +337,19 @@ fn items(value: &Value) -> impl Iterator<Item = &Value> {
 }
 
 fn local_target<'a>(mut current: &'a Value, root: &'a Value) -> Option<&'a Value> {
-    let mut visited = Vec::new();
+    let mut visited = [""; 16];
+    let mut visited_len = 0usize;
     while let Some(reference) = current.get("$ref") {
         let reference = reference.as_str()?;
-        if visited.len() == 16 || visited.contains(&reference) {
+        if visited_len == 16 || visited[..visited_len].contains(&reference) {
             return None;
         }
-        visited.push(reference);
-        let pointer = decode_fragment(reference.strip_prefix('#')?)?;
+        visited[visited_len] = reference;
+        visited_len += 1;
+        let pointer = crate::util::percent_decode_strict(reference.strip_prefix('#')?)?;
         current = root.pointer(&pointer)?;
     }
     Some(current)
-}
-
-fn decode_fragment(fragment: &str) -> Option<Cow<'_, str>> {
-    if !fragment.contains('%') {
-        return Some(Cow::Borrowed(fragment));
-    }
-    let mut output = Vec::with_capacity(fragment.len());
-    let mut input = fragment.bytes();
-    while let Some(byte) = input.next() {
-        let byte = if byte == b'%' {
-            let high = char::from(input.next()?).to_digit(16)?;
-            let low = char::from(input.next()?).to_digit(16)?;
-            (high * 16 + low) as u8
-        } else {
-            byte
-        };
-        output.push(byte);
-    }
-    String::from_utf8(output).ok().map(Cow::Owned)
 }
 
 pub(crate) struct SchemaProperty {
@@ -191,29 +376,35 @@ pub(crate) fn join_nonempty(parts: &[&str], sep: &str) -> String {
 }
 
 pub(crate) fn schema_type(schema: &Value, root: &Value) -> String {
-    schema_type_depth(schema, root, 0, &mut Vec::new())
+    let mut budget = 256usize;
+    schema_type_depth(schema, root, 0, &mut Vec::new(), &mut budget)
 }
 
-fn schema_type_depth(
-    schema: &Value,
-    root: &Value,
+fn schema_type_depth<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
+    budget: &mut usize,
 ) -> String {
+    if *budget == 0 {
+        return "...".into();
+    }
+    *budget -= 1;
     if depth >= 8 {
         return repr(&schema["type"]);
     }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        if visited.iter().any(|seen| seen == reference) {
+        if visited.contains(&reference) {
             return reference.to_owned();
         }
         if let Some(target) = local_target(schema, root) {
-            visited.push(reference.to_owned());
-            let direct = direct_schema_type(schema, root, depth, visited);
+            visited.push(reference);
+            let direct = direct_schema_type(schema, root, depth, visited, budget);
             let mut kind = if !direct.is_empty() {
                 direct
             } else {
-                schema_type_depth(target, root, depth + 1, visited)
+                schema_type_depth(target, root, depth + 1, visited, budget)
             };
             visited.pop();
             if schema["nullable"].as_bool() == Some(true)
@@ -228,18 +419,22 @@ fn schema_type_depth(
         }
         return reference.to_owned();
     }
-    direct_schema_type(schema, root, depth, visited)
+    direct_schema_type(schema, root, depth, visited, budget)
 }
 
-fn direct_schema_type(
-    schema: &Value,
-    root: &Value,
+fn direct_schema_type<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
+    budget: &mut usize,
 ) -> String {
+    if *budget == 0 {
+        return "...".into();
+    }
     let mut base = match schema.get("type") {
         Some(Value::String(kind)) if kind == "array" => {
-            format_array_type(schema, root, depth, visited)
+            format_array_type(schema, root, depth, visited, budget)
         }
         Some(Value::String(kind)) => {
             let fmt = text(&schema["format"]);
@@ -259,9 +454,10 @@ fn direct_schema_type(
             kinds
                 .iter()
                 .filter_map(Value::as_str)
+                .take(32)
                 .map(|kind| {
                     if kind == "array" {
-                        format_array_type(schema, root, depth, visited)
+                        format_array_type(schema, root, depth + 1, visited, budget)
                     } else if kind != "null" && !fmt.is_empty() && non_null_count == 1 {
                         format!("{kind} ({fmt})")
                     } else {
@@ -272,17 +468,18 @@ fn direct_schema_type(
                 .join(" | ")
         }
         _ => {
-            let mut combined = combinator_type(&schema["oneOf"], " | ", root, depth, visited);
+            let mut combined =
+                combinator_type(&schema["oneOf"], " | ", root, depth, visited, budget);
             if combined.is_empty() {
-                combined = combinator_type(&schema["anyOf"], " | ", root, depth, visited);
+                combined = combinator_type(&schema["anyOf"], " | ", root, depth, visited, budget);
             }
             if combined.is_empty() {
-                combined = combinator_type(&schema["allOf"], " & ", root, depth, visited);
+                combined = combinator_type(&schema["allOf"], " & ", root, depth, visited, budget);
             }
             if !combined.is_empty() {
                 combined
             } else if schema["items"].is_object() || schema["items"].is_array() {
-                format_array_type(schema, root, depth, visited)
+                format_array_type(schema, root, depth, visited, budget)
             } else if schema["properties"].is_object()
                 || schema
                     .get("additionalProperties")
@@ -290,7 +487,7 @@ fn direct_schema_type(
             {
                 "object".into()
             } else if let Some(constant) = schema.get("const") {
-                format!("const {}", repr(constant))
+                format!("const {}", literal_repr(constant))
             } else {
                 String::new()
             }
@@ -305,23 +502,30 @@ fn direct_schema_type(
     base
 }
 
-fn format_array_type(
-    schema: &Value,
-    root: &Value,
+fn format_array_type<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
+    budget: &mut usize,
 ) -> String {
     if schema["items"].is_object() {
-        let item = schema_type_depth(&schema["items"], root, depth + 1, visited);
+        let item = schema_type_depth(&schema["items"], root, depth + 1, visited, budget);
         if !item.is_empty() {
             return format!("array<{item}>");
         }
     } else if let Some(tuple_items) = schema["items"].as_array() {
-        let parts = tuple_items
-            .iter()
-            .map(|item| schema_type_depth(item, root, depth + 1, visited))
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
+        let mut parts = Vec::new();
+        for item in tuple_items.iter().take(32) {
+            if *budget == 0 {
+                parts.push("...".into());
+                break;
+            }
+            let formatted = schema_type_depth(item, root, depth + 1, visited, budget);
+            if !formatted.is_empty() {
+                parts.push(formatted);
+            }
+        }
         if !parts.is_empty() {
             return format!("array<[{}]>", parts.join(", "));
         }
@@ -329,18 +533,26 @@ fn format_array_type(
     "array".into()
 }
 
-fn combinator_type(
-    variants: &Value,
+fn combinator_type<'a>(
+    variants: &'a Value,
     sep: &str,
-    root: &Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
+    budget: &mut usize,
 ) -> String {
-    items(variants)
-        .map(|variant| schema_type_depth(variant, root, depth + 1, visited))
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(sep)
+    let mut parts = Vec::new();
+    for variant in items(variants).take(32) {
+        if *budget == 0 {
+            parts.push("...".into());
+            break;
+        }
+        let formatted = schema_type_depth(variant, root, depth + 1, visited, budget);
+        if !formatted.is_empty() {
+            parts.push(formatted);
+        }
+    }
+    parts.join(sep)
 }
 
 pub(crate) fn schema_constraints(schema: &Value, target: &Value) -> String {
@@ -350,31 +562,44 @@ pub(crate) fn schema_constraints(schema: &Value, target: &Value) -> String {
             .filter(|value| !value.is_null())
             .or_else(|| target.get(key).filter(|value| !value.is_null()))
     };
+    let raw_attr = |key: &str| schema.get(key).or_else(|| target.get(key));
     let mut parts = Vec::new();
     if let Some(variants) = attr("enum").and_then(Value::as_array)
         && !variants.is_empty()
     {
-        let joined = variants.iter().map(repr).collect::<Vec<_>>().join(", ");
+        let joined = variants
+            .iter()
+            .map(literal_repr)
+            .collect::<Vec<_>>()
+            .join(", ");
         parts.push(format!("enum: {joined}"));
     }
-    if let Some(constant) = attr("const") {
-        parts.push(format!("const: {}", repr(constant)));
+    if let Some(constant) = raw_attr("const") {
+        parts.push(format!("const: {}", literal_repr(constant)));
     }
-    if let Some(default_val) = attr("default") {
-        parts.push(format!("default: {}", repr(default_val)));
+    if let Some(default_val) = raw_attr("default") {
+        parts.push(format!("default: {}", literal_repr(default_val)));
     }
     if let Some(pattern) = attr("pattern").and_then(Value::as_str) {
         parts.push(format!("pattern: {pattern}"));
     }
     match (attr("minimum"), attr("exclusiveMinimum")) {
         (Some(min), Some(Value::Bool(true))) => parts.push(format!("> {}", repr(min))),
-        (_, Some(emin)) if !emin.is_boolean() => parts.push(format!("> {}", repr(emin))),
+        (Some(min), Some(emin)) if !emin.is_boolean() => {
+            parts.push(format!(">= {}", repr(min)));
+            parts.push(format!("> {}", repr(emin)));
+        }
+        (None, Some(emin)) if !emin.is_boolean() => parts.push(format!("> {}", repr(emin))),
         (Some(min), _) => parts.push(format!(">= {}", repr(min))),
         _ => {}
     }
     match (attr("maximum"), attr("exclusiveMaximum")) {
         (Some(max), Some(Value::Bool(true))) => parts.push(format!("< {}", repr(max))),
-        (_, Some(emax)) if !emax.is_boolean() => parts.push(format!("< {}", repr(emax))),
+        (Some(max), Some(emax)) if !emax.is_boolean() => {
+            parts.push(format!("<= {}", repr(max)));
+            parts.push(format!("< {}", repr(emax)));
+        }
+        (None, Some(emax)) if !emax.is_boolean() => parts.push(format!("< {}", repr(emax))),
         (Some(max), _) => parts.push(format!("<= {}", repr(max))),
         _ => {}
     }
@@ -430,16 +655,17 @@ fn collect_object_properties<'a>(
 ) -> Result<(), String> {
     let saved_visited_len = visited.len();
     let mut layers = Vec::new();
-    let mut required = Vec::new();
+    let mut required = HashSet::new();
     collect_level_layers(schema, root, visited, &mut layers, &mut required);
     let result = (|| {
-        let mut seen = Vec::new();
+        let mut seen: Option<HashSet<&'a str>> = (layers.len() > 1).then(HashSet::new);
         for layer in layers {
             for (name, property) in entries(&layer["properties"]) {
-                if seen.contains(&name) {
+                if let Some(ref mut seen_set) = seen
+                    && !seen_set.insert(name)
+                {
                     continue;
                 }
-                seen.push(name);
                 if out.len() >= limit {
                     return Err(format!("schema exceeds {limit} properties"));
                 }
@@ -452,7 +678,7 @@ fn collect_object_properties<'a>(
                 out.push(SchemaProperty {
                     name: full_name.clone(),
                     schema_type: schema_type(property, root),
-                    required: required.contains(&name),
+                    required: required.contains(name),
                     constraints: schema_constraints(property, target),
                     description: repr(
                         property
@@ -486,7 +712,7 @@ fn collect_level_layers<'a>(
     root: &'a Value,
     visited: &mut Vec<&'a str>,
     layers: &mut Vec<&'a Value>,
-    required: &mut Vec<&'a str>,
+    required: &mut HashSet<&'a str>,
 ) {
     layers.push(schema);
     required.extend(items(&schema["required"]).filter_map(Value::as_str));
@@ -494,7 +720,7 @@ fn collect_level_layers<'a>(
         && !visited.contains(&reference)
         && visited.len() < 32
         && let Some(fragment) = reference.strip_prefix('#')
-        && let Some(pointer) = decode_fragment(fragment)
+        && let Some(pointer) = crate::util::percent_decode_strict(fragment)
         && let Some(target) = root.pointer(&pointer)
     {
         visited.push(reference);

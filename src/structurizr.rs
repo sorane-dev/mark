@@ -231,8 +231,10 @@ fn looks_like_structurizr_dsl(source: &str) -> bool {
         if t.is_empty() || t.starts_with("//") || t.starts_with('#') {
             continue;
         }
-        return t.len() >= 9
-            && t[..9].eq_ignore_ascii_case("workspace")
+        return t
+            .as_bytes()
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"workspace"))
             && t[9..]
                 .chars()
                 .next()
@@ -504,20 +506,11 @@ fn contains_db_keyword(text: &str) -> bool {
 }
 
 fn contrast_ink(hex: &str) -> &'static str {
-    if let Some(body) = hex.strip_prefix('#')
-        && body.len() == 6
-        && let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&body[0..2], 16),
-            u8::from_str_radix(&body[2..4], 16),
-            u8::from_str_radix(&body[4..6], 16),
-        )
-    {
-        let luma = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
-        if luma > 145.0 {
-            return "#0f172a";
-        }
+    if crate::util::hex_luma(hex).is_some_and(|luma| luma > 145.0) {
+        "#0f172a"
+    } else {
+        "#ffffff"
     }
-    "#ffffff"
 }
 
 fn emit_node<'a>(

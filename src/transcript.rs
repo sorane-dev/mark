@@ -83,7 +83,7 @@ pub(crate) fn render(source: &str, webvtt: bool, attrs: &str) -> Result<String, 
             }
             _ => return Err(format!("line {start_line}: expected a subtitle cue")),
         };
-        if webvtt && id.is_some_and(|id| !ids.insert(id)) {
+        if webvtt && id.is_some_and(|id| !ids.insert(id.trim())) {
             return Err(format!("line {start_line}: duplicate cue identifier"));
         }
         let Some((start, end)) = times(timing, webvtt) else {
@@ -243,13 +243,14 @@ fn vtt_annotation(line: &str, before_cues: bool) -> bool {
 }
 
 fn times(timing: &str, webvtt: bool) -> Option<(u64, u64)> {
-    let mut fields = timing.split_ascii_whitespace();
-    let start = timestamp(fields.next()?, webvtt)?;
-    if fields.next()? != "-->" {
+    let (left, right) = timing.split_once("-->")?;
+    if right.contains("-->") {
         return None;
     }
-    let end = timestamp(fields.next()?, webvtt)?;
-    (end > start && (webvtt || fields.next().is_none())).then_some((start, end))
+    let start = timestamp(left.trim(), webvtt)?;
+    let mut tail = right.split_ascii_whitespace();
+    let end = timestamp(tail.next()?, webvtt)?;
+    (end > start && (webvtt || tail.next().is_none())).then_some((start, end))
 }
 
 fn timestamp(value: &str, webvtt: bool) -> Option<u64> {
@@ -343,6 +344,7 @@ fn cue_html(
         } else {
             let tag = &value[1..value.len() - 1];
             if let Some(close) = tag.strip_prefix('/') {
+                let close = close.trim_end();
                 if let Some(pos) = stack
                     .iter()
                     .rposition(|&(source, _)| close.eq_ignore_ascii_case(source))
@@ -361,7 +363,11 @@ fn cue_html(
                 continue;
             }
             let tag_head = tag.split([' ', '\t']).next().unwrap_or(tag);
-            let (name, class_tail) = tag_head.split_once('.').unwrap_or((tag_head, ""));
+            let (name, class_tail) = if webvtt {
+                tag_head.split_once('.').unwrap_or((tag_head, ""))
+            } else {
+                (tag_head, "")
+            };
             let lower = name.to_ascii_lowercase();
             let annotation = tag
                 .split_once([' ', '\t'])
@@ -375,14 +381,15 @@ fn cue_html(
                 continue;
             };
             if lower == "v" && !annotation.is_empty() {
+                let speaker = decode_cue_entities(annotation);
                 write!(
                     html,
                     "<span class=\"transcript-speaker\">{}:</span> ",
-                    escape(annotation)
+                    escape(&speaker)
                 )
                 .unwrap();
-                if !speakers.iter().any(|existing| existing == annotation) {
-                    speakers.push(annotation.to_owned());
+                if !speakers.iter().any(|existing| existing == &speaker) {
+                    speakers.push(speaker);
                 }
             }
             if lower == "lang"
@@ -420,6 +427,27 @@ fn cue_html(
     for (_, element) in stack.into_iter().rev() {
         write!(html, "</{element}>").unwrap();
     }
+}
+
+fn decode_cue_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel) = input[cursor..].find('&') {
+        let start = cursor + rel;
+        out.push_str(&input[cursor..start]);
+        if let Some(semi) = input[start + 1..].find(';') {
+            let candidate = &input[start..start + 1 + semi + 1];
+            if let Some(ch) = entity(candidate) {
+                out.push(ch);
+                cursor = start + 1 + semi + 1;
+                continue;
+            }
+        }
+        out.push('&');
+        cursor = start + 1;
+    }
+    out.push_str(&input[cursor..]);
+    out
 }
 
 fn entity(value: &str) -> Option<char> {

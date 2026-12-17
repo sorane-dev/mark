@@ -19,6 +19,7 @@ enum Style {
 
 pub(crate) struct Input {
     pub(crate) offset: usize,
+    pub(crate) event_start: Option<usize>,
     pub(crate) info: String,
     pub(crate) source: String,
     external: bool,
@@ -90,6 +91,7 @@ impl Plan {
             }
             plan.inputs.push(Input {
                 offset: original(range.start),
+                event_start: Some(range.start),
                 info,
                 source: content,
                 external: false,
@@ -102,7 +104,12 @@ impl Plan {
             && !plan.cited.is_empty()
             && let Some(path) = field("bibliography")
         {
-            let language = match path.rsplit('.').next() {
+            let language = match path
+                .rsplit('.')
+                .next()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
                 Some("bib" | "bibtex") => Some("bibtex"),
                 Some("json") => Some("csl-json"),
                 _ => None,
@@ -114,6 +121,7 @@ impl Plan {
                     0,
                     Input {
                         offset: 0,
+                        event_start: None,
                         info: preview_info(lang),
                         source: text.clone(),
                         external: true,
@@ -183,8 +191,8 @@ impl Plan {
                 });
                 continue;
             };
-            if !input.external {
-                result.consumed.insert(input.offset);
+            if let Some(pos) = input.event_start {
+                result.consumed.insert(pos);
             }
             if self.preview {
                 order = entries.iter().map(|entry| entry.id.clone()).collect();

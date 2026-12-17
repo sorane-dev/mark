@@ -423,13 +423,18 @@ fn check_duplicate_heading(
     else {
         return;
     };
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashMap<String, (usize, HashSet<&str>)> = HashMap::new();
     for heading in &ctx.analysis.headings {
         let key = heading.text.trim().to_lowercase();
         if key.is_empty() {
             continue;
         }
-        if let Some(first_line) = seen.get(&key) {
+        if let Some((first_line, ids)) = seen.get_mut(&key) {
+            if let Some(exp) = heading.explicit_id.as_deref()
+                && ids.insert(exp)
+            {
+                continue;
+            }
             push_span_issue(
                 issues,
                 "duplicate-heading",
@@ -441,7 +446,12 @@ fn check_duplicate_heading(
                 ),
             );
         } else {
-            seen.insert(key, heading.span.line);
+            let mut ids = HashSet::new();
+            ids.insert(heading.id.as_str());
+            if let Some(exp) = heading.explicit_id.as_deref() {
+                ids.insert(exp);
+            }
+            seen.insert(key, (heading.span.line, ids));
         }
     }
 }
@@ -489,33 +499,7 @@ fn check_broken_fragment_link(
     }
 }
 
-pub(crate) fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
+pub(crate) use crate::util::percent_decode_lenient as percent_decode;
 
 fn check_unused_footnote(
     ctx: &AnalysisContext<'_>,
@@ -804,9 +788,12 @@ fn check_potential_secret(
 
     for (label, pattern) in BUILTIN_SECRETS.iter() {
         for found in pattern.find_iter(text) {
-            let start = ctx.body.original(found.start());
-            let end = ctx.body.original(found.end()).max(start);
-            if reported.insert((start, end)) {
+            if is_synthetic_redaction(ctx, found.start(), found.end()) {
+                continue;
+            }
+            if reported.insert((found.start(), found.end())) {
+                let start = ctx.body.original(found.start());
+                let end = ctx.body.original_end(found.start(), found.end());
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -824,9 +811,9 @@ fn check_potential_secret(
             if is_synthetic_redaction(ctx, found.start(), found.end()) {
                 continue;
             }
-            let start = ctx.body.original(found.start());
-            let end = ctx.body.original(found.end()).max(start);
-            if reported.insert((start, end)) {
+            if reported.insert((found.start(), found.end())) {
+                let start = ctx.body.original(found.start());
+                let end = ctx.body.original_end(found.start(), found.end());
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -845,9 +832,27 @@ fn check_potential_secret(
 
 fn is_synthetic_redaction(ctx: &AnalysisContext<'_>, start: usize, end: usize) -> bool {
     let text = ctx.body.text.as_ref();
-    let matched = &text[start..end];
-    ctx.body.source_offset(start).is_none()
-        && (matched == r"\[REDACTED\]" || matched == "REDACTED" || matched == "[REDACTED]")
+    let idx = ctx.body.spans.partition_point(|span| span.end <= start);
+    if ctx.body.spans.get(idx).is_some_and(|span| span.start < end) {
+        return false;
+    }
+    let gap_start = idx
+        .checked_sub(1)
+        .and_then(|prev| ctx.body.spans.get(prev))
+        .map_or(0, |span| span.end);
+    let gap_end = ctx
+        .body
+        .spans
+        .get(idx)
+        .map_or(text.len(), |span| span.start);
+    if start < gap_start || end > gap_end {
+        return false;
+    }
+    let Some(gap) = text.get(gap_start..gap_end) else {
+        return false;
+    };
+    let (chunks, rem) = gap.as_bytes().as_chunks::<{ br"\[REDACTED\]".len() }>();
+    !gap.is_empty() && rem.is_empty() && chunks.iter().all(|chunk| chunk == br"\[REDACTED\]")
 }
 
 fn check_policy_catalog(
@@ -862,14 +867,14 @@ fn check_policy_catalog(
     }
 
     let mut defined: HashMap<String, usize> = HashMap::new();
-    for (item, span) in crate::policy::extract_policies_from_fences(&ctx.analysis.fences) {
+    for (item, span) in &ctx.policies {
         if let Some(first_line) = defined.get(&item.id) {
             if let Some(severity) = dup_sev {
                 push_span_issue(
                     issues,
                     "duplicate-policy-id",
                     severity,
-                    &span,
+                    span,
                     format!(
                         "duplicate policy id {:?} (first defined at line {first_line})",
                         item.id
@@ -877,7 +882,7 @@ fn check_policy_catalog(
                 );
             }
         } else {
-            defined.insert(item.id, span.line);
+            defined.insert(item.id.clone(), span.line);
         }
     }
 
@@ -885,7 +890,17 @@ fn check_policy_catalog(
         return;
     };
 
-    for fence in &ctx.analysis.fences {
+    let _ = check_unresolved_policy_refs(&ctx.analysis, &defined, severity, issues);
+}
+
+pub(crate) fn check_unresolved_policy_refs<V>(
+    analysis: &crate::analyze::DocumentAnalysis,
+    defined: &HashMap<String, V>,
+    severity: LintSeverity,
+    issues: &mut Vec<LintIssue>,
+) -> bool {
+    let mut added = false;
+    for fence in &analysis.fences {
         if fence.language == "policy-refs"
             && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
         {
@@ -898,12 +913,13 @@ fn check_policy_catalog(
                         &fence.span,
                         format!("unresolved policy reference {id:?} in policy-refs fence"),
                     );
+                    added = true;
                 }
             }
         }
     }
 
-    for link in &ctx.analysis.links {
+    for link in &analysis.links {
         if link.kind == LinkKind::CrossRef
             && let Some(id) = link.target.strip_prefix("policy:")
             && !defined.contains_key(id)
@@ -915,48 +931,22 @@ fn check_policy_catalog(
                 &link.span,
                 format!("unresolved inline policy reference @policy:{id}"),
             );
+            added = true;
         }
     }
+    added
 }
 
 pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, TextSpan)> {
     let text = ctx.body.text.as_ref();
-    if !text.contains(":::") && !text.contains("{{include:") && !text.contains("{{ include:") {
-        return Vec::new();
-    }
-    static INLINE_INC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("inline include pattern")
-    });
-    let literals = crate::publication::code_ranges(text);
     let mut out = Vec::new();
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        let begin = offset;
-        offset += line.len();
-        if crate::publication::literal(&literals, begin) {
-            continue;
-        }
-        if let Some(path) = crate::publication::parse_include_directive_line(line) {
-            let orig_start = ctx.body.original(begin);
-            let orig_end = ctx.body.original(offset).max(orig_start);
-            let span = ctx.line_index.span_of(orig_start, orig_end);
-            out.push((path.to_owned(), span));
-            continue;
-        }
-        if line.contains("include:") {
-            for cap in INLINE_INC.captures_iter(line) {
-                let whole = cap.get(0).expect("whole include");
-                let at = begin + whole.start();
-                if crate::publication::literal(&literals, at) || crate::inline::escaped(text, at) {
-                    continue;
-                }
-                let orig_start = ctx.body.original(at);
-                let orig_end = ctx.body.original(begin + whole.end()).max(orig_start);
-                let span = ctx.line_index.span_of(orig_start, orig_end);
-                out.push((cap[1].to_owned(), span));
-            }
-        }
-    }
+    let _ = crate::publication::for_each_include_ref(text, |inc| {
+        let orig_start = ctx.body.original(inc.range.start);
+        let orig_end = ctx.body.original_end(inc.range.start, inc.range.end);
+        let span = ctx.line_index.span_of(orig_start, orig_end);
+        out.push((inc.path.to_owned(), span));
+        Ok::<bool, std::convert::Infallible>(true)
+    });
     out
 }
 

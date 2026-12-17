@@ -44,7 +44,7 @@ Desk --> Applicant: 受付番号
 | `sarif preview` | SARIF 2.1.0 security findings and rule definitions (`view=findings \| rules \| all`, `level=`, `rule=`, `layout=tree \| table \| source \| json`, `source=full`). |
 | `spdx preview` | SPDX 2.x SBOM packages, files, PURLs, and resolved relationships (`view=all \| packages \| files \| relationships`, `layout=tree \| table \| source \| json`, `source=full`). |
 | `vex preview` | OpenVEX vulnerability exploitability statements (`status=`, `layout=tree \| table \| source \| json`, `source=full`). |
-| `har preview`, `http-exchange preview` | HAR 1.2 recordings, structured YAML/JSON HTTP exchanges, and raw HTTP/1.1 transcripts (`method=`, `status=200 \| 2xx`, `headers=false`, `layout=tree \| table \| source`, `source=full`). |
+| `har preview`, `http-exchange preview` | HAR 1.2 recordings, structured YAML/JSON HTTP exchanges, and raw HTTP/1.1 transcripts with automatic secret masking (`method=`, `status=200 \| 2xx`, `headers=false`, `mask=false` to unmask, `layout=tree \| table \| source`, `source=full`). |
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |

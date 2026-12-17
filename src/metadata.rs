@@ -81,6 +81,25 @@ pub(crate) fn parse_yaml<T: DeserializeOwned>(source: &str) -> Result<T, serde_s
     serde_saphyr::from_str_with_options(source, options)
 }
 
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+pub(crate) fn parse_json_or_yaml_value(
+    source: &str,
+    allow_json_array: bool,
+) -> Result<(Value, &'static str), String> {
+    let trimmed = source.trim_start();
+    let is_json = if allow_json_array {
+        trimmed.starts_with(['{', '['])
+    } else {
+        trimmed.starts_with('{')
+    };
+    if is_json && let Ok(parsed) = serde_json::from_str::<Value>(source) {
+        return Ok((parsed, "json"));
+    }
+    parse_yaml(source)
+        .map(|parsed| (parsed, "yaml"))
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(feature = "specifications")]
 pub(crate) fn parse_yaml_documents<T: DeserializeOwned>(
     source: &str,

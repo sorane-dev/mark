@@ -34,8 +34,12 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             remaining = &remaining[1..];
             continue;
         }
-        let parsed = file(&mut remaining)
-            .map_err(|message| format!("line {}: {message}", lines.len() - remaining.len() + 1))?;
+        let parsed = file(&mut remaining).map_err(|message| {
+            format!(
+                "line {}: {message}",
+                (lines.len() - remaining.len() + 1).min(lines.len().max(1))
+            )
+        })?;
         parsed_files.push(parsed);
     }
     if parsed_files.is_empty() {

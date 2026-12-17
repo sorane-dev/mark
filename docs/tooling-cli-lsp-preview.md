@@ -68,8 +68,10 @@ renderers, citations, and split Wasm modules.
 ## Project configuration (`sorane-mark.toml`)
 
 `sorane-render`, `sorane-preview`, and `sorane-lsp` automatically search ancestor directories
-for `sorane-mark.toml` (or `.sorane-mark.toml`) unless `--no-config` is passed, or read an
-explicit file via `--config FILE`. Pass `--profile NAME` to resolve named overrides declared under
+for `sorane-mark.toml` (or `.sorane-mark.toml`) — stopping at `.git`, home, or temp
+directories — unless `--no-config` is passed, or read an explicit file via `--config FILE`.
+Relative paths referenced inside `sorane-mark.toml` remain confined to the configuration
+file's directory. Pass `--profile NAME` to resolve named overrides declared under
 `[profiles.<name>]`. CLI flags always override config defaults.
 
 ```toml

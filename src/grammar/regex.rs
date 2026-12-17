@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use railroad::{
-    Choice, Comment, Diagram, Empty, End, LabeledBox, Node as Track, NonTerminal, Optional,
-    Sequence, Start, Terminal, VerticalGrid,
+    Choice, Comment, Empty, End, LabeledBox, Node as Track, NonTerminal, Optional, Sequence, Start,
+    Terminal, VerticalGrid,
 };
 
-use crate::{
-    disclosure::{RenderConfig, render_source_only, source_label_for_lang},
-    fence::{DiagramImage, attribute, nonempty_attr, render_image},
-    inline::escape,
-};
+use crate::inline::escaped;
 
-use super::railroad_theme_css;
+use super::{
+    MAX_NESTING_DEPTH, MAX_RAILROAD_NODES, finalize_railroad, parse_grammar_options,
+    render_grammar_source,
+};
 
 const MAX_REGEX_BYTES: usize = 4_096;
-const MAX_NESTING_DEPTH: usize = 32;
-const MAX_RAILROAD_NODES: usize = 1_024;
 
 pub(super) fn render(
     source: &str,
@@ -23,16 +20,7 @@ pub(super) fn render(
     theme: Option<&crate::Theme>,
     svg_only: bool,
 ) -> Result<String, String> {
-    let layout_source = match attribute(attrs, "layout").as_deref() {
-        None | Some("diagram") => false,
-        Some("source") => true,
-        Some(_) => return Err("expected layout=diagram or source".into()),
-    };
-    let show_source = match attribute(attrs, "source").as_deref() {
-        None | Some("full") => true,
-        Some("none") => false,
-        Some(_) => return Err("expected source=full or none".into()),
-    };
+    let options = parse_grammar_options(attrs)?;
 
     let trimmed = source.trim();
     if trimmed.is_empty() {
@@ -46,17 +34,13 @@ pub(super) fn render(
         return Err("regex pattern is empty".into());
     }
 
-    if layout_source {
-        let title = nonempty_attr(attrs, "alt");
-        let config = RenderConfig {
-            prefix: "spec",
-            title: title.as_deref().unwrap_or("Regular expression"),
+    if options.layout_source {
+        return Ok(render_grammar_source(
             source,
-            source_lang: "regex",
-            source_label: source_label_for_lang("regex"),
-            include_source: true,
-        };
-        return Ok(render_source_only(&config));
+            attrs,
+            "regex",
+            "Regular expression",
+        ));
     }
 
     let mut parser = Parser {
@@ -80,27 +64,17 @@ pub(super) fn render(
             Comment::new(format!("flags: {flags}")),
         ))
     };
-    let grid = VerticalGrid::new(vec![root]);
-    if grid.width() > 2400 || grid.height() > 6000 {
-        return Err("regex railroad diagram exceeds maximum dimensions".into());
-    }
-
-    let mut diagram = Diagram::new(grid);
-    diagram.add_css(&railroad_theme_css(theme));
-    let svg = diagram.to_string();
-    if svg_only {
-        return Ok(svg);
-    }
-
-    let figure = render_image(source, "regex", attrs, DiagramImage::Svg(svg))?;
-    if show_source {
-        Ok(format!(
-            "{figure}<details class=\"grammar-source\"><summary>Regex source</summary><pre tabindex=\"0\"><code class=\"language-regex\">{}</code></pre></details>\n",
-            escape(source)
-        ))
-    } else {
-        Ok(figure)
-    }
+    finalize_railroad(
+        VerticalGrid::new(vec![root]),
+        "regex railroad diagram exceeds maximum dimensions",
+        source,
+        "regex",
+        "Regex source",
+        attrs,
+        theme,
+        options.show_source,
+        svg_only,
+    )
 }
 
 fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {
@@ -109,24 +83,37 @@ fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {
     }
     if let Some(slash) = trimmed.rfind('/')
         && slash > 0
-        && !is_escaped(trimmed, slash)
-        && trimmed[slash + 1..]
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic())
+        && !escaped(trimmed, slash)
+        && is_valid_regex_flags(&trimmed[slash + 1..])
     {
         return (&trimmed[1..slash], &trimmed[slash + 1..]);
     }
     (trimmed, "")
 }
 
-fn is_escaped(text: &str, idx: usize) -> bool {
-    text.as_bytes()[..idx]
-        .iter()
-        .rev()
-        .take_while(|&&b| b == b'\\')
-        .count()
-        % 2
-        == 1
+fn is_valid_regex_flags(flags: &str) -> bool {
+    let mut seen = 0u16;
+    for b in flags.bytes() {
+        let bit = match b {
+            b'd' => 0,
+            b'g' => 1,
+            b'i' => 2,
+            b'm' => 3,
+            b's' => 4,
+            b'u' => 5,
+            b'v' => 6,
+            b'y' => 7,
+            b'x' => 8,
+            b'U' => 9,
+            b'a' => 10,
+            _ => return false,
+        };
+        if (seen & (1 << bit)) != 0 {
+            return false;
+        }
+        seen |= 1 << bit;
+    }
+    true
 }
 
 struct Parser {
@@ -171,6 +158,18 @@ impl Parser {
         }
     }
 
+    fn flush_literal(
+        &mut self,
+        literal: &mut String,
+        items: &mut Vec<Box<dyn Track>>,
+    ) -> Result<(), String> {
+        if !literal.is_empty() {
+            self.take_budget()?;
+            items.push(Box::new(Terminal::new(std::mem::take(literal))));
+        }
+        Ok(())
+    }
+
     fn parse_sequence(&mut self) -> Result<Box<dyn Track>, String> {
         self.take_budget()?;
         let mut items: Vec<Box<dyn Track>> = Vec::new();
@@ -187,10 +186,7 @@ impl Parser {
                 let start = self.pos;
                 self.pos += 1;
                 if matches!(self.peek(), Some('?' | '*' | '+' | '{')) {
-                    if !literal.is_empty() {
-                        self.take_budget()?;
-                        items.push(Box::new(Terminal::new(std::mem::take(&mut literal))));
-                    }
+                    self.flush_literal(&mut literal, &mut items)?;
                     let atom: Box<dyn Track> =
                         Box::new(Terminal::new(self.chars[start].to_string()));
                     self.take_budget()?;
@@ -201,18 +197,12 @@ impl Parser {
                 continue;
             }
 
-            if !literal.is_empty() {
-                self.take_budget()?;
-                items.push(Box::new(Terminal::new(std::mem::take(&mut literal))));
-            }
+            self.flush_literal(&mut literal, &mut items)?;
             let atom = self.parse_atom()?;
             items.push(self.maybe_quantify(atom)?);
         }
 
-        if !literal.is_empty() {
-            self.take_budget()?;
-            items.push(Box::new(Terminal::new(literal)));
-        }
+        self.flush_literal(&mut literal, &mut items)?;
 
         match items.len() {
             0 => Ok(Box::new(Empty)),
@@ -260,6 +250,9 @@ impl Parser {
             }
             'u' if self.peek() == Some('{') => {
                 let code = self.read_braced()?;
+                if !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("expected hexadecimal digit in regex \\u{...} escape".into());
+                }
                 Box::new(Terminal::new(format!("\\u{{{code}}}")))
             }
             'u' => {
@@ -275,17 +268,11 @@ impl Parser {
         if self.next() != Some('{') {
             return Err("expected '{' in regex escape".into());
         }
-        let mut out = String::new();
-        while let Some(ch) = self.next() {
-            if ch == '}' {
-                if out.is_empty() {
-                    return Err("empty '{}' in regex escape".into());
-                }
-                return Ok(out);
-            }
-            out.push(ch);
-        }
-        Err("unclosed '{' in regex escape".into())
+        self.read_until(
+            '}',
+            "empty '{}' in regex escape",
+            "unclosed '{' in regex escape",
+        )
     }
 
     fn read_hex(&mut self, count: usize) -> Result<String, String> {
@@ -318,7 +305,23 @@ impl Parser {
                 return Ok(Box::new(NonTerminal::new(label)));
             }
             first = false;
-            if ch == '\\' {
+            if ch == '[' && matches!(self.peek(), Some(':' | '=' | '.')) {
+                let delim = self.next().expect("checked peek");
+                raw.push('[');
+                raw.push(delim);
+                let mut closed = false;
+                while let Some(inner) = self.next() {
+                    raw.push(inner);
+                    if inner == delim && self.peek() == Some(']') {
+                        raw.push(self.next().expect("checked peek"));
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Err("unclosed POSIX bracket expression in regex character class".into());
+                }
+            } else if ch == '\\' {
                 let escaped = self.next().ok_or("trailing backslash in character class")?;
                 raw.push('\\');
                 raw.push(escaped);
@@ -371,7 +374,12 @@ impl Parser {
                 if self.next() != Some('<') {
                     return Err("expected '<' after '(?P' in regex".into());
                 }
-                let name = self.read_until('>')?;
+                let name = self.read_until(
+                    '>',
+                    "empty group name in regex",
+                    "unclosed group name in regex",
+                )?;
+                self.next_group += 1;
                 Ok(Some(format!("group: {name}")))
             }
             Some('<') => {
@@ -386,7 +394,12 @@ impl Parser {
                         Ok(Some("negative lookbehind".into()))
                     }
                     _ => {
-                        let name = self.read_until('>')?;
+                        let name = self.read_until(
+                            '>',
+                            "empty group name in regex",
+                            "unclosed group name in regex",
+                        )?;
+                        self.next_group += 1;
                         Ok(Some(format!("group: {name}")))
                     }
                 }
@@ -399,6 +412,9 @@ impl Parser {
                         return Ok(Some(format!("flags: {flags}")));
                     }
                     if ch == ')' {
+                        if flags.is_empty() {
+                            return Err("empty inline flags '(?)' in regex".into());
+                        }
                         return Ok(Some(format!("inline flags: {flags}")));
                     }
                     if ch.is_ascii_alphanumeric() || ch == '-' {
@@ -413,18 +429,23 @@ impl Parser {
         }
     }
 
-    fn read_until(&mut self, delimiter: char) -> Result<String, String> {
+    fn read_until(
+        &mut self,
+        delimiter: char,
+        empty_err: &str,
+        unclosed_err: &str,
+    ) -> Result<String, String> {
         let mut out = String::new();
         while let Some(ch) = self.next() {
             if ch == delimiter {
                 if out.is_empty() {
-                    return Err("empty group name in regex".into());
+                    return Err(empty_err.into());
                 }
                 return Ok(out);
             }
             out.push(ch);
         }
-        Err("unclosed group name in regex".into())
+        Err(unclosed_err.into())
     }
 
     fn maybe_quantify(&mut self, node: Box<dyn Track>) -> Result<Box<dyn Track>, String> {
@@ -488,7 +509,7 @@ impl Parser {
                 Comment::new(format!("at least {n}{lazy}")),
             )),
         };
-        Ok(if min == 0 && max != Some(0) && max.is_some() {
+        Ok(if min == 0 {
             Box::new(Optional::new(repeated))
         } else {
             repeated
@@ -496,33 +517,31 @@ impl Parser {
     }
 
     fn parse_brace_quantifier(&mut self) -> Result<(u32, Option<u32>), String> {
+        let parse_count = |s: &str, msg: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u32>().ok())
+                .flatten()
+                .ok_or_else(|| msg.to_owned())
+        };
         self.pos += 1; // '{'
         let mut raw = String::new();
         while let Some(ch) = self.next() {
             if ch == '}' {
                 let (min, max) = match raw.split_once(',') {
                     Some((lo, "")) => {
-                        let min = lo
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier count")?;
+                        let min = parse_count(lo, "invalid regex quantifier count")?;
                         (min, None)
                     }
                     Some((lo, hi)) => {
-                        let min = lo
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier lower bound")?;
-                        let max = hi
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier upper bound")?;
+                        let min = parse_count(lo, "invalid regex quantifier lower bound")?;
+                        let max = parse_count(hi, "invalid regex quantifier upper bound")?;
                         if max < min {
                             return Err("regex quantifier bounds are reversed".into());
                         }
                         (min, Some(max))
                     }
                     None => {
-                        let exact = raw
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier count")?;
+                        let exact = parse_count(&raw, "invalid regex quantifier count")?;
                         (exact, Some(exact))
                     }
                 };

@@ -4,56 +4,19 @@ use std::collections::BTreeSet;
 
 use roxmltree::Node;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 use crate::fence::parse_xml;
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
-
-struct Finding {
-    title: String,
-    severity: Severity,
-    location: String,
-    detail: String,
-}
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    findings_summary_count, nonempty_attr, push_section, usize_attr,
+};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let host_filter = attribute(attrs, "host");
     let custom_title = nonempty_attr(attrs, "title");
-    let limit = match attribute(attrs, "limit") {
-        Some(raw) => {
-            let n: usize = raw
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid sitemap limit '{raw}'"))?;
-            if !(1..=500).contains(&n) {
-                return Err("expected sitemap limit between 1 and 500".into());
-            }
-            n
-        }
-        None => 100,
-    };
+    let limit = usize_attr(attrs, "limit", 100, 1, 500, "sitemap limit")?;
 
     let doc = parse_xml(source, 65_536).map_err(|error| format!("invalid XML sitemap: {error}"))?;
     let root = doc.root_element();
@@ -69,10 +32,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     };
 
     let mut total_entries = 0usize;
+    let mut total_findings = 0usize;
     let mut hosts = BTreeSet::new();
     let mut seen_locs = BTreeSet::new();
     let mut findings = Vec::new();
     let mut row_entries = Vec::new();
+    let push_finding =
+        |findings: &mut Vec<AuditFinding>, total: &mut usize, finding: AuditFinding| {
+            *total += 1;
+            if findings.len() < MAX_SPEC_ROWS {
+                findings.push(finding);
+            }
+        };
 
     for node in root
         .children()
@@ -105,56 +76,92 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
         let host = if loc.is_empty() {
             notes.push("missing <loc>".into());
-            findings.push(Finding {
-                title: "Missing <loc>".into(),
-                severity: Severity::High,
-                location: display_loc.clone(),
-                detail: format!("<{child_tag}> #{total_entries} is missing <loc>"),
-            });
+            push_finding(
+                &mut findings,
+                &mut total_findings,
+                AuditFinding {
+                    title: "Missing <loc>".into(),
+                    severity: Severity::High,
+                    subject: display_loc.clone(),
+                    detail: format!("<{child_tag}> #{total_entries} is missing <loc>"),
+                },
+            );
             None
         } else {
             let lower_loc = loc.to_ascii_lowercase();
+            let parsed_host = extract_host(&loc);
             if lower_loc.starts_with("http://") {
                 notes.push("plaintext HTTP".into());
-                findings.push(Finding {
-                    title: "Plaintext HTTP URL".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: "Non-HTTPS URL in sitemap".into(),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    AuditFinding {
+                        title: "Plaintext HTTP URL".into(),
+                        severity: Severity::Medium,
+                        subject: display_loc.clone(),
+                        detail: "Non-HTTPS URL in sitemap".into(),
+                    },
+                );
             } else if !lower_loc.starts_with("https://") {
                 notes.push("non-absolute URL".into());
-                findings.push(Finding {
-                    title: "Non-absolute <loc> URL".into(),
-                    severity: Severity::High,
-                    location: display_loc.clone(),
-                    detail: format!(
-                        "Sitemap <loc> URL '{loc}' must start with https:// or http://"
-                    ),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    AuditFinding {
+                        title: "Non-absolute <loc> URL".into(),
+                        severity: Severity::High,
+                        subject: display_loc.clone(),
+                        detail: format!(
+                            "Sitemap <loc> URL '{loc}' must start with https:// or http://"
+                        ),
+                    },
+                );
+            }
+            if (lower_loc.starts_with("https://") || lower_loc.starts_with("http://"))
+                && parsed_host.is_none()
+            {
+                notes.push("invalid URL host".into());
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    AuditFinding {
+                        title: "Invalid <loc> URL".into(),
+                        severity: Severity::High,
+                        subject: display_loc.clone(),
+                        detail: format!("Sitemap <loc> URL '{loc}' has an invalid or missing host"),
+                    },
+                );
             }
             if !seen_locs.insert(loc.clone()) {
                 notes.push("duplicate <loc>".into());
-                findings.push(Finding {
-                    title: "Duplicate <loc>".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: "Duplicate <loc> entry".into(),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    AuditFinding {
+                        title: "Duplicate <loc>".into(),
+                        severity: Severity::Medium,
+                        subject: display_loc.clone(),
+                        detail: "Duplicate <loc> entry".into(),
+                    },
+                );
             }
-            extract_host(&loc).inspect(|h| {
+            parsed_host.inspect(|h| {
                 hosts.insert(h.clone());
             })
         };
 
         if !is_index && !changefreq.is_empty() && !is_valid_changefreq(&changefreq) {
             notes.push("invalid <changefreq>".into());
-            findings.push(Finding {
-                title: "Invalid <changefreq>".into(),
-                severity: Severity::Medium,
-                location: display_loc.clone(),
-                detail: format!("Unexpected <changefreq> value '{changefreq}'"),
-            });
+            push_finding(
+                &mut findings,
+                &mut total_findings,
+                AuditFinding {
+                    title: "Invalid <changefreq>".into(),
+                    severity: Severity::Medium,
+                    subject: display_loc.clone(),
+                    detail: format!("Unexpected <changefreq> value '{changefreq}'"),
+                },
+            );
         }
         if !is_index && !priority.is_empty() {
             let valid_prio = priority
@@ -162,12 +169,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 .is_ok_and(|p| p.is_finite() && (0.0..=1.0).contains(&p));
             if !valid_prio {
                 notes.push("invalid <priority>".into());
-                findings.push(Finding {
-                    title: "Invalid <priority>".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: format!("Sitemap <priority> '{priority}' must be between 0.0 and 1.0"),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    AuditFinding {
+                        title: "Invalid <priority>".into(),
+                        severity: Severity::Medium,
+                        subject: display_loc.clone(),
+                        detail: format!(
+                            "Sitemap <priority> '{priority}' must be between 0.0 and 1.0"
+                        ),
+                    },
+                );
             }
         }
 
@@ -206,69 +219,42 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     if hosts.len() > 1 {
-        findings.push(Finding {
-            title: "Multiple hosts in sitemap".into(),
-            severity: Severity::Info,
-            location: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
-            detail: "Multiple hosts in single sitemap".into(),
-        });
+        push_finding(
+            &mut findings,
+            &mut total_findings,
+            AuditFinding {
+                title: "Multiple hosts in sitemap".into(),
+                severity: Severity::Info,
+                subject: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
+                detail: "Multiple hosts in single sitemap".into(),
+            },
+        );
     }
-
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.location.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
 
     let mut sections = Vec::new();
-    if !row_entries.is_empty() {
-        sections.push(if is_index {
-            Section {
-                title: "Sitemaps".into(),
-                columns: vec!["Sitemap".into(), "Last modified".into(), "Notes".into()],
-                entries: row_entries,
-            }
-        } else {
-            Section {
-                title: "URLs".into(),
-                columns: vec![
-                    "URL".into(),
-                    "Last modified".into(),
-                    "Changefreq".into(),
-                    "Priority".into(),
-                    "Notes".into(),
-                ],
-                entries: row_entries,
-            }
-        });
+    if is_index {
+        push_section(
+            &mut sections,
+            "Sitemaps",
+            &["Sitemap", "Last modified", "Notes"],
+            row_entries,
+        );
+    } else {
+        push_section(
+            &mut sections,
+            "URLs",
+            &["URL", "Last modified", "Changefreq", "Priority", "Notes"],
+            row_entries,
+        );
     }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Location".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    if let Some(section) = findings_section("Audit findings", "Location", &findings) {
+        sections.push(section);
     }
 
     let kind_str = if is_index { "Sitemap index" } else { "URL set" };
     let entries_str = total_entries.to_string();
     let hosts_str = hosts.into_iter().collect::<Vec<_>>().join(", ");
-    let findings_str = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_str = findings_summary_count(total_findings);
     let title = custom_title.unwrap_or_else(|| {
         if is_index {
             "XML Sitemap Index".into()
@@ -284,27 +270,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "xml",
-            source_label: source_label_for_lang("sitemap"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "xml", "sitemap")
+        .render(&overview, &sections))
 }
 
 fn child_text(parent: Node<'_, '_>, tag: &str) -> Option<String> {
-    parent
+    let elem = parent
         .children()
-        .find(|n| n.is_element() && n.tag_name().name() == tag)
-        .and_then(|n| n.text())
-        .map(|s| s.trim().to_owned())
+        .find(|n| n.is_element() && n.tag_name().name() == tag)?;
+    let combined: String = elem
+        .children()
+        .filter(Node::is_text)
+        .filter_map(|n| n.text())
+        .collect();
+    Some(combined.trim().to_owned())
 }
 
 fn extract_host(url: &str) -> Option<String> {
@@ -313,10 +293,15 @@ fn extract_host(url: &str) -> Option<String> {
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))?;
     let authority = rest.split(['/', '?', '#']).next()?;
-    let host = if authority.starts_with('[') {
-        authority.split(']').next()?.trim_start_matches('[')
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let host = if let Some(after_open) = hostport.strip_prefix('[') {
+        let (addr, after_close) = after_open.split_once(']')?;
+        if !after_close.is_empty() && !after_close.starts_with(':') {
+            return None;
+        }
+        addr
     } else {
-        authority.split(':').next()?
+        hostport.split(':').next()?
     };
     (!host.is_empty()).then(|| host.to_owned())
 }

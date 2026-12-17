@@ -186,9 +186,24 @@ fn note_href(target: &str, options: &RenderOptions) -> NoteHref {
     let (note, section) = target
         .split_once('#')
         .map_or((target, None), |(note, part)| (note, Some(part)));
-    let name = note.trim().to_lowercase();
+    let raw_note = note.trim();
+    let name = raw_note.to_lowercase();
     let key = name.strip_suffix(".md").unwrap_or(&name);
-    let Some(destination) = options.note_links.get(key) else {
+    let destination = options
+        .note_links
+        .get(key)
+        .or_else(|| options.note_links.get(raw_note))
+        .or_else(|| {
+            options
+                .note_links
+                .iter()
+                .find(|(k, _)| {
+                    let k_low = k.trim().to_lowercase();
+                    k_low.strip_suffix(".md").unwrap_or(&k_low) == key
+                })
+                .map(|(_, v)| v)
+        });
+    let Some(destination) = destination else {
         return NoteHref::Missing;
     };
     if !safe_url(&destination.href, false) {
@@ -205,7 +220,11 @@ fn note_href(target: &str, options: &RenderOptions) -> NoteHref {
             else {
                 return NoteHref::Missing;
             };
-            NoteHref::Found(format!("{}#{anchor}", destination.href))
+            let base_href = destination
+                .href
+                .split_once('#')
+                .map_or(destination.href.as_str(), |(base, _)| base);
+            NoteHref::Found(format!("{base_href}#{anchor}"))
         }
     }
 }

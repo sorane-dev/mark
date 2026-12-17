@@ -84,6 +84,9 @@ fn changes(body: &SelectedBody<'_>, format: MetadataFormat) -> Result<Vec<Change
         if escaped(text, at) || literal(&literals, at) {
             continue;
         }
+        if stack.last().is_some_and(|open| open.close == "<<}") && token.as_str() != "<<}" {
+            continue;
+        }
         let close = match token.as_str() {
             "{++" => "++}",
             "{--" => "--}",
@@ -138,7 +141,7 @@ impl Change {
             && let Some((name, rest)) = text[range.clone()].split_once(':')
             && rest.starts_with([' ', '\t'])
             && !name.trim().is_empty()
-            && name.len() <= 32
+            && name.chars().count() <= 32
             && !name.contains(['\n', '\r', '[', ']', '{', '}', '/', '`', '*'])
         {
             let author = range.start..range.start + name.len();
@@ -292,6 +295,29 @@ impl Review {
 
     pub(crate) fn html(&self, offset: usize) -> Option<&str> {
         self.0.get(&offset).map(|note| note.html.as_str())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn expand_vars(
+        &mut self,
+        mut replace_fn: impl FnMut(&str, bool) -> Result<Option<String>, MetadataError>,
+    ) -> Result<(), MetadataError> {
+        for note in self.0.values_mut() {
+            if note.html.contains("{{")
+                && let Some(updated) = replace_fn(&note.html, true)?
+            {
+                note.html = updated;
+            }
+            if note.label.contains("{{")
+                && let Some(updated) = replace_fn(&note.label, false)?
+            {
+                note.label = updated;
+            }
+        }
+        Ok(())
     }
 }
 

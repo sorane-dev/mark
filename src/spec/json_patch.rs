@@ -2,26 +2,24 @@
 
 use serde_json::{Map, Value};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, nonempty_attr, render_disclosure_view, repr,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, nonempty_attr, push_section, repr,
     value_with_lang,
 };
 
 struct PatchStep<'a> {
     op: &'a str,
     path: &'a str,
+    path_tokens: Vec<String>,
     from: Option<&'a str>,
+    from_tokens: Option<Vec<String>>,
     value: Option<&'a Value>,
 }
 
 pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Patch (RFC 6902)".into());
     let op_filter = attribute(attrs, "op");
     if let Some(ref want) = op_filter
@@ -63,23 +61,23 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("patch operation #{} missing 'path'", idx + 1))?;
-        parse_rfc6901_pointer(path)
+        let path_tokens = parse_rfc6901_pointer(path)
             .map_err(|e| format!("operation #{} invalid path '{}': {e}", idx + 1, path))?;
 
-        let from = match op {
+        let (from, from_tokens) = match op {
             "add" | "replace" | "test" => {
                 if !obj.contains_key("value") {
                     return Err(format!("'{op}' operation #{} requires 'value'", idx + 1));
                 }
-                None
+                (None, None)
             }
-            "remove" => None,
+            "remove" => (None, None),
             "move" | "copy" => {
                 let f = obj
                     .get("from")
                     .and_then(Value::as_str)
                     .ok_or_else(|| format!("'{op}' operation #{} requires 'from'", idx + 1))?;
-                parse_rfc6901_pointer(f)
+                let ft = parse_rfc6901_pointer(f)
                     .map_err(|e| format!("operation #{} invalid from '{}': {e}", idx + 1, f))?;
                 if op == "move" && is_strict_or_same_prefix(f, path) && f != path {
                     return Err(format!(
@@ -87,7 +85,7 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
                         idx + 1
                     ));
                 }
-                Some(f)
+                (Some(f), Some(ft))
             }
             _ => {
                 return Err(format!(
@@ -100,7 +98,9 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
         steps.push(PatchStep {
             op,
             path,
+            path_tokens,
             from,
+            from_tokens,
             value: obj.get("value"),
         });
     }
@@ -137,47 +137,38 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !entries_list.is_empty() {
-        sections.push(Section {
-            title: "Operations".into(),
-            columns: vec!["Op".into(), "Path".into(), "From".into(), "Value".into()],
-            entries: entries_list,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Operations",
+        &["Op", "Path", "From", "Value"],
+        entries_list,
+    );
     if !sim_output.is_empty() {
-        sections.push(Section {
-            title: "Simulation result".into(),
-            columns: vec!["Check".into(), "Value".into()],
-            entries: vec![Entry {
+        push_section(
+            &mut sections,
+            "Simulation result",
+            &["Check", "Value"],
+            vec![Entry {
                 name: "Result".into(),
                 cells: vec![Cell::Text(sim_output)],
             }],
-        });
+        );
     }
 
     let count_str = steps.len().to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("json-patch"),
-        include_source,
-    };
     let overview = [
         ("Standard", "RFC 6902"),
         ("Operations", count_str.as_str()),
         ("Target simulation", sim_status.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "json-patch")
+        .render(&overview, &sections))
 }
 
 pub(super) fn render_merge_patch(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
     let title =
         nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Merge Patch (RFC 7396)".into());
 
@@ -219,42 +210,34 @@ pub(super) fn render_merge_patch(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !entries_list.is_empty() {
-        sections.push(Section {
-            title: "Leaf changes".into(),
-            columns: vec!["Pointer".into(), "Action".into(), "Value".into()],
-            entries: entries_list,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Leaf changes",
+        &["Pointer", "Action", "Value"],
+        entries_list,
+    );
     if !sim_output.is_empty() {
-        sections.push(Section {
-            title: "Simulation result".into(),
-            columns: vec!["Check".into(), "Value".into()],
-            entries: vec![Entry {
+        push_section(
+            &mut sections,
+            "Simulation result",
+            &["Check", "Value"],
+            vec![Entry {
                 name: "Result".into(),
                 cells: vec![Cell::Text(sim_output)],
             }],
-        });
+        );
     }
 
     let change_count = flat_ops.len().to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("json-merge-patch"),
-        include_source,
-    };
     let overview = [
         ("Standard", "RFC 7396"),
         ("Leaf changes", change_count.as_str()),
         ("Target simulation", sim_status.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "json-merge-patch")
+        .render(&overview, &sections))
 }
 
 fn collect_merge_ops(
@@ -275,8 +258,16 @@ fn collect_merge_ops(
             return Ok(());
         }
         for (key, val) in map {
-            let escaped = key.replace('~', "~0").replace('/', "~1");
-            let next_path = format!("{prefix}/{escaped}");
+            let mut next_path = String::with_capacity(prefix.len() + 1 + key.len());
+            next_path.push_str(prefix);
+            next_path.push('/');
+            for ch in key.chars() {
+                match ch {
+                    '~' => next_path.push_str("~0"),
+                    '/' => next_path.push_str("~1"),
+                    _ => next_path.push(ch),
+                }
+            }
             match val {
                 Value::Null => {
                     if out.len() >= MAX_SPEC_ROWS {
@@ -317,9 +308,12 @@ fn apply_merge_patch(target: &mut Value, patch: &Value) {
         for (key, val) in patch_obj {
             if val.is_null() {
                 target_obj.remove(key);
-            } else {
-                let child = target_obj.entry(key.clone()).or_insert(Value::Null);
+            } else if let Some(child) = target_obj.get_mut(key) {
                 apply_merge_patch(child, val);
+            } else {
+                let mut child = Value::Null;
+                apply_merge_patch(&mut child, val);
+                target_obj.insert(key.clone(), child);
             }
         }
     } else {
@@ -331,7 +325,8 @@ fn is_strict_or_same_prefix(from: &str, path: &str) -> bool {
     if from.is_empty() {
         return true;
     }
-    path == from || path.starts_with(&format!("{from}/"))
+    path.strip_prefix(from)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn parse_rfc6901_pointer(pointer: &str) -> Result<Vec<String>, String> {
@@ -362,6 +357,9 @@ fn parse_rfc6901_pointer(pointer: &str) -> Result<Vec<String>, String> {
 }
 
 fn parse_array_index(token: &str) -> Result<usize, String> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("invalid array index '{token}'"));
+    }
     if token.len() > 1 && token.starts_with('0') {
         return Err(format!("leading zeros disallowed in array index '{token}'"));
     }
@@ -370,44 +368,217 @@ fn parse_array_index(token: &str) -> Result<usize, String> {
         .map_err(|_| format!("invalid array index '{token}'"))
 }
 
+const MAX_SIMULATED_NODES: usize = 16_384;
+
+fn count_value_nodes_capped(value: &Value, budget: usize) -> Option<usize> {
+    let mut stack = vec![value];
+    let mut count = 0usize;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        if count > budget {
+            return None;
+        }
+        match node {
+            Value::Array(arr) => stack.extend(arr.iter()),
+            Value::Object(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+    Some(count)
+}
+
+fn replaced_target_nodes(doc: &Value, tokens: &[String], budget: usize) -> usize {
+    if tokens.is_empty() {
+        return count_value_nodes_capped(doc, budget).unwrap_or(0);
+    }
+    let Some((last, parent_tokens)) = tokens.split_last() else {
+        return 0;
+    };
+    let mut cur = doc;
+    for tok in parent_tokens {
+        cur = match cur {
+            Value::Object(map) => match map.get(tok) {
+                Some(v) => v,
+                None => return 0,
+            },
+            Value::Array(arr) => match parse_array_index(tok).ok().and_then(|i| arr.get(i)) {
+                Some(v) => v,
+                None => return 0,
+            },
+            _ => return 0,
+        };
+    }
+    if let Value::Object(map) = cur
+        && let Some(existing) = map.get(last)
+    {
+        count_value_nodes_capped(existing, budget).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn rfc6902_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(ba), Value::Bool(bb)) => ba == bb,
+        (Value::Number(na), Value::Number(nb)) => json_numbers_eq(na, nb),
+        (Value::String(sa), Value::String(sb)) => sa == sb,
+        (Value::Array(aa), Value::Array(ab)) => {
+            aa.len() == ab.len() && aa.iter().zip(ab.iter()).all(|(x, y)| rfc6902_eq(x, y))
+        }
+        (Value::Object(oa), Value::Object(ob)) => {
+            oa.len() == ob.len()
+                && oa
+                    .iter()
+                    .all(|(k, va)| ob.get(k).is_some_and(|vb| rfc6902_eq(va, vb)))
+        }
+        _ => false,
+    }
+}
+
+fn json_numbers_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+    if let (Some(ia), Some(ib)) = (a.as_i64(), b.as_i64()) {
+        return ia == ib;
+    }
+    if let (Some(ua), Some(ub)) = (a.as_u64(), b.as_u64()) {
+        return ua == ub;
+    }
+    if (a.as_i64().is_some() && b.as_u64().is_some())
+        || (a.as_u64().is_some() && b.as_i64().is_some())
+    {
+        return false;
+    }
+    let int_vs_float = |i: i128, f: f64| -> bool {
+        if !f.is_finite() || f.fract() != 0.0 {
+            return false;
+        }
+        if f < (i64::MIN as f64) || f > (u64::MAX as f64) {
+            return false;
+        }
+        let fi = f as i128;
+        fi == i && (fi as f64) == f
+    };
+    match (
+        a.as_i64()
+            .map(i128::from)
+            .or_else(|| a.as_u64().map(i128::from)),
+        b.as_i64()
+            .map(i128::from)
+            .or_else(|| b.as_u64().map(i128::from)),
+    ) {
+        (Some(ia), None) => b.as_f64().is_some_and(|fb| int_vs_float(ia, fb)),
+        (None, Some(ib)) => a.as_f64().is_some_and(|fa| int_vs_float(ib, fa)),
+        (None, None) => match (a.as_f64(), b.as_f64()) {
+            (Some(fa), Some(fb)) => fa == fb,
+            _ => a == b,
+        },
+        _ => unreachable!(),
+    }
+}
+
 fn apply_all_patch_steps(doc: &mut Value, steps: &[PatchStep<'_>]) -> Result<(), String> {
+    let mut total_nodes = count_value_nodes_capped(doc, MAX_SIMULATED_NODES)
+        .ok_or_else(|| format!("target document exceeds {MAX_SIMULATED_NODES} JSON nodes"))?;
     for (idx, step) in steps.iter().enumerate() {
-        apply_single_step(doc, step).map_err(|e| format!("step {} ({}): {e}", idx + 1, step.op))?;
+        apply_single_step(doc, step, &mut total_nodes)
+            .map_err(|e| format!("step {} ({}): {e}", idx + 1, step.op))?;
     }
     Ok(())
 }
 
-fn apply_single_step(doc: &mut Value, step: &PatchStep<'_>) -> Result<(), String> {
+fn apply_single_step(
+    doc: &mut Value,
+    step: &PatchStep<'_>,
+    total_nodes: &mut usize,
+) -> Result<(), String> {
     match step.op {
         "add" => {
-            let val = step.value.expect("validated value").clone();
-            add_at_pointer(doc, step.path, val)
+            let raw_val = step.value.expect("validated value");
+            let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
+                .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
+            if total_nodes.saturating_add(added) <= MAX_SIMULATED_NODES {
+                let overwritten = add_at_pointer(doc, &step.path_tokens, raw_val.clone())?;
+                let replaced = overwritten
+                    .as_ref()
+                    .and_then(|v| count_value_nodes_capped(v, *total_nodes))
+                    .unwrap_or(0);
+                *total_nodes = total_nodes.saturating_sub(replaced).saturating_add(added);
+                Ok(())
+            } else {
+                let replaced = replaced_target_nodes(doc, &step.path_tokens, *total_nodes);
+                let next_total = total_nodes.saturating_sub(replaced).saturating_add(added);
+                if next_total > MAX_SIMULATED_NODES {
+                    return Err(format!(
+                        "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
+                    ));
+                }
+                add_at_pointer(doc, &step.path_tokens, raw_val.clone())?;
+                *total_nodes = next_total;
+                Ok(())
+            }
         }
         "remove" => {
-            let _ = remove_at_pointer(doc, step.path)?;
+            let removed = remove_at_pointer(doc, &step.path_tokens)?;
+            if let Some(n) = count_value_nodes_capped(&removed, *total_nodes) {
+                *total_nodes = total_nodes.saturating_sub(n);
+            }
             Ok(())
         }
         "replace" => {
-            let val = step.value.expect("validated value").clone();
-            replace_at_pointer(doc, step.path, val)
+            let raw_val = step.value.expect("validated value");
+            let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
+                .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
+            let slot = get_mut_at_pointer(doc, &step.path_tokens)?;
+            let old_nodes = count_value_nodes_capped(slot, *total_nodes).unwrap_or(0);
+            if total_nodes.saturating_sub(old_nodes).saturating_add(added) > MAX_SIMULATED_NODES {
+                return Err(format!(
+                    "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
+                ));
+            }
+            *slot = raw_val.clone();
+            *total_nodes = total_nodes.saturating_sub(old_nodes).saturating_add(added);
+            Ok(())
         }
         "move" => {
             let from = step.from.expect("validated from");
+            let from_tokens = step.from_tokens.as_deref().expect("validated from tokens");
             if from == step.path {
+                let _ = get_at_pointer(doc, from_tokens)?;
                 return Ok(());
             }
-            let moved = remove_at_pointer(doc, from)?;
-            add_at_pointer(doc, step.path, moved)
+            let moved = remove_at_pointer(doc, from_tokens)?;
+            if let Some(overwritten) = add_at_pointer(doc, &step.path_tokens, moved)?
+                && let Some(n) = count_value_nodes_capped(&overwritten, *total_nodes)
+            {
+                *total_nodes = total_nodes.saturating_sub(n);
+            }
+            Ok(())
         }
         "copy" => {
             let from = step.from.expect("validated from");
-            let copied = get_at_pointer(doc, from)?.clone();
-            add_at_pointer(doc, step.path, copied)
+            let from_tokens = step.from_tokens.as_deref().expect("validated from tokens");
+            if is_strict_or_same_prefix(from, step.path) && from != step.path {
+                return Err(format!(
+                    "cannot copy '{from}' into its own descendant '{}'",
+                    step.path
+                ));
+            }
+            let src = get_at_pointer(doc, from_tokens)?;
+            let replaced = replaced_target_nodes(doc, &step.path_tokens, *total_nodes);
+            let base = total_nodes.saturating_sub(replaced);
+            let remaining = MAX_SIMULATED_NODES.saturating_sub(base);
+            let added = count_value_nodes_capped(src, remaining).ok_or_else(|| {
+                format!("simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes")
+            })?;
+            let copied = src.clone();
+            add_at_pointer(doc, &step.path_tokens, copied)?;
+            *total_nodes = base + added;
+            Ok(())
         }
         "test" => {
             let expected = step.value.expect("validated value");
-            let actual = get_at_pointer(doc, step.path)?;
-            if actual != expected {
+            let actual = get_at_pointer(doc, &step.path_tokens)?;
+            if !rfc6902_eq(actual, expected) {
                 return Err(format!(
                     "expected {}, found {}",
                     summarize_value(expected),
@@ -440,9 +611,8 @@ fn resolve_parent_mut<'a>(
     Ok(doc)
 }
 
-fn get_at_pointer<'a>(mut doc: &'a Value, pointer: &str) -> Result<&'a Value, String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
-    for token in &tokens {
+fn get_at_pointer<'a>(mut doc: &'a Value, tokens: &[String]) -> Result<&'a Value, String> {
+    for token in tokens {
         doc = match doc {
             Value::Object(map) => map
                 .get(token)
@@ -458,38 +628,57 @@ fn get_at_pointer<'a>(mut doc: &'a Value, pointer: &str) -> Result<&'a Value, St
     Ok(doc)
 }
 
-fn add_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<(), String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
+fn get_mut_at_pointer<'a>(
+    mut doc: &'a mut Value,
+    tokens: &[String],
+) -> Result<&'a mut Value, String> {
+    for token in tokens {
+        doc = match doc {
+            Value::Object(map) => map
+                .get_mut(token)
+                .ok_or_else(|| format!("missing object key '{token}'"))?,
+            Value::Array(arr) => {
+                let idx = parse_array_index(token)?;
+                arr.get_mut(idx)
+                    .ok_or_else(|| format!("array index {idx} out of bounds"))?
+            }
+            _ => return Err("cannot traverse into non-container value".into()),
+        };
+    }
+    Ok(doc)
+}
+
+fn add_at_pointer(
+    doc: &mut Value,
+    tokens: &[String],
+    value: Value,
+) -> Result<Option<Value>, String> {
     if tokens.is_empty() {
-        *doc = value;
-        return Ok(());
+        let old = std::mem::replace(doc, value);
+        return Ok(Some(old));
     }
     let (last, parent_tokens) = tokens.split_last().expect("non-empty tokens");
     let parent = resolve_parent_mut(doc, parent_tokens)?;
     match parent {
-        Value::Object(map) => {
-            map.insert(last.clone(), value);
-            Ok(())
-        }
+        Value::Object(map) => Ok(map.insert(last.clone(), value)),
         Value::Array(arr) => {
             if last == "-" {
                 arr.push(value);
-                Ok(())
+                Ok(None)
             } else {
                 let idx = parse_array_index(last)?;
                 if idx > arr.len() {
                     return Err(format!("array index {idx} out of bounds"));
                 }
                 arr.insert(idx, value);
-                Ok(())
+                Ok(None)
             }
         }
         _ => Err("cannot add to non-container target".into()),
     }
 }
 
-fn remove_at_pointer(doc: &mut Value, pointer: &str) -> Result<Value, String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
+fn remove_at_pointer(doc: &mut Value, tokens: &[String]) -> Result<Value, String> {
     if tokens.is_empty() {
         return Err("cannot remove root document".into());
     }
@@ -510,45 +699,13 @@ fn remove_at_pointer(doc: &mut Value, pointer: &str) -> Result<Value, String> {
     }
 }
 
-fn replace_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<(), String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
-    if tokens.is_empty() {
-        *doc = value;
-        return Ok(());
-    }
-    let (last, parent_tokens) = tokens.split_last().expect("non-empty tokens");
-    let parent = resolve_parent_mut(doc, parent_tokens)?;
-    match parent {
-        Value::Object(map) => {
-            let slot = map
-                .get_mut(last)
-                .ok_or_else(|| format!("missing key '{last}'"))?;
-            *slot = value;
-            Ok(())
-        }
-        Value::Array(arr) => {
-            let idx = parse_array_index(last)?;
-            let slot = arr
-                .get_mut(idx)
-                .ok_or_else(|| format!("array index {idx} out of bounds"))?;
-            *slot = value;
-            Ok(())
-        }
-        _ => Err("cannot replace non-container child".into()),
-    }
-}
-
 fn summarize_value(value: &Value) -> String {
     let rendered = match value {
+        Value::Null => "null".into(),
         Value::String(_) => serde_json::to_string(value).unwrap_or_default(),
-        Value::Array(arr) if arr.len() > 8 => format!("[{} items]", items(value).count()),
+        Value::Array(arr) if arr.len() > 8 => format!("[{} items]", arr.len()),
+        Value::Object(map) if map.len() > 16 => format!("{{{} keys}}", map.len()),
         _ => repr(value),
     };
-    if rendered.chars().count() > 140 {
-        let mut out: String = rendered.chars().take(139).collect();
-        out.push('…');
-        out
-    } else {
-        rendered
-    }
+    crate::util::truncate_within(&rendered, 140)
 }

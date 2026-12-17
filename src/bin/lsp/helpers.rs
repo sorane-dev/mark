@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sorane_mark::{DocumentAnalysis, PolicyItem, TextSpan};
 
 use super::{
-    utf16::{Position, Range, Utf16Index},
+    utf16::{Position, Range},
     workspace::{WorkspaceDoc, doc_title, percent_decode, uri_to_path},
 };
 
@@ -139,11 +139,25 @@ pub(super) fn placeholder_at(
     text: &str,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, &str, bool)> {
-    for caps in VAR_PLACEHOLDER.captures_iter(text) {
+    let clamped = text.floor_char_boundary(offset);
+    let line_start = text[..clamped].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
+    let line_end = text[clamped..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |pos| clamped + pos);
+    let line = &text[line_start..line_end];
+    if !line.contains("{{") {
+        return None;
+    }
+    let rel = clamped - line_start;
+    for caps in VAR_PLACEHOLDER.captures_iter(line) {
         let whole = caps.get(0)?;
-        if whole.start() <= offset && offset <= whole.end() {
+        if whole.start() <= rel && rel <= whole.end() {
             let key = caps.get(1)?.as_str();
-            return Some((whole.range(), key, key.starts_with("vars.")));
+            return Some((
+                line_start + whole.start()..line_start + whole.end(),
+                key,
+                key.starts_with("vars."),
+            ));
         }
     }
     None
@@ -411,7 +425,7 @@ pub(super) fn doc_target_location(doc: &WorkspaceDoc, frag: Option<&str>) -> Val
         && let Some(analysis) = &doc.analysis
         && let Some(span) = find_workspace_anchor(analysis, frag)
     {
-        Utf16Index::new(&doc.text).span_to_range(span.start, span.end)
+        doc.utf16_index().span_to_range(span.start, span.end)
     } else {
         Range {
             start: Position {
@@ -858,76 +872,144 @@ pub(super) fn extract_target_tokens_from_source(
     source: &str,
     out: &mut std::collections::BTreeSet<String>,
 ) {
-    let mut fence_char: Option<u8> = None;
-    for line in source.lines() {
+    crate::cli_support::paths::extract_target_tokens_from_source(source, out);
+}
+
+pub(super) fn parse_code_fence_opener(trimmed: &str) -> Option<(u8, usize, &str)> {
+    let fc = *trimmed.as_bytes().first()?;
+    if fc != b'`' && fc != b'~' {
+        return None;
+    }
+    let width = trimmed.bytes().take_while(|&b| b == fc).count();
+    if width < 3 {
+        return None;
+    }
+    let after = trimmed[width..].trim();
+    if fc == b'`' && after.contains('`') {
+        return None;
+    }
+    let lang = after.split_whitespace().next().unwrap_or("");
+    Some((fc, width, lang))
+}
+
+pub(super) fn collect_include_spans(text: &str) -> Vec<(String, usize, usize)> {
+    if !text.contains(":::") && !text.contains("include:") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut offset = 0usize;
+    for raw_line in text.split_inclusive('\n') {
+        let line_start = offset;
+        offset += raw_line.len();
+        let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         let trimmed = line.trim_start();
-        if let Some(fc) = fence_char {
-            if trimmed.bytes().take_while(|&b| b == fc).count() >= 3
-                && trimmed.bytes().all(|b| b == fc || b.is_ascii_whitespace())
+        if let Some((fc, width)) = fence {
+            let run = trimmed.bytes().take_while(|&b| b == fc).count();
+            if run >= width && trimmed[run..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((fc, width, _)) = parse_code_fence_opener(trimmed) {
+            fence = Some((fc, width));
+            continue;
+        }
+        if trimmed.starts_with(":::") {
+            let leading = line.len() - trimmed.len();
+            let mut idx = leading + 3;
+            while idx < line.len() && line.as_bytes()[idx] == b':' {
+                idx += 1;
+            }
+            while idx < line.len() && line.as_bytes()[idx].is_ascii_whitespace() {
+                idx += 1;
+            }
+            if let Some(after) = line[idx..].strip_prefix("include")
+                && after.chars().next().is_some_and(char::is_whitespace)
             {
-                fence_char = None;
+                let mut p_start = idx + "include".len();
+                while p_start < line.len() && line.as_bytes()[p_start].is_ascii_whitespace() {
+                    p_start += 1;
+                }
+                let raw_tail = &line[p_start..];
+                let trimmed_tail = raw_tail.trim_end();
+                let unquoted = trimmed_tail.trim_matches(|c| c == '"' || c == '\'').trim();
+                let path = if trimmed_tail.starts_with(['"', '\'']) {
+                    unquoted
+                } else {
+                    trimmed_tail
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .trim_matches(|c| c == '"' || c == '\'')
+                };
+                if !path.is_empty()
+                    && let Some(rel) = raw_tail.find(path)
+                {
+                    let span_start = line_start + p_start + rel;
+                    out.push((path.to_owned(), span_start, span_start + path.len()));
+                }
             }
             continue;
         }
-        if trimmed.starts_with("```") {
-            fence_char = Some(b'`');
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            fence_char = Some(b'~');
-            continue;
-        }
-        let Some(after) = trimmed.strip_prefix(":::") else {
-            continue;
-        };
-        let info = after.trim_start_matches(':').trim();
-        if info.is_empty() {
-            continue;
-        }
-        let lower = info.to_ascii_lowercase();
-        if matches!(lower.as_str(), "slide-only" | "slides-only") {
-            out.insert("slides".into());
-            out.insert("pptx".into());
-            continue;
-        }
-        if lower == "summary-only" {
-            out.insert("summary".into());
-            continue;
-        }
-        if lower == "rag-only" {
-            out.insert("rag".into());
-            continue;
-        }
-        let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
-            if info
-                .get(..kw.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
-                && info
-                    .as_bytes()
-                    .get(kw.len())
-                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
-            {
-                info.get(kw.len()..).map(str::trim)
-            } else {
-                None
+        let mut scan = 0usize;
+        while let Some(rel) = line[scan..].find("{{") {
+            let open = scan + rel;
+            if open > 0 && line.as_bytes()[open - 1] == b'\\' {
+                scan = open + 2;
+                continue;
             }
-        });
-        let Some(rest) = rest else {
-            continue;
-        };
-        let inner = if let Some(bracketed) = rest.strip_prefix('[') {
-            match bracketed.find(']') {
-                Some(end) if bracketed[end + 1..].trim().is_empty() => &bracketed[..end],
-                _ => continue,
+            let Some(rel_close) = line[open + 2..].find("}}") else {
+                break;
+            };
+            let close = open + 2 + rel_close;
+            let inner = &line[open + 2..close];
+            let trimmed_ws = inner.len() - inner.trim_start().len();
+            if let Some(after_inc) = inner[trimmed_ws..].strip_prefix("include:") {
+                let ws_after = after_inc.len() - after_inc.trim_start().len();
+                let path = after_inc.trim();
+                if !path.is_empty() && !path.contains(char::is_whitespace) {
+                    let start = line_start + open + 2 + trimmed_ws + "include:".len() + ws_after;
+                    out.push((path.to_owned(), start, start + path.len()));
+                }
             }
-        } else {
-            rest
-        };
-        for tok in inner.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-            let norm = tok.trim().to_ascii_lowercase();
-            if !norm.is_empty() {
-                out.insert(norm);
-            }
+            scan = close + 2;
         }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect_include_spans, placeholder_at};
+
+    #[test]
+    fn placeholder_at_stays_on_current_line_and_handles_unicode() {
+        let mut doc = String::from("Plain line {{alpha}}\n");
+        for i in 0..200 {
+            doc.push_str(&format!("Other {{var_{i}}}\n"));
+        }
+        doc.push_str("日本語 {{vars.title}} suffix\n");
+        let off = doc.find("vars.title").unwrap() + 2;
+        let (span, key, has_prefix) = placeholder_at(&doc, off).expect("finds line placeholder");
+        assert_eq!(&doc[span], "{{vars.title}}");
+        assert_eq!(key, "vars.title");
+        assert!(has_prefix);
+
+        let no_brace_off = doc.find("Plain line").unwrap();
+        assert_eq!(placeholder_at(&doc, no_brace_off), None);
+    }
+
+    #[test]
+    fn collect_include_spans_fast_paths_and_handles_quoted_directives() {
+        assert!(collect_include_spans("Plain markdown without directives\n").is_empty());
+        let src = "::: include \"partials/one.md\"\n\nInline {{include:two.md}} end\n";
+        let spans = collect_include_spans(src);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].0, "partials/one.md");
+        assert_eq!(&src[spans[0].1..spans[0].2], "partials/one.md");
+        assert_eq!(spans[1].0, "two.md");
+        assert_eq!(&src[spans[1].1..spans[1].2], "two.md");
     }
 }
