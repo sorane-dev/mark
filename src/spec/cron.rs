@@ -389,7 +389,7 @@ fn parse_schedule_expression(
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
     let (sec_set, offset) = match parts.len() {
         5 => (None, 0),
-        6 if allow_seconds => (Some(parse_cron_field(parts[0], 0, 59, None)?), 1),
+        6 if allow_seconds => (Some(parse_cron_field(parts[0], 0, 59, 59, None)?), 1),
         _ => {
             return Err(format!(
                 "expected {} cron fields in '{trimmed}'",
@@ -398,18 +398,18 @@ fn parse_schedule_expression(
         }
     };
 
-    let minutes = parse_cron_field(parts[offset], 0, 59, None)?;
-    let hours = parse_cron_field(parts[offset + 1], 0, 23, None)?;
-    let dom = parse_cron_field(parts[offset + 2], 1, 31, None)?;
-    let months = parse_cron_field(parts[offset + 3], 1, 12, Some(month_name))?;
-    let mut dow = parse_cron_field(parts[offset + 4], 0, 7, Some(dow_name))?;
+    let minutes = parse_cron_field(parts[offset], 0, 59, 59, None)?;
+    let hours = parse_cron_field(parts[offset + 1], 0, 23, 23, None)?;
+    let dom = parse_cron_field(parts[offset + 2], 1, 31, 31, None)?;
+    let months = parse_cron_field(parts[offset + 3], 1, 12, 12, Some(month_name))?;
+    let mut dow = parse_cron_field(parts[offset + 4], 0, 7, 6, Some(dow_name))?;
     if dow.bits[7] {
         dow.bits[0] = true;
         dow.bits[7] = false;
     }
 
     let desc = describe_cron(
-        sec_set.as_ref(),
+        (offset == 1).then_some(parts[0]),
         parts[offset],
         parts[offset + 1],
         parts[offset + 2],
@@ -435,6 +435,7 @@ fn parse_cron_field(
     field: &str,
     min: usize,
     max: usize,
+    domain_max: usize,
     named: Option<fn(&str) -> Option<usize>>,
 ) -> Result<FieldSet, String> {
     let trimmed = field.trim();
@@ -443,6 +444,7 @@ fn parse_cron_field(
     }
     let wildcard = trimmed == "*";
     let mut bits = [false; 60];
+    let span = domain_max - min + 1;
 
     for part in trimmed.split(',') {
         let (range_part, step) = if let Some((left, right)) = part.split_once('/') {
@@ -450,7 +452,7 @@ fn parse_cron_field(
                 .trim()
                 .parse()
                 .map_err(|_| format!("invalid cron step '{right}'"))?;
-            if s == 0 || s > max + 1 {
+            if s == 0 || s > span {
                 return Err(format!("cron step out of range '{part}'"));
             }
             (left.trim(), s)
@@ -459,7 +461,7 @@ fn parse_cron_field(
         };
 
         let (start, end) = if range_part == "*" {
-            (min, max)
+            (min, domain_max)
         } else if let Some((a, b)) = range_part.split_once('-') {
             let start = parse_cron_atom(a.trim(), min, max, named)?;
             let end = parse_cron_atom(b.trim(), min, max, named)?;
@@ -469,8 +471,12 @@ fn parse_cron_field(
             (start, end)
         } else {
             let single = parse_cron_atom(range_part, min, max, named)?;
-            let upper = if part.contains('/') { max } else { single };
-            (single, upper)
+            if part.contains('/') {
+                let norm_start = if single > domain_max { min } else { single };
+                (norm_start, domain_max)
+            } else {
+                (single, single)
+            }
         };
 
         let mut v = start;
@@ -535,7 +541,7 @@ fn dow_name(raw: &str) -> Option<usize> {
 }
 
 fn describe_cron(
-    sec: Option<&FieldSet>,
+    sec: Option<&str>,
     min: &str,
     hour: &str,
     dom: &str,
@@ -547,6 +553,8 @@ fn describe_cron(
     }
     if sec.is_none()
         && let Some(step) = min.strip_prefix("*/")
+        && !step.is_empty()
+        && step.bytes().all(|b| b.is_ascii_digit())
         && hour == "*"
         && dom == "*"
         && month == "*"
@@ -560,6 +568,8 @@ fn describe_cron(
     if sec.is_none()
         && min == "0"
         && let Some(step) = hour.strip_prefix("*/")
+        && !step.is_empty()
+        && step.bytes().all(|b| b.is_ascii_digit())
         && dom == "*"
         && month == "*"
         && dow == "*"
@@ -603,12 +613,15 @@ fn describe_cron(
             return format!("At {hh:02}:{mm:02} on {dow}");
         }
     }
-    let prefix = if sec.is_some() {
-        "sec/min/hr/dom/mon/dow"
+    if let Some(sec_expr) = sec {
+        format!(
+            "Schedule sec/min/hr/dom/mon/dow: sec={sec_expr}, min={min}, hour={hour}, dom={dom}, month={month}, dow={dow}"
+        )
     } else {
-        "min/hr/dom/mon/dow"
-    };
-    format!("Schedule {prefix}: min={min}, hour={hour}, dom={dom}, month={month}, dow={dow}")
+        format!(
+            "Schedule min/hr/dom/mon/dow: min={min}, hour={hour}, dom={dom}, month={month}, dow={dow}"
+        )
+    }
 }
 
 fn single_weekday_name(raw: &str) -> Option<&'static str> {

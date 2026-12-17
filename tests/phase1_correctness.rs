@@ -1462,3 +1462,248 @@ esc IN TXT host\;part paren\(1\)
             .is_err()
     );
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn cron_phase1_2_4c1_dow_steps_validation_and_description() {
+    let html_mon = sorane_mark::render_fence(
+        "0 0 * * 1/2 echo mon",
+        "cron preview from=2026-12-17T00:00Z count=4",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(html_mon.contains("2026-12-21"), "{html_mon}");
+    assert!(html_mon.contains("2026-12-23"), "{html_mon}");
+    assert!(!html_mon.contains("2026-12-20"), "{html_mon}");
+
+    let html_sat = sorane_mark::render_fence(
+        "0 0 * * 6/1 echo sat",
+        "cron preview from=2026-12-17T00:00Z count=2",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(html_sat.contains("2026-12-19"), "{html_sat}");
+    assert!(html_sat.contains("2026-12-26"), "{html_sat}");
+    assert!(!html_sat.contains("2026-12-20"), "{html_sat}");
+
+    let html_evens = sorane_mark::render_fence(
+        "0 0 * * 7/2 echo evens",
+        "cron preview from=2026-12-17T00:00Z count=4",
+    )
+    .unwrap()
+    .unwrap();
+    for date in ["2026-12-17", "2026-12-19", "2026-12-20", "2026-12-22"] {
+        assert!(html_evens.contains(date), "missing {date}: {html_evens}");
+    }
+
+    assert!(
+        sorane_mark::render_fence("0 0 * * */8 echo bad", "cron preview")
+            .unwrap()
+            .is_err()
+    );
+
+    let html_list = sorane_mark::render_fence("*/15,30 * * * * echo list", "cron preview")
+        .unwrap()
+        .unwrap();
+    assert!(!html_list.contains("Every 15,30 minutes"), "{html_list}");
+
+    let html_sec = sorane_mark::render_fence("30 0 * * * * echo six", "cron preview seconds=true")
+        .unwrap()
+        .unwrap();
+    assert!(html_sec.contains("sec=30"), "{html_sec}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn config_phase1_2_4c1_ini_quotes_comments_and_properties_unicode() {
+    let ini = concat!(
+        "[app]\n",
+        "note = it's ready ; comment\n",
+        "msg = \"say \\\"hi ; keep\\\"\" ; drop\n",
+        "pair = \"a\" \"b\" ; drop\n",
+    );
+    let ini_html = sorane_mark::render_fence(ini, "ini preview")
+        .unwrap()
+        .unwrap();
+    assert!(!ini_html.contains("comment"), "{ini_html}");
+    assert!(!ini_html.contains("drop"), "{ini_html}");
+    assert!(ini_html.contains("ready"), "{ini_html}");
+    assert!(ini_html.contains("hi ; keep"), "{ini_html}");
+    assert!(
+        ini_html.contains("&quot;a&quot; &quot;b&quot;"),
+        "{ini_html}"
+    );
+
+    let props_ok = sorane_mark::render_fence("emoji = \\uD83D\\uDE80", "properties preview")
+        .unwrap()
+        .unwrap();
+    assert!(props_ok.contains('🚀'), "{props_ok}");
+
+    for bad in ["bad = \\u41", "plus = \\u+041", "k\\u1=val"] {
+        assert!(
+            sorane_mark::render_fence(bad, "properties preview")
+                .unwrap()
+                .is_err(),
+            "expected error for {bad}"
+        );
+    }
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn devops_phase1_2_4c1_docker_pinning_and_compose_inherited_env() {
+    let gha_pinned = r#"
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker://alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+"#;
+    let html_pinned = sorane_mark::render_fence(gha_pinned, "github-actions preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_pinned.contains("SHA-pinned"), "{html_pinned}");
+    assert!(!html_pinned.contains("Mutable ref"), "{html_pinned}");
+
+    let gha_unpinned = r#"
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker://alpine:latest
+"#;
+    let html_unpinned = sorane_mark::render_fence(gha_unpinned, "github-actions preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_unpinned.contains("Mutable ref"), "{html_unpinned}");
+    let after_label = html_unpinned
+        .split("Mutable action refs")
+        .nth(1)
+        .expect("Mutable action refs field");
+    let before_next = after_label.split("Jobs").next().unwrap_or(after_label);
+    assert!(before_next.contains('1'), "{html_unpinned}");
+
+    let compose = r#"
+services:
+  app:
+    image: alpine:3.20
+    environment:
+      - DATABASE_PASSWORD
+"#;
+    let html_compose = sorane_mark::render_fence(compose, "docker-compose preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_compose.contains("(inherited)"), "{html_compose}");
+    assert!(html_compose.contains("Inherited"), "{html_compose}");
+    assert!(!html_compose.contains("Masked<"), "{html_compose}");
+    assert!(!html_compose.contains(">Masked<"), "{html_compose}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn har_phase1_2_4c1_hyphenated_method_and_multispace_status() {
+    let raw = "M-SEARCH * HTTP/1.1\nHost: 239.255.255.250:1900\n\nHTTP/1.1  200 OK\nST: upnp:rootdevice\n";
+    let html = sorane_mark::render_fence(raw, "http-exchange preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("M-SEARCH"), "{html}");
+    assert!(html.contains("200 OK"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn asyncapi_phase1_2_4c1_multiformat_ref_and_headers() {
+    let doc = r##"
+asyncapi: "3.0.0"
+info:
+  title: Events
+  version: "1.0"
+channels:
+  events:
+    address: events.created
+    messages:
+      evt:
+        payload:
+          $ref: "#/components/schemas/AvroEnvelope"
+        headers:
+          schemaFormat: "application/schema+json"
+          schema:
+            type: object
+            properties:
+              correlation_id:
+                type: string
+components:
+  schemas:
+    AvroEnvelope:
+      schemaFormat: "application/vnd.apache.avro;version=1.9.0"
+      schema:
+        type: object
+        properties:
+          event_id:
+            type: string
+"##;
+    let html = sorane_mark::render_fence(doc, "asyncapi preview layout=table")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("event_id"), "{html}");
+    assert!(html.contains("correlation_id"), "{html}");
+    assert!(
+        html.contains("application/vnd.apache.avro;version=1.9.0 object"),
+        "{html}"
+    );
+    assert!(html.contains("application/schema+json object"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn catalog_phase1_2_4c1_nonstring_title_retained() {
+    let doc = r#"
+title:
+  - name: Book
+    kind: Ref
+items:
+  - term: API
+    meaning: Interface
+"#;
+    let html = sorane_mark::render_fence(doc, "terms").unwrap().unwrap();
+    assert!(html.contains("Book"), "{html}");
+    assert!(html.contains("Ref"), "{html}");
+    assert!(html.contains("API"), "{html}");
+    assert!(html.contains("Interface"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn decision_phase1_2_4c1_dmn_text_with_comments() {
+    let dmn = r#"
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/">
+  <decision id="d1" name="AgeCheck">
+    <decisionTable id="dt1" hitPolicy="FIRST">
+      <input id="in1"><inputExpression><text><!-- hdr -->age</text></inputExpression></input>
+      <output id="out1" label="Allowed" />
+      <rule id="r1">
+        <inputEntry id="ie1"><text>&gt;=<!-- mid --> 18</text></inputEntry>
+        <outputEntry id="oe1"><text><!-- pre -->true</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>
+"#;
+    let html = sorane_mark::render_fence(dmn, "dmn").unwrap().unwrap();
+    assert!(html.contains("age"), "{html}");
+    assert!(html.contains("&gt;= 18"), "{html}");
+    assert!(html.contains("true"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn gherkin_phase1_2_4c1_unnamed_feature_table_caption() {
+    let feature = "Feature:\n  Scenario: Anonymous feature table\n    Given a step\n";
+    let html = sorane_mark::render_fence(feature, "gherkin layout=table")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("<caption>Gherkin</caption>"), "{html}");
+    assert!(!html.contains("<caption></caption>"), "{html}");
+}

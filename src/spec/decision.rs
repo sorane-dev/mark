@@ -183,14 +183,15 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                     column
                         .attribute("label")
                         .or_else(|| column.attribute("name"))
+                        .map(str::to_owned)
                         .or_else(|| {
                             column
                                 .descendants()
                                 .find(|node| node.has_tag_name((ns, "text")))
-                                .and_then(|node| node.text())
+                                .map(element_text)
+                                .filter(|s| !s.is_empty())
                         })
-                        .unwrap_or(column.tag_name().name())
-                        .to_owned(),
+                        .unwrap_or_else(|| column.tag_name().name().to_owned()),
                 ),
                 _ => None,
             })
@@ -208,9 +209,8 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                         entry
                             .children()
                             .find(|node| node.has_tag_name((ns, "text")))
-                            .and_then(|node| node.text())
+                            .map(element_text)
                             .unwrap_or_default()
-                            .to_owned()
                     })
                     .collect::<Vec<_>>()
             })
@@ -293,4 +293,11 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
             Ok(render_tree(&config, &overview, &sections))
         }
     }
+}
+
+fn element_text(node: roxmltree::Node<'_, '_>) -> String {
+    node.children()
+        .filter(roxmltree::Node::is_text)
+        .filter_map(|child| child.text())
+        .collect()
 }

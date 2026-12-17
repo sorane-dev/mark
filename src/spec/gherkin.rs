@@ -165,11 +165,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     match layout {
         Layout::Source => Ok(render_source_only(&config)),
         Layout::Table => {
-            let mut html = table(
-                title_attr.as_deref().unwrap_or(&feature.name),
-                &["Rule", "Scenario", "Step or example"],
-                rows,
-            );
+            let mut html = table(title, &["Rule", "Scenario", "Step or example"], rows);
             if include_source {
                 append_source_disclosure(&mut html, &config);
             }

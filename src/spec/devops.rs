@@ -88,7 +88,7 @@ pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
                 });
             let (kind, detail, pin_note) = if let Some(uses) = step["uses"].as_str() {
                 let pinned = is_sha_pinned_action(uses);
-                if !pinned && !uses.starts_with("./") && !uses.starts_with("docker://") {
+                if !pinned && !uses.starts_with("./") {
                     unpinned_actions += 1;
                 }
                 let pin = if pinned {
@@ -436,6 +436,14 @@ fn is_sha_pinned_action(uses: &str) -> bool {
     let Some((_, reference)) = uses.rsplit_once('@') else {
         return false;
     };
+    if uses.starts_with("docker://") {
+        return reference
+            .strip_prefix("sha256:")
+            .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            || reference
+                .strip_prefix("sha512:")
+                .is_some_and(|hex| hex.len() == 128 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
     reference.len() >= 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -529,20 +537,22 @@ fn collect_compose_env(
     out: &mut Vec<Entry>,
     masked_secrets: &mut usize,
 ) -> Result<(), String> {
-    let mut push_pair = |key: &str, raw_val: &str| -> Result<(), String> {
+    let mut push_pair = |key: &str, raw_val: &str, inherited: bool| -> Result<(), String> {
         if out.len() >= MAX_SPEC_ROWS {
             return Err("Docker Compose environment exceeds 1024 entries".into());
         }
-        let (shown, masked) = mask_secret_if_sensitive(key, raw_val, mask);
-        if masked {
-            *masked_secrets += 1;
-        }
+        let (shown, state) = if inherited {
+            ("(inherited)".into(), "Inherited")
+        } else {
+            let (masked_val, masked) = mask_secret_if_sensitive(key, raw_val, mask);
+            if masked {
+                *masked_secrets += 1;
+            }
+            (masked_val, if masked { "Masked" } else { "Plain" })
+        };
         out.push(Entry {
             name: format!("{service}.{key}"),
-            cells: vec![
-                Cell::Text(shown),
-                Cell::Text(if masked { "Masked" } else { "Plain" }.into()),
-            ],
+            cells: vec![Cell::Text(shown), Cell::Text(state.into())],
         });
         Ok(())
     };
@@ -552,16 +562,16 @@ fn collect_compose_env(
             for item in arr {
                 if let Some(s) = item.as_str() {
                     if let Some((k, v)) = s.split_once('=') {
-                        push_pair(k.trim(), v)?;
+                        push_pair(k.trim(), v, false)?;
                     } else {
-                        push_pair(s.trim(), "(inherited)")?;
+                        push_pair(s.trim(), "", true)?;
                     }
                 }
             }
         }
         Value::Object(map) => {
             for (k, v) in map {
-                push_pair(k, &repr(v))?;
+                push_pair(k, &repr(v), false)?;
             }
         }
         _ => {}

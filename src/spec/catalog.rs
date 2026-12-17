@@ -41,15 +41,12 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     if object.is_empty() {
         return Err("expected at least one specification field".into());
     }
-    let title = title_attr
-        .as_deref()
-        .or_else(|| {
-            data["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or(caption);
+    let header_title = data["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let skip_title_key = header_title.is_some();
+    let title = title_attr.as_deref().or(header_title).unwrap_or(caption);
     let config = RenderConfig {
         prefix: "spec",
         title,
@@ -67,7 +64,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let mut total_cells = 0usize;
 
     for (name, field) in object {
-        if name == "title" {
+        if name == "title" && skip_title_key {
             continue;
         }
         if let Some(rows) = field

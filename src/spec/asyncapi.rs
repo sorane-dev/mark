@@ -187,7 +187,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ("Payload", &message.data["payload"]),
             ("Headers", &message.data["headers"]),
         ] {
-            let schema = schema_document(schema);
+            let (_, schema) = schema_document(schema, &root);
             let remaining = 512usize.saturating_sub(examples.len() + fields.len());
             let props = collect_schema_properties(schema, &root, remaining)
                 .map_err(|_| "AsyncAPI preview exceeds 512 example and schema rows".to_owned())?;
@@ -375,19 +375,23 @@ struct MessageSummary {
 
 fn message_summary(message: &Message<'_>, root: &Value) -> MessageSummary {
     let data = message.data;
-    let payload = &data["payload"];
-    let schema = schema_type(schema_document(payload), root);
     MessageSummary {
         channel: message.channel.clone(),
         content_type: first_text(&data["contentType"], &root["defaultContentType"]).into(),
-        payload: if let Some(format) = payload["schemaFormat"].as_str() {
-            format!("{format} {schema}").trim_end().into()
-        } else {
-            schema
-        },
-        headers: schema_type(&data["headers"], root),
+        payload: format_schema_summary(&data["payload"], root),
+        headers: format_schema_summary(&data["headers"], root),
         description: first_text(&data["summary"], &data["description"]).into(),
         reference: message.reference.into(),
+    }
+}
+
+fn format_schema_summary(schema: &Value, root: &Value) -> String {
+    let (format, doc) = schema_document(schema, root);
+    let ty = schema_type(doc, root);
+    if let Some(fmt) = format {
+        format!("{fmt} {ty}").trim_end().into()
+    } else {
+        ty
     }
 }
 
@@ -438,11 +442,15 @@ fn add_message<'a>(
     Ok(())
 }
 
-fn schema_document(schema: &Value) -> &Value {
-    if schema.get("schemaFormat").is_some() {
-        &schema["schema"]
+fn schema_document<'a>(schema: &'a Value, root: &'a Value) -> (Option<&'a str>, &'a Value) {
+    let resolved = local_target(schema, root).unwrap_or(schema);
+    if resolved.get("schemaFormat").is_some() {
+        (
+            resolved["schemaFormat"].as_str(),
+            resolved.get("schema").unwrap_or(&Value::Null),
+        )
     } else {
-        schema
+        (None, schema)
     }
 }
 

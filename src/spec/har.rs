@@ -380,7 +380,12 @@ fn is_raw_http_request_line(line: &str) -> bool {
         return false;
     }
     !method.is_empty()
-        && method.bytes().all(|b| b.is_ascii_uppercase())
+        && method
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_uppercase())
+        && !method.ends_with('-')
+        && method.bytes().all(|b| b.is_ascii_uppercase() || b == b'-')
         && !target.is_empty()
         && version.is_none_or(|v| v.starts_with("HTTP/"))
 }
@@ -441,13 +446,18 @@ fn parse_raw_http(source: &str) -> Result<HttpExchange, String> {
     };
 
     let (status, status_text, res_headers, res_body) = if let Some(res_idx) = response_start {
-        let mut res_parts = lines[res_idx].trim().splitn(3, char::is_whitespace);
-        let _ver = res_parts.next();
-        let code_str = res_parts.next().unwrap_or_default();
+        let line_trimmed = lines[res_idx].trim();
+        let (_, after_ver) = line_trimmed
+            .split_once(char::is_whitespace)
+            .unwrap_or((line_trimmed, ""));
+        let after_ver = after_ver.trim_start();
+        let (code_str, reason_raw) = after_ver
+            .split_once(char::is_whitespace)
+            .unwrap_or((after_ver, ""));
         let code = code_str
             .parse::<u16>()
             .map_err(|_| format!("invalid HTTP status code {code_str}"))?;
-        let reason = res_parts.next().unwrap_or_default().trim().to_owned();
+        let reason = reason_raw.trim().to_owned();
         let mut r_idx = res_idx + 1;
         let mut headers = Vec::new();
         while r_idx < lines.len() {
