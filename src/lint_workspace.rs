@@ -118,93 +118,88 @@ pub fn lint_workspace_with_known_paths(
 
     let dup_sev = effective_severity(lint_options, "duplicate-policy-id", LintSeverity::Error);
     let ref_sev = effective_severity(lint_options, "unresolved-policy-ref", LintSeverity::Error);
-    if dup_sev.is_some() || ref_sev.is_some() {
-        let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
-        for (file_idx, entry) in indexed.iter().enumerate() {
-            for (item, span) in crate::policy::extract_policies_from_fences(&entry.analysis.fences)
-            {
-                if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
-                    if let Some(severity) = dup_sev {
-                        let message = if first_file_idx == file_idx {
-                            format!(
-                                "duplicate policy id {:?} (first defined at line {first_line})",
-                                item.id
-                            )
-                        } else {
-                            format!(
-                                "duplicate policy id {:?} (first defined in {} at line {first_line})",
-                                item.id, indexed[first_file_idx].norm_path
-                            )
-                        };
-                        push_span_issue(
-                            &mut reports[file_idx].1.issues,
-                            "duplicate-policy-id",
-                            severity,
-                            &span,
-                            message,
-                        );
-                        added[file_idx] = true;
-                    }
-                } else {
-                    defined_policies.insert(item.id, (file_idx, span.line));
-                }
-            }
-        }
-        if !defined_policies.is_empty() {
-            for file_idx in 0..indexed.len() {
-                let before = reports[file_idx].1.issues.len();
-                reports[file_idx].1.issues.retain(|issue| {
-                    if issue.rule == "render-diagnostic"
-                        && let Some((_, id)) = issue
-                            .message
-                            .rsplit_once("unresolved cross-reference @policy:")
-                        && defined_policies.contains_key(id.trim())
-                    {
-                        return false;
-                    }
-                    true
-                });
-                if reports[file_idx].1.issues.len() != before {
+    let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
+    for (file_idx, entry) in indexed.iter().enumerate() {
+        for (item, span) in crate::policy::extract_policies_from_fences(&entry.analysis.fences) {
+            if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
+                if let Some(severity) = dup_sev {
+                    let message = if first_file_idx == file_idx {
+                        format!(
+                            "duplicate policy id {:?} (first defined at line {first_line})",
+                            item.id
+                        )
+                    } else {
+                        format!(
+                            "duplicate policy id {:?} (first defined in {} at line {first_line})",
+                            item.id, indexed[first_file_idx].norm_path
+                        )
+                    };
+                    push_span_issue(
+                        &mut reports[file_idx].1.issues,
+                        "duplicate-policy-id",
+                        severity,
+                        &span,
+                        message,
+                    );
                     added[file_idx] = true;
                 }
+            } else {
+                defined_policies.insert(item.id, (file_idx, span.line));
             }
         }
-        if let Some(severity) = ref_sev {
-            for (file_idx, entry) in indexed.iter().enumerate() {
-                for fence in &entry.analysis.fences {
-                    if fence.language == "policy-refs"
-                        && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
-                    {
-                        for id in ref_ids {
-                            if !defined_policies.contains_key(&id) {
-                                push_span_issue(
-                                    &mut reports[file_idx].1.issues,
-                                    "unresolved-policy-ref",
-                                    severity,
-                                    &fence.span,
-                                    format!(
-                                        "unresolved policy reference {id:?} in policy-refs fence"
-                                    ),
-                                );
-                                added[file_idx] = true;
-                            }
+    }
+    if !defined_policies.is_empty() {
+        for file_idx in 0..indexed.len() {
+            let before = reports[file_idx].1.issues.len();
+            reports[file_idx].1.issues.retain(|issue| {
+                if issue.rule == "render-diagnostic"
+                    && let Some((_, id)) = issue
+                        .message
+                        .rsplit_once("unresolved cross-reference @policy:")
+                    && defined_policies.contains_key(id.trim())
+                {
+                    return false;
+                }
+                true
+            });
+            if reports[file_idx].1.issues.len() != before {
+                added[file_idx] = true;
+            }
+        }
+    }
+    if let Some(severity) = ref_sev {
+        for (file_idx, entry) in indexed.iter().enumerate() {
+            for fence in &entry.analysis.fences {
+                if fence.language == "policy-refs"
+                    && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
+                {
+                    for id in ref_ids {
+                        if !defined_policies.contains_key(&id) {
+                            push_span_issue(
+                                &mut reports[file_idx].1.issues,
+                                "unresolved-policy-ref",
+                                severity,
+                                &fence.span,
+                                format!("unresolved policy reference {id:?} in policy-refs fence"),
+                            );
+                            added[file_idx] = true;
                         }
                     }
                 }
-                for link in &entry.analysis.links {
-                    if link.kind == LinkKind::CrossRef
-                        && let Some(id) = link.target.strip_prefix("policy:")
-                        && !defined_policies.contains_key(id)
-                    {
-                        push_span_issue(
-                            &mut reports[file_idx].1.issues,
-                            "unresolved-policy-ref",
-                            severity,
-                            &link.span,
-                            format!("unresolved inline policy reference @policy:{id}"),
-                        );
-                        added[file_idx] = true;
-                    }
+            }
+            for link in &entry.analysis.links {
+                if link.kind == LinkKind::CrossRef
+                    && let Some(id) = link.target.strip_prefix("policy:")
+                    && !defined_policies.contains_key(id)
+                {
+                    push_span_issue(
+                        &mut reports[file_idx].1.issues,
+                        "unresolved-policy-ref",
+                        severity,
+                        &link.span,
+                        format!("unresolved inline policy reference @policy:{id}"),
+                    );
+                    added[file_idx] = true;
                 }
             }
         }
@@ -224,13 +219,22 @@ pub fn lint_workspace_with_known_paths(
                     let Some((path_part, frag_opt)) = split_link_target(&link.target) else {
                         continue;
                     };
-                    if path_part.is_empty()
-                        || has_uri_scheme(path_part)
-                        || !is_markdown_path(path_part)
-                    {
+                    if path_part.is_empty() || has_uri_scheme(path_part) {
                         continue;
                     }
-                    let resolved = resolve_relative_path(&entry.norm_path, path_part);
+                    let decoded_path = crate::lint::percent_decode(path_part);
+                    if !is_markdown_path(&decoded_path) && !is_markdown_path(path_part) {
+                        continue;
+                    }
+                    let resolved_decoded = resolve_relative_path(&entry.norm_path, &decoded_path);
+                    let resolved = if path_to_idx.contains_key(&resolved_decoded)
+                        || norm_existing.contains(&resolved_decoded)
+                        || decoded_path == path_part
+                    {
+                        resolved_decoded
+                    } else {
+                        resolve_relative_path(&entry.norm_path, path_part)
+                    };
                     if let Some(&target_idx) = path_to_idx.get(&resolved) {
                         if let Some(frag) = frag_opt
                             && let Some(severity) = frag_severity

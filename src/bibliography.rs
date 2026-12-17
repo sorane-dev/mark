@@ -72,7 +72,7 @@ pub(crate) fn has_marker(events: &[Event<'_>]) -> bool {
     })
 }
 
-fn is_marker(text: &str) -> bool {
+pub(crate) fn is_marker(text: &str) -> bool {
     matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
 }
 

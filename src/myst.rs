@@ -725,6 +725,25 @@ impl Normalized<'_> {
         original + if copied { offset - start } else { 0 }
     }
 
+    pub(crate) fn original_end(&self, start: usize, end: usize) -> usize {
+        let orig_start = self.original(start);
+        if end <= start {
+            return orig_start;
+        }
+        if self.offsets.is_empty() {
+            return end.max(orig_start);
+        }
+        let index = self
+            .offsets
+            .partition_point(|&(entry_start, _, _)| entry_start < end);
+        if index == 0 {
+            return end.max(orig_start);
+        }
+        let (entry_start, original, copied) = self.offsets[index - 1];
+        let mapped = original + if copied { end - entry_start } else { 0 };
+        mapped.max(orig_start)
+    }
+
     pub(crate) fn is_generated_fence(&self, offset: usize) -> bool {
         self.generated_fences.contains(&offset)
     }

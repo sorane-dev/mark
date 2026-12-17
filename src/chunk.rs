@@ -286,7 +286,7 @@ pub fn chunk(
 
             let char_count = text.chars().count();
             let orig_start = ctx.body.original(seg_start);
-            let orig_end = ctx.body.original(seg_end).max(orig_start);
+            let orig_end = ctx.body.original_end(seg_start, seg_end);
             let span = ctx.line_index.span_of(orig_start, orig_end);
             let id = if multi {
                 format!("{}#{}", section.base_id, part + 1)

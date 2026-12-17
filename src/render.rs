@@ -1087,29 +1087,39 @@ impl<'a> Renderer<'a, '_> {
 }
 
 fn parse_toc_directive(trimmed: &str) -> Option<u8> {
+    if trimmed.contains(['\n', '\r']) {
+        return None;
+    }
     if matches!(trimmed, "[TOC]" | "::: toc") {
         return Some(6);
     }
-    let rest = trimmed.strip_prefix("::: toc").or_else(|| {
-        trimmed
+    let rest = if let Some(rest) = trimmed.strip_prefix("::: toc") {
+        rest
+    } else {
+        let rest = trimmed
             .strip_prefix("[TOC")
-            .and_then(|s| s.strip_suffix(']'))
-    })?;
+            .and_then(|s| s.strip_suffix(']'))?;
+        if rest.contains(['[', ']']) {
+            return None;
+        }
+        rest
+    };
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }
+    let mut depth = None;
     for tok in rest.split_whitespace() {
-        if let Some(val) = tok.strip_prefix("depth=")
-            && let Ok(d) = val.parse::<u8>()
-            && (1..=6).contains(&d)
-        {
-            return Some(d);
+        let val = tok.strip_prefix("depth=")?;
+        let d = val.parse::<u8>().ok()?;
+        if !(1..=6).contains(&d) || depth.is_some() {
+            return None;
         }
+        depth = Some(d);
     }
-    Some(6)
+    Some(depth.unwrap_or(6))
 }
 
-fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
+pub(crate) fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     let mut index = 0usize;
     while index < events.len() {

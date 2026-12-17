@@ -19,6 +19,54 @@ static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+pub(crate) fn collect_numbered_labels(
+    events: &[crate::inline::SpannedEvent<'_>],
+    used_ids: &HashSet<String>,
+) -> Vec<(String, std::ops::Range<usize>)> {
+    let mut ids = used_ids.clone();
+    let mut out = Vec::new();
+    let mut paragraph = None;
+    let mut has_sequence = false;
+    let mut literal_depth = 0usize;
+
+    for (index, (event, _)) in events.iter().enumerate() {
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::Image { .. }) => literal_depth += 1,
+            Event::End(TagEnd::CodeBlock | TagEnd::Image) => {
+                literal_depth = literal_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Paragraph) => {
+                paragraph = Some(index);
+                has_sequence = false;
+            }
+            Event::End(TagEnd::Paragraph) => {
+                if let (Some(open), true, Some(prev)) =
+                    (paragraph, has_sequence, index.checked_sub(1))
+                    && let Some((Event::Text(text), _)) = events.get(prev)
+                    && let Some(label) = LABEL.captures(text)
+                    && !label[1].starts_with(crate::notes::NOTE_PREFIX)
+                    && !label[1].starts_with(crate::notes::REFERENCE_PREFIX)
+                    && !label[1].starts_with("sorane-bib-")
+                    && ids.insert(label[1].to_owned())
+                {
+                    out.push((
+                        label[1].to_owned(),
+                        events[open].1.start..events[index].1.end,
+                    ));
+                }
+                paragraph = None;
+            }
+            Event::Text(text)
+                if literal_depth == 0 && text.contains("{{seq:") && SEQUENCE.is_match(text) =>
+            {
+                has_sequence = true;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 pub(crate) fn resolve(events: &mut Vec<Event<'_>>, used_ids: &HashSet<String>) {
     let mut ids = used_ids.clone();
     let mut counters = HashMap::new();

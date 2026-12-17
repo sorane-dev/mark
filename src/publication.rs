@@ -84,6 +84,24 @@ impl<'a> SelectedBody<'a> {
                 .map_or(0, |s| s.source_start + (s.end - s.start))
         })
     }
+
+    pub(crate) fn original_end(&self, start: usize, end: usize) -> usize {
+        let orig_start = self.original(start);
+        if end <= start {
+            return orig_start;
+        }
+        let idx = self.spans.partition_point(|span| span.start < end);
+        if idx == 0 {
+            return orig_start;
+        }
+        let span = &self.spans[idx - 1];
+        let mapped = if end <= span.end {
+            span.source_start + (end - span.start)
+        } else {
+            span.source_start + (span.end - span.start)
+        };
+        mapped.max(orig_start)
+    }
 }
 
 /// Select Markdown for indexing or further parsing without rendering any fences.
@@ -384,11 +402,15 @@ fn strip_ci_prefix<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
 
 impl Edition<'_> {
     fn matches_targets(&self, list: &[String]) -> bool {
+        if list.iter().any(|item| item == "all") {
+            return true;
+        }
         if self.targets.is_empty() {
-            list.iter()
-                .any(|item| matches!(item.as_str(), "default" | "all"))
+            list.iter().any(|item| item == "default")
         } else {
-            self.targets.iter().any(|active| list.contains(active))
+            self.targets
+                .iter()
+                .any(|active| active == "all" || list.contains(active))
         }
     }
 
@@ -404,8 +426,12 @@ impl Edition<'_> {
                     }
                 }
                 TargetDirective::Exclude => {
-                    if !self.targets.is_empty()
-                        && self.targets.iter().any(|active| targets.contains(active))
+                    if targets.iter().any(|item| item == "all")
+                        || (!self.targets.is_empty()
+                            && self
+                                .targets
+                                .iter()
+                                .any(|active| active == "all" || targets.contains(active)))
                     {
                         Replace("")
                     } else {
@@ -498,7 +524,7 @@ fn select_with_protected<'a>(
         let at = offset - text.len();
         let is_code = literal(&literals, at);
         let in_include = literal(protected, at);
-        if slides && !is_code && !in_include && text.starts_with("<!--") {
+        if slides && !hidden && !is_code && !in_include && text.starts_with("<!--") {
             let end = source[at..]
                 .find("-->")
                 .ok_or_else(|| edition.error(at, "unclosed slide note"))?;
@@ -647,17 +673,41 @@ pub(crate) fn parse_include_directive_line(line: &str) -> Option<&str> {
     (!path.is_empty()).then_some(path)
 }
 
+fn normalize_include_key(path: &str) -> &str {
+    let mut trimmed = path.trim();
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    trimmed
+}
+
+fn lookup_include<'a>(
+    includes: &'a std::collections::BTreeMap<String, String>,
+    path: &str,
+) -> Option<(&'a str, &'a str)> {
+    let trimmed = path.trim();
+    if let Some((key, val)) = includes.get_key_value(trimmed) {
+        return Some((normalize_include_key(key), val.as_str()));
+    }
+    let norm = normalize_include_key(trimmed);
+    if norm != trimmed
+        && let Some((key, val)) = includes.get_key_value(norm)
+    {
+        return Some((normalize_include_key(key), val.as_str()));
+    }
+    let prefixed = format!("./{norm}");
+    includes
+        .get_key_value(&prefixed)
+        .map(|(key, val)| (normalize_include_key(key), val.as_str()))
+}
+
 fn expand_includes<'a>(
     source: &'a str,
     options: &RenderOptions,
     edition: &Edition<'_>,
     edition_start: usize,
 ) -> Result<ExpandedIncludes<'a>, MetadataError> {
-    if options.includes.is_empty()
-        || (!source.contains(":::")
-            && !source.contains("{{include:")
-            && !source.contains("{{ include:"))
-    {
+    if options.includes.is_empty() || (!source.contains(":::") && !source.contains("include:")) {
         return Ok(ExpandedIncludes {
             text: Cow::Borrowed(source),
             spans: Vec::new(),
@@ -675,8 +725,7 @@ fn expand_includes_segment<'a>(
     edition_start: usize,
     state: &mut IncludeState,
 ) -> Result<ExpandedIncludes<'a>, MetadataError> {
-    if !source.contains(":::") && !source.contains("{{include:") && !source.contains("{{ include:")
-    {
+    if !source.contains(":::") && !source.contains("include:") {
         return Ok(ExpandedIncludes {
             text: Cow::Borrowed(source),
             spans: Vec::new(),
@@ -694,14 +743,13 @@ fn expand_includes_segment<'a>(
     for line in source.split_inclusive('\n') {
         let begin = offset;
         offset += line.len();
-        if literal(&literals, begin) {
-            continue;
-        }
-        if let Some(path) = parse_include_directive_line(line)
-            && let Some(raw_fragment) = options.includes.get(path)
+        let trimmed_start = begin + (line.len() - line.trim_start().len());
+        if !literal(&literals, trimmed_start)
+            && let Some(path) = parse_include_directive_line(line)
+            && let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, path)
         {
             let replacement = resolve_include_fragment(
-                path,
+                norm_path,
                 raw_fragment,
                 options,
                 edition,
@@ -726,11 +774,12 @@ fn expand_includes_segment<'a>(
                     continue;
                 }
                 let path = captures[1].trim();
-                let Some(raw_fragment) = options.includes.get(path) else {
+                let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, path)
+                else {
                     continue;
                 };
                 let replacement = resolve_include_fragment(
-                    path,
+                    norm_path,
                     raw_fragment,
                     options,
                     edition,

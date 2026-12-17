@@ -163,15 +163,12 @@ pub fn fix_lint(
                         && l.span.end == issue.end
                 }) && let Some(broken) = link.target.strip_prefix('#')
                     && let Some(snippet) = source.get(issue.start..issue.end)
-                    && let Some(open_rel) = snippet.rfind("(#")
+                    && let Some((frag_rel_start, frag_rel_end)) =
+                        find_inline_link_fragment_range(snippet)
                 {
-                    let frag_rel_start = open_rel + 2;
-                    let tail = &snippet[frag_rel_start..];
-                    if !tail.starts_with('<') {
-                        let frag_rel_end = tail
-                            .find(|c: char| c == ')' || c.is_ascii_whitespace())
-                            .unwrap_or(tail.len());
-                        let decoded = percent_decode(broken);
+                    let raw_frag = &snippet[frag_rel_start..frag_rel_end];
+                    let decoded = percent_decode(broken);
+                    if raw_frag == broken || percent_decode(raw_frag) == decoded {
                         let mut matches: Vec<&str> = Vec::new();
                         for heading in &analysis.headings {
                             if !heading.id.is_empty()
@@ -196,7 +193,7 @@ pub fn fix_lint(
                         if matches.len() == 1 {
                             let target_id = matches[0];
                             let frag_start = issue.start + frag_rel_start;
-                            let frag_end = frag_start + frag_rel_end;
+                            let frag_end = issue.start + frag_rel_end;
                             edits.push(TextEdit {
                                 start: frag_start,
                                 end: frag_end,
@@ -225,11 +222,18 @@ pub fn fix_lint(
                             } else {
                                 "\n"
                             };
+                            let line_start = source[..issue.start].rfind('\n').map_or(0, |i| i + 1);
+                            let line_text = &source[line_start..issue.start + nl_rel];
+                            let prefix_len = line_text
+                                .bytes()
+                                .take_while(|&b| matches!(b, b' ' | b'\t' | b'>'))
+                                .count();
+                            let line_prefix = &line_text[..prefix_len];
                             let insert_at = issue.start + nl_rel + 1;
                             edits.push(TextEdit {
                                 start: insert_at,
                                 end: insert_at,
-                                replacement: format!(":alt: Image{eol}"),
+                                replacement: format!("{line_prefix}:alt: Image{eol}"),
                                 rule: "missing-image-alt",
                                 line: issue.line,
                                 description: "added `:alt: Image` to MyST figure".into(),
@@ -336,6 +340,104 @@ fn atx_hash_run(source: &str, heading: &AnalyzedHeading) -> Option<(usize, usize
         && (after.is_empty() || after.starts_with([' ', '\t', '\r', '\n']))
     {
         Some((heading.span.start + leading_spaces, hashes))
+    } else {
+        None
+    }
+}
+
+fn find_inline_link_fragment_range(snippet: &str) -> Option<(usize, usize)> {
+    let bytes = snippet.as_bytes();
+    if bytes.first().copied() != Some(b'[') {
+        return None;
+    }
+    let mut i = 1usize;
+    let mut bracket_depth = 1usize;
+    let mut close_bracket = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += if i + 1 < bytes.len() { 2 } else { 1 };
+            }
+            b'`' => {
+                let tick_len = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                let mut k = i + tick_len;
+                let mut found_close = None;
+                while k < bytes.len() {
+                    if bytes[k] == b'`' {
+                        let run = bytes[k..].iter().take_while(|&&b| b == b'`').count();
+                        k += run;
+                        if run == tick_len {
+                            found_close = Some(k);
+                            break;
+                        }
+                    } else {
+                        k += 1;
+                    }
+                }
+                i = found_close.unwrap_or(i + tick_len);
+            }
+            b'[' => {
+                bracket_depth += 1;
+                i += 1;
+            }
+            b']' => {
+                bracket_depth -= 1;
+                if bracket_depth == 0 {
+                    close_bracket = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let close = close_bracket?;
+    if bytes.get(close + 1).copied() != Some(b'(') {
+        return None;
+    }
+    let mut j = close + 2;
+    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+    }
+    if bytes.get(j).copied() == Some(b'<') {
+        j += 1;
+        if bytes.get(j).copied() != Some(b'#') {
+            return None;
+        }
+        let frag_start = j + 1;
+        let mut k = frag_start;
+        while k < bytes.len() {
+            match bytes[k] {
+                b'\\' if k + 1 < bytes.len() => k += 2,
+                b'>' => return (k > frag_start).then_some((frag_start, k)),
+                b'\n' | b'\r' | b'<' => return None,
+                _ => k += 1,
+            }
+        }
+        None
+    } else if bytes.get(j).copied() == Some(b'#') {
+        let frag_start = j + 1;
+        let mut k = frag_start;
+        let mut paren_depth = 0usize;
+        while k < bytes.len() {
+            match bytes[k] {
+                b'\\' if k + 1 < bytes.len() => k += 2,
+                b'(' => {
+                    paren_depth += 1;
+                    k += 1;
+                }
+                b')' => {
+                    if paren_depth == 0 {
+                        break;
+                    }
+                    paren_depth -= 1;
+                    k += 1;
+                }
+                b if b.is_ascii_whitespace() => break,
+                _ => k += 1,
+            }
+        }
+        (k > frag_start).then_some((frag_start, k))
     } else {
         None
     }

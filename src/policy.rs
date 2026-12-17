@@ -112,6 +112,9 @@ pub(crate) fn parse_policy_refs_entries(source: &str) -> Result<Vec<PolicyRefEnt
                 }
             }
             Value::String(s) => {
+                if !trimmed.starts_with(['"', '\'', '|', '>']) {
+                    return parse_plain_policy_ref_lines(trimmed);
+                }
                 return parse_plain_policy_ref_lines(s);
             }
             _ => return Err("policy-refs must be a list or plain text IDs".into()),
@@ -132,8 +135,16 @@ pub(crate) fn parse_policy_refs_entries(source: &str) -> Result<Vec<PolicyRefEnt
                     let id = map
                         .get("id")
                         .and_then(scalar_string)
-                        .ok_or_else(|| "policy-refs entry missing `id`".to_owned())?;
-                    let title = map.get("title").and_then(scalar_string);
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace))
+                        .ok_or_else(|| {
+                            "policy-refs entry missing valid non-blank `id`".to_owned()
+                        })?;
+                    let title = map
+                        .get("title")
+                        .and_then(scalar_string)
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty());
                     entries.push(PolicyRefEntry { id, title });
                 }
                 _ => return Err("policy-refs item must be a string or {id, title} object".into()),

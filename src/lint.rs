@@ -423,13 +423,18 @@ fn check_duplicate_heading(
     else {
         return;
     };
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashMap<String, (usize, HashSet<&str>)> = HashMap::new();
     for heading in &ctx.analysis.headings {
         let key = heading.text.trim().to_lowercase();
         if key.is_empty() {
             continue;
         }
-        if let Some(first_line) = seen.get(&key) {
+        if let Some((first_line, ids)) = seen.get_mut(&key) {
+            if let Some(exp) = heading.explicit_id.as_deref()
+                && ids.insert(exp)
+            {
+                continue;
+            }
             push_span_issue(
                 issues,
                 "duplicate-heading",
@@ -441,7 +446,12 @@ fn check_duplicate_heading(
                 ),
             );
         } else {
-            seen.insert(key, heading.span.line);
+            let mut ids = HashSet::new();
+            ids.insert(heading.id.as_str());
+            if let Some(exp) = heading.explicit_id.as_deref() {
+                ids.insert(exp);
+            }
+            seen.insert(key, (heading.span.line, ids));
         }
     }
 }
@@ -809,7 +819,7 @@ fn check_potential_secret(
             }
             if reported.insert((found.start(), found.end())) {
                 let start = ctx.body.original(found.start());
-                let end = ctx.body.original(found.end()).max(start);
+                let end = ctx.body.original_end(found.start(), found.end());
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -829,7 +839,7 @@ fn check_potential_secret(
             }
             if reported.insert((found.start(), found.end())) {
                 let start = ctx.body.original(found.start());
-                let end = ctx.body.original(found.end()).max(start);
+                let end = ctx.body.original_end(found.start(), found.end());
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -942,7 +952,7 @@ fn check_policy_catalog(
 
 pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, TextSpan)> {
     let text = ctx.body.text.as_ref();
-    if !text.contains(":::") && !text.contains("{{include:") && !text.contains("{{ include:") {
+    if !text.contains(":::") && !text.contains("include:") {
         return Vec::new();
     }
     static INLINE_INC: LazyLock<Regex> = LazyLock::new(|| {
@@ -954,12 +964,12 @@ pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, Te
     for line in text.split_inclusive('\n') {
         let begin = offset;
         offset += line.len();
-        if crate::publication::literal(&literals, begin) {
-            continue;
-        }
-        if let Some(path) = crate::publication::parse_include_directive_line(line) {
+        let trimmed_start = begin + (line.len() - line.trim_start().len());
+        if !crate::publication::literal(&literals, trimmed_start)
+            && let Some(path) = crate::publication::parse_include_directive_line(line)
+        {
             let orig_start = ctx.body.original(begin);
-            let orig_end = ctx.body.original(offset).max(orig_start);
+            let orig_end = ctx.body.original_end(begin, offset);
             let span = ctx.line_index.span_of(orig_start, orig_end);
             out.push((path.to_owned(), span));
             continue;
@@ -972,7 +982,7 @@ pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, Te
                     continue;
                 }
                 let orig_start = ctx.body.original(at);
-                let orig_end = ctx.body.original(begin + whole.end()).max(orig_start);
+                let orig_end = ctx.body.original_end(at, begin + whole.end());
                 let span = ctx.line_index.span_of(orig_start, orig_end);
                 out.push((cap[1].to_owned(), span));
             }

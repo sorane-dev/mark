@@ -386,14 +386,14 @@ fn render_diff_pair(
     while i < ops.len() {
         match ops[i] {
             DiffOp::Equal(s) => {
-                before_out.push_str(&format_multiline(s));
-                after_out.push_str(&format_multiline(s));
+                before_out.push_str(&escape_diff_chunk(s));
+                after_out.push_str(&escape_diff_chunk(s));
                 i += 1;
             }
             DiffOp::Delete(_) => {
                 before_out.push_str("<del class=\"amendment-del\">");
                 while let Some(DiffOp::Delete(s)) = ops.get(i).copied() {
-                    before_out.push_str(&format_multiline(s));
+                    before_out.push_str(&escape_diff_chunk(s));
                     i += 1;
                 }
                 before_out.push_str("</del>");
@@ -401,7 +401,7 @@ fn render_diff_pair(
             DiffOp::Insert(_) => {
                 after_out.push_str("<ins class=\"amendment-ins\">");
                 while let Some(DiffOp::Insert(s)) = ops.get(i).copied() {
-                    after_out.push_str(&format_multiline(s));
+                    after_out.push_str(&escape_diff_chunk(s));
                     i += 1;
                 }
                 after_out.push_str("</ins>");
@@ -491,6 +491,13 @@ fn compute_lcs_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<DiffOp<'a>> {
     ops
 }
 
+fn escape_diff_chunk(text: &str) -> String {
+    text.split('\n')
+        .map(|line| escape(line.strip_suffix('\r').unwrap_or(line)))
+        .collect::<Vec<_>>()
+        .join("<br>")
+}
+
 fn format_multiline(text: &str) -> String {
     let trimmed = text.trim();
     if !trimmed.contains('\n') {
@@ -514,7 +521,8 @@ fn first_nonempty(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option
 }
 
 fn first_repr(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| map.get(*k).map(repr))
+    keys.iter()
+        .find_map(|k| map.get(*k).filter(|v| !v.is_null()).map(repr))
 }
 
 fn has_japanese(text: &str) -> bool {
