@@ -76,7 +76,9 @@ impl Server {
     }
 
     fn load_workspace_config(&mut self, root: &std::path::Path) {
-        let base_cfg = match crate::project_config::load_project_config(None, false, root) {
+        let base_cfg = match crate::cli_support::project_config::load_project_config(
+            None, false, root,
+        ) {
             Ok(Some(cfg)) => cfg,
             Ok(None) => {
                 if let Some(ref profile) = self.startup.profile {
@@ -98,46 +100,14 @@ impl Server {
                 return;
             }
         };
-        let mut options = match self.startup.cli_options.clone() {
-            Some(cli) => cli,
-            None => loaded.config.options.clone().unwrap_or_default(),
-        };
-        if !self.startup.cli_targets.is_empty() {
-            options.targets = self.startup.cli_targets.clone();
-        }
-        let cli_opts_vars = self
-            .startup
-            .cli_options
-            .as_ref()
-            .map(|_| std::mem::take(&mut options.vars));
-        for raw_path in &loaded.config.vars_files {
-            match loaded.resolve_confined_path(raw_path) {
-                Ok(vars_path) => {
-                    if let Err(err) =
-                        crate::project_config::load_vars_file(&vars_path, &mut options.vars)
-                    {
-                        eprintln!(
-                            "sorane-lsp: warning: failed to load vars file {}: {err}",
-                            vars_path.display()
-                        );
-                    }
-                }
-                Err(err) => {
-                    eprintln!("sorane-lsp: warning: invalid vars path '{raw_path}': {err}");
-                }
-            }
-        }
-        if let Some(cli_vars) = cli_opts_vars {
-            options.vars.extend(cli_vars);
-        }
-        for vars_path in &self.startup.cli_vars_files {
-            if let Err(err) = crate::project_config::load_vars_file(vars_path, &mut options.vars) {
-                eprintln!(
-                    "sorane-lsp: warning: failed to load CLI vars file {}: {err}",
-                    vars_path.display()
-                );
-            }
-        }
+        let mut options = crate::cli_support::options::assemble_render_options_with_warnings(
+            self.startup.cli_options.clone(),
+            Some(&loaded),
+            false,
+            &self.startup.cli_targets,
+            &self.startup.cli_vars_files,
+            |msg| eprintln!("sorane-lsp: warning: {msg}"),
+        );
         if self.startup.has_cli_include_dir {
             for (k, v) in std::mem::take(&mut self.render_options.includes) {
                 options.includes.insert(k, v);
@@ -145,7 +115,7 @@ impl Server {
         } else if let Some(ref raw_dir) = loaded.config.include_dir {
             match loaded.resolve_confined_path(raw_dir) {
                 Ok(dir) if dir.is_dir() => {
-                    if let Err(err) = crate::project_config::load_includes_from_dir(
+                    if let Err(err) = crate::cli_support::project_config::load_includes_from_dir(
                         &dir,
                         &dir,
                         &mut options.includes,
@@ -1015,18 +985,10 @@ impl Server {
                 .issues
                 .into_iter()
                 .map(|issue| {
-                    let severity = match issue.severity {
-                        LintSeverity::Error => 1,
-                        LintSeverity::Warning => 2,
-                        LintSeverity::Info => 3,
-                    };
-                    json!({
-                        "range": index.diagnostic_range(issue.start, issue.end),
-                        "severity": severity,
-                        "source": "soraneMark",
-                        "code": issue.rule,
-                        "message": issue.message
-                    })
+                    actions::issue_to_diagnostic(
+                        &issue,
+                        index.diagnostic_range(issue.start, issue.end),
+                    )
                 })
                 .collect(),
             Err(LintError::Metadata(error)) => {
@@ -1089,29 +1051,8 @@ impl Server {
             }
             if let Some(analysis) = analysis
                 && let Some(meta) = analysis.metadata.as_ref()
-                && let Some(val) = meta.values.get("targets")
             {
-                match val {
-                    Value::Array(arr) => {
-                        for item in arr {
-                            if let Some(s) = item.as_str() {
-                                let norm = s.trim().to_ascii_lowercase();
-                                if !norm.is_empty() {
-                                    targets.insert(norm);
-                                }
-                            }
-                        }
-                    }
-                    Value::String(s) => {
-                        for part in s.split(',') {
-                            let norm = part.trim().to_ascii_lowercase();
-                            if !norm.is_empty() {
-                                targets.insert(norm);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                crate::cli_support::paths::extract_metadata_targets(meta, &mut targets);
             }
             if cached.is_none() {
                 extract_target_tokens_from_source(text, &mut targets);

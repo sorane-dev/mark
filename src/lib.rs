@@ -98,6 +98,12 @@ pub use lint::{
     sarif_log,
 };
 pub use lint_fix::{AppliedFix, FixReport, fix_lint};
+#[cfg(feature = "lsp")]
+#[doc(hidden)]
+pub use lint_fix::{
+    diagram_alt_edit, duplicate_heading_id_insert_offset, find_inline_link_fragment_range,
+    heading_level_skip_edit, image_alt_edit,
+};
 pub use lint_workspace::{
     WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
 };
@@ -1257,6 +1263,12 @@ mod wasm {
         pub fn fence_module(info: &str) -> Option<String> {
             let module = FenceModule::for_info(info)?;
             Some(module.name().to_owned())
+        }
+
+        /// Return the embedded YAML source for a built-in theme preset (`"light"` or `"dark"`).
+        #[wasm_bindgen]
+        pub fn builtin_theme_yaml(name: &str) -> Option<String> {
+            Theme::builtin_yaml(name).map(str::to_owned)
         }
 
         /// Render structured data to the same JSON as `sorane-render --format FORMAT --json`.

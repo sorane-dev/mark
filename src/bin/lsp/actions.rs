@@ -68,7 +68,7 @@ fn pos_le(a: Position, b: Position) -> bool {
     (a.line, a.character) <= (b.line, b.character)
 }
 
-fn issue_to_diagnostic(issue: &LintIssue, range: Range) -> Value {
+pub(super) fn issue_to_diagnostic(issue: &LintIssue, range: Range) -> Value {
     let severity = match issue.severity {
         LintSeverity::Error => 1,
         LintSeverity::Warning => 2,
@@ -159,27 +159,13 @@ fn fix_heading_level_skip(
     if pos == 0 {
         return;
     }
-    let expected = (usize::from(analysis.headings[pos - 1].level) + 1).min(6);
-    let Some(snippet) = text.get(issue.start..issue.end) else {
+    let expected = (analysis.headings[pos - 1].level + 1).min(6);
+    let Some((hash_start, hash_end, replacement)) =
+        sorane_mark::heading_level_skip_edit(text, &analysis.headings[pos], expected)
+    else {
         return;
     };
-    let leading_spaces = snippet.bytes().take_while(|&b| b == b' ').count();
-    if leading_spaces > 3 {
-        return;
-    }
-    let hashes = snippet[leading_spaces..]
-        .bytes()
-        .take_while(|&b| b == b'#')
-        .count();
-    let after = snippet.get(leading_spaces + hashes..).unwrap_or_default();
-    if hashes <= expected
-        || hashes > 6
-        || (!after.is_empty() && !after.starts_with([' ', '\t', '\r', '\n']))
-    {
-        return;
-    }
-    let hash_start = issue.start + leading_spaces;
-    let edit_range = index.span_to_range(hash_start, hash_start + hashes);
+    let edit_range = index.span_to_range(hash_start, hash_end);
     push_action(
         out,
         uri,
@@ -187,7 +173,7 @@ fn fix_heading_level_skip(
         true,
         diag,
         edit_range,
-        "#".repeat(expected),
+        replacement,
     );
 }
 
@@ -229,50 +215,17 @@ fn fix_missing_image_alt(
     else {
         return;
     };
-    let Some(snippet) = text.get(issue.start..issue.end) else {
+    let alt = derive_alt_from_dest(&img.dest);
+    let Some((start, end, replacement)) = sorane_mark::image_alt_edit(text, img, &alt) else {
         return;
     };
-    let alt = derive_alt_from_dest(&img.dest);
-
-    if img.is_myst_figure {
-        if let Some(nl_rel) = snippet.find('\n') {
-            let eol = if snippet[..nl_rel].ends_with('\r') {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            let insert_at = issue.start + nl_rel + 1;
-            let edit_range = index.span_to_range(insert_at, insert_at);
-            push_action(
-                out,
-                uri,
-                format!("Add :alt: \"{alt}\""),
-                true,
-                diag,
-                edit_range,
-                format!(":alt: {alt}{eol}"),
-            );
-        }
-        return;
-    }
-
-    if let Some(after_bang) = snippet.strip_prefix("![")
-        && let Some(close_rel) = after_bang.find(']')
-        && after_bang[..close_rel].trim().is_empty()
-    {
-        let start = issue.start + 2;
-        let end = start + close_rel;
-        let edit_range = index.span_to_range(start, end);
-        push_action(
-            out,
-            uri,
-            format!("Add alt text \"{alt}\""),
-            true,
-            diag,
-            edit_range,
-            alt,
-        );
-    }
+    let title = if img.is_myst_figure {
+        format!("Add :alt: \"{alt}\"")
+    } else {
+        format!("Add alt text \"{alt}\"")
+    };
+    let edit_range = index.span_to_range(start, end);
+    push_action(out, uri, title, true, diag, edit_range, replacement);
 }
 
 fn fix_missing_diagram_alt(
@@ -294,20 +247,10 @@ fn fix_missing_diagram_alt(
     else {
         return;
     };
-    let Some(snippet) = text.get(issue.start..issue.end) else {
+    let Some((insert_at, end, insertion, _alt)) = sorane_mark::diagram_alt_edit(text, fence) else {
         return;
     };
-    let first_line_end = snippet.find('\n').unwrap_or(snippet.len());
-    let first_line = snippet[..first_line_end].trim_end_matches('\r');
-    let insert_at = issue.start + first_line.len();
-    let needs_space = !first_line.ends_with([' ', '\t']);
-    let alt = sorane_mark::default_fence_alt(&fence.language);
-    let insertion = if needs_space {
-        format!(" alt=\"{alt}\"")
-    } else {
-        format!("alt=\"{alt}\"")
-    };
-    let edit_range = index.span_to_range(insert_at, insert_at);
+    let edit_range = index.span_to_range(insert_at, end);
     push_action(
         out,
         uri,
@@ -399,16 +342,13 @@ fn fix_broken_fragment_link(
     let Some(snippet) = text.get(issue.start..issue.end) else {
         return;
     };
-    let Some(open_rel) = snippet.rfind("(#") else {
+    let Some((frag_rel_start, frag_rel_end)) =
+        sorane_mark::find_inline_link_fragment_range(snippet)
+    else {
         return;
     };
-    let frag_rel_start = open_rel + 2;
-    let tail = &snippet[frag_rel_start..];
-    let frag_rel_end = tail
-        .find(|c: char| c == ')' || c.is_ascii_whitespace())
-        .unwrap_or(tail.len());
     let frag_start = issue.start + frag_rel_start;
-    let frag_end = frag_start + frag_rel_end;
+    let frag_end = issue.start + frag_rel_end;
 
     let mut anchors: Vec<&str> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -581,17 +521,9 @@ fn fix_duplicate_heading(
     else {
         return;
     };
-    if heading.explicit_id.is_some() {
-        return;
-    }
-    let Some(snippet) = text.get(issue.start..issue.end) else {
+    let Some(insert_at) = sorane_mark::duplicate_heading_id_insert_offset(text, heading) else {
         return;
     };
-    if snippet.contains('\n') {
-        return;
-    }
-    let trimmed = snippet.trim_end_matches('\r');
-    let insert_at = issue.start + trimmed.len();
     let edit_range = index.span_to_range(insert_at, insert_at);
     push_action(
         out,
@@ -634,7 +566,10 @@ fn levenshtein_bounded(a: &[char], b: &[char], max_dist: usize) -> Option<usize>
 
 #[cfg(test)]
 mod tests {
-    use super::levenshtein_bounded;
+    use sorane_mark::{LintOptions, RenderOptions};
+
+    use super::super::utf16::{Position, Range};
+    use super::{code_actions, levenshtein_bounded};
 
     #[test]
     fn levenshtein_bounded_enforces_distance_and_length_caps() {
@@ -646,5 +581,75 @@ mod tests {
         let long_a = vec!['x'; 200];
         let long_b = vec!['x'; 200];
         assert_eq!(levenshtein_bounded(&long_a, &long_b, 32), None);
+    }
+
+    #[test]
+    fn broken_fragment_quickfix_handles_title_parens_and_angle_brackets() {
+        let text = "# Top\n\n[Jump](#topp \"see (#other)\")\n[Angle](<#topp>)\n";
+        let actions = code_actions(
+            "file:///doc.md",
+            text,
+            Range {
+                start: Position {
+                    line: 0,
+                    character: 0,
+                },
+                end: Position {
+                    line: 10,
+                    character: 0,
+                },
+            },
+            None,
+            &RenderOptions::default(),
+            &LintOptions::default(),
+            None,
+            None,
+        );
+        let edits: Vec<_> = actions
+            .iter()
+            .filter(|a| a["title"].as_str() == Some("Replace with \"#top\""))
+            .map(|a| &a["edit"]["changes"]["file:///doc.md"][0])
+            .collect();
+        assert_eq!(edits.len(), 2, "actions: {actions:?}");
+        assert_eq!(edits[0]["newText"], "top");
+        assert_eq!(edits[0]["range"]["start"]["line"], 2);
+        assert_eq!(edits[0]["range"]["start"]["character"], 8);
+        assert_eq!(edits[0]["range"]["end"]["character"], 12);
+        assert_eq!(edits[1]["newText"], "top");
+        assert_eq!(edits[1]["range"]["start"]["line"], 3);
+        assert_eq!(edits[1]["range"]["start"]["character"], 10);
+        assert_eq!(edits[1]["range"]["end"]["character"], 14);
+    }
+
+    #[test]
+    fn missing_image_alt_quickfix_preserves_myst_figure_indentation() {
+        let text = "# Title\n\n  ```{figure} pic.png\n  Caption\n  ```\n";
+        let actions = code_actions(
+            "file:///doc.md",
+            text,
+            Range {
+                start: Position {
+                    line: 0,
+                    character: 0,
+                },
+                end: Position {
+                    line: 10,
+                    character: 0,
+                },
+            },
+            None,
+            &RenderOptions::default(),
+            &LintOptions::default(),
+            None,
+            None,
+        );
+        let fig = actions
+            .iter()
+            .find(|a| a["title"].as_str() == Some("Add :alt: \"pic\""))
+            .expect("figure alt quickfix");
+        let edit = &fig["edit"]["changes"]["file:///doc.md"][0];
+        assert_eq!(edit["newText"], "  :alt: pic\n");
+        assert_eq!(edit["range"]["start"]["line"], 3);
+        assert_eq!(edit["range"]["start"]["character"], 0);
     }
 }

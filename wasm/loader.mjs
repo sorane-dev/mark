@@ -228,6 +228,12 @@ export async function fenceHtml(source, info, themeYaml, themeTokens, extensions
   }
 }
 
+/** Return the embedded YAML source for a built-in theme preset ("light" or "dark"). */
+export async function builtinThemeYaml(name) {
+  const core = await load("core");
+  return core.builtin_theme_yaml(name);
+}
+
 /** Render a structured preview without loading any fence modules. */
 export async function previewJson(source, format) {
   const core = await load("core");

@@ -456,6 +456,20 @@ impl Theme {
         }
     }
 
+    const LIGHT_YAML: &str = include_str!("../assets/themes/light.yaml");
+    const DARK_YAML: &str = include_str!("../assets/themes/dark.yaml");
+
+    /// Return the embedded YAML source for a built-in theme preset (`"light"` or `"dark"`).
+    ///
+    /// Returns `None` for any unknown preset name.
+    pub fn builtin_yaml(name: &str) -> Option<&'static str> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Self::LIGHT_YAML),
+            "dark" => Some(Self::DARK_YAML),
+            _ => None,
+        }
+    }
+
     /// Built-in light document theme preset (`assets/themes/light.yaml`).
     ///
     /// # Examples
@@ -467,8 +481,7 @@ impl Theme {
     /// assert!(!light.is_dark());
     /// ```
     pub fn light() -> Self {
-        Self::from_yaml(include_str!("../assets/themes/light.yaml"))
-            .expect("built-in light theme preset is valid")
+        Self::from_yaml(Self::LIGHT_YAML).expect("built-in light theme preset is valid")
     }
 
     /// Built-in dark document theme preset (`assets/themes/dark.yaml`).
@@ -482,8 +495,7 @@ impl Theme {
     /// assert!(dark.is_dark());
     /// ```
     pub fn dark() -> Self {
-        Self::from_yaml(include_str!("../assets/themes/dark.yaml"))
-            .expect("built-in dark theme preset is valid")
+        Self::from_yaml(Self::DARK_YAML).expect("built-in dark theme preset is valid")
     }
 
     /// Build a dual light/dark stylesheet scoped to a deterministic wrapper class.
@@ -642,6 +654,15 @@ mod tests {
 
     #[test]
     fn built_in_presets_and_dual_stylesheet_work() {
+        assert_eq!(
+            Theme::builtin_yaml("light"),
+            Some(include_str!("../assets/themes/light.yaml"))
+        );
+        assert_eq!(
+            Theme::builtin_yaml(" DARK "),
+            Some(include_str!("../assets/themes/dark.yaml"))
+        );
+        assert_eq!(Theme::builtin_yaml("sepia"), None);
         let light = Theme::light();
         let dark = Theme::dark();
         assert!(!light.is_dark());

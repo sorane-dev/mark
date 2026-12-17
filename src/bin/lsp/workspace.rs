@@ -74,30 +74,8 @@ fn compute_doc_derived(
     let mut targets = BTreeSet::new();
     extract_target_tokens_from_source(text, &mut targets);
     if let Some(a) = analysis {
-        if let Some(meta) = a.metadata.as_ref()
-            && let Some(val) = meta.values.get("targets")
-        {
-            match val {
-                Value::Array(arr) => {
-                    for item in arr {
-                        if let Some(s) = item.as_str() {
-                            let norm = s.trim().to_ascii_lowercase();
-                            if !norm.is_empty() {
-                                targets.insert(norm);
-                            }
-                        }
-                    }
-                }
-                Value::String(s) => {
-                    for part in s.split(',') {
-                        let norm = part.trim().to_ascii_lowercase();
-                        if !norm.is_empty() {
-                            targets.insert(norm);
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if let Some(meta) = a.metadata.as_ref() {
+            crate::cli_support::paths::extract_metadata_targets(meta, &mut targets);
         }
         for (idx, note) in a.footnotes.iter().enumerate() {
             let number = idx + 1;
@@ -689,42 +667,11 @@ fn remove_uri_from_map(map: &mut HashMap<String, BTreeSet<String>>, key: &str, u
 }
 
 fn normalize_workspace_path_str(raw: &str) -> String {
-    let replaced = raw.trim().replace('\\', "/");
-    let is_abs = replaced.starts_with('/');
-    let mut stack: Vec<&str> = Vec::new();
-    for part in replaced.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if let Some(&top) = stack.last()
-                    && top != ".."
-                {
-                    stack.pop();
-                } else if !is_abs {
-                    stack.push("..");
-                }
-            }
-            _ => stack.push(part),
-        }
-    }
-    let joined = stack.join("/");
-    if is_abs { format!("/{joined}") } else { joined }
+    crate::cli_support::paths::normalize_workspace_path(raw)
 }
 
 fn resolve_relative_rel_path(from_norm_file: &str, rel_target: &str) -> String {
-    let replaced = rel_target.trim().replace('\\', "/");
-    if replaced.starts_with('/') {
-        return normalize_workspace_path_str(&replaced);
-    }
-    let base_dir = match from_norm_file.rfind('/') {
-        Some(pos) => &from_norm_file[..pos],
-        None => "",
-    };
-    if base_dir.is_empty() {
-        normalize_workspace_path_str(&replaced)
-    } else {
-        normalize_workspace_path_str(&format!("{base_dir}/{replaced}"))
-    }
+    crate::cli_support::paths::resolve_workspace_path(from_norm_file, rel_target)
 }
 
 pub(crate) fn target_has_fragment(
@@ -929,14 +876,11 @@ fn normalize_rel_str(raw: &str) -> String {
 }
 
 fn is_markdown_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+    crate::cli_support::paths::is_markdown_file(path)
 }
 
 fn is_skipped_dir(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
-        .is_some_and(|s| s.starts_with('.') || matches!(s, "target" | "node_modules"))
+    crate::cli_support::paths::is_skipped_dir_name(name)
 }
 
 fn is_external_target(target: &str) -> bool {

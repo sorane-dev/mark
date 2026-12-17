@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::cli_support::{
+    CliResult, options, paths, project_config,
+    theme::{self, LoadedTheme, LoadedThemeRef},
+};
 use sorane_mark::{
     Audience, DiskFenceCache, FenceCache, MemoryFenceCache, Metadata, PreviewFormat,
-    RenderExtensions, RenderOptions, Renderer, Theme, ThemeTokenSource, preview,
+    RenderExtensions, RenderOptions, Theme, preview,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
-    error::Error,
     ffi::OsString,
     fmt::Write as _,
     fs,
@@ -16,7 +19,6 @@ use std::{
 };
 use tiny_http::{Header, Method, Response, Server};
 
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 const USAGE: &str =
     "Usage: sorane-preview [--watch] [--no-open] [--highlight] [--config FILE | --no-config] [--profile NAME] [--options FILE]
                       [--target T] [--vars FILE] [--include-dir DIR]
@@ -51,12 +53,7 @@ enum ParsedArgs {
     Run(CliArgs),
 }
 
-enum PreviewTheme {
-    Single(Theme),
-    Dual { light: Theme, dark: Theme },
-}
-
-fn parse_args<I>(args: I, zed_file: Option<OsString>) -> Result<ParsedArgs>
+fn parse_args<I>(args: I, zed_file: Option<OsString>) -> CliResult<ParsedArgs>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -104,12 +101,7 @@ where
             Some("--target") => {
                 let raw = iter.next().ok_or("--target requires a target name")?;
                 let s = raw.to_str().ok_or("--target must be UTF-8")?;
-                for part in s.split(',') {
-                    let t = part.trim().to_ascii_lowercase();
-                    if !t.is_empty() && !targets.contains(&t) {
-                        targets.push(t);
-                    }
-                }
+                options::parse_targets_arg(s, &mut targets);
             }
             Some("--vars") => {
                 vars_files.push(PathBuf::from(
@@ -149,15 +141,13 @@ where
             _ => return Err(USAGE.into()),
         }
     }
-    if config_file.is_some() && no_config {
-        return Err("--config and --no-config cannot be used together".into());
-    }
-    if profile.is_some() && no_config {
-        return Err("--profile and --no-config cannot be used together".into());
-    }
-    if cache_dir.is_some() && no_cache {
-        return Err("--cache-dir and --no-cache cannot be used together".into());
-    }
+    options::validate_common_flag_conflicts(
+        config_file.is_some(),
+        no_config,
+        profile.is_some(),
+        cache_dir.is_some(),
+        no_cache,
+    )?;
     if theme_file.is_none() && token_file.is_some() {
         return Err("external theme tokens require --theme".into());
     }
@@ -179,123 +169,6 @@ where
         theme_file,
         token_file,
     }))
-}
-
-fn load_single_theme(spec: &Path, token_file: Option<&(bool, PathBuf)>) -> Result<Theme> {
-    if !spec.exists() {
-        match spec.to_str() {
-            Some("light") => {
-                if token_file.is_some() {
-                    return Err(
-                        "external theme tokens cannot be combined with built-in \"light\" preset"
-                            .into(),
-                    );
-                }
-                return Ok(Theme::light());
-            }
-            Some("dark") => {
-                if token_file.is_some() {
-                    return Err(
-                        "external theme tokens cannot be combined with built-in \"dark\" preset"
-                            .into(),
-                    );
-                }
-                return Ok(Theme::dark());
-            }
-            _ => {}
-        }
-    }
-    let yaml = fs::read_to_string(spec)?;
-    let tokens = token_file
-        .map(|(css, path)| fs::read_to_string(path).map(|text| (*css, text)))
-        .transpose()?;
-    let source = tokens.as_ref().map(|(css, text)| {
-        if *css {
-            ThemeTokenSource::Css(text)
-        } else {
-            ThemeTokenSource::Dtcg(text)
-        }
-    });
-    Ok(Theme::from_yaml_with_tokens(&yaml, source)?)
-}
-
-fn load_preview_theme(
-    cli_theme: Option<&Path>,
-    token_file: Option<&(bool, PathBuf)>,
-    loaded_cfg: Option<&crate::project_config::LoadedProjectConfig>,
-) -> Result<Option<PreviewTheme>> {
-    if let Some(file) = cli_theme {
-        if !file.exists() && file.to_str() == Some("auto") {
-            if token_file.is_some() {
-                return Err("external theme tokens cannot be combined with --theme auto".into());
-            }
-            return Ok(Some(PreviewTheme::Dual {
-                light: Theme::light(),
-                dark: Theme::dark(),
-            }));
-        }
-        return Ok(Some(PreviewTheme::Single(load_single_theme(
-            file, token_file,
-        )?)));
-    }
-    if token_file.is_some() {
-        return Err("external theme tokens require --theme".into());
-    }
-    let Some(loaded) = loaded_cfg else {
-        return Ok(None);
-    };
-    let resolve_spec = |raw: &str| -> Result<PathBuf> {
-        let resolved = loaded.resolve_confined_path(raw)?;
-        if !resolved.exists() && matches!(raw, "light" | "dark" | "auto") {
-            Ok(PathBuf::from(raw))
-        } else {
-            Ok(resolved)
-        }
-    };
-    let cfg_theme_spec = loaded
-        .config
-        .theme
-        .as_deref()
-        .map(resolve_spec)
-        .transpose()?;
-    let cfg_is_auto = loaded.config.theme.as_deref() == Some("auto")
-        && cfg_theme_spec.as_deref() == Some(Path::new("auto"));
-    if cfg_is_auto || loaded.config.theme_light.is_some() || loaded.config.theme_dark.is_some() {
-        if loaded.config.theme_tokens_css.is_some() || loaded.config.theme_tokens_json.is_some() {
-            return Err("external theme tokens cannot be combined with dual themes".into());
-        }
-        let light = match loaded.config.theme_light.as_deref() {
-            Some(path) => load_single_theme(&resolve_spec(path)?, None)?,
-            None => Theme::light(),
-        };
-        let dark = match loaded.config.theme_dark.as_deref() {
-            Some(path) => load_single_theme(&resolve_spec(path)?, None)?,
-            None => Theme::dark(),
-        };
-        return Ok(Some(PreviewTheme::Dual { light, dark }));
-    }
-    let Some(spec) = cfg_theme_spec else {
-        return Ok(None);
-    };
-    let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
-        Some((true, loaded.resolve_confined_path(css)?))
-    } else {
-        loaded
-            .config
-            .theme_tokens_json
-            .as_deref()
-            .map(|json| {
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
-                    false,
-                    loaded.resolve_confined_path(json)?,
-                ))
-            })
-            .transpose()?
-    };
-    Ok(Some(PreviewTheme::Single(load_single_theme(
-        &spec,
-        tokens.as_ref(),
-    )?)))
 }
 
 struct LayeredCache {
@@ -357,9 +230,9 @@ fn render_source(
     source: &str,
     path: &Path,
     options: &RenderOptions,
-    theme: Option<&PreviewTheme>,
+    theme: &LoadedTheme,
     cache: &mut LayeredCache,
-) -> Result<(String, String, Option<Metadata>)> {
+) -> CliResult<(String, String, Option<Metadata>)> {
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -368,27 +241,21 @@ fn render_source(
     if let Some(format) = PreviewFormat::from_name(&ext) {
         let html = preview(source, format)?.html;
         let html = match theme {
-            Some(PreviewTheme::Single(theme)) => format!(
+            LoadedTheme::Single(theme) => format!(
                 "<div class=\"{}\">\n{html}</div>\n",
                 theme.stylesheet().class_name
             ),
-            Some(PreviewTheme::Dual { light, dark }) => format!(
+            LoadedTheme::Dual { light, dark } => format!(
                 "<div class=\"{}\">\n{html}</div>\n",
                 Theme::dual_stylesheet(light, dark).class_name
             ),
-            None => html,
+            LoadedTheme::None => html,
         };
         return Ok((html, String::new(), None));
     }
     let mut extensions = RenderExtensions::new().with_cache(cache);
-    let renderer = match theme {
-        Some(PreviewTheme::Single(theme)) => Renderer::with_options(options).theme(theme),
-        Some(PreviewTheme::Dual { light, dark }) => {
-            Renderer::with_options(options).theme_pair(light, dark)
-        }
-        None => Renderer::with_options(options),
-    };
-    let doc = renderer
+    let doc = theme
+        .configure_renderer(options)
         .render_with_extensions(source, &mut extensions)?
         .document;
     let warnings = doc
@@ -415,103 +282,10 @@ fn collect_available_targets(
             found.insert(norm);
         }
     }
-    if let Some(meta) = metadata
-        && let Some(targets_val) = meta.values.get("targets")
-    {
-        match targets_val {
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    if let Some(s) = item.as_str() {
-                        let norm = s.trim().to_ascii_lowercase();
-                        if !norm.is_empty() {
-                            found.insert(norm);
-                        }
-                    }
-                }
-            }
-            serde_json::Value::String(s) => {
-                for part in s.split(',') {
-                    let norm = part.trim().to_ascii_lowercase();
-                    if !norm.is_empty() {
-                        found.insert(norm);
-                    }
-                }
-            }
-            _ => {}
-        }
+    if let Some(meta) = metadata {
+        paths::extract_metadata_targets(meta, &mut found);
     }
-    let mut fence_char: Option<u8> = None;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if let Some(fc) = fence_char {
-            if trimmed.bytes().take_while(|&b| b == fc).count() >= 3
-                && trimmed.bytes().all(|b| b == fc || b.is_ascii_whitespace())
-            {
-                fence_char = None;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") {
-            fence_char = Some(b'`');
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            fence_char = Some(b'~');
-            continue;
-        }
-        let Some(after) = trimmed.strip_prefix(":::") else {
-            continue;
-        };
-        let info = after.trim();
-        if info.is_empty() {
-            continue;
-        }
-        let lower = info.to_ascii_lowercase();
-        if matches!(lower.as_str(), "slide-only" | "slides-only") {
-            found.insert("slides".into());
-            found.insert("pptx".into());
-            continue;
-        }
-        if lower == "summary-only" {
-            found.insert("summary".into());
-            continue;
-        }
-        if lower == "rag-only" {
-            found.insert("rag".into());
-            continue;
-        }
-        let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
-            if info
-                .get(..kw.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
-                && info
-                    .as_bytes()
-                    .get(kw.len())
-                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
-            {
-                info.get(kw.len()..).map(str::trim)
-            } else {
-                None
-            }
-        });
-        let Some(rest) = rest else {
-            continue;
-        };
-        let inner = if let Some(bracketed) = rest.strip_prefix('[') {
-            match bracketed.find(']') {
-                Some(end) if bracketed[end + 1..].trim().is_empty() => &bracketed[..end],
-                _ => continue,
-            }
-        } else {
-            rest
-        };
-        for tok in inner.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-            let norm = tok.trim().to_ascii_lowercase();
-            if !norm.is_empty() {
-                found.insert(norm);
-            }
-        }
-    }
+    paths::extract_target_tokens_from_source(source, &mut found);
     found.into_iter().collect()
 }
 
@@ -587,70 +361,6 @@ struct WatchStamp {
     includes: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
 }
 
-fn extract_include_paths(source: &str) -> Vec<String> {
-    if !source.contains(":::") && !source.contains("include:") {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    for raw_line in source.split_inclusive('\n') {
-        let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let trimmed = line.trim_start();
-        if let Some((fc, width)) = fence {
-            let run = trimmed.bytes().take_while(|&b| b == fc).count();
-            if run >= width && trimmed[run..].trim().is_empty() {
-                fence = None;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let fc = trimmed.as_bytes()[0];
-            let width = trimmed.bytes().take_while(|&b| b == fc).count();
-            if fc == b'~' || !trimmed[width..].contains('`') {
-                fence = Some((fc, width));
-                continue;
-            }
-        }
-        if let Some(after) = trimmed.strip_prefix(":::") {
-            let rest = after.trim_start_matches(':').trim_start();
-            if let Some(after_inc) = rest.strip_prefix("include")
-                && after_inc.chars().next().is_some_and(char::is_whitespace)
-            {
-                let path = after_inc
-                    .trim()
-                    .trim_matches(|c| c == '"' || c == '\'')
-                    .trim();
-                if !path.is_empty() {
-                    out.push(path.to_owned());
-                }
-            }
-            continue;
-        }
-        let mut scan = 0usize;
-        while let Some(rel) = line[scan..].find("{{") {
-            let open = scan + rel;
-            if open > 0 && line.as_bytes()[open - 1] == b'\\' {
-                scan = open + 2;
-                continue;
-            }
-            let Some(rel_close) = line[open + 2..].find("}}") else {
-                break;
-            };
-            let close = open + 2 + rel_close;
-            let inner = line[open + 2..close].trim();
-            if let Some(after_inc) = inner.strip_prefix("include:") {
-                let path = after_inc.trim();
-                if !path.is_empty() && !path.contains(char::is_whitespace) {
-                    out.push(path.to_owned());
-                }
-            }
-            scan = close + 2;
-        }
-    }
-    out
-}
-
 fn resolve_confined_include_path(
     base_canon: &Path,
     include_dir: &Path,
@@ -705,7 +415,7 @@ fn resolve_referenced_includes(
     let mut resolved = BTreeMap::new();
     let mut watched = Vec::new();
     let mut visited = HashSet::new();
-    let mut queue: VecDeque<String> = extract_include_paths(source).into();
+    let mut queue: VecDeque<String> = paths::extract_include_paths(source).into();
 
     while let Some(raw_ref) = queue.pop_front() {
         let Some((norm_key, fs_path)) =
@@ -729,7 +439,7 @@ fn resolve_referenced_includes(
         if fs_path.is_file()
             && let Ok(content) = fs::read_to_string(&fs_path)
         {
-            for nested in extract_include_paths(&content) {
+            for nested in paths::extract_include_paths(&content) {
                 queue.push_back(nested);
             }
             resolved.insert(norm_key, content);
@@ -792,7 +502,7 @@ impl Snapshot {
     }
 
     #[cfg(test)]
-    fn update(&mut self, path: &Path, options: &RenderOptions, theme: Option<&PreviewTheme>) {
+    fn update(&mut self, path: &Path, options: &RenderOptions, theme: &LoadedTheme) {
         self.update_with_includes(path, None, options, theme);
     }
 
@@ -801,7 +511,7 @@ impl Snapshot {
         path: &Path,
         include_watch: Option<(&Path, bool)>,
         options: &RenderOptions,
-        theme: Option<&PreviewTheme>,
+        theme: &LoadedTheme,
     ) {
         let prev_stamp = collect_watch_stamp(path, &self.watched_include_paths);
         if prev_stamp.input.is_some() && self.stamp.as_ref() == Some(&prev_stamp) {
@@ -909,7 +619,7 @@ impl Snapshot {
         &mut self,
         path: &Path,
         base_options: &RenderOptions,
-        theme: Option<&PreviewTheme>,
+        theme: &LoadedTheme,
         view: &DocumentViewOverride,
     ) -> (String, String) {
         let tag = self.etag_for_view(view);
@@ -950,21 +660,6 @@ impl Snapshot {
         }
         self.view_cache.insert(view.cache_key(), json.clone());
         (json, tag)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum PreviewThemeRef<'a> {
-    Single(&'a Theme),
-    Dual { light: &'a Theme, dark: &'a Theme },
-}
-
-impl PreviewTheme {
-    fn as_ref(&self) -> PreviewThemeRef<'_> {
-        match self {
-            Self::Single(theme) => PreviewThemeRef::Single(theme),
-            Self::Dual { light, dark } => PreviewThemeRef::Dual { light, dark },
-        }
     }
 }
 
@@ -1018,20 +713,24 @@ fn write_preview_root_vars(css: &mut String, selector: &str, theme: &Theme, inde
 
 #[cfg(test)]
 fn build_page_html(watch: bool, nonce: &str, theme: Option<&Theme>) -> String {
-    build_page_html_mode(watch, nonce, theme.map(PreviewThemeRef::Single))
+    build_page_html_mode(
+        watch,
+        nonce,
+        theme.map_or(LoadedThemeRef::None, LoadedThemeRef::Single),
+    )
 }
 
-fn build_page_html_mode(watch: bool, nonce: &str, theme: Option<PreviewThemeRef<'_>>) -> String {
-    let theme_dark = matches!(theme, Some(PreviewThemeRef::Single(t)) if t.is_dark());
+fn build_page_html_mode(watch: bool, nonce: &str, theme: LoadedThemeRef<'_>) -> String {
+    let theme_dark = matches!(theme, LoadedThemeRef::Single(t) if t.is_dark());
     let theme_css = match theme {
-        None => String::new(),
-        Some(PreviewThemeRef::Single(theme)) => {
+        LoadedThemeRef::None => String::new(),
+        LoadedThemeRef::Single(theme) => {
             let mut css = theme.stylesheet().css;
             css.push('\n');
             write_preview_root_vars(&mut css, ":root", theme, "");
             css
         }
-        Some(PreviewThemeRef::Dual { light, dark }) => {
+        LoadedThemeRef::Dual { light, dark } => {
             let mut css = Theme::dual_stylesheet(light, dark).css;
             css.push('\n');
             write_preview_root_vars(&mut css, ":root", light, "");
@@ -1048,17 +747,17 @@ fn build_page_html_mode(watch: bool, nonce: &str, theme: Option<PreviewThemeRef<
         .replace("{{watch}}", if watch { "true" } else { "false" })
         .replace("{{nonce}}", nonce)
         .replace("{{theme_dark}}", if theme_dark { "true" } else { "false" })
-        .replace("{{css}}", include_str!("../../../assets/sorane-mark.css"))
+        .replace("{{css}}", sorane_mark::BASE_CSS)
         .replace("{{theme_css}}", &theme_css)
 }
 
-fn secret() -> Result<String> {
+fn secret() -> CliResult<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes)?;
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
 
-pub fn run() -> Result<()> {
+pub fn run() -> CliResult<()> {
     let parsed = match parse_args(env::args_os().skip(1), env::var_os("ZED_FILE"))? {
         ParsedArgs::Help => {
             println!("{USAGE}");
@@ -1069,74 +768,40 @@ pub fn run() -> Result<()> {
     if !fs::metadata(&parsed.input)?.is_file() {
         return Err("expected a regular file".into());
     }
-    let start_dir = parsed
-        .input
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let loaded_cfg = crate::project_config::load_project_config_with_profile(
+    let start_dir = paths::parent_dir_or_dot(&parsed.input);
+    let loaded_cfg = project_config::load_project_config_with_profile(
         parsed.config_file.as_deref(),
         parsed.no_config,
         parsed.profile.as_deref(),
         start_dir,
     )?;
-    let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
-    let has_options = parsed.options_file.is_some();
-    let mut options = match parsed.options_file {
-        Some(ref path) => serde_json::from_slice(&fs::read(path)?)?,
-        None => cfg_ref.and_then(|c| c.options.clone()).unwrap_or_default(),
-    };
-    if parsed.highlight {
-        options.highlight_code = true;
-    }
-    if !parsed.targets.is_empty() {
-        options.targets = parsed.targets.clone();
-    }
-    let cli_opts_vars = has_options.then(|| std::mem::take(&mut options.vars));
-    if let Some(loaded) = loaded_cfg.as_ref() {
-        for raw_path in &loaded.config.vars_files {
-            crate::project_config::load_vars_file(
-                &loaded.resolve_confined_path(raw_path)?,
-                &mut options.vars,
-            )?;
-        }
-    }
-    if let Some(cli_vars) = cli_opts_vars {
-        options.vars.extend(cli_vars);
-    }
-    for vars_path in &parsed.vars_files {
-        crate::project_config::load_vars_file(vars_path, &mut options.vars)?;
-    }
-    let theme = load_preview_theme(
+    let cli_options = parsed
+        .options_file
+        .as_ref()
+        .map(|path| -> CliResult<RenderOptions> { Ok(serde_json::from_slice(&fs::read(path)?)?) })
+        .transpose()?;
+    let options = options::assemble_render_options(
+        cli_options,
+        loaded_cfg.as_ref(),
+        parsed.highlight,
+        &parsed.targets,
+        &parsed.vars_files,
+    )?;
+    let theme = theme::resolve_loaded_theme(
         parsed.theme_file.as_deref(),
+        None,
+        None,
         parsed.token_file.as_ref(),
         loaded_cfg.as_ref(),
+        false,
     )?;
-    let eff_cache_dir = if parsed.no_cache {
-        None
-    } else if let Some(ref dir) = parsed.cache_dir {
-        Some(dir.clone())
-    } else {
-        loaded_cfg
-            .as_ref()
-            .and_then(|loaded| loaded.config.cache_dir.as_deref().map(|dir| (loaded, dir)))
-            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
-            .transpose()?
-    };
-    let eff_include_dir = match parsed.include_dir.clone() {
-        Some(dir) => Some(dir),
-        None => loaded_cfg
-            .as_ref()
-            .and_then(|loaded| {
-                loaded
-                    .config
-                    .include_dir
-                    .as_deref()
-                    .map(|dir| (loaded, dir))
-            })
-            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
-            .transpose()?,
-    };
+    let eff_cache_dir = options::resolve_cache_dir(
+        parsed.no_cache,
+        parsed.cache_dir.as_deref(),
+        loaded_cfg.as_ref(),
+    )?;
+    let eff_include_dir =
+        options::resolve_include_dir(parsed.include_dir.as_deref(), loaded_cfg.as_ref())?;
     let include_watch_owned: Option<(PathBuf, bool)> = if is_markdown_preview_path(&parsed.input) {
         if let Some(dir) = eff_include_dir {
             Some((dir, true))
@@ -1155,17 +820,13 @@ pub fn run() -> Result<()> {
         None => None,
     };
     let mut snapshot = Snapshot::with_cache(disk_cache);
-    snapshot.update_with_includes(&parsed.input, include_watch, &options, theme.as_ref());
+    snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
     let server = Server::http("127.0.0.1:0")?;
     let host = server.server_addr().to_string();
     let root = format!("/{}/", secret()?);
     let data = format!("{root}document");
     let nonce = secret()?;
-    let page = build_page_html_mode(
-        parsed.watch,
-        &nonce,
-        theme.as_ref().map(PreviewTheme::as_ref),
-    );
+    let page = build_page_html_mode(parsed.watch, &nonce, theme.as_ref());
     let policy = format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     );
@@ -1199,15 +860,9 @@ pub fn run() -> Result<()> {
         } else if req_path == data {
             let view = parse_document_query(req_query);
             if parsed.watch {
-                snapshot.update_with_includes(
-                    &parsed.input,
-                    include_watch,
-                    &options,
-                    theme.as_ref(),
-                );
+                snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
             }
-            let (body, tag) =
-                snapshot.render_for_view(&parsed.input, &options, theme.as_ref(), &view);
+            let (body, tag) = snapshot.render_for_view(&parsed.input, &options, &theme, &view);
             if header("If-None-Match") == Some(&tag) {
                 Response::from_string("").with_status_code(304)
             } else {
@@ -1424,7 +1079,7 @@ mod tests {
         fs::write(&file, "# One\n\n```qr\nhttps://sorane.dev\n```\n").unwrap();
         let mut snapshot = Snapshot::new();
         let options = RenderOptions::default();
-        snapshot.update(&file, &options, None);
+        snapshot.update(&file, &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 1);
         assert_eq!(snapshot.cache.misses(), 1);
         assert_eq!(snapshot.cache.hits(), 0);
@@ -1434,7 +1089,7 @@ mod tests {
             "# Two\n\nExtra prose line.\n\n```qr\nhttps://sorane.dev\n```\n",
         )
         .unwrap();
-        snapshot.update(&file, &options, None);
+        snapshot.update(&file, &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 2);
         assert!(snapshot.cache.hits() >= 1);
         assert!(snapshot.json.contains("Two"));
@@ -1467,7 +1122,7 @@ mod tests {
 
         let mut snapshot = Snapshot::new();
         let options = RenderOptions::default();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 1);
         assert!(snapshot.available_targets.contains(&"doc".to_owned()));
         assert!(snapshot.available_targets.contains(&"slides".to_owned()));
@@ -1480,7 +1135,7 @@ mod tests {
         let (slides_json, slides_tag) = snapshot.render_for_view(
             &main,
             &options,
-            None,
+            &LoadedTheme::None,
             &DocumentViewOverride {
                 audience: Some(Audience::Internal),
                 target: Some("slides".into()),
@@ -1493,10 +1148,10 @@ mod tests {
 
         // Restore main.md with original content, then update only the included file under watch.
         fs::write(&main, orig_main).unwrap();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         let prev_rev = snapshot.revision;
         fs::write(&snippet, "Updated snippet content that changed size.\n").unwrap();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert!(snapshot.revision > prev_rev);
         assert!(snapshot.json.contains("Updated snippet content"));
     }
@@ -1571,24 +1226,24 @@ mod tests {
 
         let mut snapshot = Snapshot::new();
         let options = RenderOptions::default();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 1);
         assert!(snapshot.json.contains("Leaf B v1"));
 
         // Unrelated file modification must not invalidate stamp or bump revision.
         fs::write(&unrelated, "Unrelated v2 with much longer body!\n").unwrap();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 1);
 
         // Transitive include change triggers reload.
         fs::write(&b_md, "Leaf B v2 updated\n").unwrap();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 2);
         assert!(snapshot.json.contains("Leaf B v2 updated"));
 
         // Creating a previously missing referenced include triggers reload.
         fs::write(&future, "Future content arrived\n").unwrap();
-        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, None);
+        snapshot.update_with_includes(&main, Some((&inc_dir, true)), &options, &LoadedTheme::None);
         assert_eq!(snapshot.revision, 3);
         assert!(snapshot.json.contains("Future content arrived"));
     }
@@ -1618,7 +1273,12 @@ mod tests {
                 audience: None,
                 target: Some(format!("target-{i}")),
             };
-            snap.render_for_view(Path::new("doc.md"), &RenderOptions::default(), None, &view);
+            snap.render_for_view(
+                Path::new("doc.md"),
+                &RenderOptions::default(),
+                &LoadedTheme::None,
+                &view,
+            );
         }
         assert!(snap.view_cache.len() <= 32, "len={}", snap.view_cache.len());
     }

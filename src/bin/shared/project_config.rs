@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
-    error::Error,
     fs,
     path::{Path, PathBuf},
 };
 
 use sorane_mark::ProjectConfig;
+
+use super::{
+    CliResult,
+    paths::{is_markdown_file, is_skipped_dir_name, normalize_display_path, parent_dir_or_dot},
+};
 
 pub(crate) struct LoadedProjectConfig {
     pub(crate) config: ProjectConfig,
@@ -14,21 +18,7 @@ pub(crate) struct LoadedProjectConfig {
 }
 
 impl LoadedProjectConfig {
-    #[allow(dead_code)]
-    pub(crate) fn resolve_path(&self, raw: &str) -> PathBuf {
-        let candidate = Path::new(raw);
-        if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            self.dir.join(candidate)
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn resolve_confined_path(
-        &self,
-        raw: &str,
-    ) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+    pub(crate) fn resolve_confined_path(&self, raw: &str) -> CliResult<PathBuf> {
         use std::path::Component;
 
         if raw.trim().is_empty() {
@@ -78,11 +68,7 @@ impl LoadedProjectConfig {
         Ok(joined)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn apply_profile(
-        &self,
-        profile: Option<&str>,
-    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+    pub(crate) fn apply_profile(&self, profile: Option<&str>) -> CliResult<Self> {
         match profile {
             Some(name) => Ok(Self {
                 config: self.config.resolve_profile(name)?,
@@ -96,13 +82,12 @@ impl LoadedProjectConfig {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn load_project_config_with_profile(
     explicit: Option<&Path>,
     no_config: bool,
     profile: Option<&str>,
     start_dir: &Path,
-) -> Result<Option<LoadedProjectConfig>, Box<dyn Error + Send + Sync>> {
+) -> CliResult<Option<LoadedProjectConfig>> {
     let loaded = load_project_config(explicit, no_config, start_dir)?;
     match (loaded, profile) {
         (Some(cfg), Some(name)) => Ok(Some(cfg.apply_profile(Some(name))?)),
@@ -113,11 +98,10 @@ pub(crate) fn load_project_config_with_profile(
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn load_vars_file(
     path: &Path,
     vars: &mut std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
+) -> CliResult<()> {
     let raw_vars = fs::read_to_string(path)?;
     let ext = path
         .extension()
@@ -136,31 +120,11 @@ pub(crate) fn load_vars_file(
     Ok(())
 }
 
-#[allow(dead_code)]
-fn is_skipped_include_dir(name: &std::ffi::OsStr) -> bool {
-    let lossy = name.to_string_lossy();
-    lossy.starts_with('.') || matches!(lossy.as_ref(), "target" | "node_modules")
-}
-
-#[allow(dead_code)]
-fn is_markdown_include_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
-}
-
-#[allow(dead_code)]
-fn normalize_include_key(rel: &Path) -> String {
-    let replaced = rel.to_string_lossy().replace('\\', "/");
-    replaced.strip_prefix("./").unwrap_or(&replaced).to_string()
-}
-
-#[allow(dead_code)]
 pub(crate) fn load_includes_from_dir(
     root: &Path,
     dir: &Path,
     includes: &mut std::collections::BTreeMap<String, String>,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
+) -> CliResult<()> {
     let read_dir = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(err) if dir != root => {
@@ -198,12 +162,12 @@ pub(crate) fn load_includes_from_dir(
             }
         };
         if file_type.is_dir() {
-            if !is_skipped_include_dir(&entry.file_name()) {
+            if !is_skipped_dir_name(&entry.file_name()) {
                 load_includes_from_dir(root, &path, includes)?;
             }
-        } else if file_type.is_file() && is_markdown_include_file(&path) {
+        } else if file_type.is_file() && is_markdown_file(&path) {
             let rel = path.strip_prefix(root).unwrap_or(&path);
-            let key = normalize_include_key(rel);
+            let key = normalize_display_path(rel);
             let content = match fs::read_to_string(&path) {
                 Ok(content) => content,
                 Err(err) => {
@@ -224,7 +188,7 @@ pub(crate) fn load_project_config(
     explicit: Option<&Path>,
     no_config: bool,
     start_dir: &Path,
-) -> Result<Option<LoadedProjectConfig>, Box<dyn Error + Send + Sync>> {
+) -> CliResult<Option<LoadedProjectConfig>> {
     if no_config {
         return Ok(None);
     }
@@ -244,11 +208,7 @@ pub(crate) fn load_project_config(
     };
     let text = fs::read_to_string(&config_path)?;
     let config = ProjectConfig::from_toml(&text)?;
-    let dir = config_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
+    let dir = parent_dir_or_dot(&config_path).to_path_buf();
     Ok(Some(LoadedProjectConfig { config, dir }))
 }
 

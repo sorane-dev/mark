@@ -872,78 +872,7 @@ pub(super) fn extract_target_tokens_from_source(
     source: &str,
     out: &mut std::collections::BTreeSet<String>,
 ) {
-    let mut fence_char: Option<u8> = None;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if let Some(fc) = fence_char {
-            if trimmed.bytes().take_while(|&b| b == fc).count() >= 3
-                && trimmed.bytes().all(|b| b == fc || b.is_ascii_whitespace())
-            {
-                fence_char = None;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") {
-            fence_char = Some(b'`');
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            fence_char = Some(b'~');
-            continue;
-        }
-        let Some(after) = trimmed.strip_prefix(":::") else {
-            continue;
-        };
-        let info = after.trim_start_matches(':').trim();
-        if info.is_empty() {
-            continue;
-        }
-        let lower = info.to_ascii_lowercase();
-        if matches!(lower.as_str(), "slide-only" | "slides-only") {
-            out.insert("slides".into());
-            out.insert("pptx".into());
-            continue;
-        }
-        if lower == "summary-only" {
-            out.insert("summary".into());
-            continue;
-        }
-        if lower == "rag-only" {
-            out.insert("rag".into());
-            continue;
-        }
-        let rest = ["only", "target", "exclude"].iter().find_map(|kw| {
-            if info
-                .get(..kw.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(kw))
-                && info
-                    .as_bytes()
-                    .get(kw.len())
-                    .is_some_and(|&b| matches!(b, b' ' | b'\t' | b'['))
-            {
-                info.get(kw.len()..).map(str::trim)
-            } else {
-                None
-            }
-        });
-        let Some(rest) = rest else {
-            continue;
-        };
-        let inner = if let Some(bracketed) = rest.strip_prefix('[') {
-            match bracketed.find(']') {
-                Some(end) if bracketed[end + 1..].trim().is_empty() => &bracketed[..end],
-                _ => continue,
-            }
-        } else {
-            rest
-        };
-        for tok in inner.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-            let norm = tok.trim().to_ascii_lowercase();
-            if !norm.is_empty() {
-                out.insert(norm);
-            }
-        }
-    }
+    crate::cli_support::paths::extract_target_tokens_from_source(source, out);
 }
 
 pub(super) fn parse_code_fence_opener(trimmed: &str) -> Option<(u8, usize, &str)> {

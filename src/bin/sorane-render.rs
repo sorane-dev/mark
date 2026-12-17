@@ -4,7 +4,6 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     env,
-    error::Error,
     ffi::OsString,
     fs, io,
     path::{Component, Path, PathBuf},
@@ -17,13 +16,17 @@ use std::{
 
 use pulldown_cmark::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
-#[path = "shared/project_config.rs"]
-mod project_config;
+#[path = "shared/mod.rs"]
+mod cli_support;
 
+use cli_support::{
+    CliResult, options, paths, project_config,
+    theme::{LoadedTheme, resolve_loaded_theme},
+};
 use sorane_mark::{
     ChunkOptions, DiskFenceCache, DocumentChunks, FenceCache, LintOptions, LintReport, LintSummary,
-    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, RenderedDocument, Renderer,
-    ResolveOptions, StandaloneOptions, Theme, ThemeTokenSource, analyze, chunk, fix_lint, lint,
+    MemoryFenceCache, PreviewFormat, RenderExtensions, RenderOptions, RenderedDocument,
+    ResolveOptions, StandaloneOptions, analyze, chunk, fix_lint, lint,
     lint_workspace_with_known_paths, preview, render_fence, render_fence_with_theme,
     resolve_markdown, sarif_log, select_body,
 };
@@ -76,22 +79,6 @@ struct BatchChunkFile<'a> {
     chunks: sorane_mark::DocumentChunks,
 }
 
-fn is_markdown_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
-}
-
-fn is_skipped_dir_name(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
-        .is_some_and(|s| s.starts_with('.') || matches!(s, "target" | "node_modules"))
-}
-
-fn normalize_display_path(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
-    raw.strip_prefix("./").unwrap_or(&raw).to_owned()
-}
-
 fn sanitize_rel_components(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -107,30 +94,30 @@ fn walk_markdown_dir(
     base: &Path,
     prefix: Option<&Path>,
     out: &mut Vec<(PathBuf, String, PathBuf, bool)>,
-) -> Result<(), Box<dyn Error>> {
+) -> CliResult<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let path = entry.path();
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            if !is_skipped_dir_name(&entry.file_name()) {
+            if !paths::is_skipped_dir_name(&entry.file_name()) {
                 walk_markdown_dir(&path, base, prefix, out)?;
             }
-        } else if file_type.is_file() && is_markdown_file(&path) {
+        } else if file_type.is_file() && paths::is_markdown_file(&path) {
             let rel = path.strip_prefix(base).unwrap_or(&path);
             let rel_out = match prefix {
                 Some(p) => p.join(rel),
                 None => rel.to_path_buf(),
             };
-            let display_path = normalize_display_path(&path);
+            let display_path = paths::normalize_display_path(&path);
             out.push((path, display_path, rel_out, true));
         }
     }
     Ok(())
 }
 
-fn collect_inputs(inputs: &[OsString]) -> Result<Vec<BatchInput>, Box<dyn Error>> {
+fn collect_inputs(inputs: &[OsString]) -> CliResult<Vec<BatchInput>> {
     let multi = inputs.len() > 1;
     let mut dir_name_counts: HashMap<String, usize> = HashMap::new();
     let mut metas: Vec<(PathBuf, fs::Metadata)> = Vec::with_capacity(inputs.len());
@@ -185,7 +172,7 @@ fn collect_inputs(inputs: &[OsString]) -> Result<Vec<BatchInput>, Box<dyn Error>
                 .unwrap_or_else(|| sanitize_rel_components(&path));
             raw.push((
                 path.clone(),
-                normalize_display_path(&path),
+                paths::normalize_display_path(&path),
                 file_name,
                 false,
             ));
@@ -255,16 +242,13 @@ fn with_suffix(rel: &Path, suffix: &str) -> PathBuf {
 
 static ATOMIC_WRITE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
-fn write_file_atomic_no_symlink(dest: &Path, content: &[u8]) -> Result<(), Box<dyn Error>> {
+fn write_file_atomic_no_symlink(dest: &Path, content: &[u8]) -> CliResult<()> {
     use std::io::Write as _;
 
     if fs::symlink_metadata(dest).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err(format!("refusing to write through symlink: {}", dest.display()).into());
     }
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = paths::parent_dir_or_dot(dest);
     let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = dest
         .file_name()
@@ -291,7 +275,7 @@ fn write_file_atomic_no_symlink(dest: &Path, content: &[u8]) -> Result<(), Box<d
     Ok(())
 }
 
-fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box<dyn Error>> {
+fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> CliResult<()> {
     if rel
         .components()
         .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
@@ -313,56 +297,13 @@ fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box
     write_file_atomic_no_symlink(&dest, content.as_bytes())
 }
 
-fn normalize_ws_path(raw: &str) -> String {
-    let replaced = raw.trim().replace('\\', "/");
-    let is_abs = replaced.starts_with('/');
-    let mut stack: Vec<&str> = Vec::new();
-    for part in replaced.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if let Some(&top) = stack.last()
-                    && top != ".."
-                {
-                    stack.pop();
-                } else if !is_abs {
-                    stack.push("..");
-                }
-            }
-            _ => stack.push(part),
-        }
-    }
-    let joined = stack.join("/");
-    if is_abs { format!("/{joined}") } else { joined }
-}
-
-fn resolve_ws_path(from_file: &str, rel_target: &str) -> String {
-    let norm_from = normalize_ws_path(from_file);
-    let replaced = rel_target.trim().replace('\\', "/");
-    if replaced.starts_with('/') {
-        return normalize_ws_path(&replaced);
-    }
-    let base_dir = match norm_from.rfind('/') {
-        Some(pos) => &norm_from[..pos],
-        None => "",
-    };
-    if base_dir.is_empty() {
-        normalize_ws_path(&replaced)
-    } else {
-        normalize_ws_path(&format!("{base_dir}/{replaced}"))
-    }
-}
-
 fn collect_existing_markdown_targets(
     entries: &[(String, PathBuf, String)],
     options: &RenderOptions,
-) -> Result<HashSet<String>, Box<dyn Error>> {
+) -> CliResult<HashSet<String>> {
     let mut existing = HashSet::new();
     for (display_path, fs_path, source) in entries {
-        let parent = fs_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let parent = paths::parent_dir_or_dot(fs_path);
         let body_text: Cow<'_, str> = if source.contains("{{") || source.contains(":::") {
             select_body(source, options)?.text
         } else {
@@ -402,61 +343,20 @@ fn collect_existing_markdown_targets(
                     continue;
                 }
                 if parent.join(path_part).is_file() {
-                    existing.insert(resolve_ws_path(display_path, path_part));
+                    existing.insert(paths::resolve_workspace_path(display_path, path_part));
                 }
             }
         }
-        let mut fence_char: Option<u8> = None;
-        for line in source.lines() {
-            let trimmed = line.trim_start();
-            if let Some(fc) = fence_char {
-                if trimmed.bytes().take_while(|&b| b == fc).count() >= 3
-                    && trimmed.bytes().all(|b| b == fc || b.is_ascii_whitespace())
-                {
-                    fence_char = None;
-                }
-                continue;
-            }
-            if trimmed.starts_with("```") {
-                fence_char = Some(b'`');
-                continue;
-            }
-            if trimmed.starts_with("~~~") {
-                fence_char = Some(b'~');
-                continue;
-            }
-            if let Some(after_colons) = trimmed.strip_prefix(":::") {
-                let rest = after_colons.trim();
-                if let Some(path_part) = rest.strip_prefix("include").and_then(|s| {
-                    let s = s.trim_start();
-                    (!s.is_empty()).then(|| s.split_whitespace().next().unwrap_or(""))
-                }) && !path_part.is_empty()
-                    && parent.join(path_part).is_file()
-                {
-                    existing.insert(resolve_ws_path(display_path, path_part));
-                }
-            }
-            let mut search = line;
-            while let Some(pos) = search.find("{{") {
-                let after = &search[pos + 2..];
-                let Some(end) = after.find("}}") else {
-                    break;
-                };
-                let inner = after[..end].trim();
-                if let Some(inc) = inner.strip_prefix("include:") {
-                    let path_part = inc.trim();
-                    if !path_part.is_empty() && parent.join(path_part).is_file() {
-                        existing.insert(resolve_ws_path(display_path, path_part));
-                    }
-                }
-                search = &after[end + 2..];
+        for inc_ref in paths::extract_include_paths(source) {
+            if parent.join(&inc_ref).is_file() {
+                existing.insert(paths::resolve_workspace_path(display_path, &inc_ref));
             }
         }
     }
     Ok(existing)
 }
 
-fn run() -> Result<ExitCode, Box<dyn Error>> {
+fn run() -> CliResult<ExitCode> {
     let mut args = env::args_os().skip(1);
     let mut json = false;
     let mut fences_json = false;
@@ -491,7 +391,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut has_options = false;
     let mut highlight = false;
     let mut cli_targets: Vec<String> = Vec::new();
-    let mut vars_files: Vec<OsString> = Vec::new();
+    let mut vars_files: Vec<PathBuf> = Vec::new();
     let mut include_dir: Option<PathBuf> = None;
     let mut theme_file: Option<PathBuf> = None;
     let mut theme_light_file: Option<PathBuf> = None;
@@ -531,15 +431,12 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             Some("--target") => {
                 let raw = args.next().ok_or("--target requires a target name")?;
                 let s = raw.to_str().ok_or("--target must be UTF-8")?;
-                for part in s.split(',') {
-                    let t = part.trim().to_ascii_lowercase();
-                    if !t.is_empty() && !cli_targets.contains(&t) {
-                        cli_targets.push(t);
-                    }
-                }
+                options::parse_targets_arg(s, &mut cli_targets);
             }
             Some("--vars") => {
-                vars_files.push(args.next().ok_or("--vars requires a YAML or JSON file")?);
+                vars_files.push(PathBuf::from(
+                    args.next().ok_or("--vars requires a YAML or JSON file")?,
+                ));
             }
             Some("--include-dir") => {
                 include_dir = Some(PathBuf::from(
@@ -675,15 +572,13 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return Err("pass either --lint or --lint-json (or --lint-sarif)".into());
     }
     let linting = lint_mode_count > 0;
-    if config_file.is_some() && no_config {
-        return Err("--config and --no-config cannot be used together".into());
-    }
-    if profile.is_some() && no_config {
-        return Err("--profile and --no-config cannot be used together".into());
-    }
-    if cache_dir.is_some() && no_cache {
-        return Err("--cache-dir and --no-cache cannot be used together".into());
-    }
+    options::validate_common_flag_conflicts(
+        config_file.is_some(),
+        no_config,
+        profile.is_some(),
+        cache_dir.is_some(),
+        no_cache,
+    )?;
     if cache_dir.is_some()
         && (linting
             || format.is_some()
@@ -789,66 +684,22 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         no_config,
         profile.as_deref(),
         &start_dir,
-    )
-    .map_err(|err| -> Box<dyn Error> { err })?;
+    )?;
     let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
-    let eff_cache_dir: Option<PathBuf> = if no_cache {
-        None
-    } else if let Some(dir) = cache_dir {
-        Some(dir)
-    } else {
-        loaded_cfg
-            .as_ref()
-            .and_then(|loaded| loaded.config.cache_dir.as_deref().map(|dir| (loaded, dir)))
-            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
-            .transpose()
-            .map_err(|err| -> Box<dyn Error> { err })?
-    };
-    let eff_include_dir: Option<PathBuf> = match include_dir {
-        Some(dir) => Some(dir),
-        None => loaded_cfg
-            .as_ref()
-            .and_then(|loaded| {
-                loaded
-                    .config
-                    .include_dir
-                    .as_deref()
-                    .map(|dir| (loaded, dir))
-            })
-            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
-            .transpose()
-            .map_err(|err| -> Box<dyn Error> { err })?,
-    };
-    let mut options = cli_options
-        .or_else(|| cfg_ref.and_then(|c| c.options.clone()))
-        .unwrap_or_default();
-    if highlight {
-        options.highlight_code = true;
-    }
-    if !cli_targets.is_empty() {
-        options.targets = cli_targets;
-    }
-    let cli_opts_vars = has_options.then(|| std::mem::take(&mut options.vars));
-    if let Some(loaded) = loaded_cfg.as_ref() {
-        for raw_path in &loaded.config.vars_files {
-            let vars_path = loaded
-                .resolve_confined_path(raw_path)
-                .map_err(|err| -> Box<dyn Error> { err })?;
-            project_config::load_vars_file(&vars_path, &mut options.vars)
-                .map_err(|err| -> Box<dyn Error> { err })?;
-        }
-    }
-    if let Some(cli_vars) = cli_opts_vars {
-        options.vars.extend(cli_vars);
-    }
-    for vars_file in vars_files {
-        project_config::load_vars_file(Path::new(&vars_file), &mut options.vars)
-            .map_err(|err| -> Box<dyn Error> { err })?;
-    }
+    let eff_cache_dir =
+        options::resolve_cache_dir(no_cache, cache_dir.as_deref(), loaded_cfg.as_ref())?;
+    let eff_include_dir =
+        options::resolve_include_dir(include_dir.as_deref(), loaded_cfg.as_ref())?;
+    let mut options = options::assemble_render_options(
+        cli_options,
+        loaded_cfg.as_ref(),
+        highlight,
+        &cli_targets,
+        &vars_files,
+    )?;
     let needs_includes = format.is_none() && !fences_json;
     if needs_includes && let Some(dir) = &eff_include_dir {
-        project_config::load_includes_from_dir(dir, dir, &mut options.includes)
-            .map_err(|err| -> Box<dyn Error> { err })?;
+        project_config::load_includes_from_dir(dir, dir, &mut options.includes)?;
     }
     let base_standalone = cfg_ref
         .and_then(|c| c.standalone.clone())
@@ -948,13 +799,14 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         && !resolved_markdown
         && format.is_none();
     let theme = resolve_loaded_theme(
-        theme_file,
-        theme_light_file,
-        theme_dark_file,
-        token_file,
+        theme_file.as_deref(),
+        theme_light_file.as_deref(),
+        theme_dark_file.as_deref(),
+        token_file.as_ref(),
         allow_config_theme.then_some(loaded_cfg.as_ref()).flatten(),
+        true,
     )?;
-    if fences_json && matches!(theme, LoadedTheme::Dual { .. }) {
+    if fences_json && theme.is_dual() {
         return Err("--fences-json does not support dual themes".into());
     }
     let lint_options: LintOptions = match lint_config {
@@ -1237,7 +1089,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             } else if standalone {
                 let mut cache_ref = &cache;
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
-                configure_renderer(file_options.as_ref(), &theme)
+                theme
+                    .configure_renderer(file_options.as_ref())
                     .render_standalone_with_extensions(
                         &source,
                         &standalone_options,
@@ -1247,7 +1100,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             } else {
                 let mut cache_ref = &cache;
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
-                let doc = configure_renderer(file_options.as_ref(), &theme)
+                let doc = theme
+                    .configure_renderer(file_options.as_ref())
                     .render_with_extensions(&source, &mut extensions)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
                 format_fragment_output(&doc)
@@ -1290,7 +1144,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
 
     let single_input = inputs.into_iter().next();
     let single_uri = match &single_input {
-        Some(file) if file != "-" => normalize_display_path(Path::new(file)),
+        Some(file) if file != "-" => paths::normalize_display_path(Path::new(file)),
         _ => "<stdin>".to_owned(),
     };
     let single_path = single_input
@@ -1352,7 +1206,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             },
             ..base_standalone
         };
-        let renderer = configure_renderer(&options, &theme);
+        let renderer = theme.configure_renderer(&options);
         let html = if let Some(ref dir) = eff_cache_dir {
             let mut cache = DiskFenceCache::open(dir)?;
             let mut extensions = RenderExtensions::new().with_cache(&mut cache);
@@ -1429,7 +1283,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             print!("{}", result.html);
         }
     } else {
-        let renderer = configure_renderer(&options, &theme);
+        let renderer = theme.configure_renderer(&options);
         let rendered = if let Some(ref dir) = eff_cache_dir {
             let mut cache = DiskFenceCache::open(dir)?;
             let mut extensions = RenderExtensions::new().with_cache(&mut cache);
@@ -1446,15 +1300,6 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn configure_renderer<'a>(options: &'a RenderOptions, theme: &'a LoadedTheme) -> Renderer<'a> {
-    let base = Renderer::with_options(options);
-    match theme {
-        LoadedTheme::Single(theme) => base.theme(theme),
-        LoadedTheme::Dual { light, dark } => base.theme_pair(light, dark),
-        LoadedTheme::None => base,
-    }
-}
-
 fn format_fragment_output(rendered: &RenderedDocument) -> String {
     match &rendered.stylesheet {
         Some(stylesheet) => format!(
@@ -1463,16 +1308,6 @@ fn format_fragment_output(rendered: &RenderedDocument) -> String {
         ),
         None => rendered.document.html.clone(),
     }
-}
-
-fn input_include_dir(path: &Path) -> Option<PathBuf> {
-    let parent = path.parent()?;
-    let dir = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
-    Some(dir.to_path_buf())
 }
 
 fn source_may_have_includes(source: &str) -> bool {
@@ -1506,17 +1341,14 @@ impl<'a> LocalIncludeCache<'a> {
         }
     }
 
-    fn options_for(
-        &self,
-        input_path: &Path,
-        source: &str,
-    ) -> Result<BatchOptions<'a>, Box<dyn Error>> {
+    fn options_for(&self, input_path: &Path, source: &str) -> CliResult<BatchOptions<'a>> {
         if !source_may_have_includes(source) {
             return Ok(BatchOptions::Base(self.base));
         }
-        let Some(dir) = input_include_dir(input_path) else {
+        if input_path.parent().is_none() {
             return Ok(BatchOptions::Base(self.base));
-        };
+        }
+        let dir = paths::parent_dir_or_dot(input_path).to_path_buf();
         if let Some(cached) = self
             .dirs
             .lock()
@@ -1530,8 +1362,7 @@ impl<'a> LocalIncludeCache<'a> {
         }
         let mut local = BTreeMap::new();
         if dir.is_dir() {
-            project_config::load_includes_from_dir(&dir, &dir, &mut local)
-                .map_err(|err| -> Box<dyn Error> { err })?;
+            project_config::load_includes_from_dir(&dir, &dir, &mut local)?;
         }
         let next = if local.is_empty() {
             None
@@ -1572,159 +1403,11 @@ impl FenceCache for CliCache {
     }
 }
 
-enum LoadedTheme {
-    None,
-    Single(Theme),
-    Dual { light: Theme, dark: Theme },
-}
-
-fn resolve_config_theme_spec(
-    loaded: &project_config::LoadedProjectConfig,
-    raw: &str,
-) -> Result<PathBuf, Box<dyn Error>> {
-    let resolved = loaded
-        .resolve_confined_path(raw)
-        .map_err(|err| -> Box<dyn Error> { err })?;
-    if !resolved.exists() && matches!(raw, "light" | "dark" | "auto") {
-        Ok(PathBuf::from(raw))
-    } else {
-        Ok(resolved)
-    }
-}
-
-fn load_single_theme(
-    spec: &Path,
-    token_file: Option<(bool, PathBuf)>,
-) -> Result<Theme, Box<dyn Error>> {
-    if !spec.exists() {
-        match spec.to_str() {
-            Some("light") => {
-                if token_file.is_some() {
-                    return Err(
-                        "external theme tokens cannot be combined with built-in \"light\" preset"
-                            .into(),
-                    );
-                }
-                return Ok(Theme::light());
-            }
-            Some("dark") => {
-                if token_file.is_some() {
-                    return Err(
-                        "external theme tokens cannot be combined with built-in \"dark\" preset"
-                            .into(),
-                    );
-                }
-                return Ok(Theme::dark());
-            }
-            _ => {}
-        }
-    }
-    let yaml = fs::read_to_string(spec)?;
-    let tokens = token_file
-        .map(|(css, file)| fs::read_to_string(file).map(|text| (css, text)))
-        .transpose()?;
-    let input = tokens.as_ref().map(|(css, text)| {
-        if *css {
-            ThemeTokenSource::Css(text)
-        } else {
-            ThemeTokenSource::Dtcg(text)
-        }
-    });
-    Ok(Theme::from_yaml_with_tokens(&yaml, input)?)
-}
-
-fn resolve_loaded_theme(
-    theme_file: Option<PathBuf>,
-    theme_light_file: Option<PathBuf>,
-    theme_dark_file: Option<PathBuf>,
-    token_file: Option<(bool, PathBuf)>,
-    loaded_cfg: Option<&project_config::LoadedProjectConfig>,
-) -> Result<LoadedTheme, Box<dyn Error>> {
-    let is_auto = theme_file
-        .as_deref()
-        .is_some_and(|p| p.to_str() == Some("auto") && !p.exists());
-    if is_auto || theme_light_file.is_some() || theme_dark_file.is_some() {
-        if token_file.is_some() {
-            return Err("external theme tokens cannot be combined with dual themes".into());
-        }
-        let cfg_light = loaded_cfg
-            .and_then(|c| c.config.theme_light.as_deref().map(|r| (c, r)))
-            .map(|(c, r)| resolve_config_theme_spec(c, r))
-            .transpose()?;
-        let cfg_dark = loaded_cfg
-            .and_then(|c| c.config.theme_dark.as_deref().map(|r| (c, r)))
-            .map(|(c, r)| resolve_config_theme_spec(c, r))
-            .transpose()?;
-        let light = match theme_light_file.or(cfg_light) {
-            Some(spec) => load_single_theme(&spec, None)?,
-            None => Theme::light(),
-        };
-        let dark = match theme_dark_file.or(cfg_dark) {
-            Some(spec) => load_single_theme(&spec, None)?,
-            None => Theme::dark(),
-        };
-        return Ok(LoadedTheme::Dual { light, dark });
-    }
-    if let Some(spec) = theme_file {
-        return Ok(LoadedTheme::Single(load_single_theme(&spec, token_file)?));
-    }
-    if let Some(loaded) = loaded_cfg {
-        let cfg_theme_spec = loaded
-            .config
-            .theme
-            .as_deref()
-            .map(|raw| resolve_config_theme_spec(loaded, raw))
-            .transpose()?;
-        let cfg_is_auto = loaded.config.theme.as_deref() == Some("auto")
-            && cfg_theme_spec.as_deref() == Some(Path::new("auto"));
-        if cfg_is_auto || loaded.config.theme_light.is_some() || loaded.config.theme_dark.is_some()
-        {
-            if loaded.config.theme_tokens_css.is_some() || loaded.config.theme_tokens_json.is_some()
-            {
-                return Err("external theme tokens cannot be combined with dual themes".into());
-            }
-            let light = match loaded.config.theme_light.as_deref() {
-                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw)?, None)?,
-                None => Theme::light(),
-            };
-            let dark = match loaded.config.theme_dark.as_deref() {
-                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw)?, None)?,
-                None => Theme::dark(),
-            };
-            return Ok(LoadedTheme::Dual { light, dark });
-        }
-        if let Some(spec) = cfg_theme_spec {
-            let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
-                Some((
-                    true,
-                    loaded
-                        .resolve_confined_path(css)
-                        .map_err(|err| -> Box<dyn Error> { err })?,
-                ))
-            } else {
-                loaded
-                    .config
-                    .theme_tokens_json
-                    .as_deref()
-                    .map(|json| {
-                        loaded
-                            .resolve_confined_path(json)
-                            .map(|path| (false, path))
-                            .map_err(|err| -> Box<dyn Error> { err })
-                    })
-                    .transpose()?
-            };
-            return Ok(LoadedTheme::Single(load_single_theme(&spec, tokens)?));
-        }
-    }
-    Ok(LoadedTheme::None)
-}
-
 fn traceability(
     input: Option<std::ffi::OsString>,
     targets: std::ffi::OsString,
     options: &RenderOptions,
-) -> Result<(), Box<dyn Error>> {
+) -> CliResult<()> {
     #[cfg(feature = "specifications")]
     {
         let targets = serde_json::from_str(&fs::read_to_string(targets)?)?;
@@ -1746,19 +1429,14 @@ fn traceability(
 fn with_local_includes(
     base: &RenderOptions,
     input_file: Option<&Path>,
-) -> Result<RenderOptions, Box<dyn Error>> {
-    let Some(parent) = input_file.and_then(|p| p.parent()) else {
+) -> CliResult<RenderOptions> {
+    let Some(file) = input_file.filter(|p| p.parent().is_some()) else {
         return Ok(base.clone());
     };
-    let dir = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
+    let dir = paths::parent_dir_or_dot(file);
     let mut cloned = base.clone();
     if dir.is_dir() {
-        project_config::load_includes_from_dir(dir, dir, &mut cloned.includes)
-            .map_err(|err| -> Box<dyn Error> { err })?;
+        project_config::load_includes_from_dir(dir, dir, &mut cloned.includes)?;
     }
     Ok(cloned)
 }

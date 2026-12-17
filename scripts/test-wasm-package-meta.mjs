@@ -7,28 +7,48 @@ import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 
-function normalizeYaml(text) {
-  return text
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#"))
-    .map((line) => line.trimEnd())
-    .join("\n")
-    .trim();
-}
-
 const elementSource = readFileSync(resolve(root, "wasm/element.mjs"), "utf8");
-const lightMatch = elementSource.match(/light:\s*`([\s\S]*?)`,\s*\n\s*dark:\s*`([\s\S]*?)`,/);
-assert.ok(lightMatch, "BUILTIN_THEMES light and dark presets found in wasm/element.mjs");
-assert.equal(
-  normalizeYaml(lightMatch[1]),
-  normalizeYaml(readFileSync(resolve(root, "assets/themes/light.yaml"), "utf8")),
-  "BUILTIN_THEMES.light matches assets/themes/light.yaml",
+assert.ok(
+  !elementSource.includes("BUILTIN_THEMES"),
+  "wasm/element.mjs must not duplicate theme YAML presets",
 );
-assert.equal(
-  normalizeYaml(lightMatch[2]),
-  normalizeYaml(readFileSync(resolve(root, "assets/themes/dark.yaml"), "utf8")),
-  "BUILTIN_THEMES.dark matches assets/themes/dark.yaml",
+assert.ok(
+  elementSource.includes("builtinThemeYaml"),
+  "wasm/element.mjs resolves built-in themes via builtinThemeYaml",
 );
+
+const loaderSource = readFileSync(resolve(root, "wasm/loader.mjs"), "utf8");
+assert.ok(
+  loaderSource.includes("export async function builtinThemeYaml(")
+    && loaderSource.includes("core.builtin_theme_yaml("),
+  "wasm/loader.mjs exports builtinThemeYaml delegating to core.builtin_theme_yaml",
+);
+
+const loaderTypes = readFileSync(resolve(root, "wasm/loader.d.mts"), "utf8");
+assert.ok(
+  loaderTypes.includes("export function builtinThemeYaml("),
+  "wasm/loader.d.mts declares builtinThemeYaml",
+);
+
+const themeRsSource = readFileSync(resolve(root, "src/theme.rs"), "utf8");
+assert.ok(
+  themeRsSource.includes('include_str!("../assets/themes/light.yaml")')
+    && themeRsSource.includes('include_str!("../assets/themes/dark.yaml")')
+    && themeRsSource.includes("pub fn builtin_yaml("),
+  "src/theme.rs embeds built-in YAML presets via Theme::builtin_yaml",
+);
+
+const libRsSource = readFileSync(resolve(root, "src/lib.rs"), "utf8");
+assert.ok(
+  libRsSource.includes("pub fn builtin_theme_yaml(")
+    && libRsSource.includes("Theme::builtin_yaml("),
+  "src/lib.rs exports builtin_theme_yaml from Theme::builtin_yaml",
+);
+
+const lightYaml = readFileSync(resolve(root, "assets/themes/light.yaml"), "utf8");
+const darkYaml = readFileSync(resolve(root, "assets/themes/dark.yaml"), "utf8");
+assert.ok(lightYaml.includes("name: light"), "light.yaml declares name: light");
+assert.ok(darkYaml.includes("name: dark"), "dark.yaml declares name: dark");
 
 const buildScript = readFileSync(resolve(root, "wasm/build.sh"), "utf8");
 assert.ok(buildScript.includes("./themes/*"), "wasm/build.sh exports ./themes/*");
