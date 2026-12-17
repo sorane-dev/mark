@@ -130,9 +130,11 @@ pub(crate) fn packet(source: &str, theme: Option<&crate::Theme>) -> Option<Resul
             .filter_map(|(i, ch)| (*ch == '|').then_some(i))
             .collect();
         if separators.iter().any(|i| i % 2 != 0)
-            || bands
-                .iter()
-                .any(|row| separators.iter().any(|&i| row[i] != '|'))
+            || bands[1..].iter().any(|row| {
+                row.iter()
+                    .enumerate()
+                    .any(|(i, &ch)| (ch == '|') != (bands[0][i] == '|'))
+            })
         {
             return Some(Err("packet field boundaries do not align to bits".into()));
         }
@@ -645,18 +647,27 @@ fn parse_bit_range_pair(spec: &str) -> Result<(usize, usize), String> {
 
 fn strip_dsl_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
+    let mut escaped = false;
     let mut prev_percent = false;
     let bytes = line.as_bytes();
     for (idx, ch) in line.char_indices() {
         if let Some(q) = quote {
-            if ch == q && (idx == 0 || bytes[idx - 1] != b'\\') {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
                 quote = None;
             }
             prev_percent = false;
             continue;
         }
         match ch {
-            '"' | '\'' => {
+            '"' | '\''
+                if idx == 0
+                    || bytes[idx - 1].is_ascii_whitespace()
+                    || matches!(bytes[idx - 1], b':' | b',' | b'=') =>
+            {
                 quote = Some(ch);
                 prev_percent = false;
             }
@@ -670,12 +681,28 @@ fn strip_dsl_comment(line: &str) -> &str {
 }
 
 fn unquote_label(raw: &str) -> String {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        raw[1..raw.len() - 1].trim().to_owned()
-    } else {
-        raw.trim().to_owned()
+    let bytes = raw.as_bytes();
+    let q = match (bytes.first().copied(), bytes.last().copied()) {
+        (Some(b'"'), Some(b'"')) if raw.len() >= 2 => '"',
+        (Some(b'\''), Some(b'\'')) if raw.len() >= 2 => '\'',
+        _ => return raw.trim().to_owned(),
+    };
+    let inner = &raw[1..raw.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(next) = chars.next()
+        {
+            if next == '\\' || next == q {
+                out.push(next);
+            } else {
+                out.push('\\');
+                out.push(next);
+            }
+        } else {
+            out.push(ch);
+        }
     }
+    out.trim().to_owned()
 }

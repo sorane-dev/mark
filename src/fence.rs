@@ -238,6 +238,35 @@ fn render_fence_svg_with_options(
 ) -> Option<Result<FenceSvg, FenceError>> {
     let (language, attrs) = fence_info(info)?;
     let svg_result = if let Some(module) = FenceModule::for_parts(language, attrs) {
+        let non_svg_layout = match module {
+            FenceModule::Diagrams => {
+                (language == "dbml" && attribute(attrs, "table").is_some())
+                    || (matches!(language, "otel-trace" | "trace-waterfall")
+                        && matches!(
+                            attribute(attrs, "layout").as_deref(),
+                            Some("table" | "tree" | "source")
+                        ))
+            }
+            FenceModule::Canvases => matches!(
+                attribute(attrs, "layout").as_deref(),
+                Some("table" | "tree" | "source")
+            ),
+            FenceModule::Grammars => attribute(attrs, "layout").as_deref() == Some("source"),
+            _ => false,
+        };
+        if !module.is_enabled()
+            || !matches!(
+                module,
+                FenceModule::Diagrams
+                    | FenceModule::Plantuml
+                    | FenceModule::Maps
+                    | FenceModule::Canvases
+                    | FenceModule::Grammars
+            )
+            || non_svg_layout
+        {
+            return None;
+        }
         let limit = module_input_limit(module, language);
         let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
         if let Err(message) = validate_input(source_stripped, attrs, limit) {
@@ -297,14 +326,19 @@ fn render_fence_svg_with_options(
         return None;
     };
     let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let alt_lang = if language == "gpx" && attribute(attrs, "view").as_deref() == Some("profile") {
+        "gpx-profile"
+    } else {
+        language
+    };
     Some(
         svg_result
             .and_then(|svg| {
                 validate_svg(&svg).map_err(str::to_owned)?;
                 Ok(FenceSvg {
                     svg,
-                    alt: alt_text(source_stripped, language, attrs),
-                    caption: caption_text(language, attrs),
+                    alt: alt_text(source_stripped, alt_lang, attrs),
+                    caption: caption_text(alt_lang, attrs),
                 })
             })
             .map_err(|message| FenceError {
@@ -331,9 +365,10 @@ pub fn render_fence_with_theme(
 
 pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
     let (language, attrs) = fence_info(info)?;
-    (attrs.split_whitespace().next() == Some("preview"))
-        .then(|| PreviewFormat::from_name(language))
-        .flatten()
+    PreviewFormat::from_name(language).filter(|format| {
+        attrs.split_whitespace().next() == Some("preview")
+            || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
+    })
 }
 
 fn render_fence_with_options(
@@ -345,10 +380,7 @@ fn render_fence_with_options(
     if let Some(module) = FenceModule::for_parts(language, attrs) {
         return Some(render_module(module, source, language, attrs, theme));
     }
-    let data_format = PreviewFormat::from_name(language).filter(|format| {
-        attrs.split_whitespace().next() == Some("preview")
-            || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
-    });
+    let data_format = structured_preview_format(info);
     let publication_preview = matches!(
         language,
         "diff" | "patch" | "vtt" | "webvtt" | "srt" | "typst"
@@ -608,6 +640,7 @@ fn render_core(
 }
 
 pub(crate) fn explicit_alt_text(source: &str, language: &str, attrs: &str) -> Option<String> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     nonempty_attr(attrs, "alt").or_else(|| {
         (language == "mermaid").then(|| {
             source.lines().find_map(|line| {
@@ -646,7 +679,15 @@ pub(crate) fn is_visual_fence(info: &str) -> bool {
     let layout = layout.as_deref();
     if let Some(module) = FenceModule::for_parts(language, attrs) {
         return match module {
-            FenceModule::Diagrams => !matches!(layout, Some("table" | "tree" | "source")),
+            FenceModule::Diagrams => {
+                if language == "dbml" && attribute(attrs, "table").is_some() {
+                    false
+                } else if matches!(language, "otel-trace" | "trace-waterfall") {
+                    !matches!(layout, Some("table" | "tree" | "source"))
+                } else {
+                    true
+                }
+            }
             FenceModule::Plantuml | FenceModule::Maps | FenceModule::BrowserMockups => true,
             FenceModule::Canvases => !matches!(layout, Some("table" | "tree" | "source")),
             FenceModule::Grammars => !matches!(layout, Some("source")),

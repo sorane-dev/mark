@@ -78,6 +78,9 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
         return Err("expected 1–150 BPMN nodes and at most 400 flows".into());
     }
     let (task_fill, stroke, ink, lane_fill) = bpmn_palette(theme);
+    let is_dark = theme.is_some_and(crate::Theme::is_dark);
+    let gateway_fill = if is_dark { task_fill } else { "#fef3c7" };
+    let event_fill = if is_dark { lane_fill } else { "#fffbeb" };
     let mut graph = format!(
         "digraph {} {{ rankdir=LR; labelloc=t; label={}; fontcolor={};\n",
         quote(&workflow.process.id),
@@ -121,7 +124,7 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
             ),
             "intermediateCatchEvent" | "intermediateThrowEvent" | "boundaryEvent" => (
                 format!(
-                    "shape=doublecircle, style=filled, fillcolor=\"#fffbeb\", color=\"#b45309\", fontcolor=\"{ink}\", penwidth=1.4"
+                    "shape=doublecircle, style=filled, fillcolor=\"{event_fill}\", color=\"#b45309\", fontcolor=\"{ink}\", penwidth=1.4"
                 ),
                 "",
             ),
@@ -146,31 +149,31 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
             ),
             "exclusiveGateway" => (
                 format!(
-                    "shape=diamond, style=filled, fillcolor=\"#fef3c7\", color=\"{ink}\", fontcolor=\"{ink}\""
+                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
                 ),
                 "×",
             ),
             "parallelGateway" => (
                 format!(
-                    "shape=diamond, style=filled, fillcolor=\"#fef3c7\", color=\"{ink}\", fontcolor=\"{ink}\""
+                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
                 ),
                 "+",
             ),
             "inclusiveGateway" => (
                 format!(
-                    "shape=diamond, style=filled, fillcolor=\"#fef3c7\", color=\"{ink}\", fontcolor=\"{ink}\""
+                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
                 ),
                 "○",
             ),
             "eventBasedGateway" => (
                 format!(
-                    "shape=diamond, style=filled, fillcolor=\"#fef3c7\", color=\"{ink}\", fontcolor=\"{ink}\""
+                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
                 ),
                 "◎",
             ),
             "complexGateway" => (
                 format!(
-                    "shape=diamond, style=filled, fillcolor=\"#fef3c7\", color=\"{ink}\", fontcolor=\"{ink}\""
+                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
                 ),
                 "*",
             ),
@@ -307,6 +310,7 @@ fn register_id<'a>(ids: &mut BTreeSet<&'a str>, id: &'a str) -> Result<(), Strin
 }
 
 fn flow_label(name: &str, condition: Option<&str>, is_default: bool) -> String {
+    let name = name.trim();
     let qualifier = if is_default {
         Some("default")
     } else {
@@ -404,7 +408,7 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                 "association" | "dataInputAssociation" | "dataOutputAssociation" => {
                     let dir = model.attribute("associationDirection");
                     let marker_start = if edge_kind == "association" && dir == Some("Both") {
-                        " marker-start=\"url(#arrow-open)\""
+                        " marker-start=\"url(#arrow-open-start)\""
                     } else {
                         ""
                     };
@@ -425,7 +429,9 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                     let condition = model
                         .children()
                         .find(|child| child.has_tag_name((MODEL, "conditionExpression")))
-                        .and_then(|child| child.text());
+                        .and_then(|child| child.text())
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
                     let source_node = model
                         .attribute("sourceRef")
                         .and_then(|id| elements.get(id))
@@ -563,8 +569,11 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                 }
                 text(&mut nodes, &mut view, cx, y + h + 14.0, label, ink);
             } else if matches!(kind, "subProcess" | "adHocSubProcess" | "transaction") {
-                let expanded =
-                    element.attribute("isExpanded") == Some("true") || (w >= 160.0 && h >= 120.0);
+                let expanded = match element.attribute("isExpanded") {
+                    Some("true") => true,
+                    Some("false") => false,
+                    _ => w >= 160.0 && h >= 120.0,
+                };
                 let dash_attr = if model.attribute("triggeredByEvent") == Some("true") {
                     " stroke-dasharray=\"5 3\""
                 } else {
@@ -639,7 +648,7 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                 .unwrap();
                 text(&mut nodes, &mut view, cx, y + h + 14.0, label, ink);
             } else if kind == "dataStoreReference" {
-                let ry = (h * 0.16).clamp(3.0, 8.0);
+                let ry = (h * 0.16).clamp(1.0, 8.0).min(h * 0.4);
                 writeln!(
                     nodes,
                     "<path d=\"M{x},{} L{x},{} A{},{} 0 0,0 {},{} L{},{} Z\" fill=\"{lane_fill}\" stroke=\"{stroke}\" stroke-width=\"1.5\"/><ellipse cx=\"{cx}\" cy=\"{}\" rx=\"{}\" ry=\"{ry}\" fill=\"{lane_fill}\" stroke=\"{stroke}\" stroke-width=\"1.5\"/>",
@@ -667,13 +676,27 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                     y + h
                 )
                 .unwrap();
+                let child_text = model
+                    .children()
+                    .find(|c| c.has_tag_name((MODEL, "text")))
+                    .map(|c| {
+                        c.children()
+                            .filter(roxmltree::Node::is_text)
+                            .filter_map(|n| n.text())
+                            .collect::<String>()
+                    });
+                let annotation = child_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(label);
                 text_wrapped_start(
                     &mut nodes,
                     &mut view,
                     x + 8.0,
                     y + 18.0,
                     (w - 14.0).max(20.0),
-                    label,
+                    annotation,
                     ink,
                 );
             } else {
@@ -706,6 +729,7 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"{} {} {width} {height}\" role=\"img\"><title>{}</title><defs>\
 <marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L8,3 L0,6 Z\" fill=\"{stroke}\"/></marker>\
 <marker id=\"arrow-open\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6 Z\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1\"/></marker>\
+<marker id=\"arrow-open-start\" viewBox=\"0 0 8 6\" markerWidth=\"8\" markerHeight=\"6\" refX=\"0\" refY=\"3\" orient=\"auto\"><path d=\"M7,0 L0,3 L7,6 Z\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1\"/></marker>\
 <marker id=\"circle-start\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\" orient=\"auto\"><circle cx=\"4\" cy=\"4\" r=\"2.5\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\
 <marker id=\"default-slash\" markerWidth=\"8\" markerHeight=\"8\" refX=\"2\" refY=\"4\" orient=\"auto\"><path d=\"M1,7 L6,1\" stroke=\"{stroke}\" stroke-width=\"1.5\"/></marker>\
 <marker id=\"cond-diamond\" markerWidth=\"10\" markerHeight=\"8\" refX=\"1\" refY=\"4\" orient=\"auto\"><path d=\"M1,4 L5,1 L9,4 L5,7 Z\" fill=\"{marker_fill}\" stroke=\"{stroke}\" stroke-width=\"1.2\"/></marker>\

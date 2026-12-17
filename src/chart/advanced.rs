@@ -365,11 +365,10 @@ pub(super) fn render(
             if let Some(subtle) = common.theme_surface_subtle {
                 plot.card_background_color = Some(subtle);
             }
-            let auto_height = plot.natural_height().clamp(120.0, 1200.0);
             let has_height = common.height.is_some();
             apply_common_base(&mut plot, common);
             if !has_height {
-                plot.height = auto_height;
+                plot.height = plot.natural_height().clamp(120.0, 1200.0);
             }
             plot.svg().map_err(|error| error.to_string())
         }
@@ -618,6 +617,12 @@ pub(super) fn render(
             if categories.is_empty() || inputs.is_empty() {
                 return Err("polar charts require categories and at least one series".into());
             }
+            if inputs
+                .iter()
+                .any(|(_, values)| values.len() != categories.len())
+            {
+                return Err("series values must match the chart categories".into());
+            }
             let axis = match chart
                 .category_axis
                 .as_deref()
@@ -672,13 +677,16 @@ pub(super) fn render(
             if inputs.is_empty() {
                 return Err("parallel charts require at least one series".into());
             }
-            let dimensions = if !categories.is_empty() {
-                categories.len()
-            } else {
-                inputs.iter().map(|(_, v)| v.len()).max().unwrap_or(0)
-            };
-            if dimensions < 2 {
+            let max_len = inputs.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+            if max_len < 2 {
                 return Err("parallel charts require at least 2 dimensions".into());
+            }
+            if !categories.is_empty()
+                && (categories.len() < 2 || inputs.iter().any(|(_, v)| v.len() != categories.len()))
+            {
+                return Err(
+                    "parallel chart series values must match categories (at least 2)".into(),
+                );
             }
             let series = inputs
                 .iter()
@@ -697,14 +705,16 @@ pub(super) fn render(
                     common.kind
                 ));
             }
-            let steps = if !categories.is_empty() {
-                categories.len()
-            } else {
-                inputs.iter().map(|(_, v)| v.len()).max().unwrap_or(0)
-            };
-            if steps < 2 {
+            let max_len = inputs.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+            if max_len < 2 {
                 return Err(format!(
                     "{} charts require at least 2 time steps",
+                    common.kind
+                ));
+            }
+            if !categories.is_empty() && inputs.iter().any(|(_, v)| v.len() != categories.len()) {
+                return Err(format!(
+                    "{} series values must match the chart categories",
                     common.kind
                 ));
             }

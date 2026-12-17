@@ -209,7 +209,7 @@ fn lint_detects_structural_and_accessibility_rules_without_false_positives() {
         "[](https://example.com) [こちら](https://example.com) [![代替テキスト](a.png)](https://example.com)\n\n",
         "![](no-alt.png)\n\n",
         "```mermaid\nflowchart LR\n  A --> B\n```\n\n",
-        "```mermaid layout=source\nflowchart LR\n  A --> B\n```\n\n",
+        "```trace-waterfall layout=source\nspans:\n  - { id: a, name: req, start_ms: 0, duration_ms: 5 }\n```\n\n",
         "| 見出し1 <!-- colspan:2 --> | | |\n",
         "| --- | --- | --- |\n",
         "| a | b | c |\n\n",
@@ -237,7 +237,7 @@ fn lint_detects_structural_and_accessibility_rules_without_false_positives() {
         rules.iter().filter(|&&r| r == "missing-image-alt").count(),
         1
     );
-    // Only the visual mermaid fence without alt should trigger (not layout=source).
+    // Only the visual mermaid fence without alt should trigger (not trace-waterfall layout=source).
     assert_eq!(
         rules
             .iter()

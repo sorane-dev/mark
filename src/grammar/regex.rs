@@ -110,13 +110,36 @@ fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {
     if let Some(slash) = trimmed.rfind('/')
         && slash > 0
         && !is_escaped(trimmed, slash)
-        && trimmed[slash + 1..]
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic())
+        && is_valid_regex_flags(&trimmed[slash + 1..])
     {
         return (&trimmed[1..slash], &trimmed[slash + 1..]);
     }
     (trimmed, "")
+}
+
+fn is_valid_regex_flags(flags: &str) -> bool {
+    let mut seen = 0u16;
+    for b in flags.bytes() {
+        let bit = match b {
+            b'd' => 0,
+            b'g' => 1,
+            b'i' => 2,
+            b'm' => 3,
+            b's' => 4,
+            b'u' => 5,
+            b'v' => 6,
+            b'y' => 7,
+            b'x' => 8,
+            b'U' => 9,
+            b'a' => 10,
+            _ => return false,
+        };
+        if (seen & (1 << bit)) != 0 {
+            return false;
+        }
+        seen |= 1 << bit;
+    }
+    true
 }
 
 fn is_escaped(text: &str, idx: usize) -> bool {
@@ -260,6 +283,9 @@ impl Parser {
             }
             'u' if self.peek() == Some('{') => {
                 let code = self.read_braced()?;
+                if !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("expected hexadecimal digit in regex \\u{...} escape".into());
+                }
                 Box::new(Terminal::new(format!("\\u{{{code}}}")))
             }
             'u' => {
@@ -318,7 +344,23 @@ impl Parser {
                 return Ok(Box::new(NonTerminal::new(label)));
             }
             first = false;
-            if ch == '\\' {
+            if ch == '[' && matches!(self.peek(), Some(':' | '=' | '.')) {
+                let delim = self.next().expect("checked peek");
+                raw.push('[');
+                raw.push(delim);
+                let mut closed = false;
+                while let Some(inner) = self.next() {
+                    raw.push(inner);
+                    if inner == delim && self.peek() == Some(']') {
+                        raw.push(self.next().expect("checked peek"));
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Err("unclosed POSIX bracket expression in regex character class".into());
+                }
+            } else if ch == '\\' {
                 let escaped = self.next().ok_or("trailing backslash in character class")?;
                 raw.push('\\');
                 raw.push(escaped);
@@ -372,6 +414,7 @@ impl Parser {
                     return Err("expected '<' after '(?P' in regex".into());
                 }
                 let name = self.read_until('>')?;
+                self.next_group += 1;
                 Ok(Some(format!("group: {name}")))
             }
             Some('<') => {
@@ -387,6 +430,7 @@ impl Parser {
                     }
                     _ => {
                         let name = self.read_until('>')?;
+                        self.next_group += 1;
                         Ok(Some(format!("group: {name}")))
                     }
                 }
@@ -399,6 +443,9 @@ impl Parser {
                         return Ok(Some(format!("flags: {flags}")));
                     }
                     if ch == ')' {
+                        if flags.is_empty() {
+                            return Err("empty inline flags '(?)' in regex".into());
+                        }
                         return Ok(Some(format!("inline flags: {flags}")));
                     }
                     if ch.is_ascii_alphanumeric() || ch == '-' {
@@ -488,7 +535,7 @@ impl Parser {
                 Comment::new(format!("at least {n}{lazy}")),
             )),
         };
-        Ok(if min == 0 && max != Some(0) && max.is_some() {
+        Ok(if min == 0 {
             Box::new(Optional::new(repeated))
         } else {
             repeated
@@ -496,33 +543,31 @@ impl Parser {
     }
 
     fn parse_brace_quantifier(&mut self) -> Result<(u32, Option<u32>), String> {
+        let parse_count = |s: &str, msg: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u32>().ok())
+                .flatten()
+                .ok_or_else(|| msg.to_owned())
+        };
         self.pos += 1; // '{'
         let mut raw = String::new();
         while let Some(ch) = self.next() {
             if ch == '}' {
                 let (min, max) = match raw.split_once(',') {
                     Some((lo, "")) => {
-                        let min = lo
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier count")?;
+                        let min = parse_count(lo, "invalid regex quantifier count")?;
                         (min, None)
                     }
                     Some((lo, hi)) => {
-                        let min = lo
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier lower bound")?;
-                        let max = hi
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier upper bound")?;
+                        let min = parse_count(lo, "invalid regex quantifier lower bound")?;
+                        let max = parse_count(hi, "invalid regex quantifier upper bound")?;
                         if max < min {
                             return Err("regex quantifier bounds are reversed".into());
                         }
                         (min, Some(max))
                     }
                     None => {
-                        let exact = raw
-                            .parse::<u32>()
-                            .map_err(|_| "invalid regex quantifier count")?;
+                        let exact = parse_count(&raw, "invalid regex quantifier count")?;
                         (exact, Some(exact))
                     }
                 };

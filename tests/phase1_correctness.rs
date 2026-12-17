@@ -808,3 +808,369 @@ fn cli_phase1_2_3_flags_vars_precedence_includes_and_collisions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fence_phase1_2_4a_svg_gating_csv_diagnostic_bom_alt_and_visual_checks() {
+    assert!(sorane_mark::render_fence_svg("openapi: '3.0.0'", "openapi src=spec.yaml").is_none());
+    assert!(sorane_mark::render_fence_svg(&"x".repeat(70_000), "browser html").is_none());
+
+    let csv_bad = render(
+        "```csv layout=bogus\na,b\n1,2\n```\n",
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        csv_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == sorane_mark::DiagnosticKind::InvalidStructuredPreview),
+        "{:?}",
+        csv_bad.diagnostics
+    );
+
+    #[cfg(feature = "diagrams")]
+    {
+        let bom_mermaid = "```mermaid\n\u{feff}%% alt: Flow\ngraph TD\nA-->B\n```\n";
+        let bom_report = lint(
+            bom_mermaid,
+            &RenderOptions::default(),
+            &LintOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            !bom_report
+                .issues
+                .iter()
+                .any(|i| i.rule == "missing-diagram-alt"),
+            "{:?}",
+            bom_report.issues
+        );
+
+        let dbml_table = "```dbml table=users\nTable users { id int [pk] }\n```\n";
+        let dbml_report = lint(
+            dbml_table,
+            &RenderOptions::default(),
+            &LintOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            !dbml_report
+                .issues
+                .iter()
+                .any(|i| i.rule == "missing-diagram-alt"),
+            "{:?}",
+            dbml_report.issues
+        );
+
+        let mermaid_table_attr = "```mermaid layout=table\ngraph TD\nA-->B\n```\n";
+        let mermaid_report = lint(
+            mermaid_table_attr,
+            &RenderOptions::default(),
+            &LintOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            mermaid_report
+                .issues
+                .iter()
+                .any(|i| i.rule == "missing-diagram-alt"),
+            "{:?}",
+            mermaid_report.issues
+        );
+    }
+
+    #[cfg(feature = "maps")]
+    {
+        let gpx = "<gpx version=\"1.1\"><trk><trkseg><trkpt lat=\"35.0\" lon=\"135.0\"><ele>10</ele></trkpt><trkpt lat=\"35.01\" lon=\"135.01\"><ele>50</ele></trkpt></trkseg></trk></gpx>";
+        let svg = sorane_mark::render_fence_svg(gpx, "gpx preview view=profile")
+            .unwrap()
+            .unwrap();
+        assert_eq!(svg.alt, "GPX elevation profile");
+    }
+}
+
+#[cfg(feature = "plantuml")]
+#[test]
+fn plantuml_phase1_2_4a_empty_ditaa_background_strips_white_canvas() {
+    let empty_bg = "@startditaa background=\n+---+\n| A |\n+---+\n@endditaa";
+    let svg_empty = sorane_mark::render_fence_svg(empty_bg, "plantuml")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(!svg_empty.contains("fill=\"#ffffff\""), "{svg_empty}");
+    assert!(!svg_empty.contains("fill=\"white\""), "{svg_empty}");
+    assert!(
+        svg_empty.contains("data-ditaa-shape=\"rect\""),
+        "{svg_empty}"
+    );
+}
+
+#[cfg(feature = "grammars")]
+#[test]
+fn regex_phase1_2_4a_repeat_bypass_group_numbering_posix_path_and_validation() {
+    let star = sorane_mark::render_fence_svg("a*", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    let open_brace = sorane_mark::render_fence_svg("a{0,}", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    let plus = sorane_mark::render_fence_svg("a+", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(star.contains("0 or more"), "{star}");
+    assert!(open_brace.contains("0 or more"), "{open_brace}");
+    assert!(
+        star.matches("<path").count() > plus.matches("<path").count(),
+        "expected bypass track in Optional::new(Repeat):\n{star}"
+    );
+    assert_eq!(star, open_brace);
+
+    let named = sorane_mark::render_fence_svg(r"(?<year>\d{4})-(\d{2})-\2", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(named.contains("group: year"), "{named}");
+    assert!(named.contains("group #2"), "{named}");
+    assert!(!named.contains("group #1"), "{named}");
+
+    let posix = sorane_mark::render_fence_svg("[[:alpha:]]", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(posix.contains("one of [[:alpha:]]"), "{posix}");
+    let posix_tail = sorane_mark::render_fence_svg("[[:digit:]_]", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(posix_tail.contains("one of [[:digit:]_]"), "{posix_tail}");
+
+    let path_rx = sorane_mark::render_fence_svg("/api/v1/users", "regex preview")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(path_rx.contains("/api/v1/users"), "{path_rx}");
+    assert!(!path_rx.contains("flags: users"), "{path_rx}");
+
+    for invalid in ["(?)", r"\u{xyz}", "a{+3}", "[[:alpha:]"] {
+        assert!(
+            sorane_mark::render_fence_svg(invalid, "regex preview")
+                .unwrap()
+                .is_err(),
+            "expected error for {invalid}"
+        );
+    }
+}
+
+#[cfg(feature = "browser-mockups")]
+#[test]
+fn browser_phase1_2_4a_rejects_html_css_bypasses_and_renders_plain_blank_lines() {
+    for payload in [
+        r#"<style title="a>">body{background:url(https://evil.org/x.png)}</style><main>x</main>"#,
+        r#"<style>/* </stylex */ body{background:url(https://evil.org/x.png)}</style><main>x</main>"#,
+        r#"<div style = "background:url(https://evil.org/x.png)">x</div>"#,
+        r#"<div style="background:&#117;rl(https://evil.org/x.png)">x</div>"#,
+        r#"<a href="javascript&#58;alert(1)">x</a>"#,
+    ] {
+        assert!(
+            sorane_mark::render_fence(payload, "browser html")
+                .unwrap()
+                .is_err(),
+            "expected rejection for {payload}"
+        );
+    }
+
+    assert!(
+        sorane_mark::render_fence("https://example.org\n\nPara 1\n\nPara 2", "browser")
+            .unwrap()
+            .is_ok()
+    );
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn ascii_chart_and_bpmn_phase1_2_4a_fixes() {
+    // ASCII packet-dsl quoting & multi-line packet separator consistency.
+    let dsl = concat!(
+        "0-7: \"path\\\\\" # comment\n",
+        "8-15: Alice's ID # sender\n",
+        "16-23: \"A \\\"quoted\\\" field\"\n",
+    );
+    let dsl_svg = sorane_mark::render_fence_svg(dsl, "bitfield")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(dsl_svg.contains("path\\"), "{dsl_svg}");
+    assert!(
+        dsl_svg.contains("Alice&#39;s ID") || dsl_svg.contains("Alice's ID"),
+        "{dsl_svg}"
+    );
+    assert!(
+        dsl_svg.contains("A &quot;quoted&quot; field") || dsl_svg.contains("A \"quoted\" field"),
+        "{dsl_svg}"
+    );
+    assert!(!dsl_svg.contains("comment"), "{dsl_svg}");
+    assert!(!dsl_svg.contains("sender"), "{dsl_svg}");
+
+    let bad_packet = concat!(
+        "0 1 2 3 4 5 6 7\n",
+        "+-+-+-+-+-+-+-+-+\n",
+        "|   Top Label   |\n",
+        "| Left  | Right |\n",
+        "+-+-+-+-+-+-+-+-+",
+    );
+    assert!(
+        sorane_mark::render_fence_svg(bad_packet, "packet")
+            .unwrap()
+            .is_err()
+    );
+
+    // Chart stat height includes title/subtitle; series lengths match categories.
+    let stat_plain = sorane_mark::render_fence_svg(
+        "type: stat\nitems:\n  - { label: Latency, value: 42, unit: ms }\n",
+        "chart",
+    )
+    .unwrap()
+    .unwrap()
+    .svg;
+    let stat_titled = sorane_mark::render_fence_svg(
+        "type: stat\ntitle: Service KPIs\nsubtitle: Last 24h\nitems:\n  - { label: Latency, value: 42, unit: ms }\n",
+        "chart",
+    )
+    .unwrap()
+    .unwrap()
+    .svg;
+    let extract_height = |svg: &str| -> f64 {
+        let pos = svg.find("height=\"").unwrap() + 8;
+        let end = svg[pos..].find('"').unwrap();
+        svg[pos..pos + end].parse().unwrap()
+    };
+    assert!(
+        extract_height(&stat_titled) > extract_height(&stat_plain),
+        "titled={stat_titled}\nplain={stat_plain}"
+    );
+
+    for bad_chart in [
+        "type: polar-bar\ncategories: [APAC, EMEA]\nseries:\n  - P95: [32, 48, 99, 120]\n",
+        "type: parallel\ncategories: [A, B]\nseries:\n  - S: [1, 2, 3, 4]\n",
+        "type: parallel\ncategories: [A, B, C]\nseries:\n  - S: [1]\n",
+        "type: theme-river\ncategories: [Q1, Q2, Q3]\nseries:\n  - Web: [40]\n",
+        "type: theme-river\ncategories: [Q1, Q2]\nseries:\n  - Web: [10, 20, 30]\n",
+    ] {
+        assert!(
+            sorane_mark::render_fence_svg(bad_chart, "chart")
+                .unwrap()
+                .is_err(),
+            "expected error for {bad_chart}"
+        );
+    }
+
+    // BPMN XML & dark-theme YAML fixes.
+    let xml = concat!(
+        r#"<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" "#,
+        r#"xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" "#,
+        r#"xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" "#,
+        r#"xmlns:di="http://www.omg.org/spec/DD/20100524/DI">"#,
+        r#"<process id="p" name="P">"#,
+        r#"<userTask id="t1" name="Step 1"/>"#,
+        r#"<userTask id="t2" name="Step 2"/>"#,
+        r#"<subProcess id="sub1" name="Collapsed Big"/>"#,
+        r#"<dataStoreReference id="ds1" name="TinyDB"/>"#,
+        r#"<textAnnotation id="note1"><text>SLA: 24 hours</text></textAnnotation>"#,
+        r#"<sequenceFlow id="f1" sourceRef="t1" targetRef="t2" name="  "><conditionExpression>   </conditionExpression></sequenceFlow>"#,
+        r#"<association id="a1" sourceRef="t1" targetRef="note1" associationDirection="Both"/>"#,
+        r#"</process>"#,
+        r#"<bpmndi:BPMNDiagram><bpmndi:BPMNPlane bpmnElement="p">"#,
+        r#"<bpmndi:BPMNShape bpmnElement="t1"><dc:Bounds x="20" y="20" width="100" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="t2"><dc:Bounds x="200" y="20" width="100" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="sub1" isExpanded="false"><dc:Bounds x="20" y="100" width="180" height="120"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="ds1"><dc:Bounds x="240" y="100" width="20" height="4"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNShape bpmnElement="note1"><dc:Bounds x="20" y="240" width="140" height="50"/></bpmndi:BPMNShape>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="f1"><di:waypoint x="120" y="45"/><di:waypoint x="200" y="45"/></bpmndi:BPMNEdge>"#,
+        r#"<bpmndi:BPMNEdge bpmnElement="a1"><di:waypoint x="70" y="70"/><di:waypoint x="70" y="240"/></bpmndi:BPMNEdge>"#,
+        r#"</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></definitions>"#,
+    );
+    let bpmn_svg = sorane_mark::render_fence_svg(xml, "bpmn")
+        .unwrap()
+        .unwrap()
+        .svg;
+    assert!(bpmn_svg.contains("SLA: 24 hours"), "{bpmn_svg}");
+    assert!(bpmn_svg.contains(">+</text>"), "{bpmn_svg}");
+    assert!(
+        bpmn_svg.contains("marker-start=\"url(#arrow-open-start)\""),
+        "{bpmn_svg}"
+    );
+    assert!(
+        !bpmn_svg.contains("url(#cond-diamond)"),
+        "blank conditionExpression drew #cond-diamond: {bpmn_svg}"
+    );
+    assert!(bpmn_svg.contains("ry=\"1\""), "{bpmn_svg}");
+    assert!(bpmn_svg.contains("M240,101 L240,103"), "{bpmn_svg}");
+
+    let dark = sorane_mark::Theme::dark();
+    let bpmn_yaml = concat!(
+        "process: { id: p, name: P }\n",
+        "nodes:\n",
+        "  - { id: e, type: intermediateCatchEvent, name: Wait }\n",
+        "  - { id: g, type: exclusiveGateway, name: Ok? }\n",
+        "flows:\n",
+        "  - { from: e, to: g }\n",
+    );
+    let dark_yaml_svg = sorane_mark::render_fence_svg_with_theme(bpmn_yaml, "bpmn-yaml", &dark)
+        .unwrap()
+        .unwrap()
+        .svg
+        .to_ascii_lowercase();
+    assert!(!dark_yaml_svg.contains("#fef3c7"), "{dark_yaml_svg}");
+    assert!(!dark_yaml_svg.contains("#fffbeb"), "{dark_yaml_svg}");
+}
+
+#[test]
+fn transcript_phase1_2_4a_speaker_entities_srt_dots_ids_times_and_closing_tags() {
+    let vtt_speaker = "WEBVTT\n\n00:00.000 --> 00:01.000\n<v R&amp;D>Hello</v>";
+    let html_speaker = sorane_mark::render_fence(vtt_speaker, "webvtt preview speaker=\"R&D\"")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_speaker.contains("<span class=\"transcript-speaker\">R&amp;D:</span>"),
+        "{html_speaker}"
+    );
+    assert!(!html_speaker.contains("R&amp;amp;D"), "{html_speaker}");
+
+    let srt_dots = "1\n00:00:01,000 --> 00:00:02,000\nSee <i.e.> example";
+    let html_srt = sorane_mark::render_fence(srt_dots, "srt preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_srt.contains("See &lt;i.e.&gt; example"), "{html_srt}");
+    assert!(!html_srt.contains("<i>"), "{html_srt}");
+
+    let dup_ids = "WEBVTT\n\nch1\n00:00.000 --> 00:01.000\nA\n\nch1 \n00:01.000 --> 00:02.000\nB";
+    assert!(
+        sorane_mark::render_fence(dup_ids, "webvtt preview")
+            .unwrap()
+            .is_err()
+    );
+
+    let tight_vtt = "WEBVTT\n\n00:00.000-->00:01.000\nHi";
+    assert!(
+        sorane_mark::render_fence(tight_vtt, "webvtt preview")
+            .unwrap()
+            .is_ok()
+    );
+
+    let extra_arrow = "WEBVTT\n\n00:00.000 --> 00:01.000 --> 00:02.000\nHi";
+    assert!(
+        sorane_mark::render_fence(extra_arrow, "webvtt preview")
+            .unwrap()
+            .is_err()
+    );
+
+    let ws_close = "1\n00:00:01,000 --> 00:00:02,000\n<b>bold</b > plain";
+    let html_close = sorane_mark::render_fence(ws_close, "srt preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_close.contains("<b>bold</b> plain"), "{html_close}");
+    assert!(!html_close.contains("&lt;/b &gt;"), "{html_close}");
+}
