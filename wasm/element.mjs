@@ -108,7 +108,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set markdown(value) {
     this.#markdown = value == null ? null : String(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get options() {
@@ -117,7 +117,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set options(value) {
     this.#options = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get theme() {
@@ -127,7 +127,7 @@ export class SoraneMarkElement extends BaseElement {
   set theme(value) {
     this.#theme = value == null ? null : String(value);
     this.#syncMediaListener();
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get themeYaml() {
@@ -135,8 +135,8 @@ export class SoraneMarkElement extends BaseElement {
   }
 
   set themeYaml(value) {
-    this.#themeYaml = value ?? null;
-    void this.render();
+    this.#themeYaml = value == null ? null : String(value);
+    this.render().catch(() => {});
   }
 
   get themeTokens() {
@@ -145,7 +145,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set themeTokens(value) {
     this.#themeTokens = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get highlight() {
@@ -154,7 +154,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set highlight(value) {
     this.#highlight = value == null ? null : Boolean(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get targets() {
@@ -169,7 +169,7 @@ export class SoraneMarkElement extends BaseElement {
     } else {
       this.#targets = String(value);
     }
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get preserveSpeakerNotes() {
@@ -178,7 +178,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set preserveSpeakerNotes(value) {
     this.#preserveSpeakerNotes = value == null ? null : Boolean(value);
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get extensions() {
@@ -187,7 +187,7 @@ export class SoraneMarkElement extends BaseElement {
 
   set extensions(value) {
     this.#extensions = value ?? null;
-    void this.render();
+    this.render().catch(() => {});
   }
 
   get document() {
@@ -196,17 +196,18 @@ export class SoraneMarkElement extends BaseElement {
 
   connectedCallback() {
     this.#syncMediaListener();
-    void this.render();
+    this.render().catch(() => {});
   }
 
   disconnectedCallback() {
+    ++this.#seq;
     this.#syncMediaListener();
   }
 
   attributeChangedCallback() {
     this.#syncMediaListener();
     if (this.isConnected) {
-      void this.render();
+      this.render().catch(() => {});
     }
   }
 
@@ -299,7 +300,7 @@ export class SoraneMarkElement extends BaseElement {
       const mq = globalThis.matchMedia("(prefers-color-scheme: dark)");
       const handler = () => {
         if (this.isConnected) {
-          void this.render();
+          this.render().catch(() => {});
         }
       };
       if (typeof mq.addEventListener === "function") {
@@ -375,6 +376,10 @@ export class SoraneMarkElement extends BaseElement {
       return null;
     }
     const seq = ++this.#seq;
+    await Promise.resolve();
+    if (seq !== this.#seq || (!this.isConnected && !this.#container)) {
+      return null;
+    }
     const source = this.#sourceMarkdown();
     const optionsJson = this.#effectiveOptionsJson();
     const { yaml: themeYaml, dataTheme } = this.#effectiveTheme();

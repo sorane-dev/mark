@@ -95,7 +95,7 @@ pub fn resolve_markdown(
     if !fm.ends_with('\n') {
         out.push('\n');
     }
-    if !fm.ends_with("\n\n") {
+    if !fm.ends_with("\n\n") && !fm.ends_with("\r\n\r\n") {
         out.push('\n');
     }
     out.push_str(&body);

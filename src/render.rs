@@ -39,7 +39,11 @@ pub(crate) fn parser(source: &str) -> Parser<'_> {
 
 pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
     let events = parser(source).into_offset_iter();
-    if source.contains("<kbd>") {
+    if source
+        .as_bytes()
+        .windows(5)
+        .any(|w| w.eq_ignore_ascii_case(b"<kbd>"))
+    {
         crate::inline::keycaps(events)
     } else {
         events.collect()
@@ -47,11 +51,32 @@ pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
 }
 
 type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
+pub(crate) type KeyedFenceRenderer<'a> =
+    dyn FnMut(&str, usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;
+
+pub(crate) fn fence_key(table_depth: usize, event_start: Option<usize>) -> String {
+    match (table_depth, event_start) {
+        (0, None) => "ext:0".to_owned(),
+        (0, Some(pos)) => format!("pos:{pos}"),
+        (depth, None) => format!("nested:{depth}:ext:0"),
+        (depth, Some(pos)) => format!("nested:{depth}:{pos}"),
+    }
+}
 
 pub(crate) fn document<'f>(
     source: &str,
     options: &RenderOptions,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &mut FenceRenderer<'f>,
+) -> Result<Document, MetadataError> {
+    document_with_keys(source, options, &mut |_, offset, src, info| {
+        fences(offset, src, info)
+    })
+}
+
+pub(crate) fn document_with_keys(
+    source: &str,
+    options: &RenderOptions,
+    fences: &mut KeyedFenceRenderer<'_>,
 ) -> Result<Document, MetadataError> {
     let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
     Ok(document_at_depth(
@@ -59,11 +84,11 @@ pub(crate) fn document<'f>(
     ))
 }
 
-fn document_at_depth<'f>(
+fn document_at_depth<'r, 'f>(
     body: &SelectedBody<'_>,
     metadata: Option<Metadata>,
     options: &RenderOptions,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &'r mut KeyedFenceRenderer<'f>,
     table_depth: usize,
     review: Review,
 ) -> Document {
@@ -90,7 +115,14 @@ fn document_at_depth<'f>(
         body.original(normalized.original(offset))
     })
     .load(
-        |input| fences(input.offset, &input.source, &input.info),
+        |input| {
+            fences(
+                &fence_key(table_depth, input.event_start),
+                input.offset,
+                &input.source,
+                &input.info,
+            )
+        },
         &mut diagnostics,
     );
     let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
@@ -226,6 +258,7 @@ fn document_at_depth<'f>(
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 #[derive(serde::Serialize)]
 pub(crate) struct FenceRequest {
+    key: String,
     offset: usize,
     module: &'static str,
     info: String,
@@ -254,6 +287,7 @@ pub(crate) fn fence_requests(
         .inputs
         .into_iter()
         .map(|input| FenceRequest {
+            key: fence_key(0, input.event_start),
             offset: input.offset,
             module: crate::fence::FenceModule::References.name(),
             info: input.info,
@@ -280,6 +314,7 @@ pub(crate) fn fence_requests(
             }
         }
         requests.push(FenceRequest {
+            key: fence_key(0, Some(range.start)),
             offset: body.original(normalized.original(range.start)),
             module: module.name(),
             info: info.into_string(),
@@ -293,6 +328,7 @@ pub(crate) fn fence_requests(
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 #[derive(serde::Serialize)]
 pub(crate) struct AllFenceRequest {
+    key: String,
     offset: usize,
     module: Option<&'static str>,
     language: String,
@@ -329,6 +365,7 @@ pub(crate) fn all_fence_requests(
                 .unwrap_or_default()
                 .to_owned();
             AllFenceRequest {
+                key: fence_key(0, input.event_start),
                 offset: input.offset,
                 module: Some(crate::fence::FenceModule::References.name()),
                 language,
@@ -362,6 +399,7 @@ pub(crate) fn all_fence_requests(
             continue;
         }
         requests.push(AllFenceRequest {
+            key: fence_key(0, Some(range.start)),
             offset: body.original(normalized.original(range.start)),
             module: crate::fence::FenceModule::for_info(&info).map(crate::fence::FenceModule::name),
             language: language.to_owned(),
@@ -373,7 +411,7 @@ pub(crate) fn all_fence_requests(
     Ok(requests)
 }
 
-struct Renderer<'a, 'f> {
+struct Renderer<'a, 'r, 'f> {
     source: &'a str,
     body: &'a SelectedBody<'a>,
     normalized: &'a crate::myst::Normalized<'a>,
@@ -400,10 +438,10 @@ struct Renderer<'a, 'f> {
     citations: Citations,
     pending_dt: bool,
     in_dt_paragraph: bool,
-    fences: &'f mut FenceRenderer<'f>,
+    fences: &'r mut KeyedFenceRenderer<'f>,
 }
 
-impl<'a> Renderer<'a, '_> {
+impl<'a> Renderer<'a, '_, '_> {
     fn original(&self, offset: usize) -> usize {
         self.body.original(self.normalized.original(offset))
     }
@@ -682,7 +720,7 @@ impl<'a> Renderer<'a, '_> {
                         let academic = crate::bibliography::is_academic_fence(language);
                         let original = self.original(range.start);
                         let generated_myst = self.normalized.is_generated_fence(range.start);
-                        if academic && self.citations.consumed.contains(&original) {
+                        if academic && self.citations.consumed.contains(&range.start) {
                             rendered = Some(String::new());
                         } else if language == crate::bibliography::LEGACY
                             && self.source[..range.start].trim().is_empty()
@@ -707,7 +745,12 @@ impl<'a> Renderer<'a, '_> {
                             rendered = Some(format!("{markup}\n"));
                         } else if language != crate::bibliography::LEGACY
                             && !academic
-                            && let Some(result) = (self.fences)(original, &content, info)
+                            && let Some(result) = (self.fences)(
+                                &fence_key(self.table_depth, Some(range.start)),
+                                original,
+                                &content,
+                                info,
+                            )
                         {
                             match result {
                                 Ok(markup) => {

@@ -16,8 +16,10 @@ pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec
     let mut open = None;
     for (event, range) in events {
         match &event {
-            Event::InlineHtml(tag) if tag.as_ref() == "<kbd>" => open = Some(output.len()),
-            Event::InlineHtml(tag) if tag.as_ref() == "</kbd>" => {
+            Event::InlineHtml(tag) if tag.eq_ignore_ascii_case("<kbd>") => {
+                open = Some(output.len())
+            }
+            Event::InlineHtml(tag) if tag.eq_ignore_ascii_case("</kbd>") => {
                 if let Some(index) = open.take() {
                     let mut key = String::new();
                     for (item, _) in &output[index + 1..] {
@@ -276,8 +278,10 @@ pub(crate) fn web_url(url: CowStr<'_>) -> CowStr<'_> {
         return url;
     };
     if extension.eq_ignore_ascii_case(".md") {
-        format!("{}.html{suffix}", &path[..path.len() - 3]).into()
-    } else {
-        url
+        let stem = &path[..path.len() - 3];
+        if !stem.is_empty() && !stem.ends_with('/') {
+            return format!("{stem}.html{suffix}").into();
+        }
     }
+    url
 }

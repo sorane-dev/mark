@@ -438,10 +438,10 @@ pub fn format_sheet_plain_text(spec: &SheetSpec) -> String {
         append_panel_text(&mut out, sidebar);
     }
     for col in &spec.cols {
-        append_col_text(&mut out, col);
+        append_col_text(&mut out, col, 0);
     }
     for row in &spec.rows {
-        append_row_text(&mut out, row);
+        append_row_text(&mut out, row, 0);
     }
     for note in spec.notes.iter().chain(spec.note.iter()) {
         let _ = write!(out, "\n注記: {note}");
@@ -464,16 +464,22 @@ fn append_panel_text(out: &mut String, panel: &SheetPanel) {
     }
 }
 
-fn append_row_text(out: &mut String, row: &SheetRow) {
+fn append_row_text(out: &mut String, row: &SheetRow, depth: usize) {
+    if depth >= MAX_SHEET_DEPTH {
+        return;
+    }
     if let Some(banner) = &row.banner {
         let _ = write!(out, "\n== {} ==", banner.text);
     }
     for col in &row.cols {
-        append_col_text(out, col);
+        append_col_text(out, col, depth);
     }
 }
 
-fn append_col_text(out: &mut String, col: &SheetCol) {
+fn append_col_text(out: &mut String, col: &SheetCol, depth: usize) {
+    if depth >= MAX_SHEET_DEPTH {
+        return;
+    }
     if let Some(title) = &col.title {
         let _ = write!(out, "\n■ {title}");
         if let Some(badge) = &col.badge {
@@ -487,7 +493,7 @@ fn append_col_text(out: &mut String, col: &SheetCol) {
         append_panel_text(out, panel);
     }
     for row in &col.rows {
-        append_row_text(out, row);
+        append_row_text(out, row, depth + 1);
     }
     if let Some(cmp) = &col.compare {
         if let Some(t) = &cmp.before.title {
@@ -496,11 +502,17 @@ fn append_col_text(out: &mut String, col: &SheetCol) {
         for item in &cmp.before.items {
             let _ = write!(out, "\n・ {item}");
         }
+        if let Some(note) = &cmp.before.note {
+            let _ = write!(out, "\n  {note}");
+        }
         if let Some(t) = &cmp.after.title {
             let _ = write!(out, "\n[After] {t}");
         }
         for item in &cmp.after.items {
             let _ = write!(out, "\n・ {item}");
+        }
+        if let Some(note) = &cmp.after.note {
+            let _ = write!(out, "\n  {note}");
         }
     }
     if let Some(img) = &col.image

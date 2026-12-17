@@ -100,12 +100,13 @@ async function renderFences(core, source, optionsJson, diagramTokens, extensions
 
   const cache = extensions?.cache;
   const entries = (await Promise.all(requests.map(async (request) => {
+    const resultKey = request.key ?? String(request.offset);
     const language = request.language ?? request.info.split(/\s+/, 1)[0] ?? "";
     const key = cache ? core.fence_cache_key(request.source, request.info, diagramTokens ?? undefined) : undefined;
     if (key !== undefined) {
       const cached = cache.get(key);
       if (typeof cached === "string") {
-        return [request.offset, cached];
+        return [resultKey, cached];
       }
     }
     if (hasCustom) {
@@ -120,12 +121,10 @@ async function renderFences(core, source, optionsJson, diagramTokens, extensions
         });
         if (typeof customHtml === "string") {
           if (key !== undefined) cache.set(key, customHtml);
-          return [request.offset, customHtml];
+          return [resultKey, customHtml];
         }
       } catch (error) {
-        return request.module
-          ? [request.offset, { error: error?.message ?? String(error) }]
-          : null;
+        return [resultKey, { error: error?.message ?? String(error) }];
       }
     }
     if (!request.module) {
@@ -139,9 +138,9 @@ async function renderFences(core, source, optionsJson, diagramTokens, extensions
       if (typeof html === "string" && key !== undefined) {
         cache.set(key, html);
       }
-      return [request.offset, html ?? null];
+      return [resultKey, html ?? null];
     } catch (error) {
-      return [request.offset, { error: error?.message ?? String(error) }];
+      return [resultKey, { error: error?.message ?? String(error) }];
     }
   }))).filter((entry) => entry !== null);
 

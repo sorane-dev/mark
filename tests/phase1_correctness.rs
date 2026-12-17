@@ -413,3 +413,197 @@ fn p1_7_citations_in_headings_and_auto_references_heading_align_with_analyze() {
         ja_lint.issues
     );
 }
+
+#[test]
+fn uppercase_kbd_tag_is_handled() {
+    let doc = sorane_mark::render(
+        "Press <KBD>Ctrl</KBD> + <KBD>K</KBD>.\n",
+        &sorane_mark::RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(!doc.html.contains("<KBD>"));
+    assert!(doc.html.contains("<code>[Ctrl]</code>"));
+    assert!(doc.html.contains("<code>[K]</code>"));
+}
+
+#[test]
+fn dotfile_md_link_is_not_rewritten_to_empty_stem() {
+    let doc =
+        sorane_mark::render("[dot](dir/.md)\n", &sorane_mark::RenderOptions::default()).unwrap();
+    assert!(doc.html.contains(r#"href="dir/.md""#));
+}
+
+#[test]
+fn mixed_case_note_link_strips_md_and_replaces_existing_fragment() {
+    let mut opts = sorane_mark::RenderOptions::default();
+    let mut headings = std::collections::BTreeMap::new();
+    headings.insert("intro".into(), "intro-id".into());
+    opts.note_links.insert(
+        "Notes/Guide".into(),
+        sorane_mark::NoteLink {
+            href: "/notes/guide#old".into(),
+            headings,
+        },
+    );
+    let doc = sorane_mark::render("See [[notes/guide.MD#intro]].\n", &opts).unwrap();
+    assert!(doc.html.contains(r#"href="/notes/guide#intro-id""#));
+    assert!(!doc.html.contains("#old#intro-id"));
+}
+
+#[test]
+fn chunk_tiny_max_chars_handles_multibyte_utf8_and_leading_pipe_free_tables() {
+    let multibyte = "日本語の最初の文です。二番目の文も日本語です。\n";
+    let chunks = sorane_mark::chunk(
+        multibyte,
+        &sorane_mark::RenderOptions::default(),
+        &sorane_mark::ChunkOptions {
+            max_chars: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!chunks.chunks.is_empty());
+
+    let table = "\
+Name | Value
+--- | ---
+Row 1 | Alpha value
+Row 2 | Beta value
+Row 3 | Gamma value
+Row 4 | Delta value
+Row 5 | Epsilon value
+";
+    let table_chunks = sorane_mark::chunk(
+        table,
+        &sorane_mark::RenderOptions::default(),
+        &sorane_mark::ChunkOptions {
+            max_chars: Some(55),
+            repeat_table_headers: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(table_chunks.chunks.len() >= 2);
+    assert!(table_chunks.chunks[1..].iter().all(
+        |chunk| chunk.markdown.contains("Name | Value") && chunk.markdown.contains("--- | ---")
+    ));
+}
+
+#[test]
+fn resolve_markdown_preserves_crlf_front_matter_blank_line() {
+    let src = "---\r\ntitle: Hello\r\n---\r\n\r\nBody\r\n";
+    let resolved = sorane_mark::resolve_markdown(
+        src,
+        &sorane_mark::RenderOptions::default(),
+        &sorane_mark::ResolveOptions {
+            include_front_matter: true,
+            normalize_blank_lines: true,
+        },
+    )
+    .unwrap();
+    assert!(!resolved.contains("---\r\n\r\n\n"));
+    assert_eq!(resolved, "---\r\ntitle: Hello\r\n---\r\n\nBody\r\n");
+}
+
+#[test]
+fn theme_accepts_uppercase_var_prefix_in_css_color() {
+    let yaml = "name: test\ncolors:\n  primary: VAR(--brand)\n";
+    let theme = sorane_mark::Theme::from_yaml_with_tokens(
+        yaml,
+        Some(sorane_mark::ThemeTokenSource::Css(
+            ":root { --brand: #123456; }",
+        )),
+    );
+    assert!(
+        theme.is_ok(),
+        "VAR(...) should be accepted cleanly: {theme:?}"
+    );
+}
+
+#[test]
+fn sheet_plain_text_bounds_recursion_and_emits_compare_notes() {
+    let mut deepest = sorane_mark::SheetCol {
+        title: Some("Too deep".into()),
+        items: vec!["hidden-at-depth-10".into()],
+        ..Default::default()
+    };
+    for depth in (0..10).rev() {
+        deepest = sorane_mark::SheetCol {
+            rows: vec![sorane_mark::SheetRow {
+                banner: Some(sorane_mark::SheetBanner {
+                    text: format!("depth-{depth}"),
+                    sub: None,
+                    color: None,
+                }),
+                cols: vec![deepest],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+    }
+    let spec = sorane_mark::SheetSpec {
+        cols: vec![
+            deepest,
+            sorane_mark::SheetCol {
+                compare: Some(sorane_mark::SheetCompare {
+                    before: sorane_mark::SheetCompareSide {
+                        title: Some("Old".into()),
+                        note: Some("Before caveat".into()),
+                        ..Default::default()
+                    },
+                    after: sorane_mark::SheetCompareSide {
+                        title: Some("New".into()),
+                        note: Some("After caveat".into()),
+                        ..Default::default()
+                    },
+                    arrow_label: None,
+                }),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let text = sorane_mark::format_sheet_plain_text(&spec);
+    assert!(text.contains("depth-0"));
+    assert!(!text.contains("hidden-at-depth-10"));
+    assert!(text.contains("Before caveat"));
+    assert!(text.contains("After caveat"));
+}
+
+#[cfg(feature = "references")]
+#[test]
+fn bibliography_supports_uppercase_extension_and_multiple_included_bib_blocks() {
+    let mut fm_opts = sorane_mark::RenderOptions::default();
+    fm_opts.bibliographies.insert(
+        "refs.BIB".into(),
+        "@article{smith2024,\n  author = {Smith},\n  title = {Upper},\n  year = {2024}\n}\n".into(),
+    );
+    let fm_doc = sorane_mark::render(
+        "---\nbibliography: refs.BIB\n---\n\nCited [@smith2024].\n",
+        &fm_opts,
+    )
+    .unwrap();
+    assert!(fm_doc.html.contains("Upper"));
+
+    let mut inc_opts = sorane_mark::RenderOptions::default();
+    inc_opts.includes.insert(
+        "bibs.md".into(),
+        "```bibtex\n@article{alpha2024,\n  author = {Alpha},\n  title = {First Work},\n  year = {2024}\n}\n```\n\n```bibtex\n@article{beta2025,\n  author = {Beta},\n  title = {Second Work},\n  year = {2025}\n}\n```\n"
+            .into(),
+    );
+    let inc_doc = sorane_mark::render(
+        "{{include:bibs.md}}\n\nSee [@alpha2024] and [@beta2025].\n",
+        &inc_opts,
+    )
+    .unwrap();
+    assert!(inc_doc.html.contains("First Work"));
+    assert!(inc_doc.html.contains("Second Work"));
+    assert!(!inc_doc.html.contains("@article{alpha2024"));
+    assert!(!inc_doc.html.contains("@article{beta2025"));
+}
+
+#[test]
+fn base_css_supports_shadow_host_and_light_bg_overrides() {
+    assert!(sorane_mark::BASE_CSS.contains(":host"));
+    assert!(sorane_mark::BASE_CSS.contains(r#"[data-bg="light"]"#));
+}

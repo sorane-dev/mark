@@ -155,7 +155,8 @@ impl Theme {
                 feature = "plantuml",
                 feature = "maps",
                 feature = "grammars",
-                feature = "canvases"
+                feature = "canvases",
+                feature = "browser-mockups"
             ),
             target_arch = "wasm32"
         )),

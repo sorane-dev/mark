@@ -462,12 +462,14 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 }
 .sorane-dual-dark { display: none; }
 @media (prefers-color-scheme: dark) {
-  .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
-  .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
+  .sorane-dual-light:not([data-theme="light"] .sorane-dual-light):not([data-bg="light"] .sorane-dual-light) { display: none; }
+  .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark):not([data-bg="light"] .sorane-dual-dark) { display: block; }
 }
-[data-theme="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
-[data-theme="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
-:root {
+[data-theme="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light):not([data-bg="light"] .sorane-dual-light),
+[data-bg="dark"] .sorane-dual-light:not([data-theme="light"] .sorane-dual-light) { display: none; }
+[data-theme="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark):not([data-bg="light"] .sorane-dual-dark),
+[data-bg="dark"] .sorane-dual-dark:not([data-theme="light"] .sorane-dual-dark) { display: block; }
+:root, :host {
   --sm-hl-kw: #9333ea;
   --sm-hl-ty: #0369a1;
   --sm-hl-str: #15803d;
@@ -483,7 +485,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
   --sm-hl-hdr: #0369a1;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not([data-bg="light"]),
+  :host(:not([data-theme="light"])) {
     --sm-hl-kw: #c084fc;
     --sm-hl-ty: #38bdf8;
     --sm-hl-str: #86efac;
@@ -499,7 +502,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
     --sm-hl-hdr: #7dd3fc;
   }
 }
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-bg="dark"] {
   --sm-hl-kw: #c084fc;
   --sm-hl-ty: #38bdf8;
   --sm-hl-str: #86efac;
@@ -513,6 +517,22 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
   --sm-hl-del: #fca5a5;
   --sm-hl-del-bg: rgba(248, 113, 113, .15);
   --sm-hl-hdr: #7dd3fc;
+}
+[data-theme="light"],
+[data-bg="light"] {
+  --sm-hl-kw: #9333ea;
+  --sm-hl-ty: #0369a1;
+  --sm-hl-str: #15803d;
+  --sm-hl-num: #b45309;
+  --sm-hl-cm: #64748b;
+  --sm-hl-fn: #1d4ed8;
+  --sm-hl-attr: #0f766e;
+  --sm-hl-tag: #be123c;
+  --sm-hl-add: #166534;
+  --sm-hl-add-bg: rgba(22, 163, 74, .12);
+  --sm-hl-del: #991b1b;
+  --sm-hl-del-bg: rgba(220, 38, 38, .12);
+  --sm-hl-hdr: #0369a1;
 }
 pre.sorane-code {
   overflow-x: auto;

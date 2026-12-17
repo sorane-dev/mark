@@ -574,7 +574,8 @@ fn split_long_line_at_sentence(line: &str, limit: usize) -> Vec<Range<usize>> {
         } else {
             strong_break.or(weak_break).unwrap_or(hard_end)
         };
-        let end = (pos + rel_end).max(pos + 1).min(line.len());
+        let min_end = pos + rest.chars().next().map_or(0, char::len_utf8);
+        let end = (pos + rel_end).max(min_end).min(line.len());
         out.push(pos..end);
         pos = end;
     }
@@ -587,7 +588,7 @@ fn pipe_table_header_prefix(block: &str) -> Option<String> {
     let second = lines.next()?;
     let t1 = first.trim();
     let t2 = second.trim();
-    if !t1.starts_with('|') || !t2.starts_with('|') {
+    if !t1.contains('|') || !t2.contains('|') {
         return None;
     }
     let is_delim = t2.trim_matches('|').split('|').all(|cell| {
