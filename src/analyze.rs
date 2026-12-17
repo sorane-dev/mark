@@ -3,7 +3,7 @@
 //! Pure, read-only document structure extraction for linting, tooling, and indexing.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
 };
 
@@ -280,7 +280,8 @@ pub(crate) fn analyze_internal<'a>(
         &mut diagnostics,
     );
     let crossrefs = CrossRefs::collect(&mut events, norm_source, metadata.as_ref());
-    let pre_policy_titles = crate::render::collect_policy_titles(&events);
+    let (policies, policy_titles) =
+        collect_policies_from_events(&events, &body, &normalized, &line_index);
     let mut anchors = Anchors::new(&events, norm_source, &normalized, options.heading_ids);
     anchors.explicit.extend(crossrefs.ids().cloned());
 
@@ -295,7 +296,7 @@ pub(crate) fn analyze_internal<'a>(
     let mut footnotes: BTreeMap<String, AnalyzedFootnote> = BTreeMap::new();
     let mut extra_anchors = HashSet::new();
 
-    for id in pre_policy_titles.keys() {
+    for id in policy_titles.keys() {
         let anchor = crate::policy::policy_anchor_id(id);
         anchors.used.insert(anchor.clone());
         extra_anchors.insert(anchor);
@@ -315,7 +316,9 @@ pub(crate) fn analyze_internal<'a>(
     let mut code_depth = 0usize;
     let mut footnote_ref_order: Vec<String> = Vec::new();
     let mut footnote_def_order: Vec<String> = Vec::new();
-    let mut footnote_ref_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut footnote_ref_counts: HashMap<String, usize> = HashMap::new();
+    let mut open_footnotes: Vec<(String, usize, usize)> = Vec::new();
+    let mut open_tables: Vec<(usize, usize)> = Vec::new();
 
     let mut index = 0usize;
     while index < events.len() {
@@ -523,39 +526,40 @@ pub(crate) fn analyze_internal<'a>(
                 index += 1;
             }
             Event::Start(Tag::FootnoteDefinition(label)) => {
-                let end_idx = find_matching_end(
-                    &events,
-                    index + 1,
-                    |e| matches!(e, Event::Start(Tag::FootnoteDefinition(_))),
-                    |e| matches!(e, Event::End(TagEnd::FootnoteDefinition)),
-                );
                 let key = label.to_lowercase();
-                if !footnote_def_order.contains(&key) {
-                    footnote_def_order.push(key.clone());
-                }
-                let span = map_range(
-                    &body,
-                    &normalized,
-                    &(range.start..events[end_idx].1.end),
-                    &line_index,
-                );
-                footnotes
+                let entry = footnotes
                     .entry(key.clone())
                     .or_insert_with(|| AnalyzedFootnote {
-                        label: key,
+                        label: key.clone(),
                         defined: Vec::new(),
                         references: Vec::new(),
-                    })
+                    });
+                if entry.defined.is_empty() {
+                    footnote_def_order.push(key.clone());
+                }
+                let def_idx = entry.defined.len();
+                entry
                     .defined
-                    .push(span);
+                    .push(map_range(&body, &normalized, range, &line_index));
+                open_footnotes.push((key, def_idx, range.start));
+                index += 1;
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                if let Some((key, def_idx, start_off)) = open_footnotes.pop()
+                    && let Some(entry) = footnotes.get_mut(&key)
+                {
+                    entry.defined[def_idx] =
+                        map_range(&body, &normalized, &(start_off..range.end), &line_index);
+                }
                 index += 1;
             }
             Event::FootnoteReference(label) if image_depth == 0 => {
                 let key = label.to_lowercase();
-                if !footnote_ref_order.contains(&key) {
+                let count = footnote_ref_counts.entry(key.clone()).or_insert(0);
+                if *count == 0 {
                     footnote_ref_order.push(key.clone());
                 }
-                *footnote_ref_counts.entry(key.clone()).or_insert(0) += 1;
+                *count += 1;
                 let span = map_range(&body, &normalized, range, &line_index);
                 footnotes
                     .entry(key.clone())
@@ -569,30 +573,24 @@ pub(crate) fn analyze_internal<'a>(
                 index += 1;
             }
             Event::Start(Tag::Table(_)) => {
-                let end_idx = find_matching_end(
-                    &events,
-                    index + 1,
-                    |e| matches!(e, Event::Start(Tag::Table(_))),
-                    |e| matches!(e, Event::End(TagEnd::Table)),
-                );
-                let table_span = map_range(
-                    &body,
-                    &normalized,
-                    &(range.start..events[end_idx].1.end),
-                    &line_index,
-                );
-                let header_cells = extract_table_header(
-                    &events[index + 1..end_idx],
-                    &body,
-                    &normalized,
-                    &line_index,
-                );
+                let header_cells =
+                    extract_table_header(&events[index + 1..], &body, &normalized, &line_index);
+                let table_idx = tables.len();
                 tables.push(AnalyzedTable {
                     header_cells,
-                    span: table_span,
+                    span: map_range(&body, &normalized, range, &line_index),
                 });
+                open_tables.push((table_idx, range.start));
                 index += 1;
             }
+            Event::End(TagEnd::Table) => {
+                if let Some((table_idx, start_off)) = open_tables.pop() {
+                    tables[table_idx].span =
+                        map_range(&body, &normalized, &(start_off..range.end), &line_index);
+                }
+                index += 1;
+            }
+
             Event::Code(code) if image_depth == 0 && link_depth == 0 => {
                 if local_links::role_prefix(&norm_source[..range.start])
                     && let Some(target) = Target::role(code)
@@ -718,17 +716,35 @@ pub(crate) fn analyze_internal<'a>(
         }
     }
 
+    let eof_end = events.last().map_or(0, |(_, r)| r.end);
+    for (key, def_idx, start_off) in open_footnotes.drain(..) {
+        if let Some(entry) = footnotes.get_mut(&key) {
+            entry.defined[def_idx] =
+                map_range(&body, &normalized, &(start_off..eof_end), &line_index);
+        }
+    }
+    for (table_idx, start_off) in open_tables.drain(..) {
+        tables[table_idx].span = map_range(&body, &normalized, &(start_off..eof_end), &line_index);
+    }
+
+    let mut open_headings: Vec<usize> = Vec::with_capacity(6);
     for i in 0..headings.len() {
         let level = headings[i].level;
-        headings[i].section_end = headings[i + 1..]
-            .iter()
-            .find(|next| next.level <= level)
-            .map_or(source.len(), |next| next.span.start);
+        let start = headings[i].span.start;
+        while let Some(&prev) = open_headings.last() {
+            if headings[prev].level >= level {
+                headings[prev].section_end = start;
+                open_headings.pop();
+            } else {
+                break;
+            }
+        }
+        open_headings.push(i);
     }
 
     let mut footnote_order = footnote_ref_order;
     for key in footnote_def_order {
-        if !footnote_order.contains(&key) {
+        if !footnote_ref_counts.contains_key(&key) {
             footnote_order.push(key);
         }
     }
@@ -741,24 +757,26 @@ pub(crate) fn analyze_internal<'a>(
         }
     }
 
-    let has_bib_marker = events.windows(3).any(|w| {
-        matches!(
-            w,
-            [
-                (Event::Start(Tag::Paragraph), _),
-                (Event::Text(text), _),
-                (Event::End(TagEnd::Paragraph), _)
-            ] if crate::bibliography::is_marker(text)
-        )
-    });
-    if citations.auto_heading && !citations.entries.is_empty() && !has_bib_marker {
-        let title = if crossrefs.japanese {
-            "参考文献"
-        } else {
-            "References"
-        };
-        let id = anchors.next(None, title);
-        extra_anchors.insert(id);
+    if citations.auto_heading && !citations.entries.is_empty() {
+        let has_bib_marker = events.windows(3).any(|w| {
+            matches!(
+                w,
+                [
+                    (Event::Start(Tag::Paragraph), _),
+                    (Event::Text(text), _),
+                    (Event::End(TagEnd::Paragraph), _)
+                ] if crate::bibliography::is_marker(text)
+            )
+        });
+        if !has_bib_marker {
+            let title = if crossrefs.japanese {
+                "参考文献"
+            } else {
+                "References"
+            };
+            let id = anchors.next(None, title);
+            extra_anchors.insert(id);
+        }
     }
 
     for (id, range) in crate::references::collect_numbered_labels(&events, &anchors.used) {
@@ -770,14 +788,6 @@ pub(crate) fn analyze_internal<'a>(
         });
     }
 
-    let policies = crate::policy::extract_policies_from_fences(&fences);
-    let mut policy_titles: BTreeMap<String, String> = BTreeMap::new();
-    for (item, _) in &policies {
-        extra_anchors.insert(crate::policy::policy_anchor_id(&item.id));
-        policy_titles
-            .entry(item.id.clone())
-            .or_insert_with(|| item.title.clone());
-    }
     if !policy_titles.is_empty() {
         for link in &mut links {
             if link.kind == LinkKind::CrossRef
@@ -817,6 +827,52 @@ pub(crate) fn analyze_internal<'a>(
         policies,
         policy_titles,
     })
+}
+
+fn collect_policies_from_events(
+    events: &[SpannedEvent<'_>],
+    body: &SelectedBody<'_>,
+    normalized: &myst::Normalized<'_>,
+    line_index: &LineIndex<'_>,
+) -> (
+    Vec<(crate::policy::PolicyItem, TextSpan)>,
+    BTreeMap<String, String>,
+) {
+    let mut policies = Vec::new();
+    let mut policy_titles = BTreeMap::new();
+    let mut index = 0usize;
+    while index < events.len() {
+        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), range) = &events[index] {
+            let lang = info.split_whitespace().next().unwrap_or_default();
+            if matches!(lang, "policy" | "policy-list") {
+                let mut content = String::new();
+                let mut end = index + 1;
+                while end < events.len() {
+                    match &events[end].0 {
+                        Event::Text(text) => content.push_str(text),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if let Ok(items) = crate::policy::parse_policy_fence(&content) {
+                    let end_idx = end.min(events.len().saturating_sub(1));
+                    let block_end = events[end_idx].1.end;
+                    let span = map_range(body, normalized, &(range.start..block_end), line_index);
+                    for item in items {
+                        policy_titles
+                            .entry(item.id.clone())
+                            .or_insert_with(|| item.title.clone());
+                        policies.push((item, span.clone()));
+                    }
+                }
+                index = end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    (policies, policy_titles)
 }
 
 fn map_range(
@@ -941,6 +997,7 @@ fn extract_table_header(
                 head_end = Some(i);
                 break;
             }
+            Event::End(TagEnd::Table) => break,
             _ => {}
         }
     }

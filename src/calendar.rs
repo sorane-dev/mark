@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt::Write,
+};
 
 use ical::{
     component::IcalComponent,
@@ -41,13 +44,13 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     let cst = IcalCst::parse(source).map_err(|error| error.to_string())?;
     let calendar = cst.decode();
     validate_calendar_components(&calendar.components, to)?;
-    let mut events: Vec<_> = calendar
+    if calendar
         .components
         .iter()
         .filter(|event| &*event.name == "VEVENT")
-        .cloned()
-        .collect();
-    if events.len() > 128 {
+        .count()
+        > 128
+    {
         return Err("calendar exceeds 128 events and overrides".into());
     }
     let zones = tzdb::zones(&calendar.components, to.year + 1);
@@ -69,50 +72,69 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     let end = zone
         .as_ref()
         .map_or(to.seconds(), |zone| zone.resolve(to).literal_instant(to));
-    // A cancellation may name its instance without providing a replacement start.
-    for event in &mut events {
-        if field(event, IcalPropKind::DtStart).is_none()
-            && let Some(identity) = field(event, IcalPropKind::RecurrenceId)
-            && !visible(event)
+    let zone_ids: HashSet<&str> = zones.iter().map(|z| z.id.as_str()).collect();
+    let mut groups: BTreeMap<String, Vec<IcalComponent<'_>>> = BTreeMap::new();
+    for mut event in calendar
+        .components
+        .into_iter()
+        .filter(|event| &*event.name == "VEVENT")
+    {
+        // A cancellation may name its instance without providing a replacement start.
+        let mut synthesized_dtstart = false;
+        if field(&event, IcalPropKind::DtStart).is_none()
+            && let Some(identity) = field(&event, IcalPropKind::RecurrenceId)
+            && !visible(&event)
         {
-            let mut start = identity.clone();
-            start.name = ical::prop::IcalPropName::Kind(IcalPropKind::DtStart);
-            event.props.push(start);
+            let mut start_prop = identity.clone();
+            start_prop.name = ical::prop::IcalPropName::Kind(IcalPropKind::DtStart);
+            event.props.push(start_prop);
+            synthesized_dtstart = true;
         }
-    }
-    let mut groups: BTreeMap<&str, Vec<&IcalComponent<'_>>> = BTreeMap::new();
-    for event in &events {
-        let uid = text(event, IcalPropKind::Uid)
+        let uid = text(&event, IcalPropKind::Uid)
             .filter(|uid| !uid.is_empty())
-            .ok_or("VEVENT needs a UID")?;
-        let anchor = field(event, IcalPropKind::DtStart).ok_or("VEVENT needs a DTSTART")?;
-        let start = match &anchor.value {
+            .ok_or("VEVENT needs a UID")?
+            .to_owned();
+        let anchor = field(&event, IcalPropKind::DtStart).ok_or("VEVENT needs a DTSTART")?;
+        let raw_start = match &anchor.value {
             IcalValue::Date(value) => value.0.as_ref(),
             IcalValue::DateTime(value) => value.0.as_ref(),
             _ => return Err("invalid DTSTART".into()),
         };
-        let dtstart = IcalRecurDateTime::parse(start).map_err(|_| "invalid DTSTART")?;
-        for prop in &event.props {
-            if let IcalValue::Recur(value) = &prop.value {
-                let rule =
-                    IcalRecurRule::parse(value.0.as_ref()).map_err(|error| error.to_string())?;
-                validate_recurrence(&rule, Some(dtstart), to.seconds())?;
+        let dtstart = IcalRecurDateTime::parse(raw_start).map_err(|_| "invalid DTSTART")?;
+        if synthesized_dtstart {
+            for prop in &event.props {
+                if let IcalValue::Recur(value) = &prop.value {
+                    let rule = IcalRecurRule::parse(value.0.as_ref())
+                        .map_err(|error| error.to_string())?;
+                    validate_recurrence(&rule, Some(dtstart), to.seconds())?;
+                }
             }
         }
-        if event.props.iter().flat_map(|prop| &prop.params).any(|param| {
-            matches!(param, IcalParam::TzId(id) if !zones.iter().any(|zone| zone.id == id.as_ref()))
-        }) {
+        if event
+            .props
+            .iter()
+            .flat_map(|prop| &prop.params)
+            .any(|param| matches!(param, IcalParam::TzId(id) if !zone_ids.contains(id.as_ref())))
+        {
             return Err("unknown event timezone".into());
         }
         groups.entry(uid).or_default().push(event);
     }
 
-    let mut rows = Vec::new();
+    struct RenderedRow<'a> {
+        occurrence: IcalRecurInstant,
+        start_local: IcalRecurDateTime,
+        summary: &'a str,
+        location: &'a str,
+        status: &'a str,
+        description: &'a str,
+    }
+
+    let mut rows: Vec<RenderedRow<'_>> = Vec::new();
     let mut scanned = 0;
-    for (uid, group) in groups {
+    for (uid, group) in &groups {
         let mut masters = group
             .iter()
-            .copied()
             .filter(|event| field(event, IcalPropKind::RecurrenceId).is_none());
         let event = masters
             .next()
@@ -120,19 +142,27 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
         if masters.next().is_some() {
             return Err("more than one master VEVENT with the same UID".into());
         }
-        if !visible(event) {
+        let master_fields = EventTextFields::extract(event);
+        if !master_fields.is_visible() {
             continue;
         }
-        let timeline = IcalRecurTimeline::of_uid(&events, uid, &zones);
-        let mut overrides = BTreeMap::new();
+        let timeline = IcalRecurTimeline::of_uid(group, uid, &zones);
+        let mut exact_overrides = BTreeMap::new();
+        let mut future_overrides = BTreeMap::new();
         for replacement in group {
             if let Some(rule) =
                 IcalRecurOverride::of_component(replacement, &timeline.set().zone, &zones)
-                && overrides
-                    .insert(rule.id, (rule.this_and_future, replacement))
-                    .is_some()
             {
-                return Err("duplicate RECURRENCE-ID".into());
+                if exact_overrides.contains_key(&rule.id) || future_overrides.contains_key(&rule.id)
+                {
+                    return Err("duplicate RECURRENCE-ID".into());
+                }
+                let fields = EventTextFields::extract(replacement);
+                if rule.this_and_future {
+                    future_overrides.insert(rule.id, fields);
+                } else {
+                    exact_overrides.insert(rule.id, fields);
+                }
             }
         }
         let range = if matches!(timeline.set().zone, IcalRecurZone::Floating) {
@@ -145,39 +175,43 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             if scanned > 512 {
                 return Err("calendar range exceeds 512 occurrences".into());
             }
-            let replacement = overrides
-                .get(&occurrence.id)
-                .or_else(|| {
-                    overrides
-                        .range(..occurrence.id)
-                        .rev()
-                        .map(|(_, entry)| entry)
-                        .find(|entry| entry.0)
-                })
-                .map(|(_, replacement)| *replacement);
-            if replacement.is_some_and(|replacement| !visible(replacement)) {
+            let replacement = exact_overrides.get(&occurrence.id).or_else(|| {
+                future_overrides
+                    .range(..occurrence.id)
+                    .next_back()
+                    .map(|(_, entry)| entry)
+            });
+            if replacement.is_some_and(|rep| !rep.is_visible()) {
                 continue;
             }
-            let detail = |name| {
-                replacement
-                    .and_then(|part| text(part, name))
-                    .or_else(|| text(event, name))
-            };
-            rows.push((
+            let start_local = local(
+                occurrence.start,
+                occurrence.date || occurrence.floating,
+                zone.as_ref(),
+            );
+            rows.push(RenderedRow {
                 occurrence,
-                detail(IcalPropKind::Summary).unwrap_or("Untitled event"),
-                detail(IcalPropKind::Location).unwrap_or(""),
-                detail(IcalPropKind::Status).unwrap_or(""),
-                detail(IcalPropKind::Description).unwrap_or(""),
-            ));
+                start_local,
+                summary: replacement
+                    .and_then(|rep| rep.summary)
+                    .or(master_fields.summary)
+                    .unwrap_or("Untitled event"),
+                location: replacement
+                    .and_then(|rep| rep.location)
+                    .or(master_fields.location)
+                    .unwrap_or(""),
+                status: replacement
+                    .and_then(|rep| rep.status)
+                    .or(master_fields.status)
+                    .unwrap_or(""),
+                description: replacement
+                    .and_then(|rep| rep.description)
+                    .or(master_fields.description)
+                    .unwrap_or(""),
+            });
         }
     }
-    rows.sort_by_key(|(event, title, _, _, _)| {
-        (
-            local(event.start, event.date || event.floating, zone.as_ref()),
-            *title,
-        )
-    });
+    rows.sort_by_key(|row| (row.start_local, row.summary));
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Calendar".into());
     let period = format!(
         "{}–{}",
@@ -204,27 +238,37 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             if rows.is_empty() {
                 html.push_str("<tr><td colspan=\"3\">No events in this period.</td></tr>");
             }
-            for (occurrence, summary, location, _, _) in rows {
+            for row in rows {
                 html.push_str("<tr><td>");
-                render_time(&mut html, &occurrence, occurrence.start, zone.as_ref());
-                let end = occurrence.end
-                    - if occurrence.date && occurrence.end > occurrence.start {
+                render_time_local(
+                    &mut html,
+                    &row.occurrence,
+                    row.occurrence.start,
+                    row.start_local,
+                );
+                let end = row.occurrence.end
+                    - if row.occurrence.date && row.occurrence.end > row.occurrence.start {
                         DAY
                     } else {
                         0
                     };
-                if end > occurrence.start {
+                if end > row.occurrence.start {
                     html.push_str(" – ");
-                    render_time(&mut html, &occurrence, end, zone.as_ref());
+                    let end_local = local(
+                        end,
+                        row.occurrence.date || row.occurrence.floating,
+                        zone.as_ref(),
+                    );
+                    render_time_local(&mut html, &row.occurrence, end, end_local);
                 }
-                if occurrence.floating && !occurrence.date {
+                if row.occurrence.floating && !row.occurrence.date {
                     html.push_str(" (local time)");
                 }
                 write!(
                     html,
                     "</td><td>{}</td><td>{}</td></tr>",
-                    escape(summary),
-                    escape(location)
+                    escape(row.summary),
+                    escape(row.location)
                 )
                 .unwrap();
             }
@@ -243,38 +287,45 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             ];
             let entries = rows
                 .into_iter()
-                .map(|(occurrence, summary, location, status, description)| {
-                    let mut when = format_plain_time(
-                        occurrence.start,
-                        occurrence.date || occurrence.floating,
-                        occurrence.date,
+                .map(|row| {
+                    let mut when = format_plain_time_with_local(
+                        row.start_local,
+                        row.occurrence.start,
+                        row.occurrence.date || row.occurrence.floating,
+                        row.occurrence.date,
                         zone.as_ref(),
                     );
-                    let end = occurrence.end
-                        - if occurrence.date && occurrence.end > occurrence.start {
+                    let end = row.occurrence.end
+                        - if row.occurrence.date && row.occurrence.end > row.occurrence.start {
                             DAY
                         } else {
                             0
                         };
-                    if end > occurrence.start {
+                    if end > row.occurrence.start {
                         when.push_str(" – ");
-                        when.push_str(&format_plain_time(
+                        let end_local = local(
                             end,
-                            occurrence.date || occurrence.floating,
-                            occurrence.date,
+                            row.occurrence.date || row.occurrence.floating,
+                            zone.as_ref(),
+                        );
+                        when.push_str(&format_plain_time_with_local(
+                            end_local,
+                            end,
+                            row.occurrence.date || row.occurrence.floating,
+                            row.occurrence.date,
                             zone.as_ref(),
                         ));
                     }
-                    if occurrence.floating && !occurrence.date {
+                    if row.occurrence.floating && !row.occurrence.date {
                         when.push_str(" (local time)");
                     }
                     Entry {
-                        name: summary.to_owned(),
+                        name: row.summary.to_owned(),
                         cells: vec![
                             Cell::Text(when),
-                            Cell::Text(location.to_owned()),
-                            Cell::Text(status.to_owned()),
-                            Cell::Text(description.to_owned()),
+                            Cell::Text(row.location.to_owned()),
+                            Cell::Text(row.status.to_owned()),
+                            Cell::Text(row.description.to_owned()),
                         ],
                     }
                 })
@@ -299,18 +350,82 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     }
 }
 
-fn format_plain_time(
+fn format_plain_time_with_local(
+    shown: IcalRecurDateTime,
     seconds: i64,
     floating_or_date: bool,
     date_only: bool,
     zone: Option<&IcalTz>,
 ) -> String {
-    let shown = local(seconds, floating_or_date, zone);
-    let day_str = day(shown);
-    if date_only {
-        day_str
+    let shown = if floating_or_date && zone.is_some() {
+        shown
     } else {
-        format!("{day_str} {:02}:{:02}", shown.hour, shown.minute)
+        let _ = (seconds, zone);
+        shown
+    };
+    if date_only {
+        format!("{:04}-{:02}-{:02}", shown.year, shown.month, shown.day)
+    } else {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            shown.year, shown.month, shown.day, shown.hour, shown.minute
+        )
+    }
+}
+
+struct EventTextFields<'a> {
+    summary: Option<&'a str>,
+    location: Option<&'a str>,
+    status: Option<&'a str>,
+    description: Option<&'a str>,
+    class: Option<&'a str>,
+}
+
+impl<'a> EventTextFields<'a> {
+    fn extract(event: &'a IcalComponent<'_>) -> Self {
+        let mut fields = Self {
+            summary: None,
+            location: None,
+            status: None,
+            description: None,
+            class: None,
+        };
+        for prop in &event.props {
+            let ical::prop::IcalPropName::Kind(kind) = prop.name else {
+                continue;
+            };
+            let IcalValue::Text(ref value) = prop.value else {
+                continue;
+            };
+            match kind {
+                IcalPropKind::Summary if fields.summary.is_none() => {
+                    fields.summary = Some(value.0.as_ref());
+                }
+                IcalPropKind::Location if fields.location.is_none() => {
+                    fields.location = Some(value.0.as_ref());
+                }
+                IcalPropKind::Status if fields.status.is_none() => {
+                    fields.status = Some(value.0.as_ref());
+                }
+                IcalPropKind::Description if fields.description.is_none() => {
+                    fields.description = Some(value.0.as_ref());
+                }
+                IcalPropKind::Class if fields.class.is_none() => {
+                    fields.class = Some(value.0.as_ref());
+                }
+                _ => {}
+            }
+        }
+        fields
+    }
+
+    fn is_visible(&self) -> bool {
+        !self
+            .status
+            .is_some_and(|status| status.eq_ignore_ascii_case("CANCELLED"))
+            && !self.class.is_some_and(|class| {
+                class.eq_ignore_ascii_case("PRIVATE") || class.eq_ignore_ascii_case("CONFIDENTIAL")
+            })
     }
 }
 
@@ -342,9 +457,8 @@ fn visible(event: &IcalComponent<'_>) -> bool {
 fn date_arg(attrs: &str, key: &str) -> Result<IcalRecurDateTime, String> {
     let value = attribute(attrs, key).ok_or_else(|| format!("expected {key}=YYYY-MM-DD"))?;
     let invalid = || format!("invalid {key} date; expected YYYY-MM-DD");
-    let [year, month, day] = value.split('-').collect::<Vec<_>>()[..] else {
-        return Err(invalid());
-    };
+    let (year, rest) = value.split_once('-').ok_or_else(invalid)?;
+    let (month, day) = rest.split_once('-').ok_or_else(invalid)?;
     if year.len() != 4
         || month.len() != 2
         || day.len() != 2
@@ -376,29 +490,35 @@ fn local(seconds: i64, floating: bool, zone: Option<&IcalTz>) -> IcalRecurDateTi
     IcalRecurDateTime::from_seconds(seconds)
 }
 
-fn render_time(
+fn render_time_local(
     html: &mut String,
     occurrence: &IcalRecurInstant,
     seconds: i64,
-    zone: Option<&IcalTz>,
+    shown: IcalRecurDateTime,
 ) {
-    let shown = local(seconds, occurrence.date || occurrence.floating, zone);
-    let day = day(shown);
     if occurrence.date {
-        write!(html, "<time datetime=\"{day}\">{day}</time>").unwrap();
+        write!(
+            html,
+            "<time datetime=\"{:04}-{:02}-{:02}\">{:04}-{:02}-{:02}</time>",
+            shown.year, shown.month, shown.day, shown.year, shown.month, shown.day
+        )
+        .unwrap();
         return;
     }
     let timestamp = IcalRecurDateTime::from_seconds(seconds);
     let suffix = if occurrence.floating { "" } else { "Z" };
     write!(
         html,
-        "<time datetime=\"{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}\">{day} {:02}:{:02}</time>",
+        "<time datetime=\"{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}\">{:04}-{:02}-{:02} {:02}:{:02}</time>",
         timestamp.year,
         timestamp.month,
         timestamp.day,
         timestamp.hour,
         timestamp.minute,
         timestamp.second,
+        shown.year,
+        shown.month,
+        shown.day,
         shown.hour,
         shown.minute
     )

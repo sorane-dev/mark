@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fmt::Write as _,
 };
@@ -427,16 +428,16 @@ fn parse_otlp_status(status: &Value) -> (SpanStatus, String) {
         Some(2) => SpanStatus::Error,
         Some(1) => SpanStatus::Ok,
         Some(_) => SpanStatus::Unset,
-        None => match status["code"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_uppercase()
-            .as_str()
-        {
-            "STATUS_CODE_ERROR" | "ERROR" => SpanStatus::Error,
-            "STATUS_CODE_OK" | "OK" => SpanStatus::Ok,
-            _ => SpanStatus::Unset,
-        },
+        None => {
+            let s = status["code"].as_str().unwrap_or_default();
+            if s.eq_ignore_ascii_case("STATUS_CODE_ERROR") || s.eq_ignore_ascii_case("ERROR") {
+                SpanStatus::Error
+            } else if s.eq_ignore_ascii_case("STATUS_CODE_OK") || s.eq_ignore_ascii_case("OK") {
+                SpanStatus::Ok
+            } else {
+                SpanStatus::Unset
+            }
+        }
     };
     let message = status["message"]
         .as_str()
@@ -459,14 +460,23 @@ fn parse_span_kind(kind: &Value) -> String {
         .to_owned();
     }
     let raw = kind.as_str().unwrap_or_default().trim();
-    match raw.to_ascii_uppercase().as_str() {
-        "" | "0" | "SPAN_KIND_UNSPECIFIED" => String::new(),
-        "SPAN_KIND_INTERNAL" | "INTERNAL" => "internal".into(),
-        "SPAN_KIND_SERVER" | "SERVER" => "server".into(),
-        "SPAN_KIND_CLIENT" | "CLIENT" => "client".into(),
-        "SPAN_KIND_PRODUCER" | "PRODUCER" => "producer".into(),
-        "SPAN_KIND_CONSUMER" | "CONSUMER" => "consumer".into(),
-        _ => raw.to_owned(),
+    if raw.is_empty() || raw == "0" || raw.eq_ignore_ascii_case("SPAN_KIND_UNSPECIFIED") {
+        String::new()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_INTERNAL") || raw.eq_ignore_ascii_case("INTERNAL")
+    {
+        "internal".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_SERVER") || raw.eq_ignore_ascii_case("SERVER") {
+        "server".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_CLIENT") || raw.eq_ignore_ascii_case("CLIENT") {
+        "client".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_PRODUCER") || raw.eq_ignore_ascii_case("PRODUCER")
+    {
+        "producer".into()
+    } else if raw.eq_ignore_ascii_case("SPAN_KIND_CONSUMER") || raw.eq_ignore_ascii_case("CONSUMER")
+    {
+        "consumer".into()
+    } else {
+        raw.to_owned()
     }
 }
 
@@ -539,12 +549,12 @@ fn parse_compact(
 
         let mut status = match item["status"].as_str().map(str::trim) {
             None | Some("") => SpanStatus::Unset,
-            Some(s) => match s.to_ascii_lowercase().as_str() {
-                "ok" => SpanStatus::Ok,
-                "unset" => SpanStatus::Unset,
-                "error" | "err" => SpanStatus::Error,
-                _ => return Err(format!("unsupported span status {s}")),
-            },
+            Some(s) if s.eq_ignore_ascii_case("ok") => SpanStatus::Ok,
+            Some(s) if s.eq_ignore_ascii_case("unset") => SpanStatus::Unset,
+            Some(s) if s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("err") => {
+                SpanStatus::Error
+            }
+            Some(s) => return Err(format!("unsupported span status {s}")),
         };
         let mut status_message = item["status_message"]
             .as_str()
@@ -625,19 +635,6 @@ fn validate_and_order(spans: &[TraceSpan]) -> Result<Vec<(usize, usize)>, String
         parent_indices.push(parent_idx);
     }
 
-    // Cycle check across parent chains.
-    for start in 0..spans.len() {
-        let mut cursor = parent_indices[start];
-        let mut seen = HashSet::new();
-        seen.insert(start);
-        while let Some(parent) = cursor {
-            if !seen.insert(parent) {
-                return Err("trace parent links contain a cycle".into());
-            }
-            cursor = parent_indices[parent];
-        }
-    }
-
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
     let mut roots = Vec::new();
     for (idx, parent_idx) in parent_indices.iter().enumerate() {
@@ -669,6 +666,9 @@ fn validate_and_order(spans: &[TraceSpan]) -> Result<Vec<(usize, usize)>, String
             stack.push((child, depth + 1));
         }
     }
+    if ordered.len() != spans.len() {
+        return Err("trace parent links contain a cycle".into());
+    }
     Ok(ordered)
 }
 
@@ -679,10 +679,7 @@ fn render_svg(
     width: u32,
     theme: Option<&crate::Theme>,
 ) -> String {
-    let palette: Vec<String> = match theme {
-        Some(t) if !t.chart_colors().is_empty() => t.chart_colors().to_vec(),
-        _ => DEFAULT_PALETTE.iter().map(|s| (*s).to_owned()).collect(),
-    };
+    let custom_palette = theme.map(|t| t.chart_colors()).filter(|c| !c.is_empty());
     let ink = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
     let primary = theme.and_then(|t| t.color("primary")).unwrap_or("#2563eb");
     let stripe = theme
@@ -703,7 +700,10 @@ fn render_svg(
         min_start = min_start.min(span.start_ms);
         max_end = max_end.max(span.start_ms + span.duration_ms);
         if !service_colors.contains_key(span.service.as_str()) {
-            let color = palette[services.len() % palette.len()].as_str();
+            let color = match custom_palette {
+                Some(colors) => colors[services.len() % colors.len()].as_str(),
+                None => DEFAULT_PALETTE[services.len() % DEFAULT_PALETTE.len()],
+            };
             services.push(span.service.as_str());
             service_colors.insert(span.service.as_str(), color);
         }
@@ -719,7 +719,7 @@ fn render_svg(
 
     // Layout service legend across wrapped rows so chips never collide at width=480.
     let legend_start_y = 52.0_f64;
-    let mut legend_items: Vec<(f64, f64, &str, &str)> = Vec::new();
+    let mut legend_items: Vec<(f64, f64, String, &str)> = Vec::new();
     let mut lx = pad_x;
     let mut ly = legend_start_y;
     for &svc in &services {
@@ -729,7 +729,7 @@ fn render_svg(
             lx = pad_x;
             ly += 18.0;
         }
-        legend_items.push((lx, ly, svc, service_colors[svc]));
+        legend_items.push((lx, ly, label, service_colors[svc]));
         lx += item_w;
     }
     let legend_bottom = if legend_items.is_empty() {
@@ -810,8 +810,7 @@ fn render_svg(
     .unwrap();
 
     // Service legend.
-    for (x, y, svc, color) in legend_items {
-        let label = truncate_chars(svc, 24);
+    for (x, y, label, color) in legend_items {
         writeln!(
             svg,
             "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"9\" height=\"9\" rx=\"2\" fill=\"{color}\"/>",
@@ -884,17 +883,14 @@ fn render_svg(
         let text_x = dot_x + 8.0;
         let max_label_px = (bar_x - 8.0 - text_x).max(40.0);
         let max_chars = ((max_label_px / 6.6) as usize).max(6);
-        let raw_label = if is_err {
-            format!("[ERR] {}", span.name)
+        const ERROR_LABEL_STYLE: &str = " style=\"fill:#dc2626;font-weight:600\"";
+        let raw_label: Cow<'_, str> = if is_err {
+            Cow::Owned(format!("[ERR] {}", span.name))
         } else {
-            span.name.clone()
+            Cow::Borrowed(span.name.as_str())
         };
         let label = truncate_chars(&raw_label, max_chars);
-        let label_style = if is_err {
-            format!(" style=\"fill:{error_color};font-weight:600\"")
-        } else {
-            String::new()
-        };
+        let label_style = if is_err { ERROR_LABEL_STYLE } else { "" };
         writeln!(
             svg,
             "<text class=\"tw-label\" x=\"{text_x:.1}\" y=\"{:.1}\"{label_style}>{}</text>",
@@ -958,7 +954,11 @@ fn render_structured(
     let entries: Vec<Entry> = spans
         .iter()
         .map(|&(span, depth)| {
-            let indent = "  ".repeat(depth);
+            let mut name = String::with_capacity(depth * 2 + span.name.len());
+            for _ in 0..depth {
+                name.push_str("  ");
+            }
+            name.push_str(&span.name);
             let status_text = if span.status_message.is_empty() {
                 span.status.label().to_owned()
             } else {
@@ -970,16 +970,17 @@ fn render_structured(
                     table_labels: true,
                 }
             } else {
-                Cell::Text(
-                    span.attributes
-                        .iter()
-                        .map(|(k, v)| format!("{k}={v}"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
+                let mut text = String::new();
+                for (i, (k, v)) in span.attributes.iter().enumerate() {
+                    if i > 0 {
+                        text.push_str(", ");
+                    }
+                    let _ = write!(text, "{k}={v}");
+                }
+                Cell::Text(text)
             };
             Entry {
-                name: format!("{indent}{}", span.name),
+                name,
                 cells: vec![
                     Cell::Text(span.service.clone()),
                     Cell::Text(format_ms(span.start_ms)),

@@ -21,7 +21,9 @@ pub(crate) fn render(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
-    let GpxImages { view, map, profile } = build_svgs(source, attrs, theme)?;
+    let view = attribute(attrs, "view");
+    let need_profile = view.as_deref() != Some("map");
+    let GpxImages { view, map, profile } = build_svgs(source, attrs, theme, view, need_profile)?;
     let mut html = String::new();
     if let Some(svg) = map {
         html.push_str(&render_image(source, "gpx", attrs, DiagramImage::Svg(svg))?);
@@ -48,7 +50,9 @@ pub(crate) fn render_svg_only(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<String, String> {
-    let images = build_svgs(source, attrs, theme)?;
+    let view = attribute(attrs, "view");
+    let need_profile = view.as_deref() == Some("profile");
+    let images = build_svgs(source, attrs, theme, view, need_profile)?;
     images
         .map
         .or(images.profile)
@@ -59,8 +63,9 @@ fn build_svgs(
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
+    view: Option<String>,
+    need_profile: bool,
 ) -> Result<GpxImages, String> {
-    let view = attribute(attrs, "view");
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
     }
@@ -95,7 +100,11 @@ fn build_svgs(
             name: name.unwrap_or_default(),
             ..Feature::default()
         };
-        profile.segment(&positions, points)?;
+        if need_profile {
+            profile.segment(&positions, points)?;
+        } else {
+            Profile::validate_elevations(points)?;
+        }
         match positions.as_slice() {
             [] => {}
             [point] => map.shapes.push(Shape::Point(*point, feature)),
@@ -127,7 +136,7 @@ fn build_svgs(
     } else {
         None
     };
-    let profile_svg = if view.as_deref() != Some("map") {
+    let profile_svg = if need_profile {
         let stroke_color = theme
             .and_then(|t| t.chart_colors().first())
             .map(String::as_str)
@@ -168,6 +177,17 @@ struct Profile {
 }
 
 impl Profile {
+    fn validate_elevations(points: &[Waypoint]) -> Result<(), String> {
+        for point in points {
+            if let Some(height) = point.elevation
+                && (!height.is_finite() || height.abs() > 1.0e7)
+            {
+                return Err("GPX elevation must be a finite height in metres".into());
+            }
+        }
+        Ok(())
+    }
+
     fn segment(&mut self, positions: &[Point], points: &[Waypoint]) -> Result<(), String> {
         let mut section = Vec::new();
         let mut prev_height: Option<f64> = None;

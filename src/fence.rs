@@ -37,6 +37,7 @@ const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 
 pub(crate) enum DiagramImage {
     Svg(String),
+    ValidatedSvg(String),
     #[cfg(feature = "browser-mockups")]
     Png(Vec<u8>),
 }
@@ -334,7 +335,9 @@ fn render_fence_svg_with_options(
     Some(
         svg_result
             .and_then(|svg| {
-                validate_svg(&svg).map_err(str::to_owned)?;
+                if language != "svg" {
+                    validate_svg(&svg).map_err(str::to_owned)?;
+                }
                 Ok(FenceSvg {
                     svg,
                     alt: alt_text(source_stripped, alt_lang, attrs),
@@ -649,7 +652,7 @@ fn render_core(
                 source,
                 language,
                 attrs,
-                DiagramImage::Svg(source.to_owned()),
+                DiagramImage::ValidatedSvg(source.to_owned()),
             )?;
             crate::disclosure::maybe_append_source(&mut html, source, language, attrs)?;
             Ok(html)
@@ -780,6 +783,7 @@ pub(crate) fn render_image(
         #[cfg(feature = "browser-mockups")]
         DiagramImage::Png(bytes) => ("image/png", bytes),
         DiagramImage::Svg(svg) => ("image/svg+xml", svg_bytes(svg)?),
+        DiagramImage::ValidatedSvg(svg) => ("image/svg+xml", svg.into_bytes()),
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("diagram image exceeds 1 MiB".into());

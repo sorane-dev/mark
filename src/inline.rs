@@ -236,8 +236,7 @@ pub(crate) fn html(value: String) -> Event<'static> {
     Event::InlineHtml(value.into())
 }
 
-pub(crate) fn escape(value: &str) -> String {
-    let mut output = String::with_capacity(value.len());
+pub(crate) fn escape_into(output: &mut String, value: &str) {
     for ch in value.chars() {
         match ch {
             '&' => output.push_str("&amp;"),
@@ -248,6 +247,11 @@ pub(crate) fn escape(value: &str) -> String {
             _ => output.push(ch),
         }
     }
+}
+
+pub(crate) fn escape(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    escape_into(&mut output, value);
     output
 }
 

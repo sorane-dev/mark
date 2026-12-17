@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt::Write as _,
+};
 
 use oxrdf::{Literal, Term, Triple, vocab::rdf};
 
@@ -10,7 +13,7 @@ use crate::disclosure::{
 };
 use crate::fence::{attribute, nonempty_attr, table};
 
-use super::{blank, choose, subject};
+use super::{blank, lang_rank, subject};
 
 const SH: &str = "http://www.w3.org/ns/shacl#";
 
@@ -27,19 +30,29 @@ impl Object {
         }
     }
 
-    fn display(&self) -> String {
+    fn write_display(&self, out: &mut String) {
         match self {
-            Self::Node(id) => id.clone(),
-            Self::Literal(literal) => literal.to_string(),
+            Self::Node(id) => out.push_str(id),
+            Self::Literal(literal) => {
+                let _ = write!(out, "{literal}");
+            }
         }
     }
 }
 
-struct Graph(BTreeMap<String, Vec<(String, Object)>>);
+#[derive(Default)]
+struct SubjectProps {
+    sh: HashMap<String, Vec<Object>>,
+    rdf_type: Vec<Object>,
+    rdf_first: Vec<Object>,
+    rdf_rest: Vec<Object>,
+}
+
+struct Graph(BTreeMap<String, SubjectProps>);
 
 impl Graph {
     fn from_triples(triples: Vec<Triple>) -> Self {
-        let mut graph = BTreeMap::<String, Vec<_>>::new();
+        let mut graph = BTreeMap::<String, SubjectProps>::new();
         let mut blank_ids = HashMap::new();
         for triple in triples {
             let subject = subject(&triple.subject, &mut blank_ids);
@@ -48,53 +61,51 @@ impl Graph {
                 Term::BlankNode(node) => Object::Node(blank(node.as_str(), &mut blank_ids)),
                 Term::Literal(value) => Object::Literal(value),
             };
-            graph
-                .entry(subject)
-                .or_default()
-                .push((triple.predicate.into_string(), object));
+            let entry = graph.entry(subject).or_default();
+            let pred = triple.predicate.as_str();
+            if let Some(sh_prop) = pred.strip_prefix(SH) {
+                entry.sh.entry(sh_prop.to_owned()).or_default().push(object);
+            } else if pred == rdf::TYPE.as_str() {
+                entry.rdf_type.push(object);
+            } else if pred == rdf::FIRST.as_str() {
+                entry.rdf_first.push(object);
+            } else if pred == rdf::REST.as_str() {
+                entry.rdf_rest.push(object);
+            }
         }
         Self(graph)
     }
 
-    fn objects<'a>(&'a self, id: &str, iri: &'a str) -> impl Iterator<Item = &'a Object> {
+    fn values(&self, id: &str, property: &str) -> std::slice::Iter<'_, Object> {
         self.0
             .get(id)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(predicate, value)| (predicate == iri).then_some(value))
-    }
-
-    fn values<'a, 'p>(
-        &'a self,
-        id: &str,
-        property: &'p str,
-    ) -> impl Iterator<Item = &'a Object> + use<'a, 'p> {
-        self.0
-            .get(id)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(predicate, value)| {
-                (predicate.strip_prefix(SH) == Some(property)).then_some(value)
-            })
+            .and_then(|props| props.sh.get(property))
+            .map_or([].iter(), |vec| vec.iter())
     }
 
     fn has_type(&self, id: &str, kind: &str) -> bool {
-        self.objects(id, rdf::TYPE.as_str())
-            .any(|object| object.node().and_then(|node| node.strip_prefix(SH)) == Some(kind))
+        self.0.get(id).is_some_and(|props| {
+            props
+                .rdf_type
+                .iter()
+                .any(|object| object.node().and_then(|node| node.strip_prefix(SH)) == Some(kind))
+        })
     }
 
     fn localized(&self, id: &str, field: &str, lang: &str) -> String {
-        let values = self
-            .values(id, field)
-            .filter_map(|value| match value {
-                Object::Literal(literal) => Some((
-                    literal.language().unwrap_or_default().to_owned(),
-                    literal.value().to_owned(),
-                )),
-                Object::Node(_) => None,
-            })
-            .collect::<Vec<_>>();
-        choose(&values, lang).unwrap_or_default().into()
+        let mut best: Option<(u8, &str)> = None;
+        for value in self.values(id, field) {
+            if let Object::Literal(literal) = value {
+                let rank = lang_rank(literal.language().unwrap_or_default(), lang);
+                if best.is_none_or(|(best_rank, _)| rank < best_rank) {
+                    best = Some((rank, literal.value()));
+                    if rank == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        best.map_or_else(String::new, |(_, text)| text.to_owned())
     }
 
     fn label(&self, id: &str, lang: &str) -> String {
@@ -114,12 +125,13 @@ impl Graph {
             if values.len() == 64 || !seen.insert(current) {
                 return Err("SHACL list is cyclic or exceeds 64 items".into());
             }
-            let mut first = self.objects(current, rdf::FIRST.as_str());
+            let cell = self.0.get(current);
+            let mut first = cell.into_iter().flat_map(|c| c.rdf_first.iter());
             let value = first.next().ok_or("SHACL list requires rdf:first")?;
             if first.next().is_some() {
                 return Err("SHACL list cell has multiple rdf:first values".into());
             }
-            let mut rest = self.objects(current, rdf::REST.as_str());
+            let mut rest = cell.into_iter().flat_map(|c| c.rdf_rest.iter());
             current = rest
                 .next()
                 .and_then(Object::node)
@@ -189,28 +201,44 @@ impl Graph {
     }
 
     fn summarize(&self, id: &str, properties: &[&str]) -> Result<String, String> {
-        let mut result = Vec::new();
+        let Some(props) = self.0.get(id) else {
+            return Ok(String::new());
+        };
+        if props.sh.is_empty() {
+            return Ok(String::new());
+        }
+        let mut out = String::new();
         for property in properties {
-            for value in self.values(id, property) {
-                let value = if matches!(
-                    *property,
-                    "in" | "languageIn" | "ignoredProperties" | "and" | "or" | "xone"
-                ) {
+            let Some(values) = props.sh.get(*property) else {
+                continue;
+            };
+            let is_list = matches!(
+                *property,
+                "in" | "languageIn" | "ignoredProperties" | "and" | "or" | "xone"
+            );
+            for value in values {
+                if !out.is_empty() {
+                    out.push_str(" · ");
+                }
+                out.push_str("sh:");
+                out.push_str(property);
+                out.push(' ');
+                if is_list {
                     let list = self.list(value.node().ok_or("expected a SHACL list")?)?;
-                    format!(
-                        "[{}]",
-                        list.into_iter()
-                            .map(Object::display)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                    out.push('[');
+                    for (idx, item) in list.into_iter().enumerate() {
+                        if idx > 0 {
+                            out.push_str(", ");
+                        }
+                        item.write_display(&mut out);
+                    }
+                    out.push(']');
                 } else {
-                    value.display()
-                };
-                result.push(format!("sh:{property} {value}"));
+                    value.write_display(&mut out);
+                }
             }
         }
-        Ok(result.join(" · "))
+        Ok(out)
     }
 }
 
@@ -298,7 +326,8 @@ pub(super) fn render(
     }
     let mut budget = 1_024;
     let mut properties = Vec::new();
-    for (id, owners) in owners {
+    let mut owner_labels: HashMap<&str, String> = HashMap::new();
+    for (id, prop_owners) in owners {
         let mut paths = graph.values(id, "path");
         let path = paths
             .next()
@@ -315,12 +344,18 @@ pub(super) fn render(
             }
             constraints.push_str(&targets);
         }
+        let mut owner_summary = String::new();
+        for (idx, owner) in prop_owners.into_iter().enumerate() {
+            if idx > 0 {
+                owner_summary.push_str(", ");
+            }
+            let lbl = owner_labels
+                .entry(owner)
+                .or_insert_with(|| graph.label(owner, &lang));
+            owner_summary.push_str(lbl);
+        }
         properties.push(vec![
-            owners
-                .into_iter()
-                .map(|owner| graph.label(owner, &lang))
-                .collect::<Vec<_>>()
-                .join(", "),
+            owner_summary,
             graph.label(id, &lang),
             graph.path(path, 0, &mut budget)?,
             counts(&graph, id, "minCount"),
@@ -444,12 +479,15 @@ pub(super) fn render(
 }
 
 fn counts(graph: &Graph, id: &str, property: &str) -> String {
-    graph
-        .values(id, property)
-        .map(|value| match value {
-            Object::Literal(value) => value.value().to_owned(),
-            Object::Node(id) => id.clone(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut out = String::new();
+    for (idx, value) in graph.values(id, property).enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        match value {
+            Object::Literal(value) => out.push_str(value.value()),
+            Object::Node(id) => out.push_str(id),
+        }
+    }
+    out
 }

@@ -47,6 +47,17 @@ pub(super) fn validate_user_svg(svg: &str) -> Result<(), String> {
     validate_svg_document(&document, false)
 }
 
+fn ascii_lower_stack<'a>(s: &str, buf: &'a mut [u8; 32]) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    if !s.is_ascii() || bytes.len() > buf.len() {
+        return None;
+    }
+    for (dst, &src) in buf.iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    std::str::from_utf8(&buf[..bytes.len()]).ok()
+}
+
 fn validate_svg_document(
     document: &roxmltree::Document<'_>,
     allow_renderer_features: bool,
@@ -54,95 +65,117 @@ fn validate_svg_document(
     let mut ids = HashMap::new();
     let mut uses = Vec::new();
     let use_limit = if allow_renderer_features { 512 } else { 64 };
+    let mut tag_buf = [0u8; 32];
+    let mut attr_buf = [0u8; 32];
 
-    for node in document.descendants() {
+    let mut stack = vec![(document.root(), false)];
+    while let Some((node, has_fo_ancestor)) = stack.pop() {
         if node.is_pi() {
             return Err("SVG processing instructions are not allowed".into());
         }
-        if !node.is_element() {
-            continue;
-        }
-        let tag = node.tag_name().name();
-        let lower_tag = tag.to_ascii_lowercase();
-        let inside_foreign_object = allow_renderer_features
-            && !lower_tag.eq("foreignobject")
-            && node.ancestors().skip(1).any(|a| {
-                a.is_element() && a.tag_name().name().eq_ignore_ascii_case("foreignObject")
-            });
+        let child_has_fo = if node.is_element() {
+            let tag = node.tag_name().name();
+            let is_fo_tag = tag.eq_ignore_ascii_case("foreignobject");
+            let inside_foreign_object = allow_renderer_features && has_fo_ancestor && !is_fo_tag;
+            let lower_tag = ascii_lower_stack(tag, &mut tag_buf);
 
-        if inside_foreign_object {
-            if !matches!(
-                node.tag_name().namespace(),
-                Some(XHTML_NS) | Some(SVG_NS) | None
-            ) {
-                return Err("SVG foreignObject element uses an unsupported namespace".into());
-            }
-            if !is_safe_foreign_object_tag(&lower_tag) {
-                return Err(format!("SVG foreignObject element <{tag}> is not allowed"));
-            }
-        } else {
-            if node.tag_name().namespace() != Some(SVG_NS) {
-                return Err("SVG elements must use the SVG namespace".into());
-            }
-            if is_disallowed_svg_tag(&lower_tag, allow_renderer_features) {
-                return Err(format!("SVG element <{tag}> is not allowed"));
-            }
-        }
-
-        if !inside_foreign_object && lower_tag == "style" {
-            if node.children().any(|child| child.is_element()) {
-                return Err("SVG <style> cannot contain child elements".into());
-            }
-            let css: String = node
-                .children()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
-                .collect();
-            if has_external_css_url(&css) {
-                return Err("SVG <style> cannot reference external resources".into());
-            }
-        }
-
-        for attr in node.attributes() {
-            let name = attr.name();
-            if name
-                .as_bytes()
-                .get(..2)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"on"))
-            {
-                return Err("SVG event handler attributes are not allowed".into());
-            }
-            let lower_name = name.to_ascii_lowercase();
-            if matches!(
-                lower_name.as_str(),
-                "src" | "srcset" | "action" | "formaction" | "poster" | "data" | "codebase"
-            ) || (lower_name == "base" && attr.namespace() == Some(XML_NS))
-            {
-                return Err(format!("SVG attribute {name} is not allowed"));
-            }
-            let value = attr.value();
-            if lower_name == "href" {
-                let allow_http = allow_renderer_features && lower_tag == "a";
-                if !is_allowed_svg_url(value, allow_http) {
-                    return Err("SVG href attribute uses an unsupported target".into());
+            if inside_foreign_object {
+                if !matches!(
+                    node.tag_name().namespace(),
+                    Some(XHTML_NS) | Some(SVG_NS) | None
+                ) {
+                    return Err("SVG foreignObject element uses an unsupported namespace".into());
                 }
-            } else if has_external_css_url(value) {
-                return Err("SVG url() references must target local fragment IDs".into());
+                if !lower_tag.is_some_and(is_safe_foreign_object_tag) {
+                    return Err(format!("SVG foreignObject element <{tag}> is not allowed"));
+                }
+            } else {
+                if node.tag_name().namespace() != Some(SVG_NS) {
+                    return Err("SVG elements must use the SVG namespace".into());
+                }
+                if lower_tag.is_some_and(|l| is_disallowed_svg_tag(l, allow_renderer_features)) {
+                    return Err(format!("SVG element <{tag}> is not allowed"));
+                }
             }
-        }
 
-        if let Some(id) = node
-            .attribute("id")
-            .or_else(|| node.attribute((XML_NS, "id")))
-            .filter(|id| !id.is_empty())
-        {
-            ids.entry(id).or_insert(node);
-        }
-        if !inside_foreign_object && lower_tag == "use" {
-            uses.push(node);
-            if uses.len() > use_limit {
-                return Err(format!("SVG contains more than {use_limit} <use> elements"));
+            if !inside_foreign_object && lower_tag == Some("style") {
+                if node.children().any(|child| child.is_element()) {
+                    return Err("SVG <style> cannot contain child elements".into());
+                }
+                let mut text_iter = node
+                    .children()
+                    .filter(|child| child.is_text())
+                    .filter_map(|child| child.text());
+                if let Some(first) = text_iter.next() {
+                    if let Some(second) = text_iter.next() {
+                        let mut css = String::with_capacity(first.len() + second.len());
+                        css.push_str(first);
+                        css.push_str(second);
+                        for part in text_iter {
+                            css.push_str(part);
+                        }
+                        if has_external_css_url(&css) {
+                            return Err("SVG <style> cannot reference external resources".into());
+                        }
+                    } else if has_external_css_url(first) {
+                        return Err("SVG <style> cannot reference external resources".into());
+                    }
+                }
             }
+
+            for attr in node.attributes() {
+                let name = attr.name();
+                if name
+                    .as_bytes()
+                    .get(..2)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"on"))
+                {
+                    return Err("SVG event handler attributes are not allowed".into());
+                }
+                let lower_name = ascii_lower_stack(name, &mut attr_buf);
+                if matches!(
+                    lower_name,
+                    Some(
+                        "src" | "srcset" | "action" | "formaction" | "poster" | "data" | "codebase"
+                    )
+                ) || (lower_name == Some("base") && attr.namespace() == Some(XML_NS))
+                {
+                    return Err(format!("SVG attribute {name} is not allowed"));
+                }
+                let value = attr.value();
+                if lower_name == Some("href") {
+                    let allow_http = allow_renderer_features && lower_tag == Some("a");
+                    if !is_allowed_svg_url(value, allow_http) {
+                        return Err("SVG href attribute uses an unsupported target".into());
+                    }
+                } else if has_external_css_url(value) {
+                    return Err("SVG url() references must target local fragment IDs".into());
+                }
+            }
+
+            if let Some(id) = node
+                .attribute("id")
+                .or_else(|| node.attribute((XML_NS, "id")))
+                .filter(|id| !id.is_empty())
+            {
+                ids.entry(id).or_insert(node);
+            }
+            if !inside_foreign_object && lower_tag == Some("use") {
+                uses.push(node);
+                if uses.len() > use_limit {
+                    return Err(format!("SVG contains more than {use_limit} <use> elements"));
+                }
+            }
+
+            has_fo_ancestor || (allow_renderer_features && is_fo_tag)
+        } else {
+            has_fo_ancestor
+        };
+
+        let mut child = node.last_child();
+        while let Some(c) = child {
+            stack.push((c, child_has_fo));
+            child = c.prev_sibling();
         }
     }
 
@@ -253,6 +286,13 @@ fn is_allowed_svg_url(value: &str, allow_http_urls: bool) -> bool {
 }
 
 pub(crate) fn has_external_css_url(text: &str) -> bool {
+    if !text
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'(' | b'@' | b'[' | b'{'))
+    {
+        return false;
+    }
     let mut input = cssparser::ParserInput::new(text);
     let mut parser = cssparser::Parser::new(&mut input);
     scan_css_tokens(&mut parser, false, 0)

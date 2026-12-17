@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt::{self, Write as _},
+};
 
 use oxrdf::{NamedOrBlankNode, Term, Triple, vocab::rdf};
 use oxttl::{NTriplesParser, TurtleParser};
@@ -20,11 +23,12 @@ const MAX_TRIPLES: usize = 512;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 
 pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String, String> {
+    let base = attribute(attrs, "base");
     let triples = if language == "ntriples" {
         parse(NTriplesParser::new().for_slice(source.as_bytes()))?
     } else {
         let mut parser = TurtleParser::new();
-        if let Some(base) = attribute(attrs, "base") {
+        if let Some(ref base) = base {
             parser = parser
                 .with_base_iri(base)
                 .map_err(|error| error.to_string())?;
@@ -35,7 +39,14 @@ pub(crate) fn render(source: &str, language: &str, attrs: &str) -> Result<String
     let body = match attribute(attrs, "view").as_deref() {
         Some("skos") => concepts(triples, source, language, &mut blank_ids, attrs),
         Some("shacl") => shacl::render(triples, source, language, attrs),
-        Some("triples") | None => render_triples(triples, source, language, &mut blank_ids, attrs),
+        Some("triples") | None => render_triples(
+            triples,
+            source,
+            language,
+            base.as_deref(),
+            &mut blank_ids,
+            attrs,
+        ),
         _ => Err("expected view=triples, view=skos, or view=shacl".into()),
     }?;
     if body.len() > MAX_PREVIEW_BYTES {
@@ -56,6 +67,7 @@ fn render_triples(
     triples: Vec<Triple>,
     source: &str,
     language: &str,
+    base: Option<&str>,
     blank_ids: &mut HashMap<String, usize>,
     attrs: &str,
 ) -> Result<String, String> {
@@ -103,7 +115,6 @@ fn render_triples(
                 }
             }
             let subject_count = groups.len().to_string();
-            let base = attribute(attrs, "base").unwrap_or_default();
             let format_label = if src_lang == "ntriples" {
                 "N-Triples"
             } else {
@@ -113,7 +124,7 @@ fn render_triples(
                 ("Format", format_label),
                 ("Subjects", subject_count.as_str()),
                 ("Triples", triple_count.as_str()),
-                ("Base", base.as_str()),
+                ("Base", base.unwrap_or_default()),
             ];
             let entries = groups
                 .into_iter()
@@ -143,6 +154,15 @@ fn term_text(term: Term, ids: &mut HashMap<String, usize>) -> String {
     }
 }
 
+struct ByteCounter(usize);
+
+impl fmt::Write for ByteCounter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0 += s.len();
+        Ok(())
+    }
+}
+
 fn parse(
     input: impl IntoIterator<Item = Result<Triple, oxttl::TurtleSyntaxError>>,
 ) -> Result<Vec<Triple>, String> {
@@ -153,7 +173,9 @@ fn parse(
             return Err("expected 1–512 RDF triples".into());
         }
         let triple = triple.map_err(|error| error.to_string())?;
-        expanded += triple.to_string().len();
+        let mut counter = ByteCounter(0);
+        let _ = write!(counter, "{triple}");
+        expanded += counter.0;
         if expanded > MAX_PREVIEW_BYTES {
             return Err("expanded RDF exceeds 512 KiB".into());
         }
@@ -328,18 +350,20 @@ fn concepts(
         return Err("no SKOS concepts found".into());
     }
 
-    let broader_edges: Vec<(String, String)> = concepts
-        .iter()
-        .flat_map(|(child, concept)| {
-            concept
-                .broader
-                .iter()
-                .map(|parent| (child.clone(), parent.clone()))
-        })
-        .collect();
-    for (child, parent) in broader_edges {
-        if let Some(parent_concept) = concepts.get_mut(&parent) {
-            parent_concept.narrower.insert(child);
+    if layout == Layout::Tree {
+        let broader_edges: Vec<(String, String)> = concepts
+            .iter()
+            .flat_map(|(child, concept)| {
+                concept
+                    .broader
+                    .iter()
+                    .map(|parent| (child.clone(), parent.clone()))
+            })
+            .collect();
+        for (child, parent) in broader_edges {
+            if let Some(parent_concept) = concepts.get_mut(&parent) {
+                parent_concept.narrower.insert(child);
+            }
         }
     }
 
@@ -359,32 +383,41 @@ fn concepts(
         return Ok(render_source_only(&config));
     }
 
-    let label = |id: &str| {
-        concepts
-            .get(id)
-            .and_then(|concept| choose(&concept.names, &lang))
-            .unwrap_or(id)
-            .to_owned()
-    };
-    let scheme_label = |id: &str| {
-        scheme_names
-            .get(id)
-            .and_then(|names| choose(names, &lang))
-            .unwrap_or(id)
-            .to_owned()
-    };
-
-    let mut ordered_ids: Vec<(String, String)> =
-        concepts.keys().map(|id| (label(id), id.clone())).collect();
+    let pref_labels: HashMap<&str, &str> = concepts
+        .iter()
+        .map(|(id, concept)| {
+            (
+                id.as_str(),
+                choose(&concept.names, &lang).unwrap_or(id.as_str()),
+            )
+        })
+        .collect();
+    let scheme_labels: HashMap<&str, &str> = scheme_names
+        .iter()
+        .map(|(id, names)| (id.as_str(), choose(names, &lang).unwrap_or(id.as_str())))
+        .collect();
+    let mut ordered_ids: Vec<(&str, &String)> = concepts
+        .keys()
+        .map(|id| (lookup_label(&pref_labels, id.as_str()), id))
+        .collect();
     ordered_ids.sort();
 
     match layout {
         Layout::Source => unreachable!(),
         Layout::Table => {
-            let has_alt = concepts.values().any(|c| !c.alt_names.is_empty());
-            let has_notation = concepts.values().any(|c| !c.notations.is_empty());
-            let has_related = concepts.values().any(|c| !c.related.is_empty());
-            let has_schemes = concepts.values().any(|c| !c.schemes.is_empty());
+            let mut has_alt = false;
+            let mut has_notation = false;
+            let mut has_related = false;
+            let mut has_schemes = false;
+            for c in concepts.values() {
+                has_alt |= !c.alt_names.is_empty();
+                has_notation |= !c.notations.is_empty();
+                has_related |= !c.related.is_empty();
+                has_schemes |= !c.schemes.is_empty();
+                if has_alt && has_notation && has_related && has_schemes {
+                    break;
+                }
+            }
 
             let mut headers = vec!["Concept", "Identifier", "Broader concepts", "Definition"];
             if has_alt {
@@ -400,31 +433,24 @@ fn concepts(
                 headers.push("Scheme");
             }
 
-            let rows = ordered_ids.iter().map(|(pref, id)| {
+            let rows = ordered_ids.iter().map(|&(pref, id)| {
                 let concept = &concepts[id];
-                let broader = join_labels(&concept.broader, &label);
+                let broader = join_labels(&concept.broader, &pref_labels);
                 let definition = choose(&concept.definitions, &lang)
                     .unwrap_or_default()
                     .to_owned();
-                let mut row = vec![pref.clone(), id.clone(), broader, definition];
+                let mut row = vec![pref.to_owned(), id.clone(), broader, definition];
                 if has_alt {
-                    row.push(choose_all(&concept.alt_names, &lang).join(", "));
+                    row.push(choose_all_joined(&concept.alt_names, &lang));
                 }
                 if has_notation {
-                    row.push(
-                        concept
-                            .notations
-                            .iter()
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
+                    row.push(join_set(&concept.notations));
                 }
                 if has_related {
-                    row.push(join_labels(&concept.related, &label));
+                    row.push(join_labels(&concept.related, &pref_labels));
                 }
                 if has_schemes {
-                    row.push(join_labels(&concept.schemes, &scheme_label));
+                    row.push(join_labels(&concept.schemes, &scheme_labels));
                 }
                 row
             });
@@ -436,7 +462,7 @@ fn concepts(
         }
         Layout::Tree => {
             let count = ordered_ids.len().to_string();
-            let schemes_summary = join_labels(&concept_schemes, &scheme_label);
+            let schemes_summary = join_labels(&concept_schemes, &scheme_labels);
             let overview = [
                 ("Language", lang.as_str()),
                 ("Concepts", count.as_str()),
@@ -445,23 +471,18 @@ fn concepts(
             let entries = ordered_ids
                 .into_iter()
                 .map(|(pref, id)| {
-                    let concept = &concepts[&id];
-                    let notations = concept
-                        .notations
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let concept = &concepts[id];
+                    let notations = join_set(&concept.notations);
                     let name = if notations.is_empty() {
-                        pref
+                        pref.to_owned()
                     } else {
                         format!("{pref} ({notations})")
                     };
-                    let alt_labels = choose_all(&concept.alt_names, &lang).join(", ");
-                    let broader = join_labels(&concept.broader, &label);
-                    let narrower = join_labels(&concept.narrower, &label);
-                    let related = join_labels(&concept.related, &label);
-                    let schemes = join_labels(&concept.schemes, &scheme_label);
+                    let alt_labels = choose_all_joined(&concept.alt_names, &lang);
+                    let broader = join_labels(&concept.broader, &pref_labels);
+                    let narrower = join_labels(&concept.narrower, &pref_labels);
+                    let related = join_labels(&concept.related, &pref_labels);
+                    let schemes = join_labels(&concept.schemes, &scheme_labels);
                     let top_concept = if concept.top_concept { "yes" } else { "" };
                     let definition = choose(&concept.definitions, &lang)
                         .unwrap_or_default()
@@ -469,7 +490,7 @@ fn concepts(
                     Entry {
                         name,
                         cells: vec![
-                            Cell::Text(id),
+                            Cell::Text(id.clone()),
                             Cell::Text(alt_labels),
                             Cell::Text(notations),
                             Cell::Text(broader),
@@ -503,14 +524,33 @@ fn concepts(
     }
 }
 
-fn join_labels(ids: &BTreeSet<String>, resolve: &impl Fn(&str) -> String) -> String {
-    ids.iter()
-        .map(|id| resolve(id))
-        .collect::<Vec<_>>()
-        .join(", ")
+fn join_set(values: &BTreeSet<String>) -> String {
+    let mut out = String::new();
+    for (idx, value) in values.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(value);
+    }
+    out
 }
 
-fn lang_rank(tag: &str, lang: &str) -> u8 {
+fn lookup_label<'a>(labels: &HashMap<&str, &'a str>, id: &'a str) -> &'a str {
+    labels.get(id).copied().unwrap_or(id)
+}
+
+fn join_labels(ids: &BTreeSet<String>, labels: &HashMap<&str, &str>) -> String {
+    let mut out = String::new();
+    for (idx, id) in ids.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(lookup_label(labels, id));
+    }
+    out
+}
+
+pub(super) fn lang_rank(tag: &str, lang: &str) -> u8 {
     if tag.eq_ignore_ascii_case(lang) {
         0
     } else if tag
@@ -534,14 +574,23 @@ fn choose<'a>(texts: &'a [(String, String)], lang: &str) -> Option<&'a str> {
         .map(|(_, text)| text.as_str())
 }
 
-fn choose_all<'a>(texts: &'a [(String, String)], lang: &str) -> Vec<&'a str> {
-    let Some(best_rank) = texts.iter().map(|(tag, _)| lang_rank(tag, lang)).min() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
+fn choose_all_joined(texts: &[(String, String)], lang: &str) -> String {
+    let mut best_rank = u8::MAX;
+    let mut seen = HashSet::new();
+    let mut out = String::new();
     for (tag, text) in texts {
-        if lang_rank(tag, lang) == best_rank && !out.contains(&text.as_str()) {
-            out.push(text.as_str());
+        let rank = lang_rank(tag, lang);
+        if rank < best_rank {
+            best_rank = rank;
+            seen.clear();
+            out.clear();
+            seen.insert(text.as_str());
+            out.push_str(text);
+        } else if rank == best_rank && seen.insert(text.as_str()) {
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(text);
         }
     }
     out

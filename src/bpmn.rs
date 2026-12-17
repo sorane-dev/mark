@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    borrow::Cow,
+    collections::{HashMap, HashSet},
     fmt::Write as _,
 };
 
@@ -87,17 +88,18 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
         quote(&workflow.process.name),
         quote(ink),
     );
-    let mut ids = BTreeSet::new();
+    let mut ids = HashSet::with_capacity(
+        1 + workflow.lanes.len() + workflow.nodes.len() + workflow.flows.len(),
+    );
     register_id(&mut ids, &workflow.process.id)?;
     for lane in &workflow.lanes {
         register_id(&mut ids, &lane.id)?;
     }
-    let mut tasks = BTreeMap::new();
-    let mut groups = workflow
-        .lanes
-        .iter()
-        .map(|lane| (lane.id.as_str(), Vec::new()))
-        .collect::<BTreeMap<_, _>>();
+    let mut tasks = HashMap::with_capacity(workflow.nodes.len());
+    let mut groups: HashMap<&str, String> = HashMap::with_capacity(workflow.lanes.len());
+    for lane in &workflow.lanes {
+        groups.insert(lane.id.as_str(), String::new());
+    }
     for task in &workflow.nodes {
         register_id(&mut ids, &task.id)?;
         tasks.insert(task.id.as_str(), task);
@@ -109,74 +111,27 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
                 task.id
             ));
         }
-        let (dot_attrs, marker) = match task.kind.as_str() {
-            "startEvent" => (
-                format!(
-                    "shape=circle, style=filled, fillcolor=\"{lane_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=1.8"
-                ),
-                "",
-            ),
-            "endEvent" => (
-                format!(
-                    "shape=doublecircle, style=filled, fillcolor=\"{lane_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=2.4"
-                ),
-                "",
-            ),
-            "intermediateCatchEvent" | "intermediateThrowEvent" | "boundaryEvent" => (
-                format!(
-                    "shape=doublecircle, style=filled, fillcolor=\"{event_fill}\", color=\"#b45309\", fontcolor=\"{ink}\", penwidth=1.4"
-                ),
-                "",
-            ),
-            "task" | "userTask" | "manualTask" | "serviceTask" | "scriptTask"
-            | "businessRuleTask" | "sendTask" | "receiveTask" => (
-                format!(
-                    "shape=box, style=\"rounded,filled\", fillcolor=\"{task_fill}\", color=\"{stroke}\", fontcolor=\"{ink}\""
-                ),
-                "",
-            ),
-            "subProcess" => (
-                format!(
-                    "shape=box, style=\"rounded,filled,dashed\", fillcolor=\"{lane_fill}\", color=\"{stroke}\", fontcolor=\"{ink}\""
-                ),
-                "",
-            ),
-            "callActivity" => (
-                format!(
-                    "shape=box, style=\"rounded,filled,bold\", fillcolor=\"{task_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=2.6"
-                ),
-                "",
-            ),
-            "exclusiveGateway" => (
-                format!(
-                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
-                ),
-                "×",
-            ),
-            "parallelGateway" => (
-                format!(
-                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
-                ),
-                "+",
-            ),
-            "inclusiveGateway" => (
-                format!(
-                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
-                ),
-                "○",
-            ),
-            "eventBasedGateway" => (
-                format!(
-                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
-                ),
-                "◎",
-            ),
-            "complexGateway" => (
-                format!(
-                    "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
-                ),
-                "*",
-            ),
+        let marker = match task.kind.as_str() {
+            "startEvent"
+            | "endEvent"
+            | "intermediateCatchEvent"
+            | "intermediateThrowEvent"
+            | "boundaryEvent"
+            | "task"
+            | "userTask"
+            | "manualTask"
+            | "serviceTask"
+            | "scriptTask"
+            | "businessRuleTask"
+            | "sendTask"
+            | "receiveTask"
+            | "subProcess"
+            | "callActivity" => "",
+            "exclusiveGateway" => "×",
+            "parallelGateway" => "+",
+            "inclusiveGateway" => "○",
+            "eventBasedGateway" => "◎",
+            "complexGateway" => "*",
             _ => return Err(format!("unsupported BPMN node type {}", task.kind)),
         };
         let label = if task.name.is_empty() {
@@ -184,19 +139,54 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
         } else {
             &task.name
         };
-        let node = format!(
-            "{} [{dot_attrs}, label={}];\n",
-            quote(&task.id),
-            quote(label)
-        );
-        if let Some(lane) = &task.lane {
-            groups
+        let out = match &task.lane {
+            Some(lane) => groups
                 .get_mut(lane.as_str())
-                .ok_or_else(|| format!("unknown lane {lane}"))?
-                .push(node);
-        } else {
-            graph.push_str(&node);
+                .ok_or_else(|| format!("unknown lane {lane}"))?,
+            None => &mut graph,
+        };
+        write!(out, "{} [", quote(&task.id)).unwrap();
+        match task.kind.as_str() {
+            "startEvent" => write!(
+                out,
+                "shape=circle, style=filled, fillcolor=\"{lane_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=1.8"
+            )
+            .unwrap(),
+            "endEvent" => write!(
+                out,
+                "shape=doublecircle, style=filled, fillcolor=\"{lane_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=2.4"
+            )
+            .unwrap(),
+            "intermediateCatchEvent" | "intermediateThrowEvent" | "boundaryEvent" => write!(
+                out,
+                "shape=doublecircle, style=filled, fillcolor=\"{event_fill}\", color=\"#b45309\", fontcolor=\"{ink}\", penwidth=1.4"
+            )
+            .unwrap(),
+            "task" | "userTask" | "manualTask" | "serviceTask" | "scriptTask"
+            | "businessRuleTask" | "sendTask" | "receiveTask" => write!(
+                out,
+                "shape=box, style=\"rounded,filled\", fillcolor=\"{task_fill}\", color=\"{stroke}\", fontcolor=\"{ink}\""
+            )
+            .unwrap(),
+            "subProcess" => write!(
+                out,
+                "shape=box, style=\"rounded,filled,dashed\", fillcolor=\"{lane_fill}\", color=\"{stroke}\", fontcolor=\"{ink}\""
+            )
+            .unwrap(),
+            "callActivity" => write!(
+                out,
+                "shape=box, style=\"rounded,filled,bold\", fillcolor=\"{task_fill}\", color=\"{ink}\", fontcolor=\"{ink}\", penwidth=2.6"
+            )
+            .unwrap(),
+            "exclusiveGateway" | "parallelGateway" | "inclusiveGateway" | "eventBasedGateway"
+            | "complexGateway" => write!(
+                out,
+                "shape=diamond, style=filled, fillcolor=\"{gateway_fill}\", color=\"{ink}\", fontcolor=\"{ink}\""
+            )
+            .unwrap(),
+            _ => unreachable!(),
         }
+        writeln!(out, ", label={}];", quote(label)).unwrap();
     }
     for (index, lane) in workflow.lanes.iter().enumerate() {
         writeln!(
@@ -205,12 +195,10 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
             quote(&lane.name)
         )
         .unwrap();
-        for task in &groups[lane.id.as_str()] {
-            graph.push_str(task);
-        }
+        graph.push_str(&groups[lane.id.as_str()]);
         graph.push_str("}\n");
     }
-    let mut flow_ids = BTreeMap::new();
+    let mut flow_ids = HashMap::with_capacity(workflow.flows.len());
     for flow in &workflow.flows {
         if let Some(id) = &flow.id {
             register_id(&mut ids, id)?;
@@ -302,7 +290,7 @@ pub(crate) fn yaml(source: &str, theme: Option<&crate::Theme>) -> Result<String,
     chart::render_diagram(DiagramLanguage::Dot, &graph, theme)
 }
 
-fn register_id<'a>(ids: &mut BTreeSet<&'a str>, id: &'a str) -> Result<(), String> {
+fn register_id<'a>(ids: &mut HashSet<&'a str>, id: &'a str) -> Result<(), String> {
     if id.trim().is_empty() || !ids.insert(id) {
         return Err(format!("duplicate or empty BPMN ID {id}"));
     }
@@ -337,25 +325,28 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
         .children()
         .find(|element| element.has_tag_name((DIAGRAM, "BPMNPlane")))
         .ok_or("BPMN diagram has no plane")?;
-    let elements = doc
-        .descendants()
-        .filter(|node| node.tag_name().namespace() == Some(MODEL))
-        .filter_map(|node| Some((node.attribute("id")?, node)))
-        .collect::<BTreeMap<_, _>>();
+    let mut elements = HashMap::new();
+    let mut fallback_title = None;
+    for node in doc.descendants() {
+        if node.tag_name().namespace() != Some(MODEL) {
+            continue;
+        }
+        if fallback_title.is_none()
+            && matches!(node.tag_name().name(), "process" | "collaboration")
+            && let Some(name) = node.attribute("name").filter(|n| !n.trim().is_empty())
+        {
+            fallback_title = Some(name);
+        }
+        if let Some(id) = node.attribute("id") {
+            elements.insert(id, node);
+        }
+    }
     let title = plane
         .attribute("bpmnElement")
         .and_then(|id| elements.get(id))
         .and_then(|node| node.attribute("name"))
         .filter(|name| !name.trim().is_empty())
-        .or_else(|| {
-            doc.descendants()
-                .filter(|node| {
-                    node.has_tag_name((MODEL, "process"))
-                        || node.has_tag_name((MODEL, "collaboration"))
-                })
-                .filter_map(|node| node.attribute("name"))
-                .find(|name| !name.trim().is_empty())
-        })
+        .or(fallback_title)
         .unwrap_or("BPMN diagram");
     let (task_fill, stroke, ink, lane_fill) = bpmn_palette(theme);
     let surface = theme.and_then(|t| t.color("surface"));
@@ -389,22 +380,25 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
             if points.len() < 2 {
                 continue;
             }
-            for (x, y) in &points {
+            edges.push_str("<polyline points=\"");
+            for (idx, (x, y)) in points.iter().enumerate() {
                 view.include(*x, *y);
+                if idx > 0 {
+                    edges.push(' ');
+                }
+                write!(edges, "{x},{y}").unwrap();
             }
-            let path = points
-                .iter()
-                .map(|(x, y)| format!("{x},{y}"))
-                .collect::<Vec<_>>()
-                .join(" ");
+            edges.push_str("\" fill=\"none\" ");
             let edge_kind = model.tag_name().name();
-            let (edge_style, edge_label) = match edge_kind {
-                "messageFlow" => (
-                    format!(
-                        "stroke=\"{stroke}\" stroke-dasharray=\"6 4\" marker-start=\"url(#circle-start)\" marker-end=\"url(#arrow-open)\""
-                    ),
-                    label.to_owned(),
-                ),
+            let edge_label = match edge_kind {
+                "messageFlow" => {
+                    writeln!(
+                        edges,
+                        "stroke=\"{stroke}\" stroke-dasharray=\"6 4\" marker-start=\"url(#circle-start)\" marker-end=\"url(#arrow-open)\"/>"
+                    )
+                    .unwrap();
+                    Cow::Borrowed(label)
+                }
                 "association" | "dataInputAssociation" | "dataOutputAssociation" => {
                     let dir = model.attribute("associationDirection");
                     let marker_start = if edge_kind == "association" && dir == Some("Both") {
@@ -418,12 +412,12 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                         } else {
                             ""
                         };
-                    (
-                        format!(
-                            "stroke=\"{stroke}\" stroke-dasharray=\"2 4\"{marker_start}{marker_end}"
-                        ),
-                        label.to_owned(),
+                    writeln!(
+                        edges,
+                        "stroke=\"{stroke}\" stroke-dasharray=\"2 4\"{marker_start}{marker_end}/>"
                     )
+                    .unwrap();
+                    Cow::Borrowed(label)
                 }
                 _ => {
                     let condition = model
@@ -448,17 +442,14 @@ pub(crate) fn xml(source: &str, theme: Option<&crate::Theme>) -> Result<String, 
                     } else {
                         ""
                     };
-                    (
-                        format!("stroke=\"{stroke}\" marker-end=\"url(#arrow)\"{marker_start}"),
-                        flow_label(label, condition, is_default),
+                    writeln!(
+                        edges,
+                        "stroke=\"{stroke}\" marker-end=\"url(#arrow)\"{marker_start}/>"
                     )
+                    .unwrap();
+                    Cow::Owned(flow_label(label, condition, is_default))
                 }
             };
-            writeln!(
-                edges,
-                "<polyline points=\"{path}\" fill=\"none\" {edge_style}/>"
-            )
-            .unwrap();
             let mid = points.len() / 2;
             let (x0, y0) = points[mid - 1];
             let (x1, y1) = points[mid];
@@ -911,15 +902,19 @@ fn edge_text(
 ) {
     if !label.is_empty() {
         view.include_label(x, y, label);
-        let halo_attr = halo
-            .map(|h| format!(" paint-order=\"stroke\" stroke=\"{h}\" stroke-width=\"3\""))
-            .unwrap_or_default();
-        writeln!(
+        write!(
             svg,
-            "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\"{halo_attr}>{}</text>",
-            escape(label)
+            "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\""
         )
         .unwrap();
+        if let Some(h) = halo {
+            write!(
+                svg,
+                " paint-order=\"stroke\" stroke=\"{h}\" stroke-width=\"3\""
+            )
+            .unwrap();
+        }
+        writeln!(svg, ">{}</text>", escape(label)).unwrap();
     }
 }
 
@@ -931,27 +926,38 @@ fn wrap_label(label: &str, max_width: f64) -> Vec<String> {
     let mut lines = Vec::new();
     for raw_line in label.lines() {
         let mut current = String::new();
+        let mut current_width = 0.0_f64;
         for token in raw_line.split_inclusive(char::is_whitespace) {
-            if !current.is_empty() && label_width(&current) + label_width(token.trim_end()) > limit
-            {
+            let token_trimmed = token.trim_end();
+            let token_trimmed_w = label_width(token_trimmed);
+            if !current.is_empty() && current_width + token_trimmed_w > limit {
                 lines.push(current.trim_end().to_owned());
                 current.clear();
+                current_width = 0.0;
             }
-            if label_width(token.trim_end()) > limit {
+            if token_trimmed_w > limit {
                 if !current.is_empty() {
                     lines.push(current.trim_end().to_owned());
                     current.clear();
+                    current_width = 0.0;
                 }
                 for ch in token.chars() {
                     let ch_w = if ch.is_ascii() { 7.5 } else { 13.0 };
-                    if !current.is_empty() && label_width(&current) + ch_w > limit {
+                    if !current.is_empty() && current_width + ch_w > limit {
                         lines.push(current.trim_end().to_owned());
                         current.clear();
+                        current_width = 0.0;
                     }
                     current.push(ch);
+                    current_width += ch_w;
                 }
             } else {
                 current.push_str(token);
+                current_width += if token_trimmed.len() == token.len() {
+                    token_trimmed_w
+                } else {
+                    token_trimmed_w + label_width(&token[token_trimmed.len()..])
+                };
             }
         }
         if !current.trim().is_empty() {
@@ -984,17 +990,11 @@ fn text_wrapped_center(
     }
     let line_height = 15.0;
     let first_y = cy + 4.0 - ((lines.len() - 1) as f64 * line_height) / 2.0;
-    writeln!(
+    write!(
         svg,
         "<text text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"13\" fill=\"{ink}\">"
     )
     .unwrap();
-    let len = svg.pop();
-    if let Some(ch) = len
-        && ch != '\n'
-    {
-        svg.push(ch);
-    }
     for (index, line) in lines.iter().enumerate() {
         let y = first_y + index as f64 * line_height;
         view.include_label(cx, y, line);
