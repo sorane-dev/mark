@@ -225,7 +225,9 @@ fn find_config_upward(start_dir: &Path) -> Option<PathBuf> {
     };
     let raw_temp = std::env::temp_dir();
     let canon_temp = fs::canonicalize(&raw_temp).ok();
-    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let home_dir = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     #[cfg(unix)]
     let expected_uid = {
         use std::os::unix::fs::MetadataExt as _;
