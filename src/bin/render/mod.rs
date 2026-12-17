@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+mod batch;
+mod cli;
+mod io;
+
+use std::{
+    env,
+    ffi::OsString,
+    fs, io as std_io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use serde::{Deserialize, Serialize};
+use sorane_mark::{
+    DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
+    StandaloneOptions, analyze, chunk, fix_lint, lint, preview, render_fence,
+    render_fence_with_theme, resolve_markdown, sarif_log, select_body,
+};
+
+use crate::cli_support::{
+    CliResult, options, paths, project_config,
+    theme::{LoadedTheme, resolve_loaded_theme},
+};
+use batch::{BatchConfig, run_batch};
+use cli::{ParsedCli, parse_args, print_usage};
+use io::{
+    format_fragment_output, source_may_have_includes, with_local_includes,
+    write_file_atomic_no_symlink,
+};
+
+#[derive(Deserialize)]
+struct FenceInput {
+    info: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct FenceOutput {
+    html: Option<String>,
+    error: Option<String>,
+}
+
+fn traceability(
+    input: Option<OsString>,
+    targets: OsString,
+    options: &RenderOptions,
+) -> CliResult<()> {
+    #[cfg(feature = "specifications")]
+    {
+        let targets = serde_json::from_str(&fs::read_to_string(targets)?)?;
+        let source = match input {
+            Some(file) if file != "-" => fs::read_to_string(file)?,
+            _ => std_io::read_to_string(std_io::stdin().lock())?,
+        };
+        let report = sorane_mark::check_traceability(&source, &targets, options)?;
+        println!("{}", serde_json::to_string(&report)?);
+        Ok(())
+    }
+    #[cfg(not(feature = "specifications"))]
+    {
+        let _ = (input, targets, options);
+        Err("--check-traceability requires the specifications feature".into())
+    }
+}
+
+fn run() -> CliResult<ExitCode> {
+    let args = match parse_args(env::args_os().skip(1))? {
+        ParsedCli::Help => {
+            print_usage();
+            return Ok(ExitCode::SUCCESS);
+        }
+        ParsedCli::Run(cli) => cli,
+    };
+    args.validate_pre_config()?;
+
+    let start_dir = args.start_dir();
+    let loaded_cfg = project_config::load_project_config_with_profile(
+        args.config_file.as_deref(),
+        args.no_config,
+        args.profile.as_deref(),
+        &start_dir,
+    )?;
+    let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
+    let eff_cache_dir = options::resolve_cache_dir(
+        args.no_cache,
+        args.cache_dir.as_deref(),
+        loaded_cfg.as_ref(),
+    )?;
+    let eff_include_dir =
+        options::resolve_include_dir(args.include_dir.as_deref(), loaded_cfg.as_ref())?;
+    let mut options = options::assemble_render_options(
+        args.cli_options.clone(),
+        loaded_cfg.as_ref(),
+        args.highlight,
+        &args.cli_targets,
+        &args.vars_files,
+    )?;
+    if args.needs_includes()
+        && let Some(dir) = &eff_include_dir
+    {
+        project_config::load_includes_from_dir(dir, dir, &mut options.includes)?;
+    }
+    let base_standalone = cfg_ref
+        .and_then(|c| c.standalone.clone())
+        .unwrap_or_default();
+    let base_chunks = cfg_ref.and_then(|c| c.chunks.clone()).unwrap_or_default();
+
+    if let Some(ref targets) = args.trace_targets {
+        args.validate_trace_flags()?;
+        traceability(args.inputs.first().cloned(), targets.clone(), &options)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    args.validate_post_config()?;
+
+    let chunks_any = args.chunks_any();
+    let linting = args.linting();
+    let allow_config_theme = !linting
+        && !args.select_json
+        && !args.analyze_json
+        && !chunks_any
+        && !args.resolved_markdown
+        && args.format.is_none();
+    let theme = resolve_loaded_theme(
+        args.theme_file.as_deref(),
+        args.theme_light_file.as_deref(),
+        args.theme_dark_file.as_deref(),
+        args.token_file.as_ref(),
+        allow_config_theme.then_some(loaded_cfg.as_ref()).flatten(),
+        true,
+    )?;
+    if args.fences_json && theme.is_dual() {
+        return Err("--fences-json does not support dual themes".into());
+    }
+    let lint_options: LintOptions = match &args.lint_config {
+        Some(file) => serde_json::from_str(&fs::read_to_string(file)?)?,
+        None => cfg_ref.and_then(|c| c.lint.clone()).unwrap_or_default(),
+    };
+
+    let effective_jobs = args
+        .jobs
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+        })
+        .max(1);
+
+    let is_batch = args.out_dir.is_some()
+        || args.inputs.len() > 1
+        || (args.inputs.len() == 1 && args.inputs[0] != "-" && Path::new(&args.inputs[0]).is_dir());
+
+    if is_batch {
+        return run_batch(&BatchConfig {
+            args: &args,
+            options: &options,
+            lint_options: &lint_options,
+            base_standalone: &base_standalone,
+            base_chunks: &base_chunks,
+            theme: &theme,
+            eff_cache_dir: eff_cache_dir.as_deref(),
+            eff_include_dir: eff_include_dir.as_deref(),
+            effective_jobs,
+        });
+    }
+
+    let single_input = args.inputs.first().cloned();
+    let single_uri = match &single_input {
+        Some(file) if file != "-" => paths::normalize_display_path(Path::new(file)),
+        _ => "<stdin>".to_owned(),
+    };
+    let single_path = single_input
+        .as_ref()
+        .filter(|file| *file != "-")
+        .map(PathBuf::from);
+    let source = match single_input.as_deref() {
+        Some(file) if file != "-" => fs::read_to_string(file)?,
+        _ => std_io::read_to_string(std_io::stdin().lock())?,
+    };
+    if args.needs_includes()
+        && eff_include_dir.is_none()
+        && source_may_have_includes(&source)
+        && let Some(path) = single_path.as_deref()
+    {
+        options = with_local_includes(&options, Some(path))?;
+    }
+    if args.select_json {
+        println!(
+            "{}",
+            serde_json::to_string(&select_body(&source, &options)?)?
+        );
+    } else if args.analyze_json {
+        println!("{}", serde_json::to_string(&analyze(&source, &options)?)?);
+    } else if chunks_any {
+        let doc_id = base_chunks
+            .doc_id
+            .clone()
+            .or_else(|| (single_uri != "<stdin>").then(|| single_uri.clone()));
+        let chunk_options = args.chunk_options(&base_chunks, doc_id);
+        let doc_chunks = chunk(&source, &options, &chunk_options)?;
+        if args.chunks_jsonl {
+            for ch in doc_chunks.chunks {
+                println!("{}", serde_json::to_string(&ch)?);
+            }
+        } else {
+            println!("{}", serde_json::to_string(&doc_chunks)?);
+        }
+    } else if args.resolved_markdown {
+        let resolve_options = ResolveOptions {
+            include_front_matter: args.keep_front_matter,
+            normalize_blank_lines: true,
+        };
+        print!("{}", resolve_markdown(&source, &options, &resolve_options)?);
+    } else if args.standalone {
+        let standalone_options = StandaloneOptions {
+            print_styles: if args.no_print_styles {
+                false
+            } else {
+                base_standalone.print_styles
+            },
+            ..base_standalone
+        };
+        let renderer = theme.configure_renderer(&options);
+        let html = if let Some(ref dir) = eff_cache_dir {
+            let mut cache = DiskFenceCache::open(dir)?;
+            let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+            renderer.render_standalone_with_extensions(
+                &source,
+                &standalone_options,
+                &mut extensions,
+            )?
+        } else {
+            renderer.render_standalone(&source, &standalone_options)?
+        };
+        print!("{html}");
+    } else if linting {
+        let report = if args.fix_mode {
+            let file = single_input
+                .as_deref()
+                .filter(|p| *p != "-")
+                .ok_or("--fix requires a file path (cannot modify stdin)")?;
+            let fixed = fix_lint(&source, &options, &lint_options)?;
+            if !fixed.applied.is_empty() {
+                write_file_atomic_no_symlink(Path::new(file), fixed.source.as_bytes())?;
+                eprintln!("Fixed {} issue(s) in {single_uri}", fixed.applied.len());
+            }
+            fixed.remaining
+        } else {
+            lint(&source, &options, &lint_options)?
+        };
+        if args.lint_sarif {
+            println!(
+                "{}",
+                serde_json::to_string(&sarif_log(&[(&single_uri, &report)]))?
+            );
+        } else if args.lint_json {
+            println!("{}", serde_json::to_string(&report)?);
+        } else {
+            for issue in &report.issues {
+                println!(
+                    "{}:{} {} [{}] {}",
+                    issue.line, issue.column, issue.severity, issue.rule, issue.message
+                );
+            }
+        }
+        if report.has_errors() || (args.deny_warnings && report.has_warnings()) {
+            return Ok(ExitCode::FAILURE);
+        }
+    } else if args.fences_json {
+        let fences: Vec<FenceInput> = serde_json::from_str(&source)?;
+        let output: Vec<FenceOutput> = fences
+            .iter()
+            .map(|fence| {
+                let output = match &theme {
+                    LoadedTheme::Single(theme) => {
+                        render_fence_with_theme(&fence.source, &fence.info, theme)
+                    }
+                    LoadedTheme::None | LoadedTheme::Dual { .. } => {
+                        render_fence(&fence.source, &fence.info)
+                    }
+                };
+                match output.transpose() {
+                    Ok(html) => FenceOutput { html, error: None },
+                    Err(error) => FenceOutput {
+                        html: None,
+                        error: Some(error.to_string()),
+                    },
+                }
+            })
+            .collect();
+        println!("{}", serde_json::to_string(&output)?);
+    } else if let Some(format) = args.format {
+        let result = preview(&source, format)?;
+        if args.json {
+            println!("{}", serde_json::to_string(&result)?);
+        } else {
+            print!("{}", result.html);
+        }
+    } else {
+        let renderer = theme.configure_renderer(&options);
+        let rendered = if let Some(ref dir) = eff_cache_dir {
+            let mut cache = DiskFenceCache::open(dir)?;
+            let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+            renderer.render_with_extensions(&source, &mut extensions)?
+        } else {
+            renderer.render(&source)?
+        };
+        if args.json {
+            println!("{}", serde_json::to_string(&rendered)?);
+        } else {
+            print!("{}", format_fragment_output(&rendered));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("sorane-render: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
