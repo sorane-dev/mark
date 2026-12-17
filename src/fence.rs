@@ -363,31 +363,27 @@ pub fn render_fence_with_theme(
     render_fence_with_options(source, info, Some(theme))
 }
 
-pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
-    let (language, attrs) = fence_info(info)?;
+fn structured_preview_format_parts(language: &str, attrs: &str) -> Option<PreviewFormat> {
     PreviewFormat::from_name(language).filter(|format| {
         attrs.split_whitespace().next() == Some("preview")
             || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
     })
 }
 
-fn render_fence_with_options(
-    source: &str,
-    info: &str,
-    theme: Option<&crate::Theme>,
-) -> Option<Result<String, FenceError>> {
+pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
     let (language, attrs) = fence_info(info)?;
-    if let Some(module) = FenceModule::for_parts(language, attrs) {
-        return Some(render_module(module, source, language, attrs, theme));
-    }
-    let data_format = structured_preview_format(info);
+    structured_preview_format_parts(language, attrs)
+}
+
+fn is_core_fence_parts(language: &str, attrs: &str) -> bool {
+    let data_format = structured_preview_format_parts(language, attrs);
     let publication_preview = matches!(
         language,
         "diff" | "patch" | "vtt" | "webvtt" | "srt" | "typst"
     ) && attrs.split_whitespace().next() == Some("preview");
-    if data_format.is_none()
-        && !publication_preview
-        && !matches!(
+    data_format.is_some()
+        || publication_preview
+        || matches!(
             language,
             "link"
                 | "url"
@@ -407,7 +403,47 @@ fn render_fence_with_options(
                 | "annotated-image"
                 | "callout-image"
         )
-    {
+}
+
+pub(crate) fn is_core_fence(info: &str) -> bool {
+    fence_info(info).is_some_and(|(language, attrs)| is_core_fence_parts(language, attrs))
+}
+
+pub(crate) fn is_builtin_fence(info: &str) -> bool {
+    fence_info(info)
+        .is_some_and(|(language, attrs)| FenceModule::for_parts(language, attrs).is_some())
+        || is_core_fence(info)
+}
+
+pub(crate) fn is_builtin_theme_sensitive(info: &str) -> bool {
+    let Some((language, attrs)) = fence_info(info) else {
+        return false;
+    };
+    let Some(module) = FenceModule::for_parts(language, attrs) else {
+        return false;
+    };
+    matches!(
+        module,
+        FenceModule::Diagrams
+            | FenceModule::Plantuml
+            | FenceModule::Maps
+            | FenceModule::BrowserMockups
+            | FenceModule::Canvases
+            | FenceModule::Grammars
+    )
+}
+
+fn render_fence_with_options(
+    source: &str,
+    info: &str,
+    theme: Option<&crate::Theme>,
+) -> Option<Result<String, FenceError>> {
+    let (language, attrs) = fence_info(info)?;
+    if let Some(module) = FenceModule::for_parts(language, attrs) {
+        return Some(render_module(module, source, language, attrs, theme));
+    }
+    let data_format = structured_preview_format_parts(language, attrs);
+    if !is_core_fence_parts(language, attrs) {
         return None;
     }
     let limit = if data_format.is_some() {

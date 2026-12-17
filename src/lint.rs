@@ -893,14 +893,14 @@ fn check_policy_catalog(
     }
 
     let mut defined: HashMap<String, usize> = HashMap::new();
-    for (item, span) in crate::policy::extract_policies_from_fences(&ctx.analysis.fences) {
+    for (item, span) in &ctx.policies {
         if let Some(first_line) = defined.get(&item.id) {
             if let Some(severity) = dup_sev {
                 push_span_issue(
                     issues,
                     "duplicate-policy-id",
                     severity,
-                    &span,
+                    span,
                     format!(
                         "duplicate policy id {:?} (first defined at line {first_line})",
                         item.id
@@ -908,7 +908,7 @@ fn check_policy_catalog(
                 );
             }
         } else {
-            defined.insert(item.id, span.line);
+            defined.insert(item.id.clone(), span.line);
         }
     }
 

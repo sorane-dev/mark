@@ -68,6 +68,7 @@ pub fn lint_workspace_with_known_paths(
         analysis: DocumentAnalysis,
         extra_anchors: HashSet<String>,
         include_refs: Vec<(String, TextSpan)>,
+        policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
     }
 
     let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
@@ -110,6 +111,7 @@ pub fn lint_workspace_with_known_paths(
             analysis: ctx.analysis,
             extra_anchors: ctx.extra_anchors,
             include_refs,
+            policies: ctx.policies,
         });
         reports.push((raw_path.to_owned(), report));
     }
@@ -120,7 +122,7 @@ pub fn lint_workspace_with_known_paths(
     let ref_sev = effective_severity(lint_options, "unresolved-policy-ref", LintSeverity::Error);
     let mut defined_policies: HashMap<String, (usize, usize)> = HashMap::new();
     for (file_idx, entry) in indexed.iter().enumerate() {
-        for (item, span) in crate::policy::extract_policies_from_fences(&entry.analysis.fences) {
+        for (item, span) in &entry.policies {
             if let Some(&(first_file_idx, first_line)) = defined_policies.get(&item.id) {
                 if let Some(severity) = dup_sev {
                     let message = if first_file_idx == file_idx {
@@ -138,13 +140,13 @@ pub fn lint_workspace_with_known_paths(
                         &mut reports[file_idx].1.issues,
                         "duplicate-policy-id",
                         severity,
-                        &span,
+                        span,
                         message,
                     );
                     added[file_idx] = true;
                 }
             } else {
-                defined_policies.insert(item.id, (file_idx, span.line));
+                defined_policies.insert(item.id.clone(), (file_idx, span.line));
             }
         }
     }

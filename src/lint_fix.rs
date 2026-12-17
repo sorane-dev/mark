@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::{
     LintError, LintOptions, LintReport, RenderOptions,
     analyze::{AnalyzedHeading, LinkKind, analyze_internal},
-    lint::percent_decode,
+    lint::{compile_custom_patterns, lint_with_context, percent_decode},
 };
 
 /// A single edit applied by [`fix_lint()`].
@@ -57,8 +57,16 @@ pub fn fix_lint(
     render_options: &RenderOptions,
     lint_options: &LintOptions,
 ) -> Result<FixReport, LintError> {
-    let report = crate::lint(source, render_options, lint_options)?;
+    let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
     let ctx = analyze_internal(source, render_options)?;
+    let report = lint_with_context(
+        source,
+        render_options,
+        lint_options,
+        &ctx,
+        &custom_patterns,
+        true,
+    )?;
     let analysis = &ctx.analysis;
     let mut edits: Vec<TextEdit> = Vec::new();
 
@@ -316,7 +324,19 @@ pub fn fix_lint(
     }
     updated.push_str(&source[cursor..]);
 
-    let remaining = crate::lint(&updated, render_options, lint_options)?;
+    let remaining = if applied.is_empty() {
+        report
+    } else {
+        let updated_ctx = analyze_internal(&updated, render_options)?;
+        lint_with_context(
+            &updated,
+            render_options,
+            lint_options,
+            &updated_ctx,
+            &custom_patterns,
+            true,
+        )?
+    };
     Ok(FixReport {
         source: updated,
         applied,

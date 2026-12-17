@@ -213,6 +213,8 @@ pub(crate) struct AnalysisContext<'a> {
     pub(crate) heading_body_starts: Vec<usize>,
     pub(crate) prose_segments: Vec<ProseSegment>,
     pub(crate) extra_anchors: HashSet<String>,
+    pub(crate) policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
+    pub(crate) policy_titles: BTreeMap<String, String>,
 }
 
 /// Analyze a Markdown document without rendering fence payloads.
@@ -262,6 +264,8 @@ pub(crate) fn analyze_internal<'a>(
             heading_body_starts: Vec::new(),
             prose_segments: Vec::new(),
             extra_anchors: HashSet::new(),
+            policies: Vec::new(),
+            policy_titles: BTreeMap::new(),
         });
     }
 
@@ -766,10 +770,13 @@ pub(crate) fn analyze_internal<'a>(
         });
     }
 
+    let policies = crate::policy::extract_policies_from_fences(&fences);
     let mut policy_titles: BTreeMap<String, String> = BTreeMap::new();
-    for (item, _) in crate::policy::extract_policies_from_fences(&fences) {
+    for (item, _) in &policies {
         extra_anchors.insert(crate::policy::policy_anchor_id(&item.id));
-        policy_titles.entry(item.id).or_insert(item.title);
+        policy_titles
+            .entry(item.id.clone())
+            .or_insert_with(|| item.title.clone());
     }
     if !policy_titles.is_empty() {
         for link in &mut links {
@@ -807,6 +814,8 @@ pub(crate) fn analyze_internal<'a>(
         heading_body_starts,
         prose_segments,
         extra_anchors,
+        policies,
+        policy_titles,
     })
 }
 

@@ -263,7 +263,7 @@ fn renderer_and_mutex_fence_cache_work_across_threads() {
     assert_eq!(actual, expected);
 
     let cache_guard = mem_cache.lock().unwrap();
-    // 1 shared qr (light == dark deduplicates at fence cache level: 12*2? light/dark share key? no, 2 theme fingerprints -> 2 shared entries + 12*2 unique)
+    // 1 shared invariant qr + 12 unique invariant qrs -> 13 unique entries, 24 total lookups per pass.
     assert!(cache_guard.hits() > 0, "expected shared fence cache hits");
     assert!(!cache_guard.is_empty());
     drop(cache_guard);
@@ -293,7 +293,8 @@ fn renderer_and_mutex_fence_cache_work_across_threads() {
         let g = disk_cache.lock().unwrap();
         (g.hits(), g.misses())
     };
-    assert!(misses_pass1 >= docs.len() * 2);
+    assert!(misses_pass1 > docs.len());
+    assert_eq!(hits_pass1 + misses_pass1, docs.len() * 2);
 
     // Second pass reuses the persistent disk cache across worker threads.
     let second_pass: Vec<String> = thread::scope(|scope| {
@@ -317,7 +318,7 @@ fn renderer_and_mutex_fence_cache_work_across_threads() {
     assert_eq!(second_pass, expected);
     let g = disk_cache.lock().unwrap();
     assert_eq!(g.misses(), misses_pass1);
-    assert_eq!(g.hits(), hits_pass1 + docs.len() * 4);
+    assert_eq!(g.hits(), hits_pass1 + docs.len() * 2);
 
     #[cfg(feature = "diagrams")]
     {

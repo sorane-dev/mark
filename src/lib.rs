@@ -68,7 +68,6 @@ mod trace;
 mod transcript;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
 mod util;
 mod visuals;
 
@@ -371,10 +370,14 @@ impl<'a> Renderer<'a> {
                     source,
                     self.options.as_ref(),
                     &mut |_, fence_source, info| {
-                        combine_dual_fence(
-                            render_fence_with_theme(fence_source, info, light),
-                            render_fence_with_theme(fence_source, info, dark),
-                        )
+                        if fence::is_builtin_theme_sensitive(info) {
+                            combine_dual_fence(
+                                render_fence_with_theme(fence_source, info, light),
+                                render_fence_with_theme(fence_source, info, dark),
+                            )
+                        } else {
+                            render_fence(fence_source, info)
+                        }
                     },
                 )?;
                 let themed = dual_theme_document(document, light, dark);
@@ -425,10 +428,16 @@ impl<'a> Renderer<'a> {
                     source,
                     self.options.as_ref(),
                     &mut |offset, fence_source, info| {
-                        combine_dual_fence(
-                            extensions.resolve(offset, fence_source, info, Some(light)),
-                            extensions.resolve(offset, fence_source, info, Some(dark)),
-                        )
+                        if extensions.has_custom_renderers()
+                            || fence::is_builtin_theme_sensitive(info)
+                        {
+                            combine_dual_fence(
+                                extensions.resolve(offset, fence_source, info, Some(light)),
+                                extensions.resolve(offset, fence_source, info, Some(dark)),
+                            )
+                        } else {
+                            extensions.resolve(offset, fence_source, info, None)
+                        }
                     },
                 )?;
                 let themed = dual_theme_document(document, light, dark);

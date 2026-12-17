@@ -169,8 +169,8 @@ impl FenceCache for MemoryFenceCache {
                 };
                 self.entries.remove(&evicted);
             }
+            self.order.push_back(key.clone());
         }
-        self.order.push_back(key.clone());
         self.entries.insert(key, html);
     }
 }
@@ -401,10 +401,10 @@ mod disk_cache {
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk_cache::DiskFenceCache;
 
-/// Compute a deterministic 128-bit FNV-1a cache key for a fence and optional theme.
+/// Compute a deterministic 128-bit SHA-256 cache key for a fence and optional theme.
 pub fn fence_cache_key(source: &str, info: &str, theme: Option<&Theme>) -> String {
     let theme_fp = theme.map_or(0, Theme::fingerprint);
-    hash_key_parts(theme_fp, None, info, source)
+    hash_key_parts(theme_fp, None, None, info, source)
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
@@ -413,24 +413,54 @@ pub(crate) fn fence_cache_key_with_tokens(
     info: &str,
     theme_tokens: Option<&str>,
 ) -> String {
-    hash_key_parts(0, theme_tokens, info, source)
+    hash_key_parts(0, theme_tokens, None, info, source)
 }
 
-fn hash_key_parts(theme_fp: u64, theme_tokens: Option<&str>, info: &str, source: &str) -> String {
-    const OFFSET_BASIS: u128 = 0x6c62272e07bb014262b821756295c58d;
-    const PRIME: u128 = 0x0000000001000000000000000000013b;
+fn active_feature_mask() -> u32 {
+    let mut mask = 0u32;
+    let flags = [
+        cfg!(feature = "diagrams"),
+        cfg!(feature = "maps"),
+        cfg!(feature = "plantuml"),
+        cfg!(feature = "specifications"),
+        cfg!(feature = "browser-mockups"),
+        cfg!(feature = "calendars"),
+        cfg!(feature = "canvases"),
+        cfg!(feature = "rdf"),
+        cfg!(feature = "terminals"),
+        cfg!(feature = "references"),
+        cfg!(feature = "grammars"),
+        cfg!(feature = "legacy-word-bibliography"),
+        cfg!(feature = "typst-preview"),
+        cfg!(feature = "wasm"),
+        cfg!(feature = "wasm-fences"),
+    ];
+    for (idx, enabled) in flags.into_iter().enumerate() {
+        if enabled {
+            mask |= 1u32 << idx;
+        }
+    }
+    mask
+}
 
-    let mut hash = OFFSET_BASIS;
+fn hash_key_parts(
+    theme_fp: u64,
+    theme_tokens: Option<&str>,
+    ext_tag: Option<(usize, usize)>,
+    info: &str,
+    source: &str,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut hasher = crate::util::Sha256::new();
     let mut feed = |bytes: &[u8]| {
-        for &byte in &(bytes.len() as u64).to_le_bytes() {
-            hash = (hash ^ u128::from(byte)).wrapping_mul(PRIME);
-        }
-        for &byte in bytes {
-            hash = (hash ^ u128::from(byte)).wrapping_mul(PRIME);
-        }
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
     };
 
+    feed(b"sorane-mark-fence-v1");
     feed(env!("CARGO_PKG_VERSION").as_bytes());
+    feed(&active_feature_mask().to_le_bytes());
     feed(&theme_fp.to_le_bytes());
     if let Some(tokens) = theme_tokens {
         feed(b"tokens");
@@ -438,9 +468,22 @@ fn hash_key_parts(theme_fp: u64, theme_tokens: Option<&str>, info: &str, source:
     } else {
         feed(b"no-tokens");
     }
+    if let Some((before_len, after_len)) = ext_tag {
+        feed(b"custom");
+        feed(&(before_len as u64).to_le_bytes());
+        feed(&(after_len as u64).to_le_bytes());
+    } else {
+        feed(b"builtin");
+    }
     feed(info.as_bytes());
     feed(source.as_bytes());
-    format!("{hash:032x}")
+
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for byte in &digest[..16] {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 /// Custom fence renderers and optional fence cache supplied by a host.
@@ -496,6 +539,10 @@ impl<'a> RenderExtensions<'a> {
         self
     }
 
+    pub(crate) fn has_custom_renderers(&self) -> bool {
+        !self.before_builtin.is_empty() || !self.after_builtin.is_empty()
+    }
+
     pub(crate) fn resolve(
         &mut self,
         offset: usize,
@@ -503,10 +550,20 @@ impl<'a> RenderExtensions<'a> {
         info: &str,
         theme: Option<&Theme>,
     ) -> Option<Result<String, FenceError>> {
-        let key = self
-            .cache
-            .as_ref()
-            .map(|_| fence_cache_key(source, info, theme));
+        let has_custom = self.has_custom_renderers();
+        if !has_custom && !crate::fence::is_builtin_fence(info) {
+            return None;
+        }
+        let ext_tag = has_custom.then_some((self.before_builtin.len(), self.after_builtin.len()));
+        let key = self.cache.as_ref().map(|_| {
+            hash_key_parts(
+                theme.map_or(0, Theme::fingerprint),
+                None,
+                ext_tag,
+                info,
+                source,
+            )
+        });
         if let (Some(cache), Some(key)) = (self.cache.as_deref_mut(), key.as_deref())
             && let Some(html) = cache.get(key)
         {
@@ -549,5 +606,23 @@ impl<'a> RenderExtensions<'a> {
             cache.insert(key, html.clone());
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FenceCache, MemoryFenceCache};
+
+    #[test]
+    fn unbounded_memory_fence_cache_omits_eviction_queue() {
+        let mut unbounded = MemoryFenceCache::new();
+        unbounded.insert("k1".into(), "v1".into());
+        unbounded.insert("k2".into(), "v2".into());
+        assert_eq!(unbounded.len(), 2);
+        assert!(unbounded.order.is_empty());
+
+        let mut bounded = MemoryFenceCache::with_max_entries(2);
+        bounded.insert("k1".into(), "v1".into());
+        assert_eq!(bounded.order.len(), 1);
     }
 }

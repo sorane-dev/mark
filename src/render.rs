@@ -246,9 +246,15 @@ fn document_at_depth<'r, 'f>(
     } else if !renderer.citations.entries.is_empty() {
         crate::bibliography::resolve(&mut renderer.output, &renderer.citations.entries, true);
     }
+    let has_table = renderer
+        .output
+        .iter()
+        .any(|event| matches!(event, Event::Start(Tag::Table(_))));
     push_html(&mut renderer.document.html, renderer.output.into_iter());
-    if let std::borrow::Cow::Owned(html) =
-        TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
+    if has_table
+        && renderer.document.html.contains("style=\"text-align:")
+        && let std::borrow::Cow::Owned(html) =
+            TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
     {
         renderer.document.html = html;
     }
