@@ -607,3 +607,204 @@ fn base_css_supports_shadow_host_and_light_bg_overrides() {
     assert!(sorane_mark::BASE_CSS.contains(":host"));
     assert!(sorane_mark::BASE_CSS.contains(r#"[data-bg="light"]"#));
 }
+
+#[test]
+fn cli_phase1_2_3_flags_vars_precedence_includes_and_collisions() {
+    use std::process::Command;
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("sorane-cli-p123-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_sorane-render");
+
+    // 1. --cache-dir with --chunks-jsonl must be rejected.
+    let dash_file = dir.join("-leading-dash.md");
+    std::fs::write(&dash_file, "# Dash Heading\n\nBody.\n").unwrap();
+    let chunks_cache = Command::new(bin)
+        .args([
+            "--no-config",
+            "--cache-dir",
+            dir.to_str().unwrap(),
+            "--chunks-jsonl",
+        ])
+        .arg(&dash_file)
+        .output()
+        .unwrap();
+    assert!(!chunks_cache.status.success());
+
+    // 2. `--` option terminator allows filenames starting with `-`.
+    let dash_out = Command::new(bin)
+        .current_dir(&dir)
+        .args(["--no-config", "--", "-leading-dash.md"])
+        .output()
+        .unwrap();
+    assert!(
+        dash_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dash_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&dash_out.stdout).contains("Dash Heading"));
+
+    // 3. vars_files precedence: config.vars_files < --options vars < CLI --vars.
+    let vars_dir = dir.join("vars-prec");
+    std::fs::create_dir_all(&vars_dir).unwrap();
+    std::fs::write(
+        vars_dir.join("sorane-mark.toml"),
+        "vars_files = [\"cfg.yaml\"]\n",
+    )
+    .unwrap();
+    std::fs::write(vars_dir.join("cfg.yaml"), "who: from_cfg\nonly_cfg: yes\n").unwrap();
+    std::fs::write(
+        vars_dir.join("opts.json"),
+        r#"{"vars":{"who":"from_opts"}}"#,
+    )
+    .unwrap();
+    std::fs::write(vars_dir.join("cli.yaml"), "who: from_cli\n").unwrap();
+    std::fs::write(
+        vars_dir.join("doc.md"),
+        "who={{vars.who}} cfg={{vars.only_cfg}}\n",
+    )
+    .unwrap();
+
+    let opts_over_cfg = Command::new(bin)
+        .current_dir(&vars_dir)
+        .args(["--options", "opts.json", "--resolved-markdown", "doc.md"])
+        .output()
+        .unwrap();
+    assert!(opts_over_cfg.status.success());
+    let text1 = String::from_utf8_lossy(&opts_over_cfg.stdout);
+    assert!(text1.contains("who=from_opts cfg=yes"), "{text1}");
+
+    let cli_over_all = Command::new(bin)
+        .current_dir(&vars_dir)
+        .args([
+            "--options",
+            "opts.json",
+            "--vars",
+            "cli.yaml",
+            "--resolved-markdown",
+            "doc.md",
+        ])
+        .output()
+        .unwrap();
+    assert!(cli_over_all.status.success());
+    let text2 = String::from_utf8_lossy(&cli_over_all.stdout);
+    assert!(text2.contains("who=from_cli cfg=yes"), "{text2}");
+
+    // 4. --format json ignores broken sibling .md file.
+    let fmt_dir = dir.join("non-md");
+    std::fs::create_dir_all(&fmt_dir).unwrap();
+    std::fs::write(fmt_dir.join("data.json"), "{\"a\": 1}\n").unwrap();
+    std::fs::write(fmt_dir.join("broken.md"), [0xff, 0xfe, b'\n']).unwrap();
+    let json_out = Command::new(bin)
+        .current_dir(&fmt_dir)
+        .args(["--no-config", "--format", "json", "data.json"])
+        .output()
+        .unwrap();
+    assert!(
+        json_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+
+    // 5. Batch skips unreadable unrelated sibling .md include with warning.
+    let inc_warn_dir = dir.join("inc-warn");
+    std::fs::create_dir_all(&inc_warn_dir).unwrap();
+    std::fs::write(inc_warn_dir.join("a.md"), "# A\n").unwrap();
+    std::fs::write(inc_warn_dir.join("b.md"), "# B\n").unwrap();
+    std::fs::write(inc_warn_dir.join("unreadable.md"), [0xff, 0xfe, b'\n']).unwrap();
+    let batch_warn_out = dir.join("out-warn");
+    let warn_res = Command::new(bin)
+        .current_dir(&inc_warn_dir)
+        .args([
+            "--no-config",
+            "--out-dir",
+            batch_warn_out.to_str().unwrap(),
+            "a.md",
+            "b.md",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        warn_res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warn_res.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&warn_res.stderr).contains("warning: skipping unreadable include"),
+        "{}",
+        String::from_utf8_lossy(&warn_res.stderr)
+    );
+
+    // 6. Batch detects case-insensitive collisions (Readme.md + readme.md) and disambiguates stems & multi-dirs.
+    let col_dir = dir.join("collisions");
+    std::fs::create_dir_all(col_dir.join("same")).unwrap();
+    std::fs::create_dir_all(col_dir.join("sub1/docs")).unwrap();
+    std::fs::create_dir_all(col_dir.join("sub2/docs")).unwrap();
+    std::fs::write(col_dir.join("same/Readme.md"), "# Upper\n").unwrap();
+    std::fs::write(col_dir.join("same/readme.md"), "# Lower\n").unwrap();
+    let case_res = Command::new(bin)
+        .args([
+            "--no-config",
+            "--out-dir",
+            dir.join("out-case").to_str().unwrap(),
+        ])
+        .arg(col_dir.join("same"))
+        .output()
+        .unwrap();
+    assert!(!case_res.status.success());
+
+    std::fs::write(col_dir.join("sub1/foo.md"), "# Foo 1\n").unwrap();
+    std::fs::write(col_dir.join("sub2/foo.markdown"), "# Foo 2\n").unwrap();
+    let stem_out = dir.join("out-stem");
+    let stem_res = Command::new(bin)
+        .current_dir(&col_dir)
+        .args(["--no-config", "--out-dir", stem_out.to_str().unwrap()])
+        .args(["sub1/foo.md", "sub2/foo.markdown"])
+        .output()
+        .unwrap();
+    assert!(
+        stem_res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stem_res.stderr)
+    );
+    assert!(stem_out.join("sub1/foo.html").is_file());
+    assert!(stem_out.join("sub2/foo.html").is_file());
+
+    std::fs::write(col_dir.join("sub1/docs/page.md"), "# Left\n").unwrap();
+    std::fs::write(col_dir.join("sub2/docs/page.md"), "# Right\n").unwrap();
+    let dir_out = dir.join("out-dirs");
+    let dir_res = Command::new(bin)
+        .current_dir(&col_dir)
+        .args(["--no-config", "--out-dir", dir_out.to_str().unwrap()])
+        .args(["sub1/docs", "sub2/docs"])
+        .output()
+        .unwrap();
+    assert!(
+        dir_res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dir_res.stderr)
+    );
+    assert!(dir_out.join("sub1/docs/page.html").is_file());
+    assert!(dir_out.join("sub2/docs/page.html").is_file());
+
+    // 7. --theme auto --theme-tokens-css rejected uniformly.
+    std::fs::write(dir.join("tokens.css"), ":root { --primary: #112233; }\n").unwrap();
+    let auto_tok = Command::new(bin)
+        .args([
+            "--no-config",
+            "--theme",
+            "auto",
+            "--theme-tokens-css",
+            dir.join("tokens.css").to_str().unwrap(),
+        ])
+        .arg(&dash_file)
+        .output()
+        .unwrap();
+    assert!(!auto_tok.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

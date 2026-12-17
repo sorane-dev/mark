@@ -447,7 +447,7 @@ const FENCE_SPECS: &[FenceSpec] = &[
     },
     FenceSpec {
         language: "asyncapi",
-        requires_preview: true,
+        requires_preview: false,
         summary: "AsyncAPI operations, channels, and message schema preview.",
         attributes: &[
             ("layout=table", "Render table view (default)"),
@@ -638,7 +638,7 @@ const FENCE_SPECS: &[FenceSpec] = &[
     },
     FenceSpec {
         language: "csv",
-        requires_preview: true,
+        requires_preview: false,
         summary: "Structured CSV table preview.",
         attributes: &[
             ("layout=table", "Render HTML table (default)"),
@@ -766,9 +766,1050 @@ const FENCE_SPECS: &[FenceSpec] = &[
             ("source=full", "Include collapsible original YAML"),
         ],
     },
+    // Additional Diagrams, PlantUML, Maps, Calendars, RDF, Terminals, References & Browser Mockups
+    FenceSpec {
+        language: "bpmn",
+        requires_preview: false,
+        summary: "BPMN process flowchart rendered from structured YAML.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "bpmn-yaml",
+        requires_preview: false,
+        summary: "Alias for `bpmn` process flowchart YAML fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "structurizr",
+        requires_preview: false,
+        summary: "Structurizr DSL architecture views rendered as C4 diagrams.",
+        attributes: &[
+            ("view=", "Select view key from the workspace"),
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "protobuf",
+        requires_preview: false,
+        summary: "Protocol Buffers message and RPC service diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original proto"),
+        ],
+    },
+    FenceSpec {
+        language: "proto",
+        requires_preview: false,
+        summary: "Alias for `protobuf` diagram fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original proto"),
+        ],
+    },
+    FenceSpec {
+        language: "dbml",
+        requires_preview: false,
+        summary: "Database Markup Language (DBML) entity-relationship diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original DBML"),
+        ],
+    },
+    FenceSpec {
+        language: "dot",
+        requires_preview: false,
+        summary: "Graphviz DOT directed/undirected graph diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original DOT"),
+        ],
+    },
+    FenceSpec {
+        language: "graphviz",
+        requires_preview: false,
+        summary: "Alias for `dot` Graphviz diagram fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original DOT"),
+        ],
+    },
+    FenceSpec {
+        language: "d2",
+        requires_preview: false,
+        summary: "Declarative D2 architecture/flow diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original D2"),
+        ],
+    },
+    FenceSpec {
+        language: "wavedrom",
+        requires_preview: false,
+        summary: "WaveDrom digital timing waveform diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "c4",
+        requires_preview: false,
+        summary: "C4 software architecture context/container/component diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "ascii-art",
+        requires_preview: false,
+        summary: "Convert ASCII/Unicode box-and-arrow diagrams to clean SVG.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "aasvg",
+        requires_preview: false,
+        summary: "Alias for `ascii-art` ASCII diagram to SVG fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "ditaa",
+        requires_preview: false,
+        summary: "Ditaa-compatible ASCII box diagram to SVG fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "rfc-diagram",
+        requires_preview: false,
+        summary: "RFC-style ASCII diagram converted to crisp SVG.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "svgbob",
+        requires_preview: false,
+        summary: "Svgbob-compatible ASCII diagram converted to SVG.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "tree",
+        requires_preview: false,
+        summary: "Hierarchical tree diagram rendered from indented/ASCII tree text.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "filetree",
+        requires_preview: false,
+        summary: "Directory/file hierarchy diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "trace-waterfall",
+        requires_preview: false,
+        summary: "Distributed trace span waterfall diagram.",
+        attributes: &[
+            ("layout=table", "Render span table view"),
+            ("layout=tree", "Render collapsible span tree"),
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "cargo-metadata",
+        requires_preview: false,
+        summary: "Cargo crate dependency graph from `cargo metadata` JSON.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "go-mod-graph",
+        requires_preview: false,
+        summary: "Go module dependency graph from `go mod graph` output.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original text"),
+        ],
+    },
+    FenceSpec {
+        language: "package-lock",
+        requires_preview: false,
+        summary: "npm/package-lock dependency graph visualization.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "markdown-outline",
+        requires_preview: false,
+        summary: "Heading outline diagram rendered from Markdown.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original Markdown"),
+        ],
+    },
+    FenceSpec {
+        language: "json-mindmap",
+        requires_preview: false,
+        summary: "JSON structure rendered as a mindmap diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "packet",
+        requires_preview: false,
+        summary: "Network protocol header / packet layout diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "bitfield",
+        requires_preview: false,
+        summary: "Hardware register / binary bitfield layout diagram.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "puml",
+        requires_preview: false,
+        summary: "Alias for `plantuml` UML diagram fence.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original PlantUML"),
+        ],
+    },
+    FenceSpec {
+        language: "topojson",
+        requires_preview: false,
+        summary: "TopoJSON vector geographic map rendered to SVG.",
+        attributes: &[
+            ("title=\"\"", "Custom map title"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original TopoJSON"),
+        ],
+    },
+    FenceSpec {
+        language: "icalendar",
+        requires_preview: true,
+        summary: "RFC 5545 iCalendar (ICS) schedule and event preview.",
+        attributes: &[
+            ("layout=table", "Render event schedule table (default)"),
+            ("layout=tree", "Render collapsible event tree"),
+            ("source=full", "Include collapsible original iCalendar"),
+        ],
+    },
+    FenceSpec {
+        language: "turtle",
+        requires_preview: true,
+        summary: "RDF Turtle triples, prefixes, and graph preview.",
+        attributes: &[
+            ("layout=table", "Render triples table (default)"),
+            ("layout=tree", "Render collapsible resource tree"),
+            ("source=full", "Include collapsible original Turtle"),
+        ],
+    },
+    FenceSpec {
+        language: "ttl",
+        requires_preview: true,
+        summary: "Alias for `turtle` RDF Turtle triples preview.",
+        attributes: &[
+            ("layout=table", "Render triples table (default)"),
+            ("layout=tree", "Render collapsible resource tree"),
+            ("source=full", "Include collapsible original Turtle"),
+        ],
+    },
+    FenceSpec {
+        language: "ntriples",
+        requires_preview: true,
+        summary: "RDF N-Triples statement table preview.",
+        attributes: &[
+            ("layout=table", "Render triples table (default)"),
+            ("layout=tree", "Render collapsible resource tree"),
+            ("source=full", "Include collapsible original N-Triples"),
+        ],
+    },
+    FenceSpec {
+        language: "ansi",
+        requires_preview: true,
+        summary: "ANSI terminal output styled HTML transcript preview.",
+        attributes: &[
+            ("title=\"\"", "Custom terminal window title"),
+            ("source=full", "Include collapsible raw ANSI text"),
+        ],
+    },
+    FenceSpec {
+        language: "asciicast",
+        requires_preview: true,
+        summary: "asciinema v2/v3 terminal recording snapshot preview.",
+        attributes: &[
+            ("at=", "Timestamp in seconds for frame snapshot"),
+            ("title=\"\"", "Custom terminal title"),
+            ("source=full", "Include collapsible raw recording"),
+        ],
+    },
+    FenceSpec {
+        language: "bibtex",
+        requires_preview: true,
+        summary: "BibTeX bibliography entries preview (`bibtex preview`).",
+        attributes: &[("title=\"\"", "Custom bibliography caption")],
+    },
+    FenceSpec {
+        language: "csl-json",
+        requires_preview: true,
+        summary: "CSL-JSON bibliography items preview (`csl-json preview`).",
+        attributes: &[("title=\"\"", "Custom bibliography caption")],
+    },
+    FenceSpec {
+        language: "browser",
+        requires_preview: false,
+        summary: "Declarative browser window mockup rendered from HTML/YAML spec.",
+        attributes: &[
+            ("width=", "Mockup viewport width in CSS px"),
+            ("url=\"\"", "Displayed address bar URL"),
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "window",
+        requires_preview: false,
+        summary: "Alias for `browser` UI window mockup fence.",
+        attributes: &[
+            ("width=", "Mockup viewport width in CSS px"),
+            ("url=\"\"", "Displayed address bar URL"),
+            ("title=\"\"", "Custom figure caption"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    // Additional Specifications & Previews
+    FenceSpec {
+        language: "table-schema",
+        requires_preview: true,
+        summary: "Frictionless Table Schema fields, types, and constraints preview.",
+        attributes: &[
+            ("layout=table", "Render schema table (default)"),
+            ("layout=tree", "Render collapsible schema tree"),
+            ("source=full", "Include collapsible original JSON/YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "http-exchange",
+        requires_preview: true,
+        summary: "HTTP request/response exchange trace preview.",
+        attributes: &[
+            ("headers=false", "Hide HTTP headers"),
+            ("layout=table", "Render exchange table (default)"),
+            ("layout=tree", "Render collapsible tree"),
+            ("source=full", "Include collapsible original HTTP text"),
+        ],
+    },
+    FenceSpec {
+        language: "crontab",
+        requires_preview: true,
+        summary: "Alias for `cron` schedule validation and UTC next runs.",
+        attributes: &[
+            ("from=", "Reference UTC ISO timestamp"),
+            ("count=", "Number of upcoming runs (1..=10)"),
+            ("seconds=true", "Allow 6-field cron expressions"),
+            ("layout=table", "Render table view (default)"),
+            ("source=full", "Include collapsible original crontab"),
+        ],
+    },
+    FenceSpec {
+        language: "env",
+        requires_preview: true,
+        summary: "Alias for `dotenv` environment variable table preview.",
+        attributes: &[
+            ("mask=false", "Reveal sensitive values"),
+            ("prefix=", "Filter variables by key prefix"),
+            ("layout=table", "Render table view (default)"),
+            ("source=full", "Include collapsible original file"),
+        ],
+    },
+    FenceSpec {
+        language: "ini",
+        requires_preview: true,
+        summary: "INI configuration section/key preview with secret masking.",
+        attributes: &[
+            ("mask=false", "Reveal sensitive values"),
+            ("layout=table", "Render table view (default)"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("source=full", "Include collapsible original INI"),
+        ],
+    },
+    FenceSpec {
+        language: "properties",
+        requires_preview: true,
+        summary: "Java `.properties` key/value preview with secret masking.",
+        attributes: &[
+            ("mask=false", "Reveal sensitive values"),
+            ("prefix=", "Filter properties by prefix"),
+            ("layout=table", "Render table view (default)"),
+            ("source=full", "Include collapsible original file"),
+        ],
+    },
+    FenceSpec {
+        language: "prometheus",
+        requires_preview: true,
+        summary: "Prometheus exposition format metrics families and samples preview.",
+        attributes: &[
+            ("metric=", "Filter by metric family name"),
+            ("type=", "Filter by metric type"),
+            ("layout=table", "Render metrics table (default)"),
+            ("layout=tree", "Render collapsible metrics tree"),
+            (
+                "source=full",
+                "Include collapsible original exposition text",
+            ),
+        ],
+    },
+    FenceSpec {
+        language: "openmetrics",
+        requires_preview: true,
+        summary: "OpenMetrics text format families and samples preview.",
+        attributes: &[
+            ("metric=", "Filter by metric family name"),
+            ("type=", "Filter by metric type"),
+            ("layout=table", "Render metrics table (default)"),
+            ("layout=tree", "Render collapsible metrics tree"),
+            (
+                "source=full",
+                "Include collapsible original exposition text",
+            ),
+        ],
+    },
+    FenceSpec {
+        language: "json-patch",
+        requires_preview: true,
+        summary: "RFC 6902 JSON Patch operation list and dry-run simulation preview.",
+        attributes: &[
+            ("layout=table", "Render patch operations table (default)"),
+            ("layout=tree", "Render collapsible operation tree"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "json-merge-patch",
+        requires_preview: true,
+        summary: "RFC 7396 JSON Merge Patch diff simulation preview.",
+        attributes: &[
+            ("layout=table", "Render merge patch table (default)"),
+            ("layout=tree", "Render collapsible tree"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "json-schema",
+        requires_preview: false,
+        summary: "JSON Schema properties, types, constraints, or class diagram.",
+        attributes: &[
+            ("diagram", "Render as UML class diagram"),
+            ("layout=table", "Render schema table"),
+            ("layout=tree", "Render collapsible tree"),
+            ("source=full", "Include collapsible original JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "gherkin",
+        requires_preview: false,
+        summary: "Gherkin Feature/Scenario specification preview.",
+        attributes: &[
+            ("layout=table", "Render scenario table"),
+            ("layout=tree", "Render collapsible scenario tree"),
+            ("source=full", "Include collapsible original Gherkin"),
+        ],
+    },
+    FenceSpec {
+        language: "decision-table",
+        requires_preview: false,
+        summary: "Structured decision table rules and hit policy specification.",
+        attributes: &[
+            ("layout=table", "Render decision table (default)"),
+            ("source=full", "Include collapsible original YAML/JSON"),
+        ],
+    },
+    FenceSpec {
+        language: "dmn",
+        requires_preview: false,
+        summary: "DMN decision table and requirement specification.",
+        attributes: &[
+            ("layout=table", "Render decision table (default)"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "traceability",
+        requires_preview: false,
+        summary: "Requirement traceability matrix mapping decisions and verification tests.",
+        attributes: &[
+            ("status=", "Filter requirements by status"),
+            ("layout=table", "Render matrix table (default)"),
+            ("layout=tree", "Render collapsible tree"),
+            ("title=\"\"", "Custom table caption"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "sql-ddl",
+        requires_preview: false,
+        summary: "SQL DDL table/column schema summary (`sql-ddl diagram` for ERD).",
+        attributes: &[
+            ("diagram", "Render entity-relationship diagram"),
+            ("layout=table", "Render table summary"),
+            ("layout=tree", "Render collapsible tree"),
+            ("source=full", "Include collapsible original SQL"),
+        ],
+    },
+    FenceSpec {
+        language: "ui-spec",
+        requires_preview: false,
+        summary: "Screen / UI element specification table.",
+        attributes: &[
+            ("layout=table", "Render specification table"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "screen-spec",
+        requires_preview: false,
+        summary: "Alias for `ui-spec` screen element specification table.",
+        attributes: &[
+            ("layout=table", "Render specification table"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "rev-history",
+        requires_preview: false,
+        summary: "Document revision history table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "revision-history",
+        requires_preview: false,
+        summary: "Alias for `rev-history` document revision history table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "raci",
+        requires_preview: false,
+        summary: "RACI responsibility assignment matrix.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "slo",
+        requires_preview: false,
+        summary: "Service level objective (SLO) target and error budget table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "sla",
+        requires_preview: false,
+        summary: "Alias for `slo` service level agreement / objective table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "stride",
+        requires_preview: false,
+        summary: "STRIDE threat model risk table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "threat-model",
+        requires_preview: false,
+        summary: "Alias for `stride` threat model risk table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "adr",
+        requires_preview: false,
+        summary: "Architecture Decision Record (ADR) summary block.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "roadmap",
+        requires_preview: false,
+        summary: "Milestone / roadmap schedule specification.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "gantt",
+        requires_preview: false,
+        summary: "Alias for `roadmap` schedule specification.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "incident",
+        requires_preview: false,
+        summary: "Incident report timeline and impact summary.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "postmortem",
+        requires_preview: false,
+        summary: "Alias for `incident` postmortem report summary.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "api",
+        requires_preview: false,
+        summary: "HTTP endpoint / API contract specification table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "http",
+        requires_preview: false,
+        summary: "Alias for `api` HTTP endpoint specification table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "arch",
+        requires_preview: false,
+        summary: "System architecture component inventory specification.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "state-table",
+        requires_preview: false,
+        summary: "State transition table specification.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "test-vectors",
+        requires_preview: false,
+        summary: "Normative test vectors input/expected output table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "finding",
+        requires_preview: false,
+        summary: "Audit/security finding card specification.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "vuln",
+        requires_preview: false,
+        summary: "Alias for `finding` vulnerability specification card.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "fw-rule",
+        requires_preview: false,
+        summary: "Firewall / network security requirements matrix.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "network-matrix",
+        requires_preview: false,
+        summary: "Alias for `fw-rule` network connectivity requirements matrix.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "iam-matrix",
+        requires_preview: false,
+        summary: "Identity and access control permission matrix.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "terms",
+        requires_preview: false,
+        summary: "Defined terms and abbreviations catalog.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "glossary",
+        requires_preview: false,
+        summary: "Alias for `terms` glossary definitions table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "references",
+        requires_preview: false,
+        summary: "Normative and informative document references table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "normative-refs",
+        requires_preview: false,
+        summary: "Alias for `references` normative references table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "itu-header",
+        requires_preview: false,
+        summary: "ITU-style standards document metadata block.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "iana",
+        requires_preview: false,
+        summary: "IANA registry considerations specification table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "conformance",
+        requires_preview: false,
+        summary: "Implementation conformance statement (ICS/PICS) matrix.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "ics",
+        requires_preview: false,
+        summary: "Alias for `conformance` ICS requirements table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "pics",
+        requires_preview: false,
+        summary: "Alias for `conformance` PICS requirements table.",
+        attributes: &[
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    // Data Previews & Core Visual Fences
+    FenceSpec {
+        language: "tsv",
+        requires_preview: false,
+        summary: "Structured TSV (tab-separated values) table preview.",
+        attributes: &[
+            ("layout=table", "Render HTML table (default)"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original TSV"),
+            ("title=\"\"", "Custom table caption"),
+            ("source=full", "Include collapsible original TSV"),
+        ],
+    },
+    FenceSpec {
+        language: "tab",
+        requires_preview: false,
+        summary: "Alias for `tsv` tab-separated values table preview.",
+        attributes: &[
+            ("layout=table", "Render HTML table (default)"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original TSV"),
+            ("title=\"\"", "Custom table caption"),
+            ("source=full", "Include collapsible original TSV"),
+        ],
+    },
+    FenceSpec {
+        language: "jsonl",
+        requires_preview: true,
+        summary: "Structured JSON Lines (NDJSON) preview.",
+        attributes: &[
+            ("layout=table", "Render records table (default)"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original JSON Lines"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original JSONL"),
+        ],
+    },
+    FenceSpec {
+        language: "ndjson",
+        requires_preview: true,
+        summary: "Alias for `jsonl` structured NDJSON preview.",
+        attributes: &[
+            ("layout=table", "Render records table (default)"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original NDJSON"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original NDJSON"),
+        ],
+    },
+    FenceSpec {
+        language: "yml",
+        requires_preview: true,
+        summary: "Alias for `yaml` structured YAML preview.",
+        attributes: &[
+            ("layout=table", "Render structured preview table"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original YAML"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original source"),
+        ],
+    },
+    FenceSpec {
+        language: "xml",
+        requires_preview: true,
+        summary: "Structured XML preview with namespace/attribute tree and table.",
+        attributes: &[
+            ("layout=table", "Render structured preview table"),
+            ("layout=tree", "Render collapsible tree view"),
+            ("layout=source", "Show original XML"),
+            ("title=\"\"", "Custom title"),
+            ("source=full", "Include collapsible original XML"),
+        ],
+    },
+    FenceSpec {
+        language: "patch",
+        requires_preview: true,
+        summary: "Alias for `diff` unified diff preview with side-by-side/inline view.",
+        attributes: &[
+            ("layout=table", "Render diff table"),
+            ("source=full", "Include collapsible original patch"),
+        ],
+    },
+    FenceSpec {
+        language: "vtt",
+        requires_preview: true,
+        summary: "WebVTT subtitle transcript preview with timestamps and speakers.",
+        attributes: &[
+            ("speaker=", "Filter cues by speaker"),
+            ("layout=table", "Render transcript table"),
+            ("title=\"\"", "Custom caption"),
+            ("source=full", "Include collapsible original WebVTT"),
+        ],
+    },
+    FenceSpec {
+        language: "webvtt",
+        requires_preview: true,
+        summary: "Alias for `vtt` WebVTT transcript preview.",
+        attributes: &[
+            ("speaker=", "Filter cues by speaker"),
+            ("layout=table", "Render transcript table"),
+            ("title=\"\"", "Custom caption"),
+            ("source=full", "Include collapsible original WebVTT"),
+        ],
+    },
+    FenceSpec {
+        language: "srt",
+        requires_preview: true,
+        summary: "SubRip (.srt) subtitle transcript preview.",
+        attributes: &[
+            ("speaker=", "Filter cues by speaker"),
+            ("layout=table", "Render transcript table"),
+            ("title=\"\"", "Custom caption"),
+            ("source=full", "Include collapsible original SRT"),
+        ],
+    },
+    FenceSpec {
+        language: "typst",
+        requires_preview: true,
+        summary: "Embedded Typst typesetting SVG/HTML preview (`typst preview`).",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original Typst source"),
+        ],
+    },
+    FenceSpec {
+        language: "link",
+        requires_preview: false,
+        summary: "Rich local/external link preview card.",
+        attributes: &[("title=\"\"", "Override card title")],
+    },
+    FenceSpec {
+        language: "url",
+        requires_preview: false,
+        summary: "Alias for `link` rich link preview card.",
+        attributes: &[("title=\"\"", "Override card title")],
+    },
+    FenceSpec {
+        language: "qrcode",
+        requires_preview: false,
+        summary: "Alias for `qr` inline SVG QR code fence.",
+        attributes: &[
+            ("size=", "Pixel dimensions (48..=1024)"),
+            ("ec=", "Error correction level (L, M, Q, H)"),
+            ("caption=\"\"", "Figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+        ],
+    },
+    FenceSpec {
+        language: "svg",
+        requires_preview: false,
+        summary: "Validated, sanitized inline SVG graphic block.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original SVG"),
+        ],
+    },
+    FenceSpec {
+        language: "prompt",
+        requires_preview: false,
+        summary: "Formatted AI prompt specification block.",
+        attributes: &[("title=\"\"", "Custom prompt block title")],
+    },
+    FenceSpec {
+        language: "era-timeline",
+        requires_preview: false,
+        summary: "Chronological multi-era timeline visualization from YAML.",
+        attributes: &[
+            ("title=\"\"", "Custom timeline title"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "policy-timeline",
+        requires_preview: false,
+        summary: "Policy milestone chronological timeline (alias of `era-timeline`).",
+        attributes: &[
+            ("title=\"\"", "Custom timeline title"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "annotated-image",
+        requires_preview: false,
+        summary: "Interactive callout/numbered-marker annotated image.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
+    FenceSpec {
+        language: "callout-image",
+        requires_preview: false,
+        summary: "Alias for `annotated-image` numbered callout image.",
+        attributes: &[
+            ("title=\"\"", "Custom figure caption"),
+            ("alt=\"\"", "Accessible alt text"),
+            ("source=full", "Include collapsible original YAML"),
+        ],
+    },
 ];
 
-pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {
+pub(super) fn fence_completions(text: &str, cursor: usize) -> Option<Vec<Value>> {
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
+    if is_inside_open_fence(text, line_start) {
+        return None;
+    }
+    let prefix = &text[line_start..cursor];
     let (_fence_offset, after_marker) = parse_fence_opener(prefix)?;
     let has_whitespace = after_marker.contains(char::is_whitespace);
 
@@ -922,13 +1963,15 @@ pub(super) fn fence_completions(prefix: &str) -> Option<Vec<Value>> {
 }
 
 pub(super) fn fence_hover(text: &str, cursor: usize, index: &Utf16Index<'_>) -> Option<Value> {
-    let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
+    if is_inside_open_fence(text, line_start) {
+        return None;
+    }
     let raw_end = text[cursor..]
-        .find('\n')
+        .find(['\r', '\n'])
         .map_or(text.len(), |pos| cursor + pos);
-    let line = text[line_start..raw_end]
-        .strip_suffix('\r')
-        .unwrap_or(&text[line_start..raw_end]);
+    let line = &text[line_start..raw_end];
     let trimmed_len = line.len();
     let (info_rel_start, after_marker) = parse_fence_opener(line)?;
     let after_ws = after_marker.trim_start();
@@ -946,6 +1989,32 @@ pub(super) fn fence_hover(text: &str, cursor: usize, index: &Utf16Index<'_>) -> 
         },
         "range": index.span_to_range(span_start, span_end)
     }))
+}
+
+fn is_inside_open_fence(text: &str, target_line_start: usize) -> bool {
+    let before = &text[..target_line_start.min(text.len())];
+    let mut fence: Option<(u8, usize)> = None;
+    for seg in before.split('\n') {
+        for raw_line in seg.split('\r') {
+            if let Some((fc, width)) = fence {
+                let bytes = raw_line.as_bytes();
+                let mut indent = 0usize;
+                while indent < bytes.len() && indent < 3 && bytes[indent] == b' ' {
+                    indent += 1;
+                }
+                let run = bytes[indent..].iter().take_while(|&&b| b == fc).count();
+                if run >= width && raw_line[indent + run..].trim().is_empty() {
+                    fence = None;
+                }
+            } else if parse_fence_opener(raw_line).is_some() {
+                let trimmed = raw_line.trim_start_matches(' ');
+                let fc = trimmed.as_bytes()[0];
+                let width = trimmed.bytes().take_while(|&b| b == fc).count();
+                fence = Some((fc, width));
+            }
+        }
+    }
+    fence.is_some()
 }
 
 fn parse_fence_opener(line: &str) -> Option<(usize, &str)> {
@@ -1016,4 +2085,68 @@ fn format_spec_markdown(spec: &FenceSpec) -> String {
         }
     }
     md
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_and_asyncapi_do_not_require_preview_and_new_specs_exist() {
+        let csv_items = fence_completions("```cs", 5).expect("csv completion");
+        let csv_labels: Vec<&str> = csv_items
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(csv_labels.contains(&"csv"), "{csv_labels:?}");
+        assert!(!csv_labels.contains(&"csv preview"), "{csv_labels:?}");
+
+        let async_items = fence_completions("```async", 8).expect("asyncapi completion");
+        let async_labels: Vec<&str> = async_items
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(async_labels.contains(&"asyncapi"), "{async_labels:?}");
+        assert!(
+            !async_labels.contains(&"asyncapi preview"),
+            "{async_labels:?}"
+        );
+
+        for (lang, expect_preview) in [
+            ("adr", false),
+            ("dbml", false),
+            ("browser", false),
+            ("tsv", false),
+            ("icalendar", true),
+            ("typst", true),
+            ("ttl", true),
+            ("http-exchange", true),
+        ] {
+            let spec = lookup_spec(lang).unwrap_or_else(|| panic!("missing FenceSpec for {lang}"));
+            assert_eq!(
+                spec.requires_preview, expect_preview,
+                "wrong preview flag for {lang}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_completion_and_hover_on_closing_fence_line() {
+        let doc = "# Heading\n\n```rust\nfn main() {}\n```";
+        let closing_end = doc.len();
+        assert_eq!(fence_completions(doc, closing_end), None);
+        assert_eq!(fence_hover(doc, doc.len() - 1, &Utf16Index::new(doc)), None);
+
+        let nested_like = "````markdown\n```csv\n````";
+        let inner_line_end = "````markdown\n```csv".len();
+        assert_eq!(fence_completions(nested_like, inner_line_end), None);
+        assert_eq!(
+            fence_hover(
+                nested_like,
+                inner_line_end - 2,
+                &Utf16Index::new(nested_like)
+            ),
+            None
+        );
+    }
 }

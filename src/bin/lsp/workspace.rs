@@ -139,6 +139,11 @@ impl WorkspaceIndex {
 
     pub(crate) fn upsert_open(&mut self, uri: &str, text: &str, render_options: &RenderOptions) {
         let path = uri_to_path(uri).map(|p| normalize_lexical(&p));
+        if let Some(ref norm_path) = path {
+            self.docs.retain(|existing_uri, doc| {
+                existing_uri == uri || doc.path.as_deref() != Some(norm_path.as_path())
+            });
+        }
         let (rel_path, rel_stem) = compute_rel_parts(&self.roots, path.as_deref(), uri);
         let (analysis, policies) = analyze_doc_parts(text, render_options);
         self.docs.insert(
@@ -169,6 +174,9 @@ impl WorkspaceIndex {
             && meta.len() as usize <= MAX_FILE_BYTES
             && let Ok(text) = fs::read_to_string(&canon)
         {
+            self.docs.retain(|existing_uri, doc| {
+                existing_uri == uri || doc.path.as_deref() != Some(path.as_path())
+            });
             let (rel_path, rel_stem) = compute_rel_parts(&self.roots, Some(&path), uri);
             let (analysis, policies) = analyze_doc_parts(&text, render_options);
             self.docs.insert(
@@ -186,6 +194,10 @@ impl WorkspaceIndex {
             return;
         }
         self.docs.remove(uri);
+        if let Some(norm_path) = uri_to_path(uri).map(|p| normalize_lexical(&p)) {
+            self.docs
+                .retain(|_, doc| doc.path.as_deref() != Some(norm_path.as_path()));
+        }
     }
 
     pub(crate) fn reanalyze_all(&mut self, render_options: &RenderOptions) {
@@ -201,7 +213,13 @@ impl WorkspaceIndex {
     }
 
     pub(crate) fn get(&self, uri: &str) -> Option<&WorkspaceDoc> {
-        self.docs.get(uri)
+        if let Some(doc) = self.docs.get(uri) {
+            return Some(doc);
+        }
+        let norm_path = uri_to_path(uri).map(|p| normalize_lexical(&p))?;
+        self.docs
+            .values()
+            .find(|doc| doc.path.as_deref() == Some(norm_path.as_path()))
     }
 
     pub(crate) fn all_policies(&self) -> Vec<(&WorkspaceDoc, &PolicyItem, &TextSpan)> {
@@ -400,19 +418,38 @@ pub(crate) fn doc_title(doc: &WorkspaceDoc) -> Option<String> {
 }
 
 pub(crate) fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
+    let rest = uri
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        .map(|_| &uri[7..])?;
     let raw_path = if rest.starts_with('/') {
         rest
     } else {
-        let after_host = rest.strip_prefix("localhost/")?;
-        return Some(PathBuf::from(percent_decode(&format!("/{after_host}"))));
+        rest.get(..10)
+            .filter(|host| host.eq_ignore_ascii_case("localhost/"))
+            .map(|_| &rest[9..])?
     };
-    Some(PathBuf::from(percent_decode(raw_path)))
+    let decoded = percent_decode(raw_path);
+    let bytes = decoded.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && (bytes.len() == 3 || bytes[3] == b'/')
+    {
+        let drive = bytes[1].to_ascii_uppercase() as char;
+        return Some(PathBuf::from(format!("{drive}{}", &decoded[2..])));
+    }
+    Some(PathBuf::from(decoded))
 }
 
 pub(crate) fn path_to_uri(path: &Path) -> String {
     let norm = normalize_lexical(path);
-    let raw = norm.to_string_lossy().replace('\\', "/");
+    let mut raw = norm.to_string_lossy().replace('\\', "/");
+    if raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':' {
+        let upper = raw.as_bytes()[0].to_ascii_uppercase() as char;
+        raw.replace_range(..1, &upper.to_string());
+    }
     let mut encoded = String::from("file://");
     if !raw.starts_with('/') {
         encoded.push('/');
@@ -579,5 +616,60 @@ fn hex_val(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_windows_and_localhost_file_uris() {
+        assert_eq!(
+            uri_to_path("file:///c%3A/Users/a%20b.md"),
+            Some(PathBuf::from("C:/Users/a b.md"))
+        );
+        assert_eq!(
+            uri_to_path("FILE://LOCALHOST/tmp/doc.md"),
+            Some(PathBuf::from("/tmp/doc.md"))
+        );
+        assert_eq!(
+            path_to_uri(Path::new("c:/Users/a b.md")),
+            "file:///C:/Users/a%20b.md"
+        );
+    }
+
+    #[test]
+    fn deduplicates_open_documents_against_disk_indexed_uris() {
+        let mut index = WorkspaceIndex::new();
+        let dir = std::env::temp_dir().join(format!(
+            "sorane-ws-dedup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc_path = dir.join("guide.md");
+        std::fs::write(&doc_path, "# Disk Guide\n").unwrap();
+
+        let opts = RenderOptions::default();
+        index.set_roots(vec![dir.clone()], &opts);
+        let disk_uri = path_to_uri(&doc_path);
+        assert_eq!(index.docs().count(), 1);
+        assert!(index.get(&disk_uri).is_some());
+
+        let encoded = disk_uri.replacen("file://", "file://localhost", 1);
+        index.upsert_open(&encoded, "# Unsaved Guide\n", &opts);
+        assert_eq!(index.docs().count(), 1);
+        assert_eq!(index.get(&disk_uri).unwrap().text, "# Unsaved Guide\n");
+        assert_eq!(index.get(&encoded).unwrap().text, "# Unsaved Guide\n");
+
+        index.on_close(&encoded, &opts);
+        assert_eq!(index.docs().count(), 1);
+        assert_eq!(index.get(&disk_uri).unwrap().text, "# Disk Guide\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

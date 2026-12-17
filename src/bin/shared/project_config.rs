@@ -161,11 +161,42 @@ pub(crate) fn load_includes_from_dir(
     dir: &Path,
     includes: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    let read_dir = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(err) if dir != root => {
+            eprintln!(
+                "warning: skipping unreadable include directory {}: {err}",
+                dir.display()
+            );
+            return Ok(());
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let mut entries = Vec::new();
+    for item in read_dir {
+        match item {
+            Ok(entry) => entries.push(entry),
+            Err(err) => {
+                eprintln!(
+                    "warning: skipping unreadable include entry in {}: {err}",
+                    dir.display()
+                );
+            }
+        }
+    }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let path = entry.path();
-        let file_type = entry.file_type()?;
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(err) => {
+                eprintln!(
+                    "warning: skipping unreadable include {}: {err}",
+                    path.display()
+                );
+                continue;
+            }
+        };
         if file_type.is_dir() {
             if !is_skipped_include_dir(&entry.file_name()) {
                 load_includes_from_dir(root, &path, includes)?;
@@ -173,7 +204,16 @@ pub(crate) fn load_includes_from_dir(
         } else if file_type.is_file() && is_markdown_include_file(&path) {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             let key = normalize_include_key(rel);
-            let content = fs::read_to_string(&path)?;
+            let content = match fs::read_to_string(&path) {
+                Ok(content) => content,
+                Err(err) => {
+                    eprintln!(
+                        "warning: skipping unreadable include {}: {err}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
             includes
                 .entry(key.clone())
                 .or_insert_with(|| content.clone());

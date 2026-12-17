@@ -11,8 +11,8 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sorane_mark::{
-    DocumentAnalysis, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions, analyze,
-    extract_policies_from_fences, lint, lint_workspace,
+    Audience, DocumentAnalysis, LinkKind, LintError, LintOptions, LintSeverity, RenderOptions,
+    analyze, extract_policies_from_fences, lint, lint_workspace,
 };
 
 use super::{
@@ -27,16 +27,21 @@ use super::{
 static BYTE_OFFSET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bbyte (\d+)\b").expect("byte offset pattern"));
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ClientSettings {
-    options: Option<RenderOptions>,
-    lint: Option<LintOptions>,
+#[derive(Default, Clone)]
+pub(crate) struct StartupConfig {
+    pub(crate) allow_workspace_config: bool,
+    pub(crate) profile: Option<String>,
+    pub(crate) cli_options: Option<RenderOptions>,
+    pub(crate) cli_targets: Vec<String>,
+    pub(crate) cli_vars_files: Vec<PathBuf>,
+    pub(crate) has_cli_include_dir: bool,
+    pub(crate) has_cli_lint_config: bool,
 }
 
 pub(crate) struct Server {
     render_options: RenderOptions,
     lint_options: LintOptions,
+    startup: StartupConfig,
     documents: HashMap<String, String>,
     workspace: WorkspaceIndex,
     shutting_down: bool,
@@ -44,14 +49,119 @@ pub(crate) struct Server {
 }
 
 impl Server {
+    #[allow(dead_code)]
     pub(crate) fn new(render_options: RenderOptions, lint_options: LintOptions) -> Self {
+        Self::new_with_startup(render_options, lint_options, StartupConfig::default())
+    }
+
+    pub(crate) fn new_with_startup(
+        render_options: RenderOptions,
+        lint_options: LintOptions,
+        startup: StartupConfig,
+    ) -> Self {
         Self {
             render_options,
             lint_options,
+            startup,
             documents: HashMap::new(),
             workspace: WorkspaceIndex::new(),
             shutting_down: false,
             exit_code: None,
+        }
+    }
+
+    fn load_workspace_config(&mut self, root: &std::path::Path) {
+        let base_cfg = match crate::project_config::load_project_config(None, false, root) {
+            Ok(Some(cfg)) => cfg,
+            Ok(None) => {
+                if let Some(ref profile) = self.startup.profile {
+                    eprintln!(
+                        "sorane-lsp: warning: --profile '{profile}' requires a sorane-mark.toml configuration file"
+                    );
+                }
+                return;
+            }
+            Err(err) => {
+                eprintln!("sorane-lsp: warning: failed to load project config: {err}");
+                return;
+            }
+        };
+        let loaded = match base_cfg.apply_profile(self.startup.profile.as_deref()) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                eprintln!("sorane-lsp: warning: failed to resolve profile: {err}");
+                return;
+            }
+        };
+        let mut options = match self.startup.cli_options.clone() {
+            Some(cli) => cli,
+            None => loaded.config.options.clone().unwrap_or_default(),
+        };
+        if !self.startup.cli_targets.is_empty() {
+            options.targets = self.startup.cli_targets.clone();
+        }
+        let cli_opts_vars = self
+            .startup
+            .cli_options
+            .as_ref()
+            .map(|_| std::mem::take(&mut options.vars));
+        for raw_path in &loaded.config.vars_files {
+            match loaded.resolve_confined_path(raw_path) {
+                Ok(vars_path) => {
+                    if let Err(err) =
+                        crate::project_config::load_vars_file(&vars_path, &mut options.vars)
+                    {
+                        eprintln!(
+                            "sorane-lsp: warning: failed to load vars file {}: {err}",
+                            vars_path.display()
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!("sorane-lsp: warning: invalid vars path '{raw_path}': {err}");
+                }
+            }
+        }
+        if let Some(cli_vars) = cli_opts_vars {
+            options.vars.extend(cli_vars);
+        }
+        for vars_path in &self.startup.cli_vars_files {
+            if let Err(err) = crate::project_config::load_vars_file(vars_path, &mut options.vars) {
+                eprintln!(
+                    "sorane-lsp: warning: failed to load CLI vars file {}: {err}",
+                    vars_path.display()
+                );
+            }
+        }
+        if self.startup.has_cli_include_dir {
+            for (k, v) in std::mem::take(&mut self.render_options.includes) {
+                options.includes.insert(k, v);
+            }
+        } else if let Some(ref raw_dir) = loaded.config.include_dir {
+            match loaded.resolve_confined_path(raw_dir) {
+                Ok(dir) if dir.is_dir() => {
+                    if let Err(err) = crate::project_config::load_includes_from_dir(
+                        &dir,
+                        &dir,
+                        &mut options.includes,
+                    ) {
+                        eprintln!(
+                            "sorane-lsp: warning: failed to load include_dir {}: {err}",
+                            dir.display()
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("sorane-lsp: warning: invalid include_dir '{raw_dir}': {err}");
+                }
+            }
+        }
+        self.render_options = options;
+        if !self.startup.has_cli_lint_config
+            && let Some(lint_cfg) = loaded.config.lint
+        {
+            self.lint_options = lint_cfg;
         }
     }
 
@@ -74,10 +184,13 @@ impl Server {
 
         match method {
             "initialize" => {
+                let roots = extract_initialize_roots(&params);
+                if self.startup.allow_workspace_config && !roots.is_empty() {
+                    self.load_workspace_config(&roots[0]);
+                }
                 if let Some(init_opts) = params.get("initializationOptions") {
                     self.apply_settings(init_opts);
                 }
-                let roots = extract_initialize_roots(&params);
                 self.workspace.set_roots(roots, &self.render_options);
                 let result = json!({
                     "capabilities": {
@@ -180,11 +293,27 @@ impl Server {
                 let mut applied = false;
                 for change in changes {
                     let Some(replacement) = change.get("text").and_then(Value::as_str) else {
-                        continue;
+                        eprintln!("sorane-lsp: ignoring didChange without text for {uri}");
+                        return Vec::new();
                     };
-                    if let Some(range_val) = change.get("range")
-                        && let Ok(range) = serde_json::from_value::<Range>(range_val.clone())
-                    {
+                    if let Some(range_val) = change.get("range").filter(|v| !v.is_null()) {
+                        if !self.documents.contains_key(uri) {
+                            eprintln!(
+                                "sorane-lsp: ignoring incremental didChange for unopened {uri}"
+                            );
+                            return Vec::new();
+                        }
+                        let Ok(range) = serde_json::from_value::<Range>(range_val.clone()) else {
+                            eprintln!("sorane-lsp: ignoring malformed didChange range for {uri}");
+                            return Vec::new();
+                        };
+                        if range.start.line > range.end.line
+                            || (range.start.line == range.end.line
+                                && range.start.character > range.end.character)
+                        {
+                            eprintln!("sorane-lsp: ignoring inverted didChange range for {uri}");
+                            return Vec::new();
+                        }
                         let idx = Utf16Index::new(&text);
                         let start = idx.position_to_byte(range.start);
                         let end = idx.position_to_byte(range.end).max(start);
@@ -431,13 +560,105 @@ impl Server {
         if value.is_null() {
             return;
         }
-        match serde_json::from_value::<ClientSettings>(value.clone()) {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct ClientSettingsPatch {
+            options: Option<RenderOptionsPatch>,
+            lint: Option<LintOptionsPatch>,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct RenderOptionsPatch {
+            heading_ids: Option<sorane_mark::HeadingIds>,
+            #[serde(deserialize_with = "deserialize_some_option")]
+            audience: Option<Option<Audience>>,
+            #[serde(deserialize_with = "deserialize_some_option")]
+            manual_profile: Option<Option<sorane_mark::ManualProfile>>,
+            critic_markup: Option<sorane_mark::CriticMarkup>,
+            bibliographies: Option<BTreeMap<String, String>>,
+            glossary: Option<BTreeMap<String, sorane_mark::GlossaryTerm>>,
+            note_links: Option<BTreeMap<String, sorane_mark::NoteLink>>,
+            image_links: Option<BTreeMap<String, String>>,
+            highlight_code: Option<bool>,
+            targets: Option<Vec<String>>,
+            preserve_speaker_notes: Option<bool>,
+            vars: Option<BTreeMap<String, Value>>,
+            includes: Option<BTreeMap<String, String>>,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct LintOptionsPatch {
+            rules: Option<BTreeMap<String, sorane_mark::RuleLevel>>,
+            include_render_diagnostics: Option<bool>,
+            check_fences: Option<bool>,
+            custom_secret_patterns: Option<Vec<String>>,
+        }
+        fn deserialize_some_option<'de, T, D>(
+            deserializer: D,
+        ) -> Result<Option<Option<T>>, D::Error>
+        where
+            T: Deserialize<'de>,
+            D: serde::Deserializer<'de>,
+        {
+            Option::<T>::deserialize(deserializer).map(Some)
+        }
+
+        match serde_json::from_value::<ClientSettingsPatch>(value.clone()) {
             Ok(settings) => {
-                if let Some(options) = settings.options {
-                    self.render_options = options;
+                if let Some(patch) = settings.options {
+                    if let Some(heading_ids) = patch.heading_ids {
+                        self.render_options.heading_ids = heading_ids;
+                    }
+                    if let Some(audience) = patch.audience {
+                        self.render_options.audience = audience;
+                    }
+                    if let Some(manual_profile) = patch.manual_profile {
+                        self.render_options.manual_profile = manual_profile;
+                    }
+                    if let Some(critic_markup) = patch.critic_markup {
+                        self.render_options.critic_markup = critic_markup;
+                    }
+                    if let Some(bibliographies) = patch.bibliographies {
+                        self.render_options.bibliographies.extend(bibliographies);
+                    }
+                    if let Some(glossary) = patch.glossary {
+                        self.render_options.glossary.extend(glossary);
+                    }
+                    if let Some(note_links) = patch.note_links {
+                        self.render_options.note_links.extend(note_links);
+                    }
+                    if let Some(image_links) = patch.image_links {
+                        self.render_options.image_links.extend(image_links);
+                    }
+                    if let Some(highlight_code) = patch.highlight_code {
+                        self.render_options.highlight_code = highlight_code;
+                    }
+                    if let Some(targets) = patch.targets {
+                        self.render_options.targets = targets;
+                    }
+                    if let Some(preserve) = patch.preserve_speaker_notes {
+                        self.render_options.preserve_speaker_notes = preserve;
+                    }
+                    if let Some(vars) = patch.vars {
+                        self.render_options.vars.extend(vars);
+                    }
+                    if let Some(includes) = patch.includes {
+                        self.render_options.includes.extend(includes);
+                    }
                 }
-                if let Some(lint_options) = settings.lint {
-                    self.lint_options = lint_options;
+                if let Some(lint_patch) = settings.lint {
+                    if let Some(rules) = lint_patch.rules {
+                        self.lint_options.rules.extend(rules);
+                    }
+                    if let Some(include_diag) = lint_patch.include_render_diagnostics {
+                        self.lint_options.include_render_diagnostics = include_diag;
+                    }
+                    if let Some(check_fences) = lint_patch.check_fences {
+                        self.lint_options.check_fences = check_fences;
+                    }
+                    if let Some(patterns) = lint_patch.custom_secret_patterns {
+                        self.lint_options.custom_secret_patterns = patterns;
+                    }
                 }
             }
             Err(error) => {
@@ -520,9 +741,9 @@ impl Server {
     fn completions(&self, uri: &str, text: &str, position: Position) -> Vec<Value> {
         let index = Utf16Index::new(text);
         let cursor = index.position_to_byte(position);
-        let line_start = text[..cursor].rfind('\n').map_or(0, |pos| pos + 1);
+        let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
         let prefix = &text[line_start..cursor];
-        if let Some(items) = fence_completions(prefix) {
+        if let Some(items) = fence_completions(text, cursor) {
             return items;
         }
         let analysis = analyze(text, &self.render_options).ok();
@@ -837,13 +1058,9 @@ impl Server {
             let typed = &prefix[var_start + 2..];
             let include_short = !typed.trim_start().starts_with("vars.");
             let mut items = Vec::new();
-            if let Some(vars) = analysis
-                .as_ref()
-                .and_then(|a| a.metadata.as_ref())
-                .and_then(|m| m.values.get("vars"))
-            {
+            if let Some(vars) = self.merged_vars(analysis.as_ref()) {
                 let mut pairs = Vec::new();
-                flatten_vars(vars, String::new(), &mut pairs);
+                flatten_vars(&vars, String::new(), &mut pairs);
                 for (path, val) in pairs {
                     items.push(json!({
                         "label": format!("vars.{path}"),
@@ -1312,22 +1529,19 @@ impl Server {
                     }));
                 }
             }
+        }
 
-            if let Some((span, key, _)) = placeholder_at(text, cursor)
-                && let Some(vars) = analysis
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.values.get("vars"))
-                && let Some(value) = lookup_var(vars, key)
-            {
-                return Some(json!({
-                    "contents": {
-                        "kind": "markdown",
-                        "value": format!("**Front matter variable** `{{{key}}}`\n\nValue: `{value}`")
-                    },
-                    "range": index.span_to_range(span.start, span.end)
-                }));
-            }
+        if let Some((span, key, _)) = placeholder_at(text, cursor)
+            && let Some(vars) = self.merged_vars(analysis.as_ref())
+            && let Some(value) = lookup_var(&vars, key)
+        {
+            return Some(json!({
+                "contents": {
+                    "kind": "markdown",
+                    "value": format!("**Front matter variable** `{{{key}}}`\n\nValue: `{value}`")
+                },
+                "range": index.span_to_range(span.start, span.end)
+            }));
         }
 
         if let Some(h) = fence_hover(text, cursor, &index) {
@@ -1335,6 +1549,22 @@ impl Server {
         }
 
         None
+    }
+
+    fn merged_vars(&self, analysis: Option<&DocumentAnalysis>) -> Option<Value> {
+        let mut map = serde_json::Map::new();
+        for (k, v) in &self.render_options.vars {
+            map.insert(k.clone(), v.clone());
+        }
+        if let Some(Value::Object(fm_vars)) = analysis
+            .and_then(|a| a.metadata.as_ref())
+            .and_then(|m| m.values.get("vars"))
+        {
+            for (k, v) in fm_vars {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        (!map.is_empty()).then_some(Value::Object(map))
     }
 
     fn collect_citation_keys(

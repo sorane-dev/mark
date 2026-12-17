@@ -131,15 +131,48 @@ fn walk_markdown_dir(
 
 fn collect_inputs(inputs: &[OsString]) -> Result<Vec<BatchInput>, Box<dyn Error>> {
     let multi = inputs.len() > 1;
-    let mut raw: Vec<(PathBuf, String, PathBuf, bool)> = Vec::new();
+    let mut dir_name_counts: HashMap<String, usize> = HashMap::new();
+    let mut metas: Vec<(PathBuf, fs::Metadata)> = Vec::with_capacity(inputs.len());
     for arg in inputs {
         let path = PathBuf::from(arg);
         let meta = fs::metadata(&path)?;
+        if meta.is_dir()
+            && multi
+            && let Some(name) = path
+                .file_name()
+                .filter(|name| *name != "." && *name != "..")
+        {
+            *dir_name_counts
+                .entry(name.to_string_lossy().to_ascii_lowercase())
+                .or_insert(0) += 1;
+        }
+        metas.push((path, meta));
+    }
+
+    let mut raw: Vec<(PathBuf, String, PathBuf, bool)> = Vec::new();
+    for (path, meta) in metas {
         if meta.is_dir() {
             let prefix = if multi {
-                path.file_name()
-                    .filter(|name| *name != "." && *name != "..")
-                    .map(PathBuf::from)
+                let base = path
+                    .file_name()
+                    .filter(|name| *name != "." && *name != "..");
+                let collides = base.is_some_and(|name| {
+                    dir_name_counts
+                        .get(&name.to_string_lossy().to_ascii_lowercase())
+                        .copied()
+                        .unwrap_or(0)
+                        > 1
+                });
+                if collides {
+                    let sanitized = sanitize_rel_components(&path);
+                    if sanitized.as_os_str().is_empty() {
+                        base.map(PathBuf::from)
+                    } else {
+                        Some(sanitized)
+                    }
+                } else {
+                    base.map(PathBuf::from)
+                }
             } else {
                 None
             };
@@ -163,18 +196,28 @@ fn collect_inputs(inputs: &[OsString]) -> Result<Vec<BatchInput>, Box<dyn Error>
         return Err("no Markdown files found".into());
     }
 
-    let mut file_name_counts: std::collections::HashMap<PathBuf, usize> =
-        std::collections::HashMap::new();
+    let explicit_stem_key = |rel: &Path| -> String {
+        rel.file_stem()
+            .unwrap_or(rel.as_os_str())
+            .to_string_lossy()
+            .to_ascii_lowercase()
+    };
+    let mut file_name_counts: HashMap<String, usize> = HashMap::new();
     for (_, _, rel, from_dir) in &raw {
         if !from_dir {
-            *file_name_counts.entry(rel.clone()).or_insert(0) += 1;
+            *file_name_counts.entry(explicit_stem_key(rel)).or_insert(0) += 1;
         }
     }
 
     let collected = raw
         .into_iter()
         .map(|(path, display_path, rel_out, from_dir)| {
-            let final_rel = if !from_dir && file_name_counts.get(&rel_out).copied().unwrap_or(0) > 1
+            let final_rel = if !from_dir
+                && file_name_counts
+                    .get(&explicit_stem_key(&rel_out))
+                    .copied()
+                    .unwrap_or(0)
+                    > 1
             {
                 let sanitized = sanitize_rel_components(&path);
                 if sanitized.as_os_str().is_empty() {
@@ -442,8 +485,10 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut out_dir: Option<PathBuf> = None;
     let mut jobs: Option<usize> = None;
     let mut inputs: Vec<OsString> = Vec::new();
+    let mut flags = true;
     while let Some(arg) = args.next() {
-        match arg.to_str() {
+        match arg.to_str().filter(|_| flags) {
+            Some("--") => flags = false,
             Some("-h" | "--help") => {
                 println!(
                     "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
@@ -630,7 +675,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             || fences_json
             || select_json
             || analyze_json
-            || chunks_json
+            || chunks_any
             || resolved_markdown
             || trace_targets.is_some())
     {
@@ -697,10 +742,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     }
 
     let is_auto_spec = |p: &Path| p.to_str() == Some("auto") && !p.exists();
-    if (theme_light_file.is_some() || theme_dark_file.is_some())
-        && theme_file.as_deref().is_some_and(&is_auto_spec)
-        && token_file.is_some()
-    {
+    if theme_file.as_deref().is_some_and(&is_auto_spec) && token_file.is_some() {
         return Err("external theme tokens cannot be combined with --theme auto".into());
     }
     if (theme_light_file.is_some() || theme_dark_file.is_some())
@@ -771,6 +813,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if !cli_targets.is_empty() {
         options.targets = cli_targets;
     }
+    let cli_opts_vars = has_options.then(|| std::mem::take(&mut options.vars));
     if let Some(loaded) = loaded_cfg.as_ref() {
         for raw_path in &loaded.config.vars_files {
             let vars_path = loaded
@@ -780,11 +823,15 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 .map_err(|err| -> Box<dyn Error> { err })?;
         }
     }
+    if let Some(cli_vars) = cli_opts_vars {
+        options.vars.extend(cli_vars);
+    }
     for vars_file in vars_files {
         project_config::load_vars_file(Path::new(&vars_file), &mut options.vars)
             .map_err(|err| -> Box<dyn Error> { err })?;
     }
-    if let Some(dir) = &eff_include_dir {
+    let needs_includes = format.is_none() && !fences_json;
+    if needs_includes && let Some(dir) = &eff_include_dir {
         project_config::load_includes_from_dir(dir, dir, &mut options.includes)
             .map_err(|err| -> Box<dyn Error> { err })?;
     }
@@ -915,7 +962,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     if is_batch {
         if format.is_some() || fences_json || select_json || analyze_json || json {
             return Err(
-                "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, or --out-dir outputs only"
+                "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, --chunks-jsonl, or --out-dir outputs only"
                     .into(),
             );
         }
@@ -1084,7 +1131,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
 
         let Some(ref out_dir) = out_dir else {
             return Err(
-                "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --chunks-json)"
+                "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --chunks-json / --chunks-jsonl)"
                     .into(),
             );
         };
@@ -1099,7 +1146,11 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             } else {
                 with_html_ext(&item.rel_out)
             };
-            if !seen_dests.insert(rel.clone()) {
+            let dest_key = rel
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            if !seen_dests.insert(dest_key) {
                 return Err(format!(
                     "multiple inputs map to the same output path {}",
                     rel.display()
@@ -1222,7 +1273,8 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         .as_ref()
         .filter(|file| *file != "-")
         .map(PathBuf::from);
-    if eff_include_dir.is_none()
+    if needs_includes
+        && eff_include_dir.is_none()
         && let Some(path) = single_path.as_deref()
     {
         options = with_local_includes(&options, Some(path))?;
@@ -1563,10 +1615,20 @@ fn resolve_loaded_theme(
         return Ok(LoadedTheme::Single(load_single_theme(&spec, token_file)?));
     }
     if let Some(loaded) = loaded_cfg {
-        if loaded.config.theme.as_deref() == Some("auto")
-            || loaded.config.theme_light.is_some()
-            || loaded.config.theme_dark.is_some()
+        let cfg_theme_spec = loaded
+            .config
+            .theme
+            .as_deref()
+            .map(|raw| resolve_config_theme_spec(loaded, raw))
+            .transpose()?;
+        let cfg_is_auto = loaded.config.theme.as_deref() == Some("auto")
+            && cfg_theme_spec.as_deref() == Some(Path::new("auto"));
+        if cfg_is_auto || loaded.config.theme_light.is_some() || loaded.config.theme_dark.is_some()
         {
+            if loaded.config.theme_tokens_css.is_some() || loaded.config.theme_tokens_json.is_some()
+            {
+                return Err("external theme tokens cannot be combined with dual themes".into());
+            }
             let light = match loaded.config.theme_light.as_deref() {
                 Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw)?, None)?,
                 None => Theme::light(),
@@ -1577,8 +1639,7 @@ fn resolve_loaded_theme(
             };
             return Ok(LoadedTheme::Dual { light, dark });
         }
-        if let Some(raw) = loaded.config.theme.as_deref() {
-            let spec = resolve_config_theme_spec(loaded, raw)?;
+        if let Some(spec) = cfg_theme_spec {
             let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
                 Some((
                     true,

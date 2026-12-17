@@ -252,10 +252,18 @@ fn load_preview_theme(
             Ok(resolved)
         }
     };
-    if loaded.config.theme.as_deref() == Some("auto")
-        || loaded.config.theme_light.is_some()
-        || loaded.config.theme_dark.is_some()
-    {
+    let cfg_theme_spec = loaded
+        .config
+        .theme
+        .as_deref()
+        .map(resolve_spec)
+        .transpose()?;
+    let cfg_is_auto = loaded.config.theme.as_deref() == Some("auto")
+        && cfg_theme_spec.as_deref() == Some(Path::new("auto"));
+    if cfg_is_auto || loaded.config.theme_light.is_some() || loaded.config.theme_dark.is_some() {
+        if loaded.config.theme_tokens_css.is_some() || loaded.config.theme_tokens_json.is_some() {
+            return Err("external theme tokens cannot be combined with dual themes".into());
+        }
         let light = match loaded.config.theme_light.as_deref() {
             Some(path) => load_single_theme(&resolve_spec(path)?, None)?,
             None => Theme::light(),
@@ -266,10 +274,9 @@ fn load_preview_theme(
         };
         return Ok(Some(PreviewTheme::Dual { light, dark }));
     }
-    let Some(raw) = loaded.config.theme.as_deref() else {
+    let Some(spec) = cfg_theme_spec else {
         return Ok(None);
     };
-    let spec = resolve_spec(raw)?;
     let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
         Some((true, loaded.resolve_confined_path(css)?))
     } else {
@@ -933,6 +940,7 @@ pub fn run() -> Result<()> {
         start_dir,
     )?;
     let cfg_ref = loaded_cfg.as_ref().map(|c| &c.config);
+    let has_options = parsed.options_file.is_some();
     let mut options = match parsed.options_file {
         Some(ref path) => serde_json::from_slice(&fs::read(path)?)?,
         None => cfg_ref.and_then(|c| c.options.clone()).unwrap_or_default(),
@@ -943,6 +951,7 @@ pub fn run() -> Result<()> {
     if !parsed.targets.is_empty() {
         options.targets = parsed.targets.clone();
     }
+    let cli_opts_vars = has_options.then(|| std::mem::take(&mut options.vars));
     if let Some(loaded) = loaded_cfg.as_ref() {
         for raw_path in &loaded.config.vars_files {
             crate::project_config::load_vars_file(
@@ -950,6 +959,9 @@ pub fn run() -> Result<()> {
                 &mut options.vars,
             )?;
         }
+    }
+    if let Some(cli_vars) = cli_opts_vars {
+        options.vars.extend(cli_vars);
     }
     for vars_path in &parsed.vars_files {
         crate::project_config::load_vars_file(vars_path, &mut options.vars)?;
@@ -984,10 +996,12 @@ pub fn run() -> Result<()> {
             .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
             .transpose()?,
     };
-    let include_watch_owned: Option<(PathBuf, bool)> = if let Some(dir) = eff_include_dir {
-        Some((dir, true))
-    } else if is_markdown_preview_path(&parsed.input) {
-        Some((start_dir.to_path_buf(), false))
+    let include_watch_owned: Option<(PathBuf, bool)> = if is_markdown_preview_path(&parsed.input) {
+        if let Some(dir) = eff_include_dir {
+            Some((dir, true))
+        } else {
+            Some((start_dir.to_path_buf(), false))
+        }
     } else {
         None
     };

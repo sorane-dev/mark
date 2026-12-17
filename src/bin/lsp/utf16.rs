@@ -21,10 +21,22 @@ pub(crate) struct Utf16Index<'a> {
 
 impl<'a> Utf16Index<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
+        let bytes = source.as_bytes();
         let mut starts = vec![0];
-        for (index, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                starts.push(index + 1);
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\r' {
+                i += if bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                starts.push(i);
+            } else if bytes[i] == b'\n' {
+                i += 1;
+                starts.push(i);
+            } else {
+                i += 1;
             }
         }
         Self { source, starts }
@@ -198,6 +210,57 @@ mod tests {
                     character: 5
                 }
             }
+        );
+    }
+
+    #[test]
+    fn maps_standalone_cr_and_mixed_line_endings() {
+        let doc = "alpha\rbeta\r\ngamma\nδ🦀";
+        let idx = Utf16Index::new(doc);
+
+        assert_eq!(
+            idx.byte_to_position(6),
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 1,
+                character: 2
+            }),
+            8
+        );
+        assert_eq!(
+            idx.byte_to_position(12),
+            Position {
+                line: 2,
+                character: 0
+            }
+        );
+        let emoji_start = "alpha\rbeta\r\ngamma\nδ".len();
+        assert_eq!(
+            idx.byte_to_position(emoji_start),
+            Position {
+                line: 3,
+                character: 1
+            }
+        );
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 3,
+                character: 3
+            }),
+            doc.len()
+        );
+        // Past end of standalone CR line excludes \r.
+        assert_eq!(
+            idx.position_to_byte(Position {
+                line: 0,
+                character: 99
+            }),
+            5
         );
     }
 }

@@ -807,6 +807,69 @@ fn truncate_hint(value: &str, max_chars: usize) -> String {
     format!("{prefix}…")
 }
 
+fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let mut ranges = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut ticks = 0usize;
+        while i < bytes.len() && bytes[i] == b'`' {
+            ticks += 1;
+            i += 1;
+        }
+        let mut j = i;
+        let mut closed = None;
+        while j < bytes.len() {
+            if bytes[j] == b'`' {
+                let mut close_ticks = 0usize;
+                while j < bytes.len() && bytes[j] == b'`' {
+                    close_ticks += 1;
+                    j += 1;
+                }
+                if close_ticks == ticks {
+                    closed = Some(j);
+                    break;
+                }
+            } else {
+                j += 1;
+            }
+        }
+        if let Some(end) = closed {
+            ranges.push((start, end));
+            i = end;
+        }
+    }
+    ranges
+}
+
+fn in_ranges(ranges: &[(usize, usize)], pos: usize) -> bool {
+    ranges.iter().any(|&(start, end)| pos >= start && pos < end)
+}
+
+fn cursor_in_inline_code(text: &str, cursor: usize) -> bool {
+    let cursor = cursor.min(text.len());
+    let fm_end = super::helpers::front_matter_end(text).unwrap_or(0);
+    if cursor < fm_end {
+        return false;
+    }
+    let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |p| p + 1);
+    let line_end = text[cursor..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |p| cursor + p);
+    let line = &text[line_start..line_end];
+    let rel = cursor - line_start;
+    in_ranges(&inline_code_ranges(line), rel)
+}
+
 fn detect_symbol_at(
     uri: &str,
     text: &str,
@@ -815,7 +878,8 @@ fn detect_symbol_at(
     workspace: &WorkspaceIndex,
     render_options: &RenderOptions,
 ) -> Option<SymbolTarget> {
-    if let Some((id, _, _)) = policy_ref_id_at(text, cursor) {
+    let in_code = cursor_in_inline_code(text, cursor);
+    if !in_code && let Some((id, _, _)) = policy_ref_id_at(text, cursor) {
         return Some(SymbolTarget::Policy(id));
     }
     for (id, start, end, _) in collect_policy_occurrences(text) {
@@ -823,19 +887,27 @@ fn detect_symbol_at(
             return Some(SymbolTarget::Policy(id));
         }
     }
-    if let Some((inc_path, _, _)) = include_target_at(text, cursor)
+    if !in_code
+        && let Some((inc_path, _, _)) = include_target_at(text, cursor)
         && let Some(target_doc) = workspace.resolve_include(uri, &inc_path)
     {
         return Some(SymbolTarget::Include {
             target_uri: target_doc.uri.clone(),
         });
     }
-    if let Some((_, key, _)) = placeholder_at(text, cursor) {
-        let name = key.strip_prefix("vars.").unwrap_or(key).to_owned();
-        return Some(SymbolTarget::Var {
-            uri: uri.to_owned(),
-            name,
-        });
+    if !in_code && let Some((whole, key, _)) = placeholder_at(text, cursor) {
+        let bs = text.as_bytes()[..whole.start]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count();
+        if bs % 2 == 0 {
+            let name = key.strip_prefix("vars.").unwrap_or(key).to_owned();
+            return Some(SymbolTarget::Var {
+                uri: uri.to_owned(),
+                name,
+            });
+        }
     }
     if let Some(var_name) = front_matter_var_key_at(text, cursor) {
         return Some(SymbolTarget::Var {
@@ -849,6 +921,7 @@ fn detect_symbol_at(
             .links
             .iter()
             .find(|l| span_contains(&l.span, cursor))
+        && (!in_code || link.kind == LinkKind::MystRef)
     {
         match link.kind {
             LinkKind::CrossRef => {
@@ -988,10 +1061,14 @@ fn collect_policy_occurrences(text: &str) -> Vec<(String, usize, usize, bool)> {
             continue;
         }
 
+        let code_ranges = inline_code_ranges(line);
         for caps in CROSSREF_TOKEN.captures_iter(line) {
             let Some(m) = caps.get(1) else {
                 continue;
             };
+            if in_ranges(&code_ranges, m.start()) {
+                continue;
+            }
             if let Some(pid) = m.as_str().strip_prefix("policy:") {
                 let start = line_start + m.start() + "policy:".len();
                 let end = line_start + m.end();
@@ -1125,6 +1202,7 @@ fn collect_anchor_def_occurrences(text: &str) -> Vec<(String, usize, usize, bool
         }
         if line.trim_end().ends_with('}')
             && let Some(open) = line.rfind("{#")
+            && !in_ranges(&inline_code_ranges(line), open)
         {
             let after_hash = &line[open + 2..];
             if let Some(rel_close) = after_hash.find('}') {
@@ -1163,6 +1241,8 @@ fn collect_same_file_anchor_refs(text: &str, id: &str) -> Vec<(usize, usize)> {
             continue;
         }
 
+        let code_ranges = inline_code_ranges(line);
+
         // Cross-refs @sec:id / @fig:id / etc.
         let mut scan = 0usize;
         let pat_at = format!("@{id}");
@@ -1177,7 +1257,7 @@ fn collect_same_file_anchor_refs(text: &str, id: &str) -> Vec<(usize, usize)> {
             let valid_next = after_idx == line.len()
                 || !line.as_bytes()[after_idx].is_ascii_alphanumeric()
                     && !matches!(line.as_bytes()[after_idx], b'_' | b'-' | b':');
-            if valid_prev && valid_next {
+            if valid_prev && valid_next && !in_ranges(&code_ranges, idx) {
                 out.push((line_start + idx + 1, line_start + after_idx));
             }
             scan = after_idx;
@@ -1189,7 +1269,9 @@ fn collect_same_file_anchor_refs(text: &str, id: &str) -> Vec<(usize, usize)> {
         while let Some(rel) = line[scan..].find(&pat_md) {
             let id_start = scan + rel + 3;
             let id_end = id_start + id.len();
-            if matches!(line.as_bytes().get(id_end), Some(b')' | b' ')) {
+            if matches!(line.as_bytes().get(id_end), Some(b')' | b' '))
+                && !in_ranges(&code_ranges, id_start)
+            {
                 out.push((line_start + id_start, line_start + id_end));
             }
             scan = id_end;
@@ -1201,7 +1283,9 @@ fn collect_same_file_anchor_refs(text: &str, id: &str) -> Vec<(usize, usize)> {
         while let Some(rel) = line[scan..].find(&pat_wiki) {
             let id_start = scan + rel + 3;
             let id_end = id_start + id.len();
-            if line[id_end..].starts_with("]]") || line.as_bytes().get(id_end) == Some(&b'|') {
+            if (line[id_end..].starts_with("]]") || line.as_bytes().get(id_end) == Some(&b'|'))
+                && !in_ranges(&code_ranges, id_start)
+            {
                 out.push((line_start + id_start, line_start + id_end));
             }
             scan = id_end;
@@ -1210,17 +1294,20 @@ fn collect_same_file_anchor_refs(text: &str, id: &str) -> Vec<(usize, usize)> {
         // MyST {ref}`...`
         scan = 0;
         while let Some(rel) = line[scan..].find("{ref}`") {
-            let arg_start = scan + rel + "{ref}`".len();
+            let open = scan + rel;
+            let arg_start = open + "{ref}`".len();
             if let Some(rel_close) = line[arg_start..].find('`') {
-                let arg = &line[arg_start..arg_start + rel_close];
-                if arg == id {
-                    out.push((line_start + arg_start, line_start + arg_start + rel_close));
-                } else if let Some(lt) = arg.rfind('<')
-                    && arg.ends_with('>')
-                    && &arg[lt + 1..arg.len() - 1] == id
-                {
-                    let id_start = arg_start + lt + 1;
-                    out.push((line_start + id_start, line_start + id_start + id.len()));
+                if !in_ranges(&code_ranges, open) {
+                    let arg = &line[arg_start..arg_start + rel_close];
+                    if arg == id {
+                        out.push((line_start + arg_start, line_start + arg_start + rel_close));
+                    } else if let Some(lt) = arg.rfind('<')
+                        && arg.ends_with('>')
+                        && &arg[lt + 1..arg.len() - 1] == id
+                    {
+                        let id_start = arg_start + lt + 1;
+                        out.push((line_start + id_start, line_start + id_start + id.len()));
+                    }
                 }
                 scan = arg_start + rel_close + 1;
             } else {
@@ -1276,6 +1363,9 @@ fn collect_cross_file_anchor_refs(
 }
 
 fn find_policy_token_at(text: &str, cursor: usize, id: &str) -> Option<(usize, usize)> {
+    if cursor_in_inline_code(text, cursor) {
+        return None;
+    }
     if let Some((found, start, end)) = policy_ref_id_at(text, cursor)
         && found == id
     {
@@ -1320,9 +1410,16 @@ fn find_anchor_token_at(
 }
 
 fn find_var_token_at(text: &str, cursor: usize, name: &str) -> Option<(usize, usize)> {
-    if let Some((whole, key, has_prefix)) = placeholder_at(text, cursor) {
+    if !cursor_in_inline_code(text, cursor)
+        && let Some((whole, key, has_prefix)) = placeholder_at(text, cursor)
+    {
+        let bs = text.as_bytes()[..whole.start]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count();
         let stripped = key.strip_prefix("vars.").unwrap_or(key);
-        if stripped == name {
+        if bs % 2 == 0 && stripped == name {
             let inner = &text[whole.start..whole.end];
             let needle = if has_prefix {
                 format!("vars.{name}")
@@ -1428,10 +1525,22 @@ fn collect_var_occurrences(
             fence = Some((fc, width));
             continue;
         }
+        let code_ranges = inline_code_ranges(line);
         for caps in VAR_TOKEN.captures_iter(line) {
             let Some(whole) = caps.get(0) else {
                 continue;
             };
+            if in_ranges(&code_ranges, whole.start()) {
+                continue;
+            }
+            let bs = line.as_bytes()[..whole.start()]
+                .iter()
+                .rev()
+                .take_while(|&&b| b == b'\\')
+                .count();
+            if bs % 2 == 1 {
+                continue;
+            }
             let Some(key_m) = caps.get(1) else {
                 continue;
             };
