@@ -721,19 +721,12 @@ fn remove_at_pointer(doc: &mut Value, tokens: &[String]) -> Result<Value, String
 }
 
 fn summarize_value(value: &Value) -> String {
-    let mut rendered = match value {
+    let rendered = match value {
         Value::Null => "null".into(),
         Value::String(_) => serde_json::to_string(value).unwrap_or_default(),
         Value::Array(arr) if arr.len() > 8 => format!("[{} items]", arr.len()),
         Value::Object(map) if map.len() > 16 => format!("{{{} keys}}", map.len()),
         _ => repr(value),
     };
-    let mut ci = rendered.char_indices();
-    if let Some((cut, _)) = ci.nth(139)
-        && ci.next().is_some()
-    {
-        rendered.truncate(cut);
-        rendered.push('…');
-    }
-    rendered
+    crate::util::truncate_within(&rendered, 140)
 }

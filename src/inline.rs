@@ -237,15 +237,24 @@ pub(crate) fn html(value: String) -> Event<'static> {
 }
 
 pub(crate) fn escape_into(output: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\0' => output.push('\u{fffd}'),
-            _ => output.push(ch),
+    let mut last = 0usize;
+    for (idx, ch) in value.char_indices() {
+        let replacement = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\0' => "\u{fffd}",
+            _ => continue,
+        };
+        if idx > last {
+            output.push_str(&value[last..idx]);
         }
+        output.push_str(replacement);
+        last = idx + ch.len_utf8();
+    }
+    if last < value.len() {
+        output.push_str(&value[last..]);
     }
 }
 

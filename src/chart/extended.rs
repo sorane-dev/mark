@@ -833,39 +833,11 @@ fn parse_moment(moment: &Moment) -> Result<(f64, bool), String> {
 }
 
 pub(super) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), String> {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !bytes[..4].iter().all(u8::is_ascii_digit)
-        || !bytes[5..7].iter().all(u8::is_ascii_digit)
-        || !bytes[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return Err(format!("invalid gantt date {raw}"));
-    }
-    let year: i64 = raw[..4]
-        .parse()
-        .map_err(|_| format!("invalid year in {raw}"))?;
-    let month: u32 = raw[5..7]
-        .parse()
-        .map_err(|_| format!("invalid month in {raw}"))?;
-    let day: u32 = raw[8..10]
-        .parse()
-        .map_err(|_| format!("invalid day in {raw}"))?;
-    if !(1..=12).contains(&month) {
-        return Err(format!("invalid month in {raw}"));
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let max_day = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if !(1..=max_day).contains(&day) {
-        return Err(format!("invalid day in {raw}"));
-    }
-    Ok((year, month, day))
+    crate::util::parse_iso_date(raw).map_err(|err| match err {
+        crate::util::IsoDateError::Format => format!("invalid gantt date {raw}"),
+        crate::util::IsoDateError::Month => format!("invalid month in {raw}"),
+        crate::util::IsoDateError::Day => format!("invalid day in {raw}"),
+    })
 }
 
 fn check_sankey_acyclic(nodes: &[SankeyNode], links: &[SankeyLink]) -> Result<(), String> {

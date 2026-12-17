@@ -1170,32 +1170,11 @@ fn parse_toc_directive(trimmed: &str) -> Option<u8> {
 
 pub(crate) fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let mut index = 0usize;
-    while index < events.len() {
-        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), _) = &events[index] {
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            if matches!(lang, "policy" | "policy-list") {
-                let mut content = String::new();
-                let mut end = index + 1;
-                while end < events.len() {
-                    match &events[end].0 {
-                        Event::Text(text) => content.push_str(text),
-                        Event::End(TagEnd::CodeBlock) => break,
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                if let Ok(items) = crate::policy::parse_policy_fence(&content) {
-                    for item in items {
-                        map.entry(item.id).or_insert(item.title);
-                    }
-                }
-                index = end + 1;
-                continue;
-            }
+    crate::policy::for_each_policy_fence(events, |items, _| {
+        for item in items {
+            map.entry(item.id).or_insert(item.title);
         }
-        index += 1;
-    }
+    });
     map
 }
 

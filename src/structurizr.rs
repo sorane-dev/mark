@@ -506,21 +506,11 @@ fn contains_db_keyword(text: &str) -> bool {
 }
 
 fn contrast_ink(hex: &str) -> &'static str {
-    if let Some(body) = hex.strip_prefix('#')
-        && body.len() == 6
-        && body.is_ascii()
-        && let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&body[0..2], 16),
-            u8::from_str_radix(&body[2..4], 16),
-            u8::from_str_radix(&body[4..6], 16),
-        )
-    {
-        let luma = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
-        if luma > 145.0 {
-            return "#0f172a";
-        }
+    if crate::util::hex_luma(hex).is_some_and(|luma| luma > 145.0) {
+        "#0f172a"
+    } else {
+        "#ffffff"
     }
-    "#ffffff"
 }
 
 fn emit_node<'a>(

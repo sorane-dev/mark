@@ -152,7 +152,7 @@ pub fn chunk(
         .zip(ctx.heading_body_starts.iter())
     {
         if heading.level <= max_level {
-            let start = clamp_char_boundary(body_text, raw_start.max(prev_start));
+            let start = body_text.floor_char_boundary(raw_start.max(prev_start));
             prev_start = start;
             splitting.push((heading, start));
         }
@@ -438,7 +438,7 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
-                    start = clamp_char_boundary(slice, range.start);
+                    start = slice.floor_char_boundary(range.start);
                     is_code = matches!(tag, Tag::CodeBlock(_));
                 }
                 depth += 1;
@@ -446,7 +446,7 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
             Event::End(_) => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    let end = clamp_char_boundary(slice, range.end.max(start));
+                    let end = slice.floor_char_boundary(range.end.max(start));
                     if end > start {
                         blocks.push((start..end, is_code));
                     }
@@ -454,8 +454,8 @@ fn top_level_blocks(slice: &str) -> Vec<(Range<usize>, bool)> {
                 }
             }
             Event::Rule | Event::Html(_) if depth == 0 => {
-                let s = clamp_char_boundary(slice, range.start);
-                let e = clamp_char_boundary(slice, range.end.max(s));
+                let s = slice.floor_char_boundary(range.start);
+                let e = slice.floor_char_boundary(range.end.max(s));
                 if e > s {
                     blocks.push((s..e, false));
                 }
@@ -1355,14 +1355,4 @@ fn trimmed_subrange(source: &str, range: Range<usize>) -> Option<(usize, usize)>
     let start = range.start + lead;
     let end = start + trimmed.len();
     Some((start, end))
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }

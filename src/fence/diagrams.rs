@@ -151,11 +151,7 @@ fn source_diagram(
 
 fn mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
     static DEFAULT_OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
-    let themed = theme.filter(|t| {
-        t.color("primary").is_some()
-            || t.color("surface_subtle").is_some()
-            || t.color("text").is_some()
-    });
+    let themed = theme.filter(|t| t.has_diagram_roles());
     let custom_options = themed.map(|t| {
         let mut opts = RenderOptions::default();
         if let Some(primary) = t.color("primary") {

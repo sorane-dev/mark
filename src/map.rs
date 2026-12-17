@@ -667,19 +667,7 @@ fn resolve_palette(theme: Option<&crate::Theme>) -> [(String, String); 4] {
 }
 
 fn tint_hex(hex: &str, white_weight: f64) -> String {
-    let Some(digits) = hex
-        .strip_prefix('#')
-        .filter(|s| s.len() == 6 && s.is_ascii())
-    else {
-        return hex.to_owned();
-    };
-    let Ok(r) = u8::from_str_radix(&digits[0..2], 16) else {
-        return hex.to_owned();
-    };
-    let Ok(g) = u8::from_str_radix(&digits[2..4], 16) else {
-        return hex.to_owned();
-    };
-    let Ok(b) = u8::from_str_radix(&digits[4..6], 16) else {
+    let Some((r, g, b)) = crate::util::parse_hex_rgb(hex) else {
         return hex.to_owned();
     };
     let mix = |channel: u8| -> u8 {

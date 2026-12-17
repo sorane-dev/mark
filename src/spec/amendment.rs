@@ -12,6 +12,7 @@ use crate::{
     },
     fence::{attribute, nonempty_attr},
     inline::{escape, escape_into},
+    util::has_japanese,
 };
 
 use super::{Rendered, repr, value_with_lang};
@@ -561,9 +562,4 @@ fn first_nonempty(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option
 fn first_repr(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
     keys.iter()
         .find_map(|k| map.get(*k).filter(|v| !v.is_null()).map(repr))
-}
-
-fn has_japanese(text: &str) -> bool {
-    text.chars()
-        .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
 }

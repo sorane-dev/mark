@@ -59,7 +59,7 @@ impl<'a> Utf16Index<'a> {
     }
 
     pub(crate) fn byte_to_position(&self, offset: usize) -> Position {
-        let offset = clamp_char_boundary(self.source, offset);
+        let offset = self.source.floor_char_boundary(offset);
         let line_idx = self
             .starts
             .partition_point(|&start| start <= offset)
@@ -100,8 +100,8 @@ impl<'a> Utf16Index<'a> {
     }
 
     pub(crate) fn span_to_range(&self, start: usize, end: usize) -> Range {
-        let start = clamp_char_boundary(self.source, start);
-        let end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let end = self.source.floor_char_boundary(end.max(start));
         Range {
             start: self.byte_to_position(start),
             end: self.byte_to_position(end),
@@ -109,8 +109,8 @@ impl<'a> Utf16Index<'a> {
     }
 
     pub(crate) fn diagnostic_range(&self, start: usize, end: usize) -> Range {
-        let start = clamp_char_boundary(self.source, start);
-        let mut end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let mut end = self.source.floor_char_boundary(end.max(start));
         if start == end
             && let Some(ch) = self.source[start..].chars().next()
             && ch != '\n'
@@ -135,16 +135,6 @@ fn trim_line_ending(line: &str) -> usize {
         len -= 1;
     }
     len
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 #[cfg(test)]

@@ -499,33 +499,7 @@ fn check_broken_fragment_link(
     }
 }
 
-pub(crate) fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
+pub(crate) use crate::util::percent_decode_lenient as percent_decode;
 
 fn check_unused_footnote(
     ctx: &AnalysisContext<'_>,
@@ -916,7 +890,17 @@ fn check_policy_catalog(
         return;
     };
 
-    for fence in &ctx.analysis.fences {
+    let _ = check_unresolved_policy_refs(&ctx.analysis, &defined, severity, issues);
+}
+
+pub(crate) fn check_unresolved_policy_refs<V>(
+    analysis: &crate::analyze::DocumentAnalysis,
+    defined: &HashMap<String, V>,
+    severity: LintSeverity,
+    issues: &mut Vec<LintIssue>,
+) -> bool {
+    let mut added = false;
+    for fence in &analysis.fences {
         if fence.language == "policy-refs"
             && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
         {
@@ -929,12 +913,13 @@ fn check_policy_catalog(
                         &fence.span,
                         format!("unresolved policy reference {id:?} in policy-refs fence"),
                     );
+                    added = true;
                 }
             }
         }
     }
 
-    for link in &ctx.analysis.links {
+    for link in &analysis.links {
         if link.kind == LinkKind::CrossRef
             && let Some(id) = link.target.strip_prefix("policy:")
             && !defined.contains_key(id)
@@ -946,48 +931,22 @@ fn check_policy_catalog(
                 &link.span,
                 format!("unresolved inline policy reference @policy:{id}"),
             );
+            added = true;
         }
     }
+    added
 }
 
 pub(crate) fn extract_include_refs(ctx: &AnalysisContext<'_>) -> Vec<(String, TextSpan)> {
     let text = ctx.body.text.as_ref();
-    if !text.contains(":::") && !text.contains("include:") {
-        return Vec::new();
-    }
-    static INLINE_INC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("inline include pattern")
-    });
-    let literals = crate::publication::code_ranges(text);
     let mut out = Vec::new();
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        let begin = offset;
-        offset += line.len();
-        let trimmed_start = begin + (line.len() - line.trim_start().len());
-        if !crate::publication::literal(&literals, trimmed_start)
-            && let Some(path) = crate::publication::parse_include_directive_line(line)
-        {
-            let orig_start = ctx.body.original(begin);
-            let orig_end = ctx.body.original_end(begin, offset);
-            let span = ctx.line_index.span_of(orig_start, orig_end);
-            out.push((path.to_owned(), span));
-            continue;
-        }
-        if line.contains("include:") {
-            for cap in INLINE_INC.captures_iter(line) {
-                let whole = cap.get(0).expect("whole include");
-                let at = begin + whole.start();
-                if crate::publication::literal(&literals, at) || crate::inline::escaped(text, at) {
-                    continue;
-                }
-                let orig_start = ctx.body.original(at);
-                let orig_end = ctx.body.original_end(at, begin + whole.end());
-                let span = ctx.line_index.span_of(orig_start, orig_end);
-                out.push((cap[1].to_owned(), span));
-            }
-        }
-    }
+    let _ = crate::publication::for_each_include_ref(text, |inc| {
+        let orig_start = ctx.body.original(inc.range.start);
+        let orig_end = ctx.body.original_end(inc.range.start, inc.range.end);
+        let span = ctx.line_index.span_of(orig_start, orig_end);
+        out.push((inc.path.to_owned(), span));
+        Ok::<bool, std::convert::Infallible>(true)
+    });
     out
 }
 

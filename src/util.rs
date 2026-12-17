@@ -1,5 +1,47 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "specifications")]
+use std::borrow::Cow;
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IsoDateError {
+    Format,
+    Month,
+    Day,
+}
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+pub(crate) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), IsoDateError> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(IsoDateError::Format);
+    }
+    let year: i64 = raw[..4].parse().map_err(|_| IsoDateError::Format)?;
+    let month: u32 = raw[5..7].parse().map_err(|_| IsoDateError::Month)?;
+    let day: u32 = raw[8..10].parse().map_err(|_| IsoDateError::Day)?;
+    if !(1..=12).contains(&month) {
+        return Err(IsoDateError::Month);
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max_day = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=max_day).contains(&day) {
+        return Err(IsoDateError::Day);
+    }
+    Ok((year, month, day))
+}
+
 #[cfg(any(feature = "diagrams", feature = "specifications"))]
 pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = year - i64::from(month <= 2);
@@ -41,13 +83,23 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 #[cfg(feature = "specifications")]
 pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_owned()
-    } else {
-        let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
+    if max_chars == 0 {
+        return if text.is_empty() {
+            String::new()
+        } else {
+            "…".to_owned()
+        };
     }
+    let mut ci = text.char_indices();
+    if let Some((cut, _)) = ci.nth(max_chars - 1)
+        && ci.next().is_some()
+    {
+        let mut out = String::with_capacity(cut + '…'.len_utf8());
+        out.push_str(&text[..cut]);
+        out.push('…');
+        return out;
+    }
+    text.to_owned()
 }
 
 #[cfg(feature = "specifications")]
@@ -57,6 +109,147 @@ pub(crate) fn truncate_single_line(raw: &str, max_chars: usize) -> String {
         String::new()
     } else {
         truncate_chars(&collapsed, max_chars)
+    }
+}
+
+pub(crate) fn has_japanese(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
+}
+
+pub(crate) fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let digits = hex.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&digits[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&digits[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&digits[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+pub(crate) fn hex_luma(hex: &str) -> Option<f64> {
+    let (r, g, b) = parse_hex_rgb(hex)?;
+    Some(0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b))
+}
+
+pub(crate) struct Fnv1a64(u64);
+
+impl Fnv1a64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    pub(crate) const fn new() -> Self {
+        Self(Self::OFFSET)
+    }
+
+    pub(crate) fn update_byte(&mut self, byte: u8) {
+        self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(Self::PRIME);
+    }
+
+    pub(crate) fn update(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.update_byte(byte);
+        }
+    }
+
+    pub(crate) fn update_len_prefixed(&mut self, bytes: &[u8]) {
+        self.update(&(bytes.len() as u64).to_le_bytes());
+        self.update(bytes);
+    }
+
+    pub(crate) const fn finish(self) -> u64 {
+        self.0
+    }
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub(crate) fn percent_decode_lenient(input: &str) -> String {
+    let bytes = input.as_bytes();
+    if !bytes.contains(&b'%') {
+        return input.to_owned();
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+#[cfg(feature = "specifications")]
+pub(crate) fn percent_decode_strict(input: &str) -> Option<Cow<'_, str>> {
+    if !input.as_bytes().contains(&b'%') {
+        return Some(Cow::Borrowed(input));
+    }
+    let mut output = Vec::with_capacity(input.len());
+    let mut bytes = input.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let hi = hex_nibble(bytes.next()?)?;
+            let lo = hex_nibble(bytes.next()?)?;
+            output.push((hi << 4) | lo);
+        } else {
+            output.push(byte);
+        }
+    }
+    String::from_utf8(output).ok().map(Cow::Owned)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FenceState {
+    Outside,
+    Opened,
+    Inside,
+    Closed,
+}
+
+#[derive(Default)]
+pub(crate) struct MarkdownFenceScanner {
+    active: Option<(u8, usize)>,
+}
+
+impl MarkdownFenceScanner {
+    pub(crate) fn step(&mut self, stripped_line: &str) -> FenceState {
+        let trimmed = stripped_line.trim_start_matches(' ');
+        let leading_spaces = stripped_line.len() - trimmed.len();
+        if let Some((marker, min_width)) = self.active {
+            if leading_spaces <= 3 {
+                let width = trimmed.bytes().take_while(|&b| b == marker).count();
+                if width >= min_width && trimmed[width..].trim().is_empty() {
+                    self.active = None;
+                    return FenceState::Closed;
+                }
+            }
+            return FenceState::Inside;
+        }
+        if leading_spaces <= 3
+            && let Some(&marker @ (b'`' | b'~')) = trimmed.as_bytes().first()
+        {
+            let width = trimmed.bytes().take_while(|&b| b == marker).count();
+            if width >= 3 && (marker != b'`' || !trimmed[width..].contains('`')) {
+                self.active = Some((marker, width));
+                return FenceState::Opened;
+            }
+        }
+        FenceState::Outside
     }
 }
 
@@ -255,7 +448,10 @@ impl Sha256 {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::Sha256;
+    use super::{
+        FenceState, Fnv1a64, MarkdownFenceScanner, Sha256, has_japanese, hex_luma, parse_hex_rgb,
+        percent_decode_lenient,
+    };
 
     fn sha256_hex(chunks: &[&[u8]]) -> String {
         let mut hasher = Sha256::new();
@@ -292,5 +488,62 @@ mod tests {
             sha256_hex(&[&[b'a'; 55], &[b'b'; 10]]),
             sha256_hex(&[&[&[b'a'; 55][..], &[b'b'; 10][..]].concat()])
         );
+    }
+
+    #[test]
+    fn fnv1a64_and_hex_color_helpers_behave_accurately() {
+        let mut h = Fnv1a64::new();
+        h.update(b"hello");
+        h.update_byte(b':');
+        h.update_len_prefixed(b"world");
+        assert_ne!(h.finish(), Fnv1a64::new().finish());
+        assert_eq!(Fnv1a64::new().finish(), 0xcbf2_9ce4_8422_2325);
+
+        assert_eq!(parse_hex_rgb("#0f172a"), Some((0x0f, 0x17, 0x2a)));
+        assert_eq!(parse_hex_rgb("#fff"), None);
+        assert!(hex_luma("#000000") == Some(0.0));
+        assert!(hex_luma("#ffffff").is_some_and(|v| v > 254.0));
+    }
+
+    #[test]
+    fn percent_decode_japanese_and_fence_scanner_basics() {
+        assert_eq!(percent_decode_lenient("a%20b%zz"), "a b%zz");
+        assert_eq!(percent_decode_lenient("%ff"), "%ff");
+        assert!(has_japanese("テスト"));
+        assert!(!has_japanese("hello world"));
+
+        let mut scanner = MarkdownFenceScanner::default();
+        assert_eq!(scanner.step("   ```rust"), FenceState::Opened);
+        assert_eq!(scanner.step("```not closing"), FenceState::Inside);
+        assert_eq!(scanner.step("~~~"), FenceState::Inside);
+        assert_eq!(scanner.step("   ```  "), FenceState::Closed);
+        assert_eq!(scanner.step("```rust `backtick"), FenceState::Outside);
+        assert_eq!(scanner.step("    ```rust"), FenceState::Outside);
+    }
+
+    #[cfg(feature = "specifications")]
+    #[test]
+    fn spec_gated_util_helpers() {
+        use std::borrow::Cow;
+
+        use super::{IsoDateError, parse_iso_date, percent_decode_strict, truncate_within};
+
+        assert_eq!(truncate_within("abc", 3), "abc");
+        assert_eq!(truncate_within("abcd", 3), "ab…");
+        assert_eq!(truncate_within("abc", 0), "…");
+        assert_eq!(truncate_within("", 0), "");
+
+        assert_eq!(percent_decode_strict("plain"), Some(Cow::Borrowed("plain")));
+        assert_eq!(
+            percent_decode_strict("a~1b%20c"),
+            Some(Cow::Owned("a~1b c".to_owned()))
+        );
+        assert_eq!(percent_decode_strict("%2g"), None);
+        assert_eq!(percent_decode_strict("%ff"), None);
+
+        assert_eq!(parse_iso_date("2024-02-29"), Ok((2024, 2, 29)));
+        assert_eq!(parse_iso_date("2025-02-29"), Err(IsoDateError::Day));
+        assert_eq!(parse_iso_date("2025-13-01"), Err(IsoDateError::Month));
+        assert_eq!(parse_iso_date("+024-01-01"), Err(IsoDateError::Format));
     }
 }

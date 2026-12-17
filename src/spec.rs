@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{borrow::Cow, collections::HashSet};
+use std::collections::HashSet;
 
 use serde_json::Value;
 
@@ -153,29 +153,10 @@ fn local_target<'a>(mut current: &'a Value, root: &'a Value) -> Option<&'a Value
         }
         visited[visited_len] = reference;
         visited_len += 1;
-        let pointer = decode_fragment(reference.strip_prefix('#')?)?;
+        let pointer = crate::util::percent_decode_strict(reference.strip_prefix('#')?)?;
         current = root.pointer(&pointer)?;
     }
     Some(current)
-}
-
-fn decode_fragment(fragment: &str) -> Option<Cow<'_, str>> {
-    if !fragment.contains('%') {
-        return Some(Cow::Borrowed(fragment));
-    }
-    let mut output = Vec::with_capacity(fragment.len());
-    let mut input = fragment.bytes();
-    while let Some(byte) = input.next() {
-        let byte = if byte == b'%' {
-            let high = char::from(input.next()?).to_digit(16)?;
-            let low = char::from(input.next()?).to_digit(16)?;
-            (high * 16 + low) as u8
-        } else {
-            byte
-        };
-        output.push(byte);
-    }
-    String::from_utf8(output).ok().map(Cow::Owned)
 }
 
 pub(crate) struct SchemaProperty {
@@ -546,7 +527,7 @@ fn collect_level_layers<'a>(
         && !visited.contains(&reference)
         && visited.len() < 32
         && let Some(fragment) = reference.strip_prefix('#')
-        && let Some(pointer) = decode_fragment(fragment)
+        && let Some(pointer) = crate::util::percent_decode_strict(fragment)
         && let Some(target) = root.pointer(&pointer)
     {
         visited.push(reference);

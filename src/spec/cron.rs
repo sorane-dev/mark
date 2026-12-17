@@ -688,42 +688,13 @@ fn parse_from_timestamp(raw: &str) -> Result<i64, String> {
         Some((d, t)) => (d, Some(t.strip_suffix(['Z', 'z']).unwrap_or(t))),
         None => (trimmed, None),
     };
-    let mut d_parts = date_str.split('-');
-    let (Some(y_str), Some(m_str), Some(d_str), None) = (
-        d_parts.next(),
-        d_parts.next(),
-        d_parts.next(),
-        d_parts.next(),
-    ) else {
-        return Err(format!(
-            "expected ISO date YYYY-MM-DD[THH:MM] in from={raw}"
-        ));
-    };
-    if y_str.len() != 4 || m_str.len() != 2 || d_str.len() != 2 {
-        return Err(format!(
-            "expected ISO date YYYY-MM-DD[THH:MM] in from={raw}"
-        ));
-    }
-    let year: i64 = y_str
-        .parse()
-        .map_err(|_| format!("invalid year in {raw}"))?;
-    let month: u32 = m_str
-        .parse()
-        .map_err(|_| format!("invalid month in {raw}"))?;
-    let day: u32 = d_str.parse().map_err(|_| format!("invalid day in {raw}"))?;
-    if !(1..=12).contains(&month) {
-        return Err(format!("invalid month in from={raw}"));
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let max_day = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if !(1..=max_day).contains(&day) {
-        return Err(format!("invalid day in from={raw}"));
-    }
+    let (year, month, day) = crate::util::parse_iso_date(date_str).map_err(|err| match err {
+        crate::util::IsoDateError::Format => {
+            format!("expected ISO date YYYY-MM-DD[THH:MM] in from={raw}")
+        }
+        crate::util::IsoDateError::Month => format!("invalid month in from={raw}"),
+        crate::util::IsoDateError::Day => format!("invalid day in from={raw}"),
+    })?;
 
     let mut secs = days_from_civil(year, month, day) * 86_400;
     if let Some(time_raw) = time_str {

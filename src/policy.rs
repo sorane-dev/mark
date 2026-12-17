@@ -78,6 +78,44 @@ pub fn parse_policy_fence(source: &str) -> Result<Vec<PolicyItem>, String> {
     raw_items.into_iter().map(parse_policy_item).collect()
 }
 
+pub(crate) fn for_each_policy_fence(
+    events: &[crate::inline::SpannedEvent<'_>],
+    mut visit: impl FnMut(Vec<PolicyItem>, std::ops::Range<usize>),
+) {
+    let mut index = 0usize;
+    while index < events.len() {
+        if let (
+            pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(
+                pulldown_cmark::CodeBlockKind::Fenced(info),
+            )),
+            range,
+        ) = &events[index]
+        {
+            let lang = info.split_whitespace().next().unwrap_or_default();
+            if matches!(lang, "policy" | "policy-list") {
+                let mut content = String::new();
+                let mut end = index + 1;
+                while end < events.len() {
+                    match &events[end].0 {
+                        pulldown_cmark::Event::Text(text) => content.push_str(text),
+                        pulldown_cmark::Event::End(pulldown_cmark::TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if let Ok(items) = parse_policy_fence(&content) {
+                    let end_idx = end.min(events.len().saturating_sub(1));
+                    let block_end = events[end_idx].1.end;
+                    visit(items, range.start..block_end);
+                }
+                index = end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+}
+
 /// Parse a `policy-refs` fence into referenced policy IDs.
 pub fn parse_policy_refs_fence(source: &str) -> Result<Vec<String>, String> {
     Ok(parse_policy_refs_entries(source)?

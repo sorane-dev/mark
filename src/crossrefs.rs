@@ -30,11 +30,7 @@ impl CrossRefs {
             japanese: metadata
                 .and_then(|meta| meta.values.get("lang")?.as_str())
                 .map_or_else(
-                    || {
-                        source
-                            .chars()
-                            .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
-                    },
+                    || crate::util::has_japanese(source),
                     |lang| {
                         lang.split(['-', '_'])
                             .next()

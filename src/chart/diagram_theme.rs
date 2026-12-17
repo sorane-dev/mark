@@ -32,24 +32,14 @@ pub(crate) fn render_diagram(
     });
 
     let custom_spec = match theme {
-        Some(t)
-            if !t.chart_colors().is_empty()
-                || t.color("text").is_some()
-                || t.color("primary").is_some()
-                || t.color("surface_subtle").is_some()
-                || t.is_dark() =>
-        {
+        Some(t) if !t.chart_colors().is_empty() || t.has_diagram_roles() || t.is_dark() => {
             let dark = t.is_dark();
-            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            let mut hasher = crate::util::Fnv1a64::new();
             let mut mix = |tag: &str, value: &str| {
-                for b in tag.bytes() {
-                    hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-                }
-                hash = (hash ^ u64::from(b':')).wrapping_mul(0x0100_0000_01b3);
-                for b in value.bytes() {
-                    hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-                }
-                hash = (hash ^ u64::from(b';')).wrapping_mul(0x0100_0000_01b3);
+                hasher.update(tag.as_bytes());
+                hasher.update_byte(b':');
+                hasher.update(value.as_bytes());
+                hasher.update_byte(b';');
             };
             if dark {
                 mix("mode", "dark");
@@ -62,7 +52,7 @@ pub(crate) fn render_diagram(
                     mix(role, v);
                 }
             }
-            Some((t, dark, hash))
+            Some((t, dark, hasher.finish()))
         }
         _ => None,
     };

@@ -139,10 +139,7 @@ pub(super) fn placeholder_at(
     text: &str,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, &str, bool)> {
-    let mut clamped = offset.min(text.len());
-    while clamped > 0 && !text.is_char_boundary(clamped) {
-        clamped -= 1;
-    }
+    let clamped = text.floor_char_boundary(offset);
     let line_start = text[..clamped].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
     let line_end = text[clamped..]
         .find(['\r', '\n'])

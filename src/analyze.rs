@@ -163,7 +163,7 @@ impl<'a> LineIndex<'a> {
     }
 
     pub(crate) fn line_col(&self, offset: usize) -> (usize, usize) {
-        let offset = clamp_char_boundary(self.source, offset);
+        let offset = self.source.floor_char_boundary(offset);
         let idx = self
             .starts
             .partition_point(|&start| start <= offset)
@@ -174,8 +174,8 @@ impl<'a> LineIndex<'a> {
     }
 
     pub(crate) fn span_of(&self, start: usize, end: usize) -> TextSpan {
-        let start = clamp_char_boundary(self.source, start);
-        let end = clamp_char_boundary(self.source, end.max(start));
+        let start = self.source.floor_char_boundary(start);
+        let end = self.source.floor_char_boundary(end.max(start));
         let (line, column) = self.line_col(start);
         let (end_line, end_column) = self.line_col(end);
         TextSpan {
@@ -187,16 +187,6 @@ impl<'a> LineIndex<'a> {
             end_column,
         }
     }
-}
-
-fn clamp_char_boundary(source: &str, mut offset: usize) -> usize {
-    if offset > source.len() {
-        offset = source.len();
-    }
-    while offset > 0 && !source.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
 }
 
 pub(crate) struct ProseSegment {
@@ -840,38 +830,15 @@ fn collect_policies_from_events(
 ) {
     let mut policies = Vec::new();
     let mut policy_titles = BTreeMap::new();
-    let mut index = 0usize;
-    while index < events.len() {
-        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), range) = &events[index] {
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            if matches!(lang, "policy" | "policy-list") {
-                let mut content = String::new();
-                let mut end = index + 1;
-                while end < events.len() {
-                    match &events[end].0 {
-                        Event::Text(text) => content.push_str(text),
-                        Event::End(TagEnd::CodeBlock) => break,
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                if let Ok(items) = crate::policy::parse_policy_fence(&content) {
-                    let end_idx = end.min(events.len().saturating_sub(1));
-                    let block_end = events[end_idx].1.end;
-                    let span = map_range(body, normalized, &(range.start..block_end), line_index);
-                    for item in items {
-                        policy_titles
-                            .entry(item.id.clone())
-                            .or_insert_with(|| item.title.clone());
-                        policies.push((item, span.clone()));
-                    }
-                }
-                index = end + 1;
-                continue;
-            }
+    crate::policy::for_each_policy_fence(events, |items, range| {
+        let span = map_range(body, normalized, &range, line_index);
+        for item in items {
+            policy_titles
+                .entry(item.id.clone())
+                .or_insert_with(|| item.title.clone());
+            policies.push((item, span.clone()));
         }
-        index += 1;
-    }
+    });
     (policies, policy_titles)
 }
 

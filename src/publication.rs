@@ -701,6 +701,62 @@ fn lookup_include<'a>(
         .map(|(key, val)| (normalize_include_key(key), val.as_str()))
 }
 
+pub(crate) enum IncludeKind {
+    Block,
+    Inline,
+}
+
+pub(crate) struct IncludeRef<'a> {
+    pub(crate) kind: IncludeKind,
+    pub(crate) path: &'a str,
+    pub(crate) range: Range<usize>,
+    pub(crate) line_ends_with_newline: bool,
+}
+
+pub(crate) fn for_each_include_ref<'a, E>(
+    source: &'a str,
+    mut visit: impl FnMut(IncludeRef<'a>) -> Result<bool, E>,
+) -> Result<(), E> {
+    if !source.contains(":::") && !source.contains("include:") {
+        return Ok(());
+    }
+    let literals = code_ranges(source);
+    let mut offset = 0usize;
+    for line in source.split_inclusive('\n') {
+        let begin = offset;
+        offset += line.len();
+        let trimmed_start = begin + (line.len() - line.trim_start().len());
+        if !literal(&literals, trimmed_start)
+            && let Some(path) = parse_include_directive_line(line)
+            && visit(IncludeRef {
+                kind: IncludeKind::Block,
+                path,
+                range: begin..offset,
+                line_ends_with_newline: line.ends_with('\n'),
+            })?
+        {
+            continue;
+        }
+        if line.contains("include:") {
+            for captures in INCLUDE_INLINE.captures_iter(line) {
+                let whole = captures.get(0).expect("whole include");
+                let at = begin + whole.start();
+                if literal(&literals, at) || escaped(source, at) {
+                    continue;
+                }
+                let path = captures.get(1).expect("include path").as_str().trim();
+                let _ = visit(IncludeRef {
+                    kind: IncludeKind::Inline,
+                    path,
+                    range: at..begin + whole.end(),
+                    line_ends_with_newline: false,
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn expand_includes<'a>(
     source: &'a str,
     options: &RenderOptions,
@@ -732,67 +788,55 @@ fn expand_includes_segment<'a>(
             protected: Vec::new(),
         });
     }
-    let literals = code_ranges(source);
     let mut edits = Edits {
         source,
         start: edition_start,
         ..Edits::default()
     };
     let mut protected = Vec::new();
-    let mut offset = 0usize;
-    for line in source.split_inclusive('\n') {
-        let begin = offset;
-        offset += line.len();
-        let trimmed_start = begin + (line.len() - line.trim_start().len());
-        if !literal(&literals, trimmed_start)
-            && let Some(path) = parse_include_directive_line(line)
-            && let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, path)
-        {
+    for_each_include_ref(source, |inc| match inc.kind {
+        IncludeKind::Block => {
+            let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, inc.path)
+            else {
+                return Ok(false);
+            };
+            let mut spliced = resolve_include_fragment(
+                norm_path,
+                raw_fragment,
+                options,
+                edition,
+                inc.range.start + edition_start,
+                state,
+            )?;
+            if !spliced.is_empty() && !spliced.ends_with('\n') && inc.line_ends_with_newline {
+                spliced.push('\n');
+            }
+            let rep_range = edits.replace_tracked(inc.range, &spliced);
+            if !rep_range.is_empty() {
+                protected.push(rep_range);
+            }
+            Ok(true)
+        }
+        IncludeKind::Inline => {
+            let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, inc.path)
+            else {
+                return Ok(false);
+            };
             let replacement = resolve_include_fragment(
                 norm_path,
                 raw_fragment,
                 options,
                 edition,
-                begin + edition_start,
+                inc.range.start + edition_start,
                 state,
             )?;
-            let mut spliced = replacement;
-            if !spliced.is_empty() && !spliced.ends_with('\n') && line.ends_with('\n') {
-                spliced.push('\n');
-            }
-            let rep_range = edits.replace_tracked(begin..offset, &spliced);
+            let rep_range = edits.replace_tracked(inc.range, &replacement);
             if !rep_range.is_empty() {
                 protected.push(rep_range);
             }
-            continue;
+            Ok(true)
         }
-        if line.contains("include:") {
-            for captures in INCLUDE_INLINE.captures_iter(line) {
-                let whole = captures.get(0).expect("whole include");
-                let at = begin + whole.start();
-                if literal(&literals, at) || escaped(source, at) {
-                    continue;
-                }
-                let path = captures[1].trim();
-                let Some((norm_path, raw_fragment)) = lookup_include(&options.includes, path)
-                else {
-                    continue;
-                };
-                let replacement = resolve_include_fragment(
-                    norm_path,
-                    raw_fragment,
-                    options,
-                    edition,
-                    at + edition_start,
-                    state,
-                )?;
-                let rep_range = edits.replace_tracked(at..begin + whole.end(), &replacement);
-                if !rep_range.is_empty() {
-                    protected.push(rep_range);
-                }
-            }
-        }
-    }
+    })?;
     if edits.cursor == 0 {
         return Ok(ExpandedIncludes {
             text: Cow::Borrowed(source),

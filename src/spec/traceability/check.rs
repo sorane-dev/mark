@@ -91,13 +91,13 @@ fn verify<'a>(
     let Some((path, fragment)) = reference.split_once('#') else {
         return InvalidReference;
     };
-    let Some(fragment) = decode_fragment(fragment) else {
+    let Some(decoded) = crate::util::percent_decode_strict(fragment) else {
         return InvalidReference;
     };
     let fragment = if extension == "feature" {
-        fragment.strip_prefix('@').unwrap_or(&fragment)
+        decoded.strip_prefix('@').unwrap_or(&decoded)
     } else {
-        &fragment
+        &decoded
     };
     if fragment.is_empty()
         || fragment.chars().any(|c| c.is_control() || c == '#')
@@ -183,18 +183,4 @@ fn scenario_tags(source: &str) -> Option<HashSet<String>> {
         }));
     }
     Some(tags)
-}
-
-fn decode_fragment(fragment: &str) -> Option<String> {
-    let mut bytes = fragment.bytes();
-    let mut decoded = Vec::with_capacity(fragment.len());
-    let hex = |c: u8| char::from(c).to_digit(16).map(|n| n as u8);
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            decoded.push(hex(bytes.next()?)? * 16 + hex(bytes.next()?)?);
-        } else {
-            decoded.push(byte);
-        }
-    }
-    String::from_utf8(decoded).ok()
 }

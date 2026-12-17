@@ -194,39 +194,12 @@ pub fn lint_workspace_with_known_paths(
     }
     if let Some(severity) = ref_sev {
         for (file_idx, entry) in indexed.iter().enumerate() {
-            for fence in &entry.analysis.fences {
-                if fence.language == "policy-refs"
-                    && let Ok(ref_ids) = crate::policy::parse_policy_refs_fence(&fence.source)
-                {
-                    for id in ref_ids {
-                        if !defined_policies.contains_key(&id) {
-                            push_span_issue(
-                                &mut reports[file_idx].1.issues,
-                                "unresolved-policy-ref",
-                                severity,
-                                &fence.span,
-                                format!("unresolved policy reference {id:?} in policy-refs fence"),
-                            );
-                            added[file_idx] = true;
-                        }
-                    }
-                }
-            }
-            for link in &entry.analysis.links {
-                if link.kind == LinkKind::CrossRef
-                    && let Some(id) = link.target.strip_prefix("policy:")
-                    && !defined_policies.contains_key(id)
-                {
-                    push_span_issue(
-                        &mut reports[file_idx].1.issues,
-                        "unresolved-policy-ref",
-                        severity,
-                        &link.span,
-                        format!("unresolved inline policy reference @policy:{id}"),
-                    );
-                    added[file_idx] = true;
-                }
-            }
+            added[file_idx] |= crate::lint::check_unresolved_policy_refs(
+                &entry.analysis,
+                &defined_policies,
+                severity,
+                &mut reports[file_idx].1.issues,
+            );
         }
     }
 
