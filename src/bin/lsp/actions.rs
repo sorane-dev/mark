@@ -301,10 +301,11 @@ fn fix_missing_diagram_alt(
     let first_line = snippet[..first_line_end].trim_end_matches('\r');
     let insert_at = issue.start + first_line.len();
     let needs_space = !first_line.ends_with([' ', '\t']);
+    let alt = sorane_mark::default_fence_alt(&fence.language);
     let insertion = if needs_space {
-        format!(" alt=\"{} diagram\"", fence.language)
+        format!(" alt=\"{alt}\"")
     } else {
-        format!("alt=\"{} diagram\"", fence.language)
+        format!("alt=\"{alt}\"")
     };
     let edit_range = index.span_to_range(insert_at, insert_at);
     push_action(

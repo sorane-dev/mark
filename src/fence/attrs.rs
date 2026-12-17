@@ -206,33 +206,6 @@ pub(crate) fn uint_attr(
     }
 }
 
-pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
-    Some(match language {
-        "ui-spec" | "screen-spec" => "Screen specification",
-        "rev-history" | "revision-history" => "Revision history",
-        "raci" => "Responsibility matrix",
-        "slo" | "sla" => "Service objectives",
-        "stride" | "threat-model" => "Threat model",
-        "adr" => "Architecture decision",
-        "roadmap" | "gantt" => "Roadmap",
-        "incident" | "postmortem" => "Incident report",
-        "api" | "http" => "API specification",
-        "arch" => "Architecture",
-        "state-table" => "State transitions",
-        "asyncapi" => "AsyncAPI",
-        "test-vectors" => "Test vectors",
-        "finding" | "vuln" => "Finding",
-        "fw-rule" | "network-matrix" => "Network requirements",
-        "iam-matrix" => "Access requirements",
-        "terms" | "glossary" => "Terms",
-        "references" | "normative-refs" => "References",
-        "itu-header" => "ITU document information",
-        "iana" => "IANA considerations",
-        "conformance" | "ics" | "pics" => "Conformance",
-        _ => return None,
-    })
-}
-
 #[cfg(any(
     feature = "diagrams",
     feature = "specifications",

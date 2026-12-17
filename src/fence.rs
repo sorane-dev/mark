@@ -14,6 +14,7 @@ mod link;
 #[cfg(feature = "plantuml")]
 mod plantuml;
 mod qr;
+mod registry;
 mod svg;
 
 #[cfg(feature = "diagrams")]
@@ -25,9 +26,16 @@ pub(crate) use attrs::optional_uint_attr;
     feature = "canvases"
 ))]
 pub(crate) use attrs::table;
-pub(crate) use attrs::{attribute, catalog_title, nonempty_attr, uint_attr};
+pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
 use link::render_link;
 use qr::qr;
+#[cfg(feature = "specifications")]
+pub(crate) use registry::catalog_title;
+#[cfg(not(feature = "lsp"))]
+pub(crate) use registry::default_alt_text;
+#[cfg(feature = "lsp")]
+pub use registry::{FenceSpec, default_alt_text, fence_specs, lookup_fence_spec};
+use registry::{FenceTarget, InputLimit};
 #[cfg(feature = "browser-mockups")]
 pub(crate) use svg::has_external_css_url;
 pub(crate) use svg::{parse_xml, validate_svg};
@@ -61,7 +69,7 @@ impl Error for FenceError {}
 
 macro_rules! define_fence_modules {
     ($(($variant:ident, $name:literal, $unavailable:literal)),+ $(,)?) => {
-        #[derive(Clone, Copy, PartialEq, Eq)]
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub(crate) enum FenceModule {
             $($variant,)+
         }
@@ -159,56 +167,8 @@ impl FenceModule {
     }
 
     pub(crate) fn for_parts(language: &str, attrs: &str) -> Option<Self> {
-        let first_attr = attrs.split_whitespace().next();
-        let preview = first_attr == Some("preview");
-        let diagram = first_attr == Some("diagram");
-        Some(match language {
-            "graphql" if preview => Self::Specifications,
-            "mermaid" | "chart" | "bpmn" | "bpmn-yaml" | "structurizr" | "protobuf" | "proto"
-            | "graphql" | "dbml" | "dot" | "graphviz" | "d2" | "wavedrom" | "c4" | "ascii-art"
-            | "aasvg" | "ditaa" | "rfc-diagram" | "svgbob" | "tree" | "filetree"
-            | "trace-waterfall" | "cargo-metadata" | "go-mod-graph" | "package-lock"
-            | "markdown-outline" | "json-mindmap" | "packet" | "bitfield" => Self::Diagrams,
-            "sql-ddl" | "openapi" | "json-schema" | "json" | "markdown" | "md" if diagram => {
-                Self::Diagrams
-            }
-            "otel-trace" if preview => Self::Diagrams,
-            "plantuml" | "puml" => Self::Plantuml,
-            "geojson" | "topojson" => Self::Maps,
-            "gpx" if preview => Self::Maps,
-            "icalendar" if preview => Self::Calendars,
-            "jsoncanvas" => Self::Canvases,
-            "turtle" | "ttl" | "ntriples" if preview => Self::Rdf,
-            "ansi" | "asciicast" if preview => Self::Terminals,
-            "bibtex" | "csl-json" if preview => Self::References,
-            "abnf" | "regex" if preview => Self::Grammars,
-            "table-schema" | "cyclonedx" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
-            | "jwt" | "jwks" | "cron" | "crontab" | "dotenv" | "env" | "ini" | "properties"
-            | "prometheus" | "openmetrics" | "json-patch" | "json-merge-patch"
-            | "github-actions" | "docker-compose" | "rss" | "atom" | "egov-law"
-            | "law-provision" | "tfplan" | "terraform-plan" | "k8s" | "kubernetes" | "csp"
-            | "dns" | "zonefile" | "dockerfile" | "containerfile" | "systemd" | "systemd-unit"
-            | "nginx" | "robots" | "robots-txt" | "sitemap"
-                if preview =>
-            {
-                Self::Specifications
-            }
-            "browser" | "window" => Self::BrowserMockups,
-            "openapi" | "json-schema" | "gherkin" | "decision-table" | "dmn" | "traceability"
-            | "sql-ddl" | "amendment" | "law-diff" => Self::Specifications,
-            _ if catalog_title(language).is_some() => Self::Specifications,
-            _ => return None,
-        })
+        registry::resolve(language, attrs).and_then(registry::ResolvedFence::module)
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum InputLimit {
-    Default,
-    Map,
-    CycloneDx,
-    LargeSpec,
-    StructuredPreview,
 }
 
 /// A rendered SVG diagram or chart extracted from a fenced block.
@@ -240,95 +200,56 @@ fn render_fence_svg_with_options(
     _theme: Option<&crate::Theme>,
 ) -> Option<Result<FenceSvg, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    let svg_result = if let Some(module) = FenceModule::for_parts(language, attrs) {
-        let non_svg_layout = match module {
-            FenceModule::Diagrams => {
-                (language == "dbml" && attribute(attrs, "table").is_some())
-                    || (matches!(language, "otel-trace" | "trace-waterfall")
-                        && matches!(
-                            attribute(attrs, "layout").as_deref(),
-                            Some("table" | "tree" | "source")
-                        ))
-            }
-            FenceModule::Canvases => matches!(
-                attribute(attrs, "layout").as_deref(),
-                Some("table" | "tree" | "source")
-            ),
-            FenceModule::Grammars => attribute(attrs, "layout").as_deref() == Some("source"),
-            _ => false,
-        };
-        if !module.is_enabled()
-            || !matches!(
-                module,
-                FenceModule::Diagrams
-                    | FenceModule::Plantuml
-                    | FenceModule::Maps
-                    | FenceModule::Canvases
-                    | FenceModule::Grammars
-            )
-            || non_svg_layout
-        {
-            return None;
+    let resolved = registry::resolve(language, attrs)?;
+    if !resolved.is_enabled() || !resolved.produces_svg(attrs) {
+        return None;
+    }
+    let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+    if let Err(message) = validate_input(source_stripped, attrs, resolved.input_limit()) {
+        return Some(Err(FenceError {
+            language: language.into(),
+            message,
+        }));
+    }
+    let svg_result = match resolved.target {
+        #[cfg(feature = "diagrams")]
+        FenceTarget::Module(FenceModule::Diagrams) => {
+            diagrams::render_svg(source_stripped, language, attrs, _theme)?
         }
-        let limit = module_input_limit(module, language);
-        let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
-        if let Err(message) = validate_input(source_stripped, attrs, limit) {
-            return Some(Err(FenceError {
-                language: language.into(),
-                message,
-            }));
+        #[cfg(feature = "plantuml")]
+        FenceTarget::Module(FenceModule::Plantuml) => plantuml::render_svg(source_stripped, _theme),
+        #[cfg(feature = "maps")]
+        FenceTarget::Module(FenceModule::Maps) if language == "gpx" => {
+            crate::map::gpx_preview::render_svg_only(source_stripped, attrs, _theme)
         }
-        match module {
-            #[cfg(feature = "diagrams")]
-            FenceModule::Diagrams => {
-                diagrams::render_svg(source_stripped, language, attrs, _theme)?
-            }
-            #[cfg(feature = "plantuml")]
-            FenceModule::Plantuml => plantuml::render_svg(source_stripped, _theme),
-            #[cfg(feature = "maps")]
-            FenceModule::Maps if language == "gpx" => {
-                crate::map::gpx_preview::render_svg_only(source_stripped, attrs, _theme)
-            }
-            #[cfg(feature = "maps")]
-            FenceModule::Maps => {
-                crate::map::render(source_stripped, language == "topojson", attrs, _theme)
-            }
-            #[cfg(feature = "canvases")]
-            FenceModule::Canvases => {
-                match crate::canvas::render_svg_only(source_stripped, attrs, _theme) {
-                    Ok(Some(svg)) => Ok(svg),
-                    Ok(None) => return None,
-                    Err(error) => Err(error),
-                }
-            }
-            #[cfg(feature = "grammars")]
-            FenceModule::Grammars => {
-                match crate::grammar::render_svg_only(source_stripped, language, attrs, _theme) {
-                    Ok(Some(svg)) => Ok(svg),
-                    Ok(None) => return None,
-                    Err(error) => Err(error),
-                }
-            }
-            #[allow(unreachable_patterns)]
-            _ => return None,
+        #[cfg(feature = "maps")]
+        FenceTarget::Module(FenceModule::Maps) => {
+            crate::map::render(source_stripped, language == "topojson", attrs, _theme)
         }
-    } else if matches!(language, "qr" | "qrcode" | "svg") {
-        let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
-        if let Err(message) = validate_input(source_stripped, attrs, InputLimit::Default) {
-            return Some(Err(FenceError {
-                language: language.into(),
-                message,
-            }));
+        #[cfg(feature = "canvases")]
+        FenceTarget::Module(FenceModule::Canvases) => {
+            match crate::canvas::render_svg_only(source_stripped, attrs, _theme) {
+                Ok(Some(svg)) => Ok(svg),
+                Ok(None) => return None,
+                Err(error) => Err(error),
+            }
         }
-        match language {
+        #[cfg(feature = "grammars")]
+        FenceTarget::Module(FenceModule::Grammars) => {
+            match crate::grammar::render_svg_only(source_stripped, language, attrs, _theme) {
+                Ok(Some(svg)) => Ok(svg),
+                Ok(None) => return None,
+                Err(error) => Err(error),
+            }
+        }
+        FenceTarget::Core => match language {
             "qr" | "qrcode" => qr(source_stripped, attrs),
             "svg" => validate_user_svg(source_stripped).map(|()| source_stripped.to_owned()),
-            _ => unreachable!(),
-        }
-    } else {
-        return None;
+            _ => return None,
+        },
+        #[allow(unreachable_patterns)]
+        _ => return None,
     };
-    let source_stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
     let alt_lang = if language == "gpx" && attribute(attrs, "view").as_deref() == Some("profile") {
         "gpx-profile"
     } else {
@@ -368,74 +289,19 @@ pub fn render_fence_with_theme(
     render_fence_with_options(source, info, Some(theme))
 }
 
-fn structured_preview_format_parts(language: &str, attrs: &str) -> Option<PreviewFormat> {
-    PreviewFormat::from_name(language).filter(|format| {
-        attrs.split_whitespace().next() == Some("preview")
-            || matches!(format, PreviewFormat::Csv | PreviewFormat::Tsv)
-    })
-}
-
 pub(crate) fn structured_preview_format(info: &str) -> Option<PreviewFormat> {
     let (language, attrs) = fence_info(info)?;
-    structured_preview_format_parts(language, attrs)
-}
-
-fn is_core_fence_parts(language: &str, attrs: &str) -> bool {
-    let data_format = structured_preview_format_parts(language, attrs);
-    let publication_preview = matches!(
-        language,
-        "diff" | "patch" | "vtt" | "webvtt" | "srt" | "typst"
-    ) && attrs.split_whitespace().next() == Some("preview");
-    data_format.is_some()
-        || publication_preview
-        || matches!(
-            language,
-            "link"
-                | "url"
-                | crate::bibliography::LEGACY
-                | "qr"
-                | "qrcode"
-                | "svg"
-                | "prompt"
-                | "policy"
-                | "policy-list"
-                | "policy-refs"
-                | "sheet"
-                | "overview-sheet"
-                | "policy-sheet"
-                | "era-timeline"
-                | "policy-timeline"
-                | "annotated-image"
-                | "callout-image"
-        )
-}
-
-pub(crate) fn is_core_fence(info: &str) -> bool {
-    fence_info(info).is_some_and(|(language, attrs)| is_core_fence_parts(language, attrs))
+    registry::resolve(language, attrs).and_then(registry::ResolvedFence::structured_preview_format)
 }
 
 pub(crate) fn is_builtin_fence(info: &str) -> bool {
-    fence_info(info)
-        .is_some_and(|(language, attrs)| FenceModule::for_parts(language, attrs).is_some())
-        || is_core_fence(info)
+    fence_info(info).is_some_and(|(language, attrs)| registry::resolve(language, attrs).is_some())
 }
 
 pub(crate) fn is_builtin_theme_sensitive(info: &str) -> bool {
-    let Some((language, attrs)) = fence_info(info) else {
-        return false;
-    };
-    let Some(module) = FenceModule::for_parts(language, attrs) else {
-        return false;
-    };
-    matches!(
-        module,
-        FenceModule::Diagrams
-            | FenceModule::Plantuml
-            | FenceModule::Maps
-            | FenceModule::BrowserMockups
-            | FenceModule::Canvases
-            | FenceModule::Grammars
-    )
+    fence_info(info)
+        .and_then(|(language, attrs)| registry::resolve(language, attrs))
+        .is_some_and(registry::ResolvedFence::is_theme_sensitive)
 }
 
 fn render_fence_with_options(
@@ -444,21 +310,23 @@ fn render_fence_with_options(
     theme: Option<&crate::Theme>,
 ) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    if let Some(module) = FenceModule::for_parts(language, attrs) {
-        return Some(render_module(module, source, language, attrs, theme));
+    let resolved = registry::resolve(language, attrs)?;
+    let limit = resolved.input_limit();
+    match resolved.target {
+        FenceTarget::Module(module) => {
+            Some(render_module(module, limit, source, language, attrs, theme))
+        }
+        FenceTarget::Core | FenceTarget::StructuredPreview(_) => {
+            Some(render_checked(source, language, attrs, limit, |source| {
+                render_core(
+                    source,
+                    language,
+                    attrs,
+                    resolved.structured_preview_format(),
+                )
+            }))
+        }
     }
-    let data_format = structured_preview_format_parts(language, attrs);
-    if !is_core_fence_parts(language, attrs) {
-        return None;
-    }
-    let limit = if data_format.is_some() {
-        InputLimit::StructuredPreview
-    } else {
-        InputLimit::Default
-    };
-    Some(render_checked(source, language, attrs, limit, |source| {
-        render_core(source, language, attrs, data_format)
-    }))
 }
 
 #[cfg(all(feature = "wasm-fences", not(feature = "wasm"), target_arch = "wasm32"))]
@@ -468,8 +336,16 @@ pub(crate) fn render_module_fence(
     theme: Option<&crate::Theme>,
 ) -> Option<Result<String, FenceError>> {
     let (language, attrs) = fence_info(info)?;
-    let module = FenceModule::for_parts(language, attrs)?;
-    Some(render_module(module, source, language, attrs, theme))
+    let resolved = registry::resolve(language, attrs)?;
+    let module = resolved.module()?;
+    Some(render_module(
+        module,
+        resolved.input_limit(),
+        source,
+        language,
+        attrs,
+        theme,
+    ))
 }
 
 pub(crate) fn fence_info(info: &str) -> Option<(&str, &str)> {
@@ -478,50 +354,14 @@ pub(crate) fn fence_info(info: &str) -> Option<(&str, &str)> {
     Some((language, info[language.len()..].trim()))
 }
 
-fn module_input_limit(module: FenceModule, language: &str) -> InputLimit {
-    if module == FenceModule::Maps {
-        InputLimit::Map
-    } else if language == "cyclonedx" {
-        InputLimit::CycloneDx
-    } else if matches!(
-        language,
-        "sarif"
-            | "spdx"
-            | "har"
-            | "otel-trace"
-            | "trace-waterfall"
-            | "cargo-metadata"
-            | "go-mod-graph"
-            | "package-lock"
-            | "prometheus"
-            | "openmetrics"
-            | "rss"
-            | "atom"
-            | "egov-law"
-            | "law-provision"
-            | "tfplan"
-            | "terraform-plan"
-            | "k8s"
-            | "kubernetes"
-            | "dns"
-            | "zonefile"
-            | "nginx"
-            | "sitemap"
-    ) {
-        InputLimit::LargeSpec
-    } else {
-        InputLimit::Default
-    }
-}
-
 fn render_module(
     module: FenceModule,
+    limit: InputLimit,
     source: &str,
     language: &str,
     attrs: &str,
     _theme: Option<&crate::Theme>,
 ) -> Result<String, FenceError> {
-    let limit = module_input_limit(module, language);
     render_checked(source, language, attrs, limit, |_source| match module {
         #[cfg(feature = "diagrams")]
         FenceModule::Diagrams => diagrams::render(_source, language, attrs, _theme),
@@ -697,81 +537,28 @@ pub(crate) fn explicit_alt_text(source: &str, language: &str, attrs: &str) -> Op
     })
 }
 
-#[allow(clippy::needless_bool)]
 pub(crate) fn is_renderer_enabled(info: &str) -> bool {
-    let Some((language, attrs)) = fence_info(info) else {
-        return true;
-    };
-    if let Some(module) = FenceModule::for_parts(language, attrs) {
-        return module.is_enabled();
-    }
-    // cfg!(feature = "typst-preview") expands to false when the feature is disabled.
-    if language == "typst" && attrs.split_whitespace().next() == Some("preview") {
-        return cfg!(all(feature = "typst-preview", not(target_arch = "wasm32")));
-    }
-    true
+    fence_info(info)
+        .and_then(|(language, attrs)| registry::resolve(language, attrs))
+        .is_none_or(registry::ResolvedFence::is_enabled)
 }
 
 pub(crate) fn is_visual_fence(info: &str) -> bool {
     let Some((language, attrs)) = fence_info(info) else {
         return false;
     };
-    let layout = attribute(attrs, "layout");
-    let layout = layout.as_deref();
-    if let Some(module) = FenceModule::for_parts(language, attrs) {
-        return match module {
-            FenceModule::Diagrams => {
-                if language == "dbml" && attribute(attrs, "table").is_some() {
-                    false
-                } else if matches!(language, "otel-trace" | "trace-waterfall") {
-                    !matches!(layout, Some("table" | "tree" | "source"))
-                } else {
-                    true
-                }
-            }
-            FenceModule::Plantuml | FenceModule::Maps | FenceModule::BrowserMockups => true,
-            FenceModule::Canvases => !matches!(layout, Some("table" | "tree" | "source")),
-            FenceModule::Grammars => !matches!(layout, Some("source")),
-            _ => false,
-        };
-    }
-    matches!(language, "svg" | "qr" | "qrcode")
-        || (language == "typst" && attrs.split_whitespace().next() == Some("preview"))
+    registry::resolve(language, attrs).is_some_and(|resolved| resolved.is_visual(attrs))
 }
 
 fn alt_text(source: &str, language: &str, attrs: &str) -> String {
-    explicit_alt_text(source, language, attrs).unwrap_or_else(|| match language {
-        "mermaid" => "Mermaid diagram".into(),
-        "plantuml" | "puml" => "PlantUML diagram".into(),
-        "qr" | "qrcode" => "QR code".into(),
-        "chart" => "Chart".into(),
-        "gpx" => "GPX route map".into(),
-        "gpx-profile" => "GPX elevation profile".into(),
-        "jsoncanvas" => "JSON Canvas diagram".into(),
-        "typst" => "Typst document fragment".into(),
-        "abnf" => "ABNF grammar railroad diagram".into(),
-        "regex" => "Regular expression railroad diagram".into(),
-        "otel-trace" | "trace-waterfall" => "OpenTelemetry trace waterfall".into(),
-        "cargo-metadata" => "Cargo dependency graph".into(),
-        "go-mod-graph" => "Go module dependency graph".into(),
-        "package-lock" => "npm dependency graph".into(),
-        "markdown-outline" | "markdown" | "md" => "Markdown outline diagram".into(),
-        "json-mindmap" | "json" => "JSON mindmap diagram".into(),
-        "sql-ddl" => "SQL schema diagram".into(),
-        "openapi" => "OpenAPI schema diagram".into(),
-        "json-schema" => "JSON Schema diagram".into(),
-        "packet" => "Packet bitfield diagram".into(),
-        "bitfield" => "Register bitfield diagram".into(),
-        _ => format!("{language} diagram"),
-    })
+    explicit_alt_text(source, language, attrs).unwrap_or_else(|| default_alt_text(language))
 }
 
 fn caption_text(language: &str, attrs: &str) -> Option<String> {
-    match language {
-        "geojson" | "topojson" | "gpx" | "gpx-profile" => {
-            nonempty_attr(attrs, "attribution").or_else(|| nonempty_attr(attrs, "caption"))
-        }
-        _ => nonempty_attr(attrs, "caption"),
+    if registry::is_map_language(language) {
+        nonempty_attr(attrs, "attribution").or_else(|| nonempty_attr(attrs, "caption"))
+    } else {
+        nonempty_attr(attrs, "caption")
     }
 }
 

@@ -276,7 +276,7 @@ pub fn fix_lint(
                     let first_line = snippet[..first_line_end].trim_end_matches('\r');
                     if !first_line.contains("alt=") {
                         let insert_at = issue.start + first_line.len();
-                        let alt = default_diagram_alt(&fence.language);
+                        let alt = crate::fence::default_alt_text(&fence.language);
                         let insertion = if first_line.ends_with([' ', '\t']) {
                             format!("alt=\"{alt}\"")
                         } else {
@@ -460,16 +460,5 @@ fn find_inline_link_fragment_range(snippet: &str) -> Option<(usize, usize)> {
         (k > frag_start).then_some((frag_start, k))
     } else {
         None
-    }
-}
-
-fn default_diagram_alt(language: &str) -> String {
-    match language {
-        "mermaid" => "Mermaid diagram".into(),
-        "plantuml" | "puml" => "PlantUML diagram".into(),
-        "chart" => "Chart".into(),
-        "svg" => "SVG diagram".into(),
-        "qr" | "qrcode" => "QR code".into(),
-        _ => format!("{language} diagram"),
     }
 }

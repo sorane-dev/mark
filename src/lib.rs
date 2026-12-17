@@ -91,6 +91,8 @@ pub use fence::{
     FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
 };
+#[cfg(feature = "lsp")]
+pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
 pub use lint::{
     LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
     sarif_log,
