@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::{collections::HashSet, fmt::Write as _};
+
 use serde_json::Value;
 
 use crate::disclosure::{
@@ -72,10 +74,14 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
         {
             let mut headers = Vec::new();
+            let mut header_set = HashSet::new();
             for row in rows {
                 for key in row.as_object().expect("object row").keys() {
-                    if !headers.contains(&key.as_str()) {
+                    if header_set.insert(key.as_str()) {
                         headers.push(key.as_str());
+                        if headers.len().saturating_mul(rows.len()) > 1_000 {
+                            return Err(format!("too many table cells in {name}"));
+                        }
                     }
                 }
             }
@@ -83,9 +89,6 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                 continue;
             }
             let cell_count = headers.len().saturating_mul(rows.len());
-            if cell_count > 1_000 {
-                return Err(format!("too many table cells in {name}"));
-            }
             total_cells = total_cells.saturating_add(cell_count);
             if total_cells > 4_096 {
                 return Err("catalog tables exceed 4096 cells".into());
@@ -108,26 +111,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                 Layout::Tree => {
                     let summary_idx = headers
                         .iter()
-                        .position(|header| {
-                            matches!(
-                                header.to_ascii_lowercase().as_str(),
-                                "id" | "name"
-                                    | "title"
-                                    | "term"
-                                    | "task"
-                                    | "rule"
-                                    | "endpoint"
-                                    | "path"
-                                    | "state"
-                                    | "role"
-                                    | "field"
-                                    | "action"
-                                    | "metric"
-                                    | "component"
-                                    | "service"
-                                    | "item"
-                            )
-                        })
+                        .position(|header| is_summary_header(header))
                         .unwrap_or(0);
                     let summary_col = headers[summary_idx];
                     let other_cols: Vec<&str> = headers
@@ -192,11 +176,10 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             if summary_count > MAX_SPEC_ROWS {
                 return Err("catalog exceeds 1024 summary fields".into());
             }
-            let rendered = catalog_cell(field);
             match layout {
                 Layout::Source => {}
-                Layout::Table => summaries.push(vec![name.clone(), rendered]),
-                Layout::Tree => scalars.push((name.clone(), rendered)),
+                Layout::Table => summaries.push(vec![name.clone(), catalog_cell(field)]),
+                Layout::Tree => scalars.push((name.clone(), catalog_cell(field))),
             }
         }
     }
@@ -243,30 +226,66 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     }
 }
 
+fn is_summary_header(header: &str) -> bool {
+    const SUMMARY_HEADERS: &[&str] = &[
+        "id",
+        "name",
+        "title",
+        "term",
+        "task",
+        "rule",
+        "endpoint",
+        "path",
+        "state",
+        "role",
+        "field",
+        "action",
+        "metric",
+        "component",
+        "service",
+        "item",
+    ];
+    SUMMARY_HEADERS
+        .iter()
+        .any(|cand| header.eq_ignore_ascii_case(cand))
+}
+
 fn catalog_cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(flag) => flag.to_string(),
         Value::Number(num) => num.to_string(),
-        Value::Array(items) if items.iter().all(is_primitive) => items
-            .iter()
-            .map(catalog_cell)
-            .filter(|part| !part.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join(", "),
+        Value::Array(items) if items.iter().all(is_primitive) => {
+            let mut out = String::new();
+            for item in items {
+                let rendered = catalog_cell(item);
+                if rendered.trim().is_empty() {
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push_str(", ");
+                }
+                out.push_str(&rendered);
+            }
+            out
+        }
         Value::Object(map) if !map.is_empty() && map.values().all(is_primitive) => {
-            let parts: Vec<String> = map
-                .iter()
-                .filter_map(|(key, val)| {
-                    let rendered = catalog_cell(val);
-                    (!rendered.trim().is_empty()).then(|| format!("{key}: {rendered}"))
-                })
-                .collect();
-            if parts.is_empty() {
+            let mut out = String::new();
+            for (key, val) in map {
+                let rendered = catalog_cell(val);
+                if rendered.trim().is_empty() {
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push_str(" · ");
+                }
+                let _ = write!(out, "{key}: {rendered}");
+            }
+            if out.is_empty() {
                 value.to_string()
             } else {
-                parts.join(" · ")
+                out
             }
         }
         _ => value.to_string(),

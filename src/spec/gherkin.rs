@@ -19,8 +19,10 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     let select = |tags: &[String]| tag_filter.is_none_or(|t| tags.iter().any(|value| value == t));
 
     let mut rows = Vec::new();
+    let mut row_count = 0usize;
     let mut section_groups: Vec<(Option<&gherkin::Rule>, Vec<Entry>)> = Vec::new();
     let mut total_scenarios = 0usize;
+    let feature_matched = select(&feature.tags);
 
     for (rule, scenarios) in std::iter::once((None, &feature.scenarios)).chain(
         feature
@@ -28,7 +30,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             .iter()
             .map(|rule| (Some(rule), &rule.scenarios)),
     ) {
-        let inherited_match = select(&feature.tags) || rule.is_some_and(|rule| select(&rule.tags));
+        let inherited_match = feature_matched || rule.is_some_and(|rule| select(&rule.tags));
         let mut group_entries = Vec::new();
         for scenario in scenarios {
             let scenario_matched = inherited_match || select(&scenario.tags);
@@ -50,22 +52,25 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                 .chain(&scenario.steps);
             let mut step_fields = Vec::new();
             for (index, step) in steps.enumerate() {
-                if rows.len() >= MAX_SPEC_ROWS {
+                if row_count >= MAX_SPEC_ROWS {
                     return Err("Gherkin preview exceeds 1024 rows".into());
                 }
-                let mut content = step.to_string();
-                if let Some(docstring) = &step.docstring {
-                    content.push_str(&format!(" · {docstring}"));
-                }
-                if let Some(data) = &step.table {
-                    append_gherkin_table(&mut content, data);
-                }
-                rows.push(vec![label.into(), scenario.name.clone(), content]);
-
-                if layout == Layout::Tree {
+                row_count += 1;
+                if layout == Layout::Table {
+                    let mut content = step.to_string();
+                    if let Some(docstring) = &step.docstring {
+                        content.push_str(" · ");
+                        content.push_str(docstring);
+                    }
+                    if let Some(data) = &step.table {
+                        append_gherkin_table(&mut content, data);
+                    }
+                    rows.push(vec![label.into(), scenario.name.clone(), content]);
+                } else if layout == Layout::Tree {
                     let mut detail = step.value.clone();
                     if let Some(docstring) = &step.docstring {
-                        detail.push_str(&format!(" · {docstring}"));
+                        detail.push_str(" · ");
+                        detail.push_str(docstring);
                     }
                     if let Some(data) = &step.table {
                         append_gherkin_table(&mut detail, data);
@@ -76,42 +81,44 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             let mut example_fields = Vec::new();
             for example in matched_examples {
                 if let Some(example_table) = &example.table {
-                    if rows.len() >= MAX_SPEC_ROWS {
+                    if row_count >= MAX_SPEC_ROWS {
                         return Err("Gherkin preview exceeds 1024 rows".into());
                     }
-                    let example_label = example
-                        .name
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(example.keyword.trim());
-                    let mut content = example
-                        .name
-                        .as_deref()
-                        .unwrap_or(&example.keyword)
-                        .to_owned();
-                    append_gherkin_table(&mut content, example_table);
-                    rows.push(vec![label.into(), scenario.name.clone(), content]);
-
-                    if layout == Layout::Tree {
-                        let example_rows = example_table
-                            .rows
-                            .iter()
-                            .map(|row| row.join(" | "))
-                            .collect::<Vec<_>>()
-                            .join(" · ");
+                    row_count += 1;
+                    if layout == Layout::Table {
+                        let mut content = example
+                            .name
+                            .as_deref()
+                            .unwrap_or(&example.keyword)
+                            .to_owned();
+                        append_gherkin_table(&mut content, example_table);
+                        rows.push(vec![label.into(), scenario.name.clone(), content]);
+                    } else if layout == Layout::Tree {
+                        let example_label = example
+                            .name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or(example.keyword.trim());
+                        let mut example_rows = String::new();
+                        for (r_idx, row) in example_table.rows.iter().enumerate() {
+                            if r_idx > 0 {
+                                example_rows.push_str(" · ");
+                            }
+                            for (c_idx, cell) in row.iter().enumerate() {
+                                if c_idx > 0 {
+                                    example_rows.push_str(" | ");
+                                }
+                                example_rows.push_str(cell);
+                            }
+                        }
                         example_fields.push((example_label.to_owned(), example_rows));
                     }
                 }
             }
             total_scenarios += 1;
             if layout == Layout::Tree {
-                let scenario_tags = scenario
-                    .tags
-                    .iter()
-                    .map(|tag| format!("@{tag}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let scenario_tags = join_tags(&scenario.tags);
                 let scenario_desc = scenario
                     .description
                     .as_deref()
@@ -144,7 +151,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             section_groups.push((rule, group_entries));
         }
     }
-    if rows.is_empty() {
+    if row_count == 0 {
         return Err("no scenarios matched".into());
     }
     let title = title_attr.as_deref().unwrap_or_else(|| {
@@ -173,12 +180,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
         }
         Layout::Tree => {
             let feature_desc = feature.description.as_deref().unwrap_or("").trim();
-            let feature_tags = feature
-                .tags
-                .iter()
-                .map(|tag| format!("@{tag}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let feature_tags = join_tags(&feature.tags);
             let scenarios_count = total_scenarios.to_string();
             let filter_str = tag_filter.map(|tag| format!("@{tag}")).unwrap_or_default();
             let overview = [
@@ -214,9 +216,26 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     }
 }
 
+fn join_tags(tags: &[String]) -> String {
+    let mut out = String::new();
+    for (idx, tag) in tags.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        out.push('@');
+        out.push_str(tag);
+    }
+    out
+}
+
 fn append_gherkin_table(output: &mut String, table: &gherkin::Table) {
     for row in &table.rows {
         output.push_str(" · ");
-        output.push_str(&row.join(" | "));
+        for (idx, cell) in row.iter().enumerate() {
+            if idx > 0 {
+                output.push_str(" | ");
+            }
+            output.push_str(cell);
+        }
     }
 }

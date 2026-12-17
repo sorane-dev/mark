@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -21,7 +21,19 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     if !matches!(text(&root["asyncapi"]), "3.0.0" | "3.1.0") {
         return Err("expected an AsyncAPI 3.0 or 3.1 document".into());
     }
-    let channels: Vec<_> = entries(&root["channels"]).collect();
+    let resolved_channels: Vec<(&str, &Value, Option<&Value>)> = entries(&root["channels"])
+        .map(|(name, entry)| (name, entry, local_target(entry, &root)))
+        .collect();
+    let mut channel_by_ptr: HashMap<*const Value, &str> =
+        HashMap::with_capacity(resolved_channels.len());
+    for &(name, _, target) in &resolved_channels {
+        if let Some(target) = target {
+            channel_by_ptr
+                .entry(std::ptr::from_ref(target))
+                .or_insert(name);
+        }
+    }
+    let mut channel_msg_maps: HashMap<*const Value, HashMap<*const Value, &str>> = HashMap::new();
     let requested_channel = attribute(attrs, "channel");
     let requested_operation = attribute(attrs, "operation");
     let matches_channel = |name: &str, channel: &Value| {
@@ -43,11 +55,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let target = local_target(operation, &root).unwrap_or(operation);
         let channel_source = &target["channel"];
         let channel = local_target(channel_source, &root).unwrap_or(channel_source);
-        let linked_name = channels.iter().find_map(|(name, entry)| {
-            local_target(entry, &root)
-                .is_some_and(|candidate| std::ptr::eq(channel, candidate))
-                .then_some(*name)
-        });
+        let linked_name = channel_by_ptr.get(&std::ptr::from_ref(channel)).copied();
         let channel_name = linked_name.unwrap_or_else(|| text(&channel_source["$ref"]));
         if !matches_channel(channel_name, channel) {
             continue;
@@ -74,14 +82,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             repr(&operation["$ref"]),
         ]);
         if let Some(operation_messages) = target["messages"].as_array() {
+            let chan_msg_map = channel_msg_maps
+                .entry(std::ptr::from_ref(channel))
+                .or_insert_with(|| {
+                    let mut map = HashMap::new();
+                    for (name, entry) in entries(&channel["messages"]) {
+                        if let Some(channel_item) = local_target(entry, &root) {
+                            map.entry(std::ptr::from_ref(channel_item)).or_insert(name);
+                        }
+                    }
+                    map
+                });
             for (index, message) in operation_messages.iter().enumerate() {
                 let reference = text(&message["$ref"]);
-                let name = entries(&channel["messages"])
-                    .find_map(|(name, entry)| {
-                        let item = local_target(message, &root)?;
-                        let channel_item = local_target(entry, &root)?;
-                        std::ptr::eq(item, channel_item).then_some(name)
-                    })
+                let name = local_target(message, &root)
+                    .and_then(|item| chan_msg_map.get(&std::ptr::from_ref(item)).copied())
                     .or_else(|| reference.rsplit_once('/').map(|(_, name)| name))
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("{id} #{}", index + 1));
@@ -105,8 +120,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut channel_rows = Vec::new();
-    for (name, entry) in channels {
-        let channel = local_target(entry, &root).unwrap_or(entry);
+    for (name, entry, resolved) in resolved_channels {
+        let channel = resolved.unwrap_or(entry);
         if !matches_channel(name, channel)
             || (requested_operation.is_some() && !active_channels.contains(name))
         {
@@ -160,12 +175,14 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let mut examples = Vec::new();
     let mut fields = Vec::new();
     let mut message_entries = Vec::new();
+    let mut detail_count = 0usize;
     for message in &messages {
         let mut msg_examples = Vec::new();
         for example in items(&message.data["examples"]) {
-            if examples.len() + fields.len() >= 512 {
+            if detail_count >= 512 {
                 return Err("AsyncAPI preview exceeds 512 example and schema rows".into());
             }
+            detail_count += 1;
             let ex_name = first_text(&example["name"], &example["summary"]).to_owned();
             let ex_headers = repr(&example["headers"]);
             let ex_payload = repr(&example["payload"]);
@@ -179,8 +196,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 if !value.is_empty() {
                     msg_examples.push((label, value));
                 }
+            } else {
+                examples.push(vec![message.name.clone(), ex_name, ex_headers, ex_payload]);
             }
-            examples.push(vec![message.name.clone(), ex_name, ex_headers, ex_payload]);
         }
         let mut msg_fields = Vec::new();
         for (part, schema) in [
@@ -188,11 +206,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ("Headers", &message.data["headers"]),
         ] {
             let (_, schema) = schema_document(schema, &root);
-            let remaining = 512usize.saturating_sub(examples.len() + fields.len());
+            let remaining = 512usize.saturating_sub(detail_count);
             let props = collect_schema_properties(schema, &root, remaining)
                 .map_err(|_| "AsyncAPI preview exceeds 512 example and schema rows".to_owned())?;
-            for prop in props {
-                if layout == Layout::Tree {
+            detail_count += props.len();
+            if layout == Layout::Tree {
+                for prop in props {
                     let req = if prop.required { "required" } else { "" };
                     let detail = join_nonempty(
                         &[
@@ -205,21 +224,24 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     );
                     msg_fields.push((format!("{part}: {}", prop.name), detail));
                 }
-                let desc = if prop.constraints.is_empty() {
-                    prop.description
-                } else if prop.description.is_empty() {
-                    prop.constraints
-                } else {
-                    format!("{} · {}", prop.constraints, prop.description)
-                };
-                fields.push(vec![
-                    message.name.clone(),
-                    part.into(),
-                    prop.name,
-                    prop.schema_type,
-                    if prop.required { "yes" } else { "" }.into(),
-                    desc,
-                ]);
+            } else {
+                for prop in props {
+                    let desc = if prop.constraints.is_empty() {
+                        prop.description
+                    } else if prop.description.is_empty() {
+                        prop.constraints
+                    } else {
+                        format!("{} · {}", prop.constraints, prop.description)
+                    };
+                    fields.push(vec![
+                        message.name.clone(),
+                        part.into(),
+                        prop.name,
+                        prop.schema_type,
+                        if prop.required { "yes" } else { "" }.into(),
+                        desc,
+                    ]);
+                }
             }
         }
         if layout == Layout::Tree {
@@ -354,11 +376,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
 fn rows_to_entries(rows: Vec<Vec<String>>) -> Vec<Entry> {
     rows.into_iter()
-        .map(|mut row| {
-            let name = row.remove(0);
+        .map(|row| {
+            let mut iter = row.into_iter();
+            let name = iter.next().unwrap_or_default();
             Entry {
                 name,
-                cells: row.into_iter().map(Cell::Text).collect(),
+                cells: iter.map(Cell::Text).collect(),
             }
         })
         .collect()

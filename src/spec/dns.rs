@@ -34,12 +34,18 @@ struct Token {
 struct ZoneRecord {
     raw_owner: String,
     owner: String,
-    owner_key: String,
     ttl: String,
     class: String,
     rr_type: String,
     data: String,
     notes: Vec<String>,
+}
+
+struct OwnerStats {
+    first_record_idx: usize,
+    spf_count: usize,
+    cname_count: usize,
+    has_other_non_dnssec: bool,
 }
 
 struct AuditFinding {
@@ -67,8 +73,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let mut records = Vec::new();
     let mut type_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut owner_types: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut owner_spf_count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut owner_stats: BTreeMap<String, OwnerStats> = BTreeMap::new();
     let mut findings = Vec::new();
 
     for line in logical_lines {
@@ -196,6 +201,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ));
         }
 
+        let record_idx = records.len();
         let resolved_owner = resolve_owner(&raw_owner, origin.as_deref());
         last_owner = Some(resolved_owner.clone());
         let key = owner_key(&resolved_owner);
@@ -203,25 +209,30 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             soa_owner_key = Some(key.clone());
         }
         *type_counts.entry(rr_type.clone()).or_insert(0) += 1;
-        owner_types
-            .entry(key.clone())
-            .or_default()
-            .push(rr_type.clone());
+        let stats = owner_stats.entry(key).or_insert(OwnerStats {
+            first_record_idx: record_idx,
+            spf_count: 0,
+            cname_count: 0,
+            has_other_non_dnssec: false,
+        });
+        if rr_type == "CNAME" {
+            stats.cname_count += 1;
+        } else if !matches!(rr_type.as_str(), "RRSIG" | "NSEC" | "NSEC3") {
+            stats.has_other_non_dnssec = true;
+        }
 
         let (data_display, notes) = analyze_record(
             &resolved_owner,
-            &key,
             &rr_type,
             rdata,
             &mut soa_summary,
-            &mut owner_spf_count,
+            &mut stats.spf_count,
             &mut findings,
         );
 
         records.push(ZoneRecord {
             raw_owner,
             owner: resolved_owner,
-            owner_key: key,
             ttl,
             class,
             rr_type,
@@ -235,62 +246,57 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     // Zone-wide SPF and CNAME checks.
-    for (o_key, spf_count) in &owner_spf_count {
-        if *spf_count > 1 {
-            let display_owner = records
-                .iter()
-                .find(|r| &r.owner_key == o_key)
-                .map_or(o_key.as_str(), |r| r.owner.as_str());
+    for stats in owner_stats.values() {
+        if stats.spf_count > 1 {
+            let display_owner = &records[stats.first_record_idx].owner;
             findings.push(AuditFinding {
                 title: "Multiple SPF records".into(),
                 severity: Severity::High,
-                owner: display_owner.to_owned(),
+                owner: display_owner.clone(),
                 rr_type: "TXT".into(),
                 detail: format!(
-                    "Found {spf_count} v=spf1 TXT records at '{display_owner}'; RFC 7208 permits at most one"
+                    "Found {} v=spf1 TXT records at '{display_owner}'; RFC 7208 permits at most one",
+                    stats.spf_count
                 ),
             });
         }
     }
 
     let zone_apex_key = soa_owner_key.or_else(|| initial_origin.as_deref().map(owner_key));
-    for (o_key, types) in &owner_types {
-        let cname_count = types.iter().filter(|t| t.as_str() == "CNAME").count();
-        if cname_count == 0 {
+    for (o_key, stats) in &owner_stats {
+        if stats.cname_count == 0 {
             continue;
         }
-        let sample = records.iter().find(|r| &r.owner_key == o_key);
-        let display_owner = sample.map_or(o_key.as_str(), |r| r.owner.as_str());
+        let sample = &records[stats.first_record_idx];
+        let display_owner = &sample.owner;
         let is_apex = zone_apex_key.as_ref().is_some_and(|ak| ak == o_key)
-            || (zone_apex_key.is_none() && sample.is_some_and(|r| r.raw_owner == "@"));
+            || (zone_apex_key.is_none() && sample.raw_owner == "@");
         if is_apex {
             findings.push(AuditFinding {
                 title: "CNAME at zone apex".into(),
                 severity: Severity::High,
-                owner: display_owner.to_owned(),
+                owner: display_owner.clone(),
                 rr_type: "CNAME".into(),
                 detail: "CNAME at zone apex violates RFC 1034".into(),
             });
         }
-        if cname_count > 1 {
+        if stats.cname_count > 1 {
             findings.push(AuditFinding {
                 title: "Multiple CNAME records".into(),
                 severity: Severity::High,
-                owner: display_owner.to_owned(),
+                owner: display_owner.clone(),
                 rr_type: "CNAME".into(),
                 detail: format!(
-                    "Found {cname_count} CNAME records at '{display_owner}'; RFC 1034 permits at most one"
+                    "Found {} CNAME records at '{display_owner}'; RFC 1034 permits at most one",
+                    stats.cname_count
                 ),
             });
         }
-        let has_other_non_dnssec = types
-            .iter()
-            .any(|t| !matches!(t.as_str(), "CNAME" | "RRSIG" | "NSEC" | "NSEC3"));
-        if has_other_non_dnssec {
+        if stats.has_other_non_dnssec {
             findings.push(AuditFinding {
                 title: "CNAME coexistence conflict".into(),
                 severity: Severity::High,
-                owner: display_owner.to_owned(),
+                owner: display_owner.clone(),
                 rr_type: "CNAME".into(),
                 detail: "CNAME cannot coexist with other records at the same owner (RFC 1034)"
                     .into(),
@@ -298,50 +304,56 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
     }
 
+    let total_records = records.len().to_string();
+    let findings_summary = if findings.is_empty() {
+        String::new()
+    } else {
+        format!("{} issues", findings.len())
+    };
+    let name_filter_lower = name_filter.as_deref().map(str::to_ascii_lowercase);
+
     let record_entries: Vec<Entry> = records
-        .iter()
+        .into_iter()
         .filter(|rec| {
             type_filter
                 .as_deref()
                 .is_none_or(|want| rec.rr_type.eq_ignore_ascii_case(want))
         })
         .filter(|rec| {
-            name_filter.as_deref().is_none_or(|want| {
-                let needle = want.to_ascii_lowercase();
-                rec.owner.to_ascii_lowercase().contains(&needle)
-            })
+            name_filter_lower
+                .as_deref()
+                .is_none_or(|needle| rec.owner.to_ascii_lowercase().contains(needle))
         })
         .map(|rec| Entry {
-            name: rec.owner.clone(),
+            name: rec.owner,
             cells: vec![
-                Cell::Text(rec.ttl.clone()),
-                Cell::Text(rec.class.clone()),
-                Cell::Text(rec.rr_type.clone()),
-                Cell::Text(rec.data.clone()),
+                Cell::Text(rec.ttl),
+                Cell::Text(rec.class),
+                Cell::Text(rec.rr_type),
+                Cell::Text(rec.data),
                 Cell::Text(rec.notes.join("; ")),
             ],
         })
         .collect();
 
     let finding_entries: Vec<Entry> = findings
-        .iter()
+        .into_iter()
         .filter(|f| {
             type_filter
                 .as_deref()
                 .is_none_or(|want| f.rr_type.eq_ignore_ascii_case(want))
         })
         .filter(|f| {
-            name_filter.as_deref().is_none_or(|want| {
-                let needle = want.to_ascii_lowercase();
-                f.owner.to_ascii_lowercase().contains(&needle)
-            })
+            name_filter_lower
+                .as_deref()
+                .is_none_or(|needle| f.owner.to_ascii_lowercase().contains(needle))
         })
         .map(|f| Entry {
-            name: f.title.clone(),
+            name: f.title,
             cells: vec![
                 Cell::Text(f.severity.label().into()),
-                Cell::Text(f.owner.clone()),
-                Cell::Text(f.detail.clone()),
+                Cell::Text(f.owner),
+                Cell::Text(f.detail),
             ],
         })
         .collect();
@@ -376,17 +388,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let origin_display = origin.as_deref().unwrap_or("");
     let ttl_display = default_ttl.as_deref().unwrap_or("");
-    let total_records = records.len().to_string();
     let types_summary = type_counts
         .iter()
         .map(|(t, n)| format!("{n} {t}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
 
     let title = custom_title.unwrap_or_else(|| {
         if origin_display.is_empty() {
@@ -549,46 +555,50 @@ fn tokenize_zone(source: &str) -> Result<Vec<LogicalLine>, String> {
 }
 
 fn is_dns_class(tok: &str) -> bool {
-    matches!(tok.to_ascii_uppercase().as_str(), "IN" | "CH" | "HS" | "CS")
+    tok.eq_ignore_ascii_case("IN")
+        || tok.eq_ignore_ascii_case("CH")
+        || tok.eq_ignore_ascii_case("HS")
+        || tok.eq_ignore_ascii_case("CS")
 }
 
 fn parse_bind_duration(tok: &str) -> Option<u64> {
     if tok.is_empty() {
         return None;
     }
-    if tok.chars().all(|ch| ch.is_ascii_digit()) {
+    if tok.bytes().all(|b| b.is_ascii_digit()) {
         return tok.parse::<u64>().ok();
     }
     let mut total = 0u64;
-    let mut num_buf = String::new();
+    let mut acc: u64 = 0;
+    let mut has_digits = false;
     let mut saw_unit = false;
-    for ch in tok.chars() {
-        if ch.is_ascii_digit() {
-            num_buf.push(ch);
+    for b in tok.bytes() {
+        if b.is_ascii_digit() {
+            acc = acc.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+            has_digits = true;
         } else {
-            if num_buf.is_empty() {
+            if !has_digits {
                 return None;
             }
-            let n = num_buf.parse::<u64>().ok()?;
-            num_buf.clear();
-            let mult = match ch.to_ascii_lowercase() {
-                's' => 1,
-                'm' => 60,
-                'h' => 3_600,
-                'd' => 86_400,
-                'w' => 604_800,
+            let mult = match b.to_ascii_lowercase() {
+                b's' => 1,
+                b'm' => 60,
+                b'h' => 3_600,
+                b'd' => 86_400,
+                b'w' => 604_800,
                 _ => return None,
             };
-            total = total.checked_add(n.checked_mul(mult)?)?;
+            total = total.checked_add(acc.checked_mul(mult)?)?;
+            acc = 0;
+            has_digits = false;
             saw_unit = true;
         }
     }
     if !saw_unit {
         return None;
     }
-    if !num_buf.is_empty() {
-        let trailing = num_buf.parse::<u64>().ok()?;
-        total = total.checked_add(trailing)?;
+    if has_digits {
+        total = total.checked_add(acc)?;
     }
     Some(total)
 }
@@ -608,52 +618,56 @@ fn resolve_owner(raw: &str, origin: Option<&str>) -> String {
 }
 
 fn owner_key(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    if lower == "." {
-        lower
-    } else {
-        lower.strip_suffix('.').unwrap_or(&lower).to_owned()
+    if name == "." {
+        return ".".into();
     }
+    name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
 }
 
 fn join_txt_tokens(rdata: &[Token]) -> String {
     let all_quoted = rdata.iter().all(|t| t.quoted);
-    if all_quoted {
-        rdata.iter().map(|t| t.text.as_str()).collect::<String>()
-    } else {
-        rdata
-            .iter()
-            .map(|t| t.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+    let mut out = String::new();
+    for (idx, t) in rdata.iter().enumerate() {
+        if !all_quoted && idx > 0 {
+            out.push(' ');
+        }
+        out.push_str(&t.text);
     }
+    out
 }
 
 fn format_rdata_raw(rdata: &[Token]) -> String {
-    rdata
-        .iter()
-        .map(|t| {
-            if t.quoted {
-                format!("\"{}\"", t.text)
-            } else {
-                t.text.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for (idx, t) in rdata.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        if t.quoted {
+            out.push('"');
+            out.push_str(&t.text);
+            out.push('"');
+        } else {
+            out.push_str(&t.text);
+        }
+    }
+    out
 }
 
 fn analyze_record(
     owner: &str,
-    owner_key_str: &str,
     rr_type: &str,
     rdata: &[Token],
     soa_summary: &mut String,
-    owner_spf_count: &mut BTreeMap<String, usize>,
+    spf_count: &mut usize,
     findings: &mut Vec<AuditFinding>,
 ) -> (String, Vec<String>) {
-    let raw_display = format_rdata_raw(rdata);
     let mut notes = Vec::new();
+    if rr_type == "TXT" {
+        let joined = join_txt_tokens(rdata);
+        inspect_txt(owner, &joined, &mut notes, spf_count, findings);
+        return (crate::util::truncate_within(&joined, 120), notes);
+    }
+    let raw_display = format_rdata_raw(rdata);
 
     match rr_type {
         "SOA" => {
@@ -777,37 +791,30 @@ fn analyze_record(
                 notes.push(format!("flags {flags}, tag {tag}: {val}"));
             }
         }
-        "TXT" => {
-            let joined = join_txt_tokens(rdata);
-            inspect_txt(
-                owner,
-                owner_key_str,
-                &joined,
-                &mut notes,
-                owner_spf_count,
-                findings,
-            );
-            return (crate::util::truncate_within(&joined, 120), notes);
-        }
         _ => {}
     }
 
     (crate::util::truncate_within(&raw_display, 120), notes)
 }
 
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 fn inspect_txt(
     owner: &str,
-    owner_key_str: &str,
     txt: &str,
     notes: &mut Vec<String>,
-    owner_spf_count: &mut BTreeMap<String, usize>,
+    spf_count: &mut usize,
     findings: &mut Vec<AuditFinding>,
 ) {
     let trimmed = txt.trim();
-    let lower = trimmed.to_ascii_lowercase();
 
-    if lower == "v=spf1" || lower.starts_with("v=spf1 ") {
-        *owner_spf_count.entry(owner_key_str.to_owned()).or_insert(0) += 1;
+    if trimmed.eq_ignore_ascii_case("v=spf1") || starts_with_ignore_ascii_case(trimmed, "v=spf1 ") {
+        *spf_count += 1;
         let mut lookups = 0usize;
         let mut all_policy = None;
         for term in trimmed.split_whitespace().skip(1) {
@@ -815,21 +822,19 @@ fn inspect_txt(
                 Some(q @ ('+' | '-' | '~' | '?')) => (q, &term[1..]),
                 _ => ('+', term),
             };
-            let term_lower = term.to_ascii_lowercase();
-            let clean_lower = clean.to_ascii_lowercase();
-            if clean_lower == "all" {
+            if clean.eq_ignore_ascii_case("all") {
                 all_policy = Some(qual);
-            } else if clean_lower.starts_with("include:")
-                || clean_lower == "a"
-                || clean_lower.starts_with("a:")
-                || clean_lower.starts_with("a/")
-                || clean_lower == "mx"
-                || clean_lower.starts_with("mx:")
-                || clean_lower.starts_with("mx/")
-                || clean_lower == "ptr"
-                || clean_lower.starts_with("ptr:")
-                || clean_lower.starts_with("exists:")
-                || term_lower.starts_with("redirect=")
+            } else if starts_with_ignore_ascii_case(clean, "include:")
+                || clean.eq_ignore_ascii_case("a")
+                || starts_with_ignore_ascii_case(clean, "a:")
+                || starts_with_ignore_ascii_case(clean, "a/")
+                || clean.eq_ignore_ascii_case("mx")
+                || starts_with_ignore_ascii_case(clean, "mx:")
+                || starts_with_ignore_ascii_case(clean, "mx/")
+                || clean.eq_ignore_ascii_case("ptr")
+                || starts_with_ignore_ascii_case(clean, "ptr:")
+                || starts_with_ignore_ascii_case(clean, "exists:")
+                || starts_with_ignore_ascii_case(term, "redirect=")
             {
                 lookups += 1;
             }
@@ -860,7 +865,7 @@ fn inspect_txt(
             Some('?') => notes.push("?all (Neutral)".into()),
             _ => {}
         }
-    } else if lower.starts_with("v=dmarc1") {
+    } else if starts_with_ignore_ascii_case(trimmed, "v=dmarc1") {
         let mut policy = None;
         for part in trimmed.split(';') {
             let p = part.trim();
@@ -884,7 +889,7 @@ fn inspect_txt(
         } else {
             notes.push("DMARC".into());
         }
-    } else if lower.starts_with("v=dkim1") {
+    } else if starts_with_ignore_ascii_case(trimmed, "v=dkim1") {
         let mut revoked = false;
         for part in trimmed.split(';') {
             if let Some((k, v)) = part.trim().split_once('=')

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::{collections::HashMap, fmt::Write as _};
+
 use serde_json::Value;
 
 use crate::disclosure::{
@@ -21,12 +23,15 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     if !text(&root["openapi"]).starts_with("3.") || !root["paths"].is_object() {
         return Err("expected an OpenAPI 3 document with paths".into());
     }
+    type ParamCache = (Vec<Vec<String>>, HashMap<(String, String), usize>);
+    let mut op_count = 0usize;
     let mut rows = Vec::new();
     let mut op_entries = Vec::new();
     let mut details = String::new();
     let mut total_detail_rows = 0usize;
     for (path, methods) in entries(&root["paths"]) {
         let methods = local_target(methods, &root).unwrap_or(methods);
+        let mut path_params: Option<ParamCache> = None;
         for (method, operation) in entries(methods) {
             if !matches!(
                 method,
@@ -38,26 +43,49 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
             if selected.as_deref().is_some_and(|wanted| wanted != id) {
                 continue;
             }
-            if rows.len() >= MAX_SPEC_ROWS {
+            if op_count >= MAX_SPEC_ROWS {
                 return Err("OpenAPI preview exceeds 1024 operations".into());
             }
+            op_count += 1;
             let deprecated = operation["deprecated"].as_bool() == Some(true);
             let summary = repr(&operation["summary"]);
-            let table_summary = match (summary.is_empty(), deprecated) {
-                (false, true) => format!("{summary} [deprecated]"),
-                (true, true) => "[deprecated]".into(),
-                (_, false) => summary.clone(),
+            let upper_method = if layout == Layout::Table || layout == Layout::Tree {
+                method.to_ascii_uppercase()
+            } else {
+                String::new()
             };
-            let upper_method = method.to_ascii_uppercase();
-            rows.push(vec![
-                upper_method.clone(),
-                path.into(),
-                id.into(),
-                table_summary,
-            ]);
+            if layout == Layout::Table {
+                let table_summary = match (summary.is_empty(), deprecated) {
+                    (false, true) => format!("{summary} [deprecated]"),
+                    (true, true) => "[deprecated]".into(),
+                    (_, false) => summary.clone(),
+                };
+                rows.push(vec![
+                    upper_method.clone(),
+                    path.into(),
+                    id.into(),
+                    table_summary,
+                ]);
+            }
 
             if selected.is_some() || layout == Layout::Tree {
-                let params = parameters(methods, operation, &root)?;
+                let (mut params, mut index_by_key) = match &path_params {
+                    Some(cached) => cached.clone(),
+                    None => {
+                        let mut p_rows = Vec::new();
+                        let mut p_idx = HashMap::new();
+                        append_parameters(&methods["parameters"], &root, &mut p_rows, &mut p_idx)?;
+                        let cached = (p_rows, p_idx);
+                        path_params = Some(cached.clone());
+                        cached
+                    }
+                };
+                append_parameters(
+                    &operation["parameters"],
+                    &root,
+                    &mut params,
+                    &mut index_by_key,
+                )?;
                 let mut response_rows = Vec::new();
                 for (status, response) in entries(&operation["responses"]) {
                     let target = local_target(response, &root).unwrap_or(response);
@@ -103,14 +131,14 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                         details.push_str(&table(
                             "Parameters",
                             &["Name", "In", "Required", "Type", "Reference"],
-                            params.clone(),
+                            params,
                         ));
                     }
                     if !response_rows.is_empty() {
                         details.push_str(&table(
                             "Responses",
                             &["Status", "Description", "Media type", "Schema", "Reference"],
-                            response_rows.clone(),
+                            response_rows,
                         ));
                     }
                     if !request_rows.is_empty() {
@@ -124,12 +152,10 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                                 "Reference",
                                 "Security",
                             ],
-                            request_rows.clone(),
+                            request_rows,
                         ));
                     }
-                }
-
-                if layout == Layout::Tree {
+                } else if layout == Layout::Tree {
                     let param_fields = params
                         .into_iter()
                         .map(|row| {
@@ -224,7 +250,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
             }
         }
     }
-    if rows.is_empty() {
+    if op_count == 0 {
         return Err(if selected.is_some() {
             "operation was not found"
         } else {
@@ -492,30 +518,33 @@ pub(super) fn json_schema(source: &str, attrs: &str) -> Rendered {
     }
 }
 
-fn parameters(
-    methods: &Value,
-    operation: &Value,
+fn append_parameters(
+    source: &Value,
     root: &Value,
-) -> Result<Vec<Vec<String>>, String> {
-    let mut rows = Vec::<Vec<String>>::new();
-    for param in items(&methods["parameters"]).chain(items(&operation["parameters"])) {
+    rows: &mut Vec<Vec<String>>,
+    index_by_key: &mut HashMap<(String, String), usize>,
+) -> Result<(), String> {
+    for param in items(source) {
         let target = local_target(param, root).unwrap_or(param);
         let schema_ty = schema_type(&target["schema"], root);
         let param_type = if schema_ty.is_empty() && target["content"].is_object() {
-            media_types(target, root)
-                .filter_map(|(media, schema)| {
-                    if media.is_empty() && schema.is_empty() {
-                        None
-                    } else if schema.is_empty() {
-                        Some(media)
-                    } else if media.is_empty() {
-                        Some(schema)
-                    } else {
-                        Some(format!("{media}: {schema}"))
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+            let mut joined = String::new();
+            for (media, schema) in media_types(target, root) {
+                if media.is_empty() && schema.is_empty() {
+                    continue;
+                }
+                if !joined.is_empty() {
+                    joined.push_str(", ");
+                }
+                if schema.is_empty() {
+                    joined.push_str(&media);
+                } else if media.is_empty() {
+                    joined.push_str(&schema);
+                } else {
+                    let _ = write!(joined, "{media}: {schema}");
+                }
+            }
+            joined
         } else {
             schema_ty
         };
@@ -528,17 +557,21 @@ fn parameters(
         ];
         if !row[0].is_empty()
             && !row[1].is_empty()
-            && let Some(previous) = rows.iter_mut().find(|previous| previous[..2] == row[..2])
+            && let Some(&existing_idx) = index_by_key.get(&(row[0].clone(), row[1].clone()))
         {
-            *previous = row;
+            rows[existing_idx] = row;
         } else {
             if rows.len() >= MAX_SPEC_ROWS {
                 return Err("OpenAPI preview exceeds 1024 parameters".into());
             }
+            let idx = rows.len();
+            if !row[0].is_empty() && !row[1].is_empty() {
+                index_by_key.insert((row[0].clone(), row[1].clone()), idx);
+            }
             rows.push(row);
         }
     }
-    Ok(rows)
+    Ok(())
 }
 
 fn media_types<'a>(

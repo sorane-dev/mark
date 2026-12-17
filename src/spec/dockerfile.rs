@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::BTreeSet;
+use std::{collections::HashMap, fmt::Write as _};
 
 use crate::disclosure::{
     Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
@@ -31,22 +31,13 @@ impl Severity {
 
 struct StageInfo {
     index: usize,
+    label: String,
     alias: String,
     base_image: String,
     user: String,
     ports: Vec<String>,
     healthcheck: String,
     instruction_count: usize,
-}
-
-impl StageInfo {
-    fn label(&self) -> String {
-        if self.alias.is_empty() {
-            format!("#{}", self.index)
-        } else {
-            format!("#{} ({})", self.index, self.alias)
-        }
-    }
 }
 
 struct ParsedInstruction {
@@ -79,7 +70,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     }
 
     let mut stages: Vec<StageInfo> = Vec::new();
-    let mut stage_aliases: BTreeSet<String> = BTreeSet::new();
+    let mut stage_alias_idx: HashMap<String, usize> = HashMap::new();
     let mut instructions: Vec<ParsedInstruction> = Vec::new();
     let mut findings: Vec<Finding> = Vec::new();
     let mut masked_count = 0usize;
@@ -120,8 +111,13 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                     format!("#{stage_index} ({alias})")
                 };
 
+                let inherited_idx = if stage_alias_idx.is_empty() {
+                    None
+                } else {
+                    stage_alias_idx.get(&image.to_ascii_lowercase()).copied()
+                };
                 if !image.eq_ignore_ascii_case("scratch")
-                    && !stage_aliases.contains(&image.to_ascii_lowercase())
+                    && inherited_idx.is_none()
                     && !image.starts_with('$')
                     && is_unpinned_image(&image)
                 {
@@ -138,19 +134,17 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 }
 
                 if !alias.is_empty() {
-                    stage_aliases.insert(alias.to_ascii_lowercase());
+                    stage_alias_idx.insert(alias.to_ascii_lowercase(), stages.len());
                 }
 
-                let inherited = stages
-                    .iter()
-                    .rev()
-                    .find(|st| !st.alias.is_empty() && st.alias.eq_ignore_ascii_case(&image));
+                let inherited = inherited_idx.map(|idx| &stages[idx]);
                 let user = inherited.map_or_else(String::new, |st| st.user.clone());
                 let ports = inherited.map_or_else(Vec::new, |st| st.ports.clone());
                 let healthcheck = inherited.map_or_else(String::new, |st| st.healthcheck.clone());
 
                 stages.push(StageInfo {
                     index: stage_index,
+                    label: stage_label,
                     alias,
                     base_image: image,
                     user,
@@ -162,7 +156,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             "ARG" | "ENV" => {
                 let (stage_index, stage_label) = stages
                     .last()
-                    .map_or_else(|| (0, "global".into()), |st| (st.index, st.label()));
+                    .map_or_else(|| (0, "global".into()), |st| (st.index, st.label.clone()));
                 let (rendered_args, secret_found) =
                     inspect_and_mask_assignments(&keyword, rest, mask, &mut masked_count);
                 args_display = crate::util::truncate_within(&rendered_args, 120);
@@ -210,7 +204,6 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             "ADD" => {
                 if let Some(st) = stages.last_mut() {
                     st.instruction_count += 1;
-                    let stage_label = st.label();
                     let (has_checksum, sources) = parse_add_args(rest);
                     if sources
                         .iter()
@@ -222,7 +215,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                                 title: "Remote ADD without checksum".into(),
                                 severity: Severity::High,
                                 stage_index: st.index,
-                                stage: stage_label,
+                                stage: st.label.clone(),
                                 detail: "ADD fetches a remote URL without checksum verification"
                                     .into(),
                             });
@@ -233,7 +226,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             title: "Prefer COPY over ADD".into(),
                             severity: Severity::Info,
                             stage_index: st.index,
-                            stage: stage_label,
+                            stage: st.label.clone(),
                             detail: "Prefer COPY over ADD for non-archive local files".into(),
                         });
                     }
@@ -242,7 +235,6 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             "RUN" => {
                 if let Some(st) = stages.last_mut() {
                     st.instruction_count += 1;
-                    let stage_label = st.label();
                     let lower = rest.to_ascii_lowercase();
                     if pipes_remote_download_to_shell(&lower) {
                         notes.push("curl/wget | sh".into());
@@ -250,7 +242,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             title: "Remote script piped to shell".into(),
                             severity: Severity::High,
                             stage_index: st.index,
-                            stage: stage_label.clone(),
+                            stage: st.label.clone(),
                             detail: "Pipes remote download directly into shell".into(),
                         });
                     }
@@ -260,7 +252,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             title: "Unpinned OS package upgrade".into(),
                             severity: Severity::Info,
                             stage_index: st.index,
-                            stage: stage_label,
+                            stage: st.label.clone(),
                             detail: "Avoid apt-get/apk upgrade in image layers to keep builds reproducible".into(),
                         });
                     }
@@ -269,13 +261,12 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             "MAINTAINER" => {
                 if let Some(st) = stages.last_mut() {
                     st.instruction_count += 1;
-                    let stage_label = st.label();
                     notes.push("deprecated".into());
                     findings.push(Finding {
                         title: "Deprecated MAINTAINER".into(),
                         severity: Severity::Info,
                         stage_index: st.index,
-                        stage: stage_label,
+                        stage: st.label.clone(),
                         detail: "Deprecated MAINTAINER instruction; use LABEL org.opencontainers.image.authors".into(),
                     });
                 }
@@ -289,7 +280,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
 
         let (stage_index, stage_label) = stages
             .last()
-            .map_or_else(|| (0, "global".into()), |st| (st.index, st.label()));
+            .map_or_else(|| (0, "global".into()), |st| (st.index, st.label.clone()));
         instructions.push(ParsedInstruction {
             line_no,
             stage_index,
@@ -307,12 +298,16 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     if let Some(final_stage) = stages.last()
         && !final_stage.base_image.eq_ignore_ascii_case("scratch")
     {
-        let label = final_stage.label();
+        let label = &final_stage.label;
         let runs_as_root = final_stage.user.is_empty()
             || final_stage.user.eq_ignore_ascii_case("root")
             || final_stage.user == "0"
             || final_stage.user.starts_with("0:")
-            || final_stage.user.to_ascii_lowercase().starts_with("root:");
+            || final_stage
+                .user
+                .as_bytes()
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case(b"root:"));
         if runs_as_root {
             findings.push(Finding {
                 title: "Final stage runs as root".into(),
@@ -327,25 +322,27 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 title: "Missing HEALTHCHECK".into(),
                 severity: Severity::Info,
                 stage_index: final_stage.index,
-                stage: label,
+                stage: label.clone(),
                 detail: "No HEALTHCHECK instruction in final stage".into(),
             });
         }
     }
 
-    let stage_matches = |st: &StageInfo| -> bool {
-        let Some(ref want) = stage_filter else {
-            return true;
-        };
-        st.index.to_string() == *want
-            || (!st.alias.is_empty() && st.alias.eq_ignore_ascii_case(want))
-    };
+    let matched_stages: Vec<bool> = std::iter::once(false)
+        .chain(stages.iter().map(|st| {
+            let Some(ref want) = stage_filter else {
+                return true;
+            };
+            st.index.to_string() == *want
+                || (!st.alias.is_empty() && st.alias.eq_ignore_ascii_case(want))
+        }))
+        .collect();
 
     let stage_entries: Vec<Entry> = stages
         .iter()
-        .filter(|st| stage_matches(st))
+        .filter(|st| matched_stages[st.index])
         .map(|st| Entry {
-            name: st.label(),
+            name: st.label.clone(),
             cells: vec![
                 Cell::Text(st.base_image.clone()),
                 Cell::Text(if st.user.is_empty() {
@@ -369,10 +366,10 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         .filter(|ins| match &stage_filter {
             None => true,
             Some(want) => {
-                stages
-                    .iter()
-                    .find(|st| st.index == ins.stage_index)
-                    .is_some_and(stage_matches)
+                matched_stages
+                    .get(ins.stage_index)
+                    .copied()
+                    .unwrap_or(false)
                     || ins.stage_label.eq_ignore_ascii_case(want)
             }
         })
@@ -392,14 +389,13 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         .filter(|f| match &stage_filter {
             None => true,
             Some(want) => {
-                stages
-                    .iter()
-                    .find(|st| st.index == f.stage_index)
-                    .is_some_and(stage_matches)
+                matched_stages.get(f.stage_index).copied().unwrap_or(false)
                     || f.stage.eq_ignore_ascii_case(want)
-                    || f.stage
-                        .strip_prefix('#')
-                        .is_some_and(|s| s == want || s.starts_with(&format!("{want} ")))
+                    || f.stage.strip_prefix('#').is_some_and(|s| {
+                        s == want
+                            || s.strip_prefix(want.as_str())
+                                .is_some_and(|rest| rest.starts_with(' '))
+                    })
             }
         })
         .map(|f| Entry {
@@ -770,78 +766,98 @@ fn inspect_and_mask_assignments(
         return (trimmed.to_owned(), false);
     }
 
-    let mut out = Vec::with_capacity(pairs.len());
+    let mut out = String::new();
     let mut any_secret = false;
-    for (key, val, had_equals) in pairs {
+    for (idx, (key, val, had_equals)) in pairs.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
         if had_equals {
-            let unquoted = trim_matching_quotes(&val);
-            let (masked_val, sensitive) = mask_secret_if_sensitive(&key, unquoted, true);
+            let unquoted = trim_matching_quotes(val);
+            let (masked_val, sensitive) = mask_secret_if_sensitive(key, unquoted, true);
             if sensitive {
                 any_secret = true;
-                if mask {
+                let shown = if mask {
                     *masked_count += 1;
-                    out.push(format!("{key}={masked_val}"));
+                    masked_val.as_str()
                 } else {
-                    out.push(format!("{key}={val}"));
-                }
+                    val
+                };
+                let _ = write!(out, "{key}={shown}");
             } else {
-                out.push(format!("{key}={val}"));
+                let _ = write!(out, "{key}={val}");
             }
         } else {
-            out.push(key);
+            out.push_str(key);
         }
     }
-    (out.join(" "), any_secret)
+    (out, any_secret)
 }
 
-fn parse_env_pairs(input: &str, allow_legacy_env: bool) -> Vec<(String, String, bool)> {
+fn parse_env_pairs(input: &str, allow_legacy_env: bool) -> Vec<(&str, &str, bool)> {
     let mut out = Vec::new();
-    let chars: Vec<char> = input.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() {
+            let Some(ch) = input[i..].chars().next() else {
+                break;
+            };
+            if ch.is_whitespace() {
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
         }
-        if i >= chars.len() {
+        if i >= bytes.len() {
             break;
         }
         let key_start = i;
-        while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '=' {
-            i += 1;
+        while i < bytes.len() {
+            let Some(ch) = input[i..].chars().next() else {
+                break;
+            };
+            if ch.is_whitespace() || ch == '=' {
+                break;
+            }
+            i += ch.len_utf8();
         }
-        let key: String = chars[key_start..i].iter().collect();
-        if i < chars.len() && chars[i] == '=' {
+        let key = &input[key_start..i];
+        if bytes.get(i) == Some(&b'=') {
             i += 1;
             let val_start = i;
             let mut quote: Option<char> = None;
-            while i < chars.len() {
-                let ch = chars[i];
-                if ch == '\\' && i + 1 < chars.len() {
-                    i += 2;
+            while i < bytes.len() {
+                let Some(ch) = input[i..].chars().next() else {
+                    break;
+                };
+                if ch == '\\' && i + 1 < bytes.len() {
+                    let next_len = input[i + 1..].chars().next().map_or(0, char::len_utf8);
+                    i += 1 + next_len;
                     continue;
                 }
                 if let Some(q) = quote {
                     if ch == q {
                         quote = None;
                     }
-                    i += 1;
+                    i += ch.len_utf8();
                 } else if ch == '"' || ch == '\'' {
                     quote = Some(ch);
                     i += 1;
                 } else if ch.is_whitespace() {
                     break;
                 } else {
-                    i += 1;
+                    i += ch.len_utf8();
                 }
             }
-            let val: String = chars[val_start..i].iter().collect();
+            let val = &input[val_start..i];
             out.push((key, val, true));
         } else {
-            if allow_legacy_env && out.is_empty() && i < chars.len() {
+            if allow_legacy_env && out.is_empty() && i < bytes.len() {
                 // First token had no `=`: legacy `ENV KEY VAL` if remaining tokens exist.
                 return Vec::new();
             }
-            out.push((key, String::new(), false));
+            out.push((key, "", false));
         }
     }
     out
@@ -873,35 +889,33 @@ fn parse_add_args(rest: &str) -> (bool, Vec<String>) {
         cur = cur[tok_end..].trim_start();
     }
     if cur.starts_with('[')
-        && let Ok(arr) = serde_json::from_str::<Vec<String>>(cur)
+        && let Ok(mut arr) = serde_json::from_str::<Vec<String>>(cur)
     {
-        let sources = if arr.len() <= 1 {
-            arr
-        } else {
-            arr[..arr.len() - 1].to_vec()
-        };
-        return (has_checksum, sources);
+        if arr.len() > 1 {
+            arr.pop();
+        }
+        return (has_checksum, arr);
     }
-    let tokens: Vec<String> = cur
+    let mut tokens: Vec<String> = cur
         .split_whitespace()
         .filter(|tok| !tok.starts_with("--"))
         .map(str::to_owned)
         .collect();
-    let sources = if tokens.len() <= 1 {
-        tokens
-    } else {
-        tokens[..tokens.len() - 1].to_vec()
-    };
-    (has_checksum, sources)
+    if tokens.len() > 1 {
+        tokens.pop();
+    }
+    (has_checksum, tokens)
 }
 
 fn is_archive_name(src: &str) -> bool {
-    let lower = src.to_ascii_lowercase();
-    [
+    const ARCHIVE_EXTS: &[&str] = &[
         ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".gz", ".bz2", ".xz",
-    ]
-    .iter()
-    .any(|ext| lower.ends_with(ext))
+    ];
+    let bytes = src.as_bytes();
+    ARCHIVE_EXTS.iter().any(|ext| {
+        bytes.len() >= ext.len()
+            && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext.as_bytes())
+    })
 }
 
 fn pipes_remote_download_to_shell(lower_cmd: &str) -> bool {

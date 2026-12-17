@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 use serde_json::Value;
 
@@ -103,7 +103,9 @@ pub(crate) fn value_with_lang(source: &str) -> Result<(Value, &'static str), Str
 }
 
 fn detect_source_lang(source: &str) -> &'static str {
-    if source.trim_start().starts_with('{') && serde_json::from_str::<Value>(source).is_ok() {
+    if source.trim_start().starts_with('{')
+        && serde_json::from_str::<serde::de::IgnoredAny>(source).is_ok()
+    {
         "json"
     } else {
         "yaml"
@@ -142,13 +144,15 @@ fn items(value: &Value) -> impl Iterator<Item = &Value> {
 }
 
 fn local_target<'a>(mut current: &'a Value, root: &'a Value) -> Option<&'a Value> {
-    let mut visited = Vec::new();
+    let mut visited = [""; 16];
+    let mut visited_len = 0usize;
     while let Some(reference) = current.get("$ref") {
         let reference = reference.as_str()?;
-        if visited.len() == 16 || visited.contains(&reference) {
+        if visited_len == 16 || visited[..visited_len].contains(&reference) {
             return None;
         }
-        visited.push(reference);
+        visited[visited_len] = reference;
+        visited_len += 1;
         let pointer = decode_fragment(reference.strip_prefix('#')?)?;
         current = root.pointer(&pointer)?;
     }
@@ -202,11 +206,11 @@ pub(crate) fn schema_type(schema: &Value, root: &Value) -> String {
     schema_type_depth(schema, root, 0, &mut Vec::new(), &mut budget)
 }
 
-fn schema_type_depth(
-    schema: &Value,
-    root: &Value,
+fn schema_type_depth<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
     budget: &mut usize,
 ) -> String {
     if *budget == 0 {
@@ -217,11 +221,11 @@ fn schema_type_depth(
         return repr(&schema["type"]);
     }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        if visited.iter().any(|seen| seen == reference) {
+        if visited.contains(&reference) {
             return reference.to_owned();
         }
         if let Some(target) = local_target(schema, root) {
-            visited.push(reference.to_owned());
+            visited.push(reference);
             let direct = direct_schema_type(schema, root, depth, visited, budget);
             let mut kind = if !direct.is_empty() {
                 direct
@@ -244,11 +248,11 @@ fn schema_type_depth(
     direct_schema_type(schema, root, depth, visited, budget)
 }
 
-fn direct_schema_type(
-    schema: &Value,
-    root: &Value,
+fn direct_schema_type<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
     budget: &mut usize,
 ) -> String {
     if *budget == 0 {
@@ -324,11 +328,11 @@ fn direct_schema_type(
     base
 }
 
-fn format_array_type(
-    schema: &Value,
-    root: &Value,
+fn format_array_type<'a>(
+    schema: &'a Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
     budget: &mut usize,
 ) -> String {
     if schema["items"].is_object() {
@@ -355,12 +359,12 @@ fn format_array_type(
     "array".into()
 }
 
-fn combinator_type(
-    variants: &Value,
+fn combinator_type<'a>(
+    variants: &'a Value,
     sep: &str,
-    root: &Value,
+    root: &'a Value,
     depth: usize,
-    visited: &mut Vec<String>,
+    visited: &mut Vec<&'a str>,
     budget: &mut usize,
 ) -> String {
     let mut parts = Vec::new();
@@ -477,16 +481,17 @@ fn collect_object_properties<'a>(
 ) -> Result<(), String> {
     let saved_visited_len = visited.len();
     let mut layers = Vec::new();
-    let mut required = Vec::new();
+    let mut required = HashSet::new();
     collect_level_layers(schema, root, visited, &mut layers, &mut required);
     let result = (|| {
-        let mut seen = Vec::new();
+        let mut seen: Option<HashSet<&'a str>> = (layers.len() > 1).then(HashSet::new);
         for layer in layers {
             for (name, property) in entries(&layer["properties"]) {
-                if seen.contains(&name) {
+                if let Some(ref mut seen_set) = seen
+                    && !seen_set.insert(name)
+                {
                     continue;
                 }
-                seen.push(name);
                 if out.len() >= limit {
                     return Err(format!("schema exceeds {limit} properties"));
                 }
@@ -499,7 +504,7 @@ fn collect_object_properties<'a>(
                 out.push(SchemaProperty {
                     name: full_name.clone(),
                     schema_type: schema_type(property, root),
-                    required: required.contains(&name),
+                    required: required.contains(name),
                     constraints: schema_constraints(property, target),
                     description: repr(
                         property
@@ -533,7 +538,7 @@ fn collect_level_layers<'a>(
     root: &'a Value,
     visited: &mut Vec<&'a str>,
     layers: &mut Vec<&'a Value>,
-    required: &mut Vec<&'a str>,
+    required: &mut HashSet<&'a str>,
 ) {
     layers.push(schema);
     required.extend(items(&schema["required"]).filter_map(Value::as_str));

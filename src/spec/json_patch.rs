@@ -15,7 +15,9 @@ use super::{
 struct PatchStep<'a> {
     op: &'a str,
     path: &'a str,
+    path_tokens: Vec<String>,
     from: Option<&'a str>,
+    from_tokens: Option<Vec<String>>,
     value: Option<&'a Value>,
 }
 
@@ -63,23 +65,23 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("patch operation #{} missing 'path'", idx + 1))?;
-        parse_rfc6901_pointer(path)
+        let path_tokens = parse_rfc6901_pointer(path)
             .map_err(|e| format!("operation #{} invalid path '{}': {e}", idx + 1, path))?;
 
-        let from = match op {
+        let (from, from_tokens) = match op {
             "add" | "replace" | "test" => {
                 if !obj.contains_key("value") {
                     return Err(format!("'{op}' operation #{} requires 'value'", idx + 1));
                 }
-                None
+                (None, None)
             }
-            "remove" => None,
+            "remove" => (None, None),
             "move" | "copy" => {
                 let f = obj
                     .get("from")
                     .and_then(Value::as_str)
                     .ok_or_else(|| format!("'{op}' operation #{} requires 'from'", idx + 1))?;
-                parse_rfc6901_pointer(f)
+                let ft = parse_rfc6901_pointer(f)
                     .map_err(|e| format!("operation #{} invalid from '{}': {e}", idx + 1, f))?;
                 if op == "move" && is_strict_or_same_prefix(f, path) && f != path {
                     return Err(format!(
@@ -87,7 +89,7 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
                         idx + 1
                     ));
                 }
-                Some(f)
+                (Some(f), Some(ft))
             }
             _ => {
                 return Err(format!(
@@ -100,7 +102,9 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
         steps.push(PatchStep {
             op,
             path,
+            path_tokens,
             from,
+            from_tokens,
             value: obj.get("value"),
         });
     }
@@ -275,8 +279,16 @@ fn collect_merge_ops(
             return Ok(());
         }
         for (key, val) in map {
-            let escaped = key.replace('~', "~0").replace('/', "~1");
-            let next_path = format!("{prefix}/{escaped}");
+            let mut next_path = String::with_capacity(prefix.len() + 1 + key.len());
+            next_path.push_str(prefix);
+            next_path.push('/');
+            for ch in key.chars() {
+                match ch {
+                    '~' => next_path.push_str("~0"),
+                    '/' => next_path.push_str("~1"),
+                    _ => next_path.push(ch),
+                }
+            }
             match val {
                 Value::Null => {
                     if out.len() >= MAX_SPEC_ROWS {
@@ -317,9 +329,12 @@ fn apply_merge_patch(target: &mut Value, patch: &Value) {
         for (key, val) in patch_obj {
             if val.is_null() {
                 target_obj.remove(key);
-            } else {
-                let child = target_obj.entry(key.clone()).or_insert(Value::Null);
+            } else if let Some(child) = target_obj.get_mut(key) {
                 apply_merge_patch(child, val);
+            } else {
+                let mut child = Value::Null;
+                apply_merge_patch(&mut child, val);
+                target_obj.insert(key.clone(), child);
             }
         }
     } else {
@@ -331,7 +346,8 @@ fn is_strict_or_same_prefix(from: &str, path: &str) -> bool {
     if from.is_empty() {
         return true;
     }
-    path == from || path.starts_with(&format!("{from}/"))
+    path.strip_prefix(from)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn parse_rfc6901_pointer(pointer: &str) -> Result<Vec<String>, String> {
@@ -392,10 +408,7 @@ fn count_value_nodes_capped(value: &Value, budget: usize) -> Option<usize> {
     Some(count)
 }
 
-fn replaced_target_nodes(doc: &Value, pointer: &str, budget: usize) -> usize {
-    let Ok(tokens) = parse_rfc6901_pointer(pointer) else {
-        return 0;
-    };
+fn replaced_target_nodes(doc: &Value, tokens: &[String], budget: usize) -> usize {
     if tokens.is_empty() {
         return count_value_nodes_capped(doc, budget).unwrap_or(0);
     }
@@ -504,19 +517,29 @@ fn apply_single_step(
             let raw_val = step.value.expect("validated value");
             let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
                 .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
-            let replaced = replaced_target_nodes(doc, step.path, *total_nodes);
-            let next_total = total_nodes.saturating_sub(replaced).saturating_add(added);
-            if next_total > MAX_SIMULATED_NODES {
-                return Err(format!(
-                    "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
-                ));
+            if total_nodes.saturating_add(added) <= MAX_SIMULATED_NODES {
+                let overwritten = add_at_pointer(doc, &step.path_tokens, raw_val.clone())?;
+                let replaced = overwritten
+                    .as_ref()
+                    .and_then(|v| count_value_nodes_capped(v, *total_nodes))
+                    .unwrap_or(0);
+                *total_nodes = total_nodes.saturating_sub(replaced).saturating_add(added);
+                Ok(())
+            } else {
+                let replaced = replaced_target_nodes(doc, &step.path_tokens, *total_nodes);
+                let next_total = total_nodes.saturating_sub(replaced).saturating_add(added);
+                if next_total > MAX_SIMULATED_NODES {
+                    return Err(format!(
+                        "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
+                    ));
+                }
+                add_at_pointer(doc, &step.path_tokens, raw_val.clone())?;
+                *total_nodes = next_total;
+                Ok(())
             }
-            add_at_pointer(doc, step.path, raw_val.clone())?;
-            *total_nodes = next_total;
-            Ok(())
         }
         "remove" => {
-            let removed = remove_at_pointer(doc, step.path)?;
+            let removed = remove_at_pointer(doc, &step.path_tokens)?;
             if let Some(n) = count_value_nodes_capped(&removed, *total_nodes) {
                 *total_nodes = total_nodes.saturating_sub(n);
             }
@@ -526,25 +549,26 @@ fn apply_single_step(
             let raw_val = step.value.expect("validated value");
             let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
                 .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
-            let existing = get_at_pointer(doc, step.path)?;
-            let old_nodes = count_value_nodes_capped(existing, *total_nodes).unwrap_or(0);
+            let slot = get_mut_at_pointer(doc, &step.path_tokens)?;
+            let old_nodes = count_value_nodes_capped(slot, *total_nodes).unwrap_or(0);
             if total_nodes.saturating_sub(old_nodes).saturating_add(added) > MAX_SIMULATED_NODES {
                 return Err(format!(
                     "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
                 ));
             }
-            replace_at_pointer(doc, step.path, raw_val.clone())?;
+            *slot = raw_val.clone();
             *total_nodes = total_nodes.saturating_sub(old_nodes).saturating_add(added);
             Ok(())
         }
         "move" => {
             let from = step.from.expect("validated from");
+            let from_tokens = step.from_tokens.as_deref().expect("validated from tokens");
             if from == step.path {
-                let _ = get_at_pointer(doc, from)?;
+                let _ = get_at_pointer(doc, from_tokens)?;
                 return Ok(());
             }
-            let moved = remove_at_pointer(doc, from)?;
-            if let Some(overwritten) = add_at_pointer(doc, step.path, moved)?
+            let moved = remove_at_pointer(doc, from_tokens)?;
+            if let Some(overwritten) = add_at_pointer(doc, &step.path_tokens, moved)?
                 && let Some(n) = count_value_nodes_capped(&overwritten, *total_nodes)
             {
                 *total_nodes = total_nodes.saturating_sub(n);
@@ -553,27 +577,28 @@ fn apply_single_step(
         }
         "copy" => {
             let from = step.from.expect("validated from");
+            let from_tokens = step.from_tokens.as_deref().expect("validated from tokens");
             if is_strict_or_same_prefix(from, step.path) && from != step.path {
                 return Err(format!(
                     "cannot copy '{from}' into its own descendant '{}'",
                     step.path
                 ));
             }
-            let src = get_at_pointer(doc, from)?;
-            let replaced = replaced_target_nodes(doc, step.path, *total_nodes);
+            let src = get_at_pointer(doc, from_tokens)?;
+            let replaced = replaced_target_nodes(doc, &step.path_tokens, *total_nodes);
             let base = total_nodes.saturating_sub(replaced);
             let remaining = MAX_SIMULATED_NODES.saturating_sub(base);
             let added = count_value_nodes_capped(src, remaining).ok_or_else(|| {
                 format!("simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes")
             })?;
             let copied = src.clone();
-            add_at_pointer(doc, step.path, copied)?;
+            add_at_pointer(doc, &step.path_tokens, copied)?;
             *total_nodes = base + added;
             Ok(())
         }
         "test" => {
             let expected = step.value.expect("validated value");
-            let actual = get_at_pointer(doc, step.path)?;
+            let actual = get_at_pointer(doc, &step.path_tokens)?;
             if !rfc6902_eq(actual, expected) {
                 return Err(format!(
                     "expected {}, found {}",
@@ -607,9 +632,8 @@ fn resolve_parent_mut<'a>(
     Ok(doc)
 }
 
-fn get_at_pointer<'a>(mut doc: &'a Value, pointer: &str) -> Result<&'a Value, String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
-    for token in &tokens {
+fn get_at_pointer<'a>(mut doc: &'a Value, tokens: &[String]) -> Result<&'a Value, String> {
+    for token in tokens {
         doc = match doc {
             Value::Object(map) => map
                 .get(token)
@@ -625,8 +649,31 @@ fn get_at_pointer<'a>(mut doc: &'a Value, pointer: &str) -> Result<&'a Value, St
     Ok(doc)
 }
 
-fn add_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<Option<Value>, String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
+fn get_mut_at_pointer<'a>(
+    mut doc: &'a mut Value,
+    tokens: &[String],
+) -> Result<&'a mut Value, String> {
+    for token in tokens {
+        doc = match doc {
+            Value::Object(map) => map
+                .get_mut(token)
+                .ok_or_else(|| format!("missing object key '{token}'"))?,
+            Value::Array(arr) => {
+                let idx = parse_array_index(token)?;
+                arr.get_mut(idx)
+                    .ok_or_else(|| format!("array index {idx} out of bounds"))?
+            }
+            _ => return Err("cannot traverse into non-container value".into()),
+        };
+    }
+    Ok(doc)
+}
+
+fn add_at_pointer(
+    doc: &mut Value,
+    tokens: &[String],
+    value: Value,
+) -> Result<Option<Value>, String> {
     if tokens.is_empty() {
         let old = std::mem::replace(doc, value);
         return Ok(Some(old));
@@ -652,8 +699,7 @@ fn add_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<Option
     }
 }
 
-fn remove_at_pointer(doc: &mut Value, pointer: &str) -> Result<Value, String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
+fn remove_at_pointer(doc: &mut Value, tokens: &[String]) -> Result<Value, String> {
     if tokens.is_empty() {
         return Err("cannot remove root document".into());
     }
@@ -674,47 +720,20 @@ fn remove_at_pointer(doc: &mut Value, pointer: &str) -> Result<Value, String> {
     }
 }
 
-fn replace_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<(), String> {
-    let tokens = parse_rfc6901_pointer(pointer)?;
-    if tokens.is_empty() {
-        *doc = value;
-        return Ok(());
-    }
-    let (last, parent_tokens) = tokens.split_last().expect("non-empty tokens");
-    let parent = resolve_parent_mut(doc, parent_tokens)?;
-    match parent {
-        Value::Object(map) => {
-            let slot = map
-                .get_mut(last)
-                .ok_or_else(|| format!("missing key '{last}'"))?;
-            *slot = value;
-            Ok(())
-        }
-        Value::Array(arr) => {
-            let idx = parse_array_index(last)?;
-            let slot = arr
-                .get_mut(idx)
-                .ok_or_else(|| format!("array index {idx} out of bounds"))?;
-            *slot = value;
-            Ok(())
-        }
-        _ => Err("cannot replace non-container child".into()),
-    }
-}
-
 fn summarize_value(value: &Value) -> String {
-    let rendered = match value {
+    let mut rendered = match value {
         Value::Null => "null".into(),
         Value::String(_) => serde_json::to_string(value).unwrap_or_default(),
         Value::Array(arr) if arr.len() > 8 => format!("[{} items]", arr.len()),
         Value::Object(map) if map.len() > 16 => format!("{{{} keys}}", map.len()),
         _ => repr(value),
     };
-    if rendered.chars().count() > 140 {
-        let mut out: String = rendered.chars().take(139).collect();
-        out.push('…');
-        out
-    } else {
-        rendered
+    let mut ci = rendered.char_indices();
+    if let Some((cut, _)) = ci.nth(139)
+        && ci.next().is_some()
+    {
+        rendered.truncate(cut);
+        rendered.push('…');
     }
+    rendered
 }

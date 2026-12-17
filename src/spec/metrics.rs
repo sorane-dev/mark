@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
 use crate::disclosure::{
     Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
@@ -35,7 +35,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let mut families: BTreeMap<String, FamilyMeta> = BTreeMap::new();
     let mut samples = Vec::new();
-    let mut labels_seen = BTreeSet::new();
+    let mut labels_seen = HashSet::new();
 
     for (idx, raw_line) in source.lines().enumerate() {
         let line = raw_line.trim();
@@ -82,7 +82,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         samples.push(sample);
     }
 
-    let declared_families: BTreeSet<String> = families.keys().cloned().collect();
+    let declared_families: HashSet<String> = families.keys().cloned().collect();
     for sample in &mut samples {
         sample.family = resolve_sample_family(&sample.name, &declared_families);
         families
@@ -106,11 +106,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
     }
 
+    let matching_sample_families: Option<HashSet<&str>> = filter_metric.as_deref().map(|m| {
+        samples
+            .iter()
+            .filter(|s| s.name == m)
+            .map(|s| s.family.as_str())
+            .collect()
+    });
     let family_entries: Vec<Entry> = families
         .iter()
         .filter(|(name, meta)| {
             filter_metric.as_deref().is_none_or(|m| {
-                m == name.as_str() || samples.iter().any(|s| s.family == **name && s.name == m)
+                m == name.as_str()
+                    || matching_sample_families
+                        .as_ref()
+                        .is_some_and(|set| set.contains(name.as_str()))
             }) && filter_type
                 .as_deref()
                 .is_none_or(|t| family_kind(meta).eq_ignore_ascii_case(t))
@@ -125,9 +135,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             ],
         })
         .collect();
+    drop(matching_sample_families);
 
+    let sample_count = samples.len().to_string();
     let sample_entries: Vec<Entry> = samples
-        .iter()
+        .into_iter()
         .filter(|s| {
             let kind = families.get(&s.family).map_or("untyped", family_kind);
             filter_metric
@@ -138,12 +150,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .is_none_or(|t| kind.eq_ignore_ascii_case(t))
         })
         .map(|s| Entry {
-            name: s.name.clone(),
+            name: s.name,
             cells: vec![
-                Cell::Text(s.labels.clone()),
-                Cell::Text(s.value.clone()),
-                Cell::Text(s.timestamp.clone()),
-                Cell::Text(s.exemplar.clone()),
+                Cell::Text(s.labels),
+                Cell::Text(s.value),
+                Cell::Text(s.timestamp),
+                Cell::Text(s.exemplar),
             ],
         })
         .collect();
@@ -177,7 +189,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let family_count = families.len().to_string();
-    let sample_count = samples.len().to_string();
     let label_count = labels_seen.len().to_string();
 
     let config = RenderConfig {
@@ -222,10 +233,10 @@ fn split_meta_pair(
     Ok((name.to_owned(), trimmed[split..].trim_start()))
 }
 
-fn parse_sample_line(
-    line: &str,
+fn parse_sample_line<'a>(
+    line: &'a str,
     line_no: usize,
-    labels_seen: &mut BTreeSet<String>,
+    labels_seen: &mut HashSet<&'a str>,
 ) -> Result<MetricSample, String> {
     let (sample_part, exemplar) = split_exemplar(line);
     let trimmed = sample_part.trim();
@@ -248,10 +259,11 @@ fn parse_sample_line(
     let val_tok = value_tokens
         .next()
         .ok_or_else(|| format!("missing metric value on line {line_no}"))?;
-    if !matches!(
-        val_tok.to_ascii_lowercase().as_str(),
-        "+inf" | "-inf" | "inf" | "nan"
-    ) && !val_tok.parse::<f64>().is_ok_and(f64::is_finite)
+    if !val_tok.eq_ignore_ascii_case("+inf")
+        && !val_tok.eq_ignore_ascii_case("-inf")
+        && !val_tok.eq_ignore_ascii_case("inf")
+        && !val_tok.eq_ignore_ascii_case("nan")
+        && !val_tok.parse::<f64>().is_ok_and(f64::is_finite)
     {
         return Err(format!(
             "invalid metric value '{val_tok}' on line {line_no}"
@@ -304,13 +316,13 @@ fn split_exemplar(line: &str) -> (&str, String) {
 fn parse_label_block<'a>(
     mut rest: &'a str,
     line_no: usize,
-    labels_seen: &mut BTreeSet<String>,
+    labels_seen: &mut HashSet<&'a str>,
 ) -> Result<(String, &'a str), String> {
-    let mut pairs = Vec::new();
+    let mut labels = String::new();
     loop {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix('}') {
-            return Ok((pairs.join(", "), after));
+            return Ok((labels, after));
         }
         let eq = rest
             .find('=')
@@ -328,28 +340,31 @@ fn parse_label_block<'a>(
         let after_quote = rest
             .strip_prefix('"')
             .ok_or_else(|| format!("label value must be quoted on line {line_no}"))?;
-        let mut value = String::new();
+        if !labels.is_empty() {
+            labels.push_str(", ");
+        }
+        labels.push_str(key);
+        labels.push('=');
         let mut end_idx = None;
         let mut chars = after_quote.char_indices();
         while let Some((idx, ch)) = chars.next() {
             match ch {
                 '\\' => match chars.next() {
-                    Some((_, 'n')) => value.push('\n'),
-                    Some((_, '\\')) => value.push('\\'),
-                    Some((_, '"')) => value.push('"'),
-                    Some((_, other)) => value.push(other),
+                    Some((_, 'n')) => labels.push('\n'),
+                    Some((_, '\\')) => labels.push('\\'),
+                    Some((_, '"')) => labels.push('"'),
+                    Some((_, other)) => labels.push(other),
                     None => return Err(format!("unterminated escape on line {line_no}")),
                 },
                 '"' => {
                     end_idx = Some(idx + 1);
                     break;
                 }
-                other => value.push(other),
+                other => labels.push(other),
             }
         }
         let consumed = end_idx.ok_or_else(|| format!("unclosed label quote on line {line_no}"))?;
-        labels_seen.insert(key.to_owned());
-        pairs.push(format!("{key}={value}"));
+        labels_seen.insert(key);
         rest = after_quote[consumed..].trim_start();
         if let Some(after_comma) = rest.strip_prefix(',') {
             rest = after_comma;
@@ -370,7 +385,7 @@ fn is_metric_name(name: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
 }
 
-fn resolve_sample_family(sample_name: &str, declared: &BTreeSet<String>) -> String {
+fn resolve_sample_family(sample_name: &str, declared: &HashSet<String>) -> String {
     if declared.contains(sample_name) {
         return sample_name.to_owned();
     }

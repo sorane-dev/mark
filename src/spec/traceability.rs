@@ -42,14 +42,13 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
     let include_source = parse_include_source(attrs)?;
     let title_attr = nonempty_attr(attrs, "title");
     let status_filter = nonempty_attr(attrs, "status");
+    let status_want = status_filter.as_deref().map(str::trim);
     let trace = read_requirements(source)?;
     let filtered: Vec<Requirement> = trace
         .requirements
         .into_iter()
         .filter(|req| {
-            status_filter
-                .as_deref()
-                .is_none_or(|wanted| req.status.trim().eq_ignore_ascii_case(wanted.trim()))
+            status_want.is_none_or(|wanted| req.status.trim().eq_ignore_ascii_case(wanted))
         })
         .collect();
     if filtered.is_empty() {
@@ -62,7 +61,11 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             &trace.title
         }
     });
-    let src_lang = detect_source_lang(source);
+    let src_lang = if layout == Layout::Source || include_source {
+        detect_source_lang(source)
+    } else {
+        ""
+    };
     let config = RenderConfig {
         prefix: "spec",
         title,
@@ -74,9 +77,17 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
     match layout {
         Layout::Source => Ok(render_source_only(&config)),
         Layout::Table => {
-            let has_status = filtered.iter().any(|req| !req.status.trim().is_empty());
-            let has_owner = filtered.iter().any(|req| !req.owner.trim().is_empty());
-            let has_notes = filtered.iter().any(|req| !req.notes.trim().is_empty());
+            let mut has_status = false;
+            let mut has_owner = false;
+            let mut has_notes = false;
+            for req in &filtered {
+                has_status |= !req.status.trim().is_empty();
+                has_owner |= !req.owner.trim().is_empty();
+                has_notes |= !req.notes.trim().is_empty();
+                if has_status && has_owner && has_notes {
+                    break;
+                }
+            }
             let mut headers = vec!["ID", "Requirement", "Decisions", "Tests"];
             if has_status {
                 headers.push("Status");
@@ -113,11 +124,16 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
         }
         Layout::Tree => {
             let total = filtered.len();
-            let with_decisions = filtered
-                .iter()
-                .filter(|req| !req.decisions.is_empty())
-                .count();
-            let with_tests = filtered.iter().filter(|req| !req.tests.is_empty()).count();
+            let mut with_decisions = 0usize;
+            let mut with_tests = 0usize;
+            for req in &filtered {
+                if !req.decisions.is_empty() {
+                    with_decisions += 1;
+                }
+                if !req.tests.is_empty() {
+                    with_tests += 1;
+                }
+            }
             let total_str = total.to_string();
             let dec_cov = format!("{with_decisions}/{total}");
             let test_cov = format!("{with_tests}/{total}");
@@ -208,118 +224,134 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     let mut total_rows = 0usize;
     for statement in statements {
         match statement {
-            Statement::CreateTable(def) if matches(&def.name.to_string()) => {
+            Statement::CreateTable(def) => {
+                let table_name = def.name.to_string();
+                if !matches(&table_name) {
+                    continue;
+                }
                 total_rows += (def.columns.len() + def.constraints.len()).max(1);
                 if total_rows > MAX_SPEC_ROWS {
                     return Err("SQL DDL preview exceeds 1024 entries".into());
                 }
-                let table_name = def.name.to_string();
-                if table_count == 0 {
+                if table_count == 0 && selected.is_some() {
                     first_table_name = table_name.clone();
                 }
                 table_count += 1;
-                let col_rows = def
-                    .columns
-                    .iter()
-                    .map(|column| {
-                        let options = column
-                            .options
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        vec![
-                            column.name.to_string(),
-                            column.data_type.to_string(),
-                            options,
-                        ]
-                    })
-                    .collect::<Vec<_>>();
-                let constraint_strings = def
-                    .constraints
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>();
-                output.push_str(&table(
-                    &table_name,
-                    &["Column", "Type", "Options"],
-                    col_rows.clone(),
-                ));
-                if !constraint_strings.is_empty() {
-                    output.push_str(&table(
-                        "Table constraints",
-                        &["Constraint"],
-                        constraint_strings.iter().cloned().map(|c| vec![c]),
-                    ));
-                }
-                if layout == Layout::Tree {
-                    let col_fields = col_rows
-                        .into_iter()
-                        .map(|row| {
-                            let detail = join_nonempty(&[row[1].as_str(), row[2].as_str()], " ");
+                match layout {
+                    Layout::Source => {}
+                    Layout::Table => {
+                        let col_rows = def.columns.iter().map(|column| {
+                            let mut options = String::new();
+                            for (idx, opt) in column.options.iter().enumerate() {
+                                if idx > 0 {
+                                    options.push(' ');
+                                }
+                                let _ =
+                                    std::fmt::Write::write_fmt(&mut options, format_args!("{opt}"));
+                            }
+                            vec![
+                                column.name.to_string(),
+                                column.data_type.to_string(),
+                                options,
+                            ]
+                        });
+                        output.push_str(&table(
+                            &table_name,
+                            &["Column", "Type", "Options"],
+                            col_rows,
+                        ));
+                        if !def.constraints.is_empty() {
+                            output.push_str(&table(
+                                "Table constraints",
+                                &["Constraint"],
+                                def.constraints.iter().map(|c| vec![c.to_string()]),
+                            ));
+                        }
+                    }
+                    Layout::Tree => {
+                        let mut col_fields = Vec::with_capacity(def.columns.len());
+                        for column in &def.columns {
+                            let ty_raw = column.data_type.to_string();
+                            let mut opts = String::new();
+                            for (idx, opt) in column.options.iter().enumerate() {
+                                if idx > 0 {
+                                    opts.push(' ');
+                                }
+                                let _ =
+                                    std::fmt::Write::write_fmt(&mut opts, format_args!("{opt}"));
+                            }
+                            let detail = join_nonempty(&[ty_raw.as_str(), opts.as_str()], " ");
                             let detail = if detail.is_empty() {
                                 "(untyped)".to_owned()
                             } else {
                                 detail
                             };
-                            (row[0].clone(), detail)
-                        })
-                        .collect();
-                    let constraint_fields = constraint_strings
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, constraint)| {
-                            (format!("Constraint {}", index + 1), constraint)
-                        })
-                        .collect();
-                    table_entries.push(Entry {
-                        name: table_name,
-                        cells: vec![
-                            Cell::Fields {
-                                values: col_fields,
-                                table_labels: false,
-                            },
-                            Cell::Fields {
-                                values: constraint_fields,
-                                table_labels: false,
-                            },
-                        ],
-                    });
+                            col_fields.push((column.name.to_string(), detail));
+                        }
+                        let constraint_fields = def
+                            .constraints
+                            .iter()
+                            .enumerate()
+                            .map(|(index, constraint)| {
+                                (format!("Constraint {}", index + 1), constraint.to_string())
+                            })
+                            .collect();
+                        table_entries.push(Entry {
+                            name: table_name,
+                            cells: vec![
+                                Cell::Fields {
+                                    values: col_fields,
+                                    table_labels: false,
+                                },
+                                Cell::Fields {
+                                    values: constraint_fields,
+                                    table_labels: false,
+                                },
+                            ],
+                        });
+                    }
                 }
             }
-            Statement::CreateIndex(index) if matches(&index.table_name.to_string()) => {
+            Statement::CreateIndex(index) => {
+                let table_name = index.table_name.to_string();
+                if !matches(&table_name) {
+                    continue;
+                }
                 total_rows += 1;
                 index_count += 1;
                 if total_rows > MAX_SPEC_ROWS {
                     return Err("SQL DDL preview exceeds 1024 entries".into());
                 }
-                let table_name = index.table_name.to_string();
-                let definition = index.to_string();
-                output.push_str(&table(
-                    "Index",
-                    &["Table", "Definition"],
-                    [vec![table_name.clone(), definition.clone()]],
-                ));
-                if layout == Layout::Tree {
-                    let index_name =
-                        index
+                match layout {
+                    Layout::Source => {}
+                    Layout::Table => {
+                        let definition = index.to_string();
+                        output.push_str(&table(
+                            "Index",
+                            &["Table", "Definition"],
+                            [vec![table_name, definition]],
+                        ));
+                    }
+                    Layout::Tree => {
+                        let definition = index.to_string();
+                        let index_name = index
                             .name
                             .as_ref()
                             .map(ToString::to_string)
                             .unwrap_or_else(|| {
                                 format!("{table_name} index {}", index_entries.len() + 1)
                             });
-                    index_entries.push(Entry {
-                        name: index_name,
-                        cells: vec![Cell::Text(table_name), Cell::Text(definition)],
-                    });
+                        index_entries.push(Entry {
+                            name: index_name,
+                            cells: vec![Cell::Text(table_name), Cell::Text(definition)],
+                        });
+                    }
                 }
             }
-            Statement::CreateTable(_) | Statement::CreateIndex(_) => continue,
             _ => return Err("only CREATE TABLE and CREATE INDEX are displayed".into()),
         }
     }
-    if output.is_empty() {
+    if table_count == 0 && index_count == 0 {
         return Err("no matching table or index".into());
     }
     let title = if table_count == 1 && index_count == 0 && selected.is_some() {

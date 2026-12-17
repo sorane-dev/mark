@@ -317,9 +317,9 @@ fn parse_crontab_text(source: &str, has_seconds: bool) -> Result<CronParsedTuple
             (canonical, cmd, matcher, desc)
         } else {
             let field_count = if has_seconds { 6 } else { 5 };
-            let mut tokens = Vec::with_capacity(field_count);
+            let mut tokens = [""; 6];
             let mut rest = line;
-            for _ in 0..field_count {
+            for slot in &mut tokens[..field_count] {
                 let trimmed = rest.trim_start();
                 let split = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
                 let token = &trimmed[..split];
@@ -328,11 +328,11 @@ fn parse_crontab_text(source: &str, has_seconds: bool) -> Result<CronParsedTuple
                         "crontab line lacks {field_count} schedule fields: {line}"
                     ));
                 }
-                tokens.push(token);
+                *slot = token;
                 rest = &trimmed[split..];
             }
-            let expr = tokens.join(" ");
-            let (canonical, matcher, desc) = parse_schedule_expression(&expr, has_seconds, false)?;
+            let (canonical, matcher, desc) =
+                parse_schedule_parts(&tokens[..field_count], has_seconds, None)?;
             (canonical, rest.trim().to_owned(), matcher, desc)
         };
 
@@ -370,30 +370,47 @@ fn parse_schedule_expression(
         return Err("empty cron schedule".into());
     }
     if allow_macros && trimmed.starts_with('@') {
-        let lower = trimmed.to_ascii_lowercase();
-        if lower == "@reboot" {
+        if trimmed.eq_ignore_ascii_case("@reboot") {
             return Ok(("@reboot".into(), None, "Run once at startup".into()));
         }
-        let expanded = match lower.as_str() {
-            "@yearly" | "@annually" => "0 0 1 1 *",
-            "@monthly" => "0 0 1 * *",
-            "@weekly" => "0 0 * * 0",
-            "@daily" | "@midnight" => "0 0 * * *",
-            "@hourly" => "0 * * * *",
-            _ => return Err(format!("unsupported cron macro {trimmed}")),
+        let expanded = if trimmed.eq_ignore_ascii_case("@yearly")
+            || trimmed.eq_ignore_ascii_case("@annually")
+        {
+            "0 0 1 1 *"
+        } else if trimmed.eq_ignore_ascii_case("@monthly") {
+            "0 0 1 * *"
+        } else if trimmed.eq_ignore_ascii_case("@weekly") {
+            "0 0 * * 0"
+        } else if trimmed.eq_ignore_ascii_case("@daily")
+            || trimmed.eq_ignore_ascii_case("@midnight")
+        {
+            "0 0 * * *"
+        } else if trimmed.eq_ignore_ascii_case("@hourly") {
+            "0 * * * *"
+        } else {
+            return Err(format!("unsupported cron macro {trimmed}"));
         };
         let (_, matcher, desc) = parse_schedule_expression(expanded, false, false)?;
         return Ok((trimmed.to_owned(), matcher, desc));
     }
 
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    parse_schedule_parts(&parts, allow_seconds, Some(trimmed))
+}
+
+fn parse_schedule_parts(
+    parts: &[&str],
+    allow_seconds: bool,
+    raw_expr: Option<&str>,
+) -> Result<(String, Option<CronMatcher>, String), String> {
     let (sec_set, offset) = match parts.len() {
         5 => (None, 0),
         6 if allow_seconds => (Some(parse_cron_field(parts[0], 0, 59, 59, None)?), 1),
         _ => {
             return Err(format!(
-                "expected {} cron fields in '{trimmed}'",
-                if allow_seconds { "5 or 6" } else { "5" }
+                "expected {} cron fields in '{}'",
+                if allow_seconds { "5 or 6" } else { "5" },
+                raw_expr.unwrap_or("")
             ));
         }
     };
@@ -510,33 +527,52 @@ fn parse_cron_atom(
 }
 
 fn month_name(raw: &str) -> Option<usize> {
-    Some(match raw.to_ascii_lowercase().as_str() {
-        "jan" => 1,
-        "feb" => 2,
-        "mar" => 3,
-        "apr" => 4,
-        "may" => 5,
-        "jun" => 6,
-        "jul" => 7,
-        "aug" => 8,
-        "sep" => 9,
-        "oct" => 10,
-        "nov" => 11,
-        "dec" => 12,
-        _ => return None,
+    Some(if raw.eq_ignore_ascii_case("jan") {
+        1
+    } else if raw.eq_ignore_ascii_case("feb") {
+        2
+    } else if raw.eq_ignore_ascii_case("mar") {
+        3
+    } else if raw.eq_ignore_ascii_case("apr") {
+        4
+    } else if raw.eq_ignore_ascii_case("may") {
+        5
+    } else if raw.eq_ignore_ascii_case("jun") {
+        6
+    } else if raw.eq_ignore_ascii_case("jul") {
+        7
+    } else if raw.eq_ignore_ascii_case("aug") {
+        8
+    } else if raw.eq_ignore_ascii_case("sep") {
+        9
+    } else if raw.eq_ignore_ascii_case("oct") {
+        10
+    } else if raw.eq_ignore_ascii_case("nov") {
+        11
+    } else if raw.eq_ignore_ascii_case("dec") {
+        12
+    } else {
+        return None;
     })
 }
 
 fn dow_name(raw: &str) -> Option<usize> {
-    Some(match raw.to_ascii_lowercase().as_str() {
-        "sun" => 0,
-        "mon" => 1,
-        "tue" => 2,
-        "wed" => 3,
-        "thu" => 4,
-        "fri" => 5,
-        "sat" => 6,
-        _ => return None,
+    Some(if raw.eq_ignore_ascii_case("sun") {
+        0
+    } else if raw.eq_ignore_ascii_case("mon") {
+        1
+    } else if raw.eq_ignore_ascii_case("tue") {
+        2
+    } else if raw.eq_ignore_ascii_case("wed") {
+        3
+    } else if raw.eq_ignore_ascii_case("thu") {
+        4
+    } else if raw.eq_ignore_ascii_case("fri") {
+        5
+    } else if raw.eq_ignore_ascii_case("sat") {
+        6
+    } else {
+        return None;
     })
 }
 
@@ -625,16 +661,25 @@ fn describe_cron(
 }
 
 fn single_weekday_name(raw: &str) -> Option<&'static str> {
-    Some(match raw.to_ascii_lowercase().as_str() {
-        "0" | "7" | "sun" => "Sunday",
-        "1" | "mon" => "Monday",
-        "2" | "tue" => "Tuesday",
-        "3" | "wed" => "Wednesday",
-        "4" | "thu" => "Thursday",
-        "5" | "fri" => "Friday",
-        "6" | "sat" => "Saturday",
-        _ => return None,
-    })
+    Some(
+        if raw == "0" || raw == "7" || raw.eq_ignore_ascii_case("sun") {
+            "Sunday"
+        } else if raw == "1" || raw.eq_ignore_ascii_case("mon") {
+            "Monday"
+        } else if raw == "2" || raw.eq_ignore_ascii_case("tue") {
+            "Tuesday"
+        } else if raw == "3" || raw.eq_ignore_ascii_case("wed") {
+            "Wednesday"
+        } else if raw == "4" || raw.eq_ignore_ascii_case("thu") {
+            "Thursday"
+        } else if raw == "5" || raw.eq_ignore_ascii_case("fri") {
+            "Friday"
+        } else if raw == "6" || raw.eq_ignore_ascii_case("sat") {
+            "Saturday"
+        } else {
+            return None;
+        },
+    )
 }
 
 fn parse_from_timestamp(raw: &str) -> Result<i64, String> {
@@ -643,21 +688,29 @@ fn parse_from_timestamp(raw: &str) -> Result<i64, String> {
         Some((d, t)) => (d, Some(t.strip_suffix(['Z', 'z']).unwrap_or(t))),
         None => (trimmed, None),
     };
-    let parts: Vec<&str> = date_str.split('-').collect();
-    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+    let mut d_parts = date_str.split('-');
+    let (Some(y_str), Some(m_str), Some(d_str), None) = (
+        d_parts.next(),
+        d_parts.next(),
+        d_parts.next(),
+        d_parts.next(),
+    ) else {
+        return Err(format!(
+            "expected ISO date YYYY-MM-DD[THH:MM] in from={raw}"
+        ));
+    };
+    if y_str.len() != 4 || m_str.len() != 2 || d_str.len() != 2 {
         return Err(format!(
             "expected ISO date YYYY-MM-DD[THH:MM] in from={raw}"
         ));
     }
-    let year: i64 = parts[0]
+    let year: i64 = y_str
         .parse()
         .map_err(|_| format!("invalid year in {raw}"))?;
-    let month: u32 = parts[1]
+    let month: u32 = m_str
         .parse()
         .map_err(|_| format!("invalid month in {raw}"))?;
-    let day: u32 = parts[2]
-        .parse()
-        .map_err(|_| format!("invalid day in {raw}"))?;
+    let day: u32 = d_str.parse().map_err(|_| format!("invalid day in {raw}"))?;
     if !(1..=12).contains(&month) {
         return Err(format!("invalid month in from={raw}"));
     }
@@ -674,22 +727,26 @@ fn parse_from_timestamp(raw: &str) -> Result<i64, String> {
 
     let mut secs = days_from_civil(year, month, day) * 86_400;
     if let Some(time_raw) = time_str {
-        let t_parts: Vec<&str> = time_raw.split(':').collect();
-        if !matches!(t_parts.len(), 2 | 3) {
+        let mut t_parts = time_raw.split(':');
+        let (Some(h_str), Some(min_str), sec_opt, None) = (
+            t_parts.next(),
+            t_parts.next(),
+            t_parts.next(),
+            t_parts.next(),
+        ) else {
             return Err(format!("invalid time in from={raw}"));
-        }
-        let hour: i64 = t_parts[0]
+        };
+        let hour: i64 = h_str
             .parse()
             .map_err(|_| format!("invalid hour in {raw}"))?;
-        let minute: i64 = t_parts[1]
+        let minute: i64 = min_str
             .parse()
             .map_err(|_| format!("invalid minute in {raw}"))?;
-        let second: i64 = if t_parts.len() == 3 {
-            t_parts[2]
+        let second: i64 = match sec_opt {
+            Some(s_str) => s_str
                 .parse()
-                .map_err(|_| format!("invalid second in {raw}"))?
-        } else {
-            0
+                .map_err(|_| format!("invalid second in {raw}"))?,
+            None => 0,
         };
         if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=59).contains(&second) {
             return Err(format!("time out of range in from={raw}"));
@@ -709,11 +766,21 @@ fn compute_next_runs(matcher: &CronMatcher, from_epoch: i64, count: usize) -> Ve
     };
     let min_values = matcher.minutes.values(59);
     let hour_values = matcher.hours.values(23);
+    let start_h = (start_sec_of_day / 3_600) as usize;
+    let start_m = ((start_sec_of_day % 3_600) / 60) as usize;
+    let start_s = (start_sec_of_day % 60) as usize;
 
-    for day_offset in 0..=1_464_i64 {
+    let mut day_offset = 0_i64;
+    while day_offset <= 1_464 {
         let day_num = start_day + day_offset;
         let (year, month, dom) = super::civil_from_days(day_num);
         if !matcher.months.contains(month as usize) {
+            let (next_y, next_m) = if month == 12 {
+                (year + 1, 1)
+            } else {
+                (year, month + 1)
+            };
+            day_offset = days_from_civil(next_y, next_m, 1) - start_day;
             continue;
         }
         let dow = (day_num + 4).rem_euclid(7) as usize;
@@ -724,25 +791,41 @@ fn compute_next_runs(matcher: &CronMatcher, from_epoch: i64, count: usize) -> Ve
             (false, false) => matcher.dom.contains(dom as usize) || matcher.dow.contains(dow),
         };
         if !day_match {
+            day_offset += 1;
             continue;
         }
 
-        for &h in &hour_values {
-            for &m in &min_values {
-                for &s in &sec_values {
-                    let sec_of_day = (h * 3_600 + m * 60 + s) as i64;
-                    if day_offset == 0 && sec_of_day < start_sec_of_day {
-                        continue;
-                    }
-                    let ts = day_num * 86_400 + sec_of_day;
-                    results.push(format_utc_epoch(ts));
+        let hours = if day_offset == 0 {
+            let idx = hour_values.partition_point(|&h| h < start_h);
+            &hour_values[idx..]
+        } else {
+            &hour_values
+        };
+        for &h in hours {
+            let mins = if day_offset == 0 && h == start_h {
+                let idx = min_values.partition_point(|&m| m < start_m);
+                &min_values[idx..]
+            } else {
+                &min_values
+            };
+            for &m in mins {
+                let secs = if day_offset == 0 && h == start_h && m == start_m {
+                    let idx = sec_values.partition_point(|&s| s < start_s);
+                    &sec_values[idx..]
+                } else {
+                    &sec_values
+                };
+                for &s in secs {
+                    results.push(format!(
+                        "{year:04}-{month:02}-{dom:02} {h:02}:{m:02}:{s:02} UTC"
+                    ));
                     if results.len() >= count {
                         return results;
                     }
                 }
             }
         }
-        let _ = year;
+        day_offset += 1;
     }
 
     results
