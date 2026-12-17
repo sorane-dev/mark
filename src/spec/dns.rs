@@ -59,9 +59,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let logical_lines = tokenize_zone(source)?;
     let mut origin: Option<String> = None;
+    let mut initial_origin: Option<String> = None;
     let mut default_ttl: Option<String> = None;
     let mut last_owner: Option<String> = None;
     let mut soa_summary = String::new();
+    let mut soa_owner_key: Option<String> = None;
 
     let mut records = Vec::new();
     let mut type_counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -81,7 +83,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     let arg = line.tokens.get(1).ok_or_else(|| {
                         format!("line {}: $ORIGIN requires a domain name", line.line_no)
                     })?;
-                    origin = Some(arg.text.clone());
+                    let resolved_origin = if arg.text.ends_with('.') {
+                        arg.text.clone()
+                    } else {
+                        resolve_owner(&arg.text, origin.as_deref())
+                    };
+                    if records.is_empty() && initial_origin.is_none() {
+                        initial_origin = Some(resolved_origin.clone());
+                    }
+                    origin = Some(resolved_origin);
                 }
                 "$TTL" => {
                     let arg = line.tokens.get(1).ok_or_else(|| {
@@ -127,9 +137,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             })?;
             (inherited, 0usize)
         } else {
-            let owner = first.text.clone();
-            last_owner = Some(owner.clone());
-            (owner, 1usize)
+            (first.text.clone(), 1usize)
         };
 
         let mut ttl = default_ttl.clone().unwrap_or_default();
@@ -189,7 +197,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
 
         let resolved_owner = resolve_owner(&raw_owner, origin.as_deref());
+        last_owner = Some(resolved_owner.clone());
         let key = owner_key(&resolved_owner);
+        if rr_type == "SOA" && soa_owner_key.is_none() {
+            soa_owner_key = Some(key.clone());
+        }
         *type_counts.entry(rr_type.clone()).or_insert(0) += 1;
         owner_types
             .entry(key.clone())
@@ -241,15 +253,16 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
     }
 
-    let origin_key = origin.as_deref().map(owner_key);
+    let zone_apex_key = soa_owner_key.or_else(|| initial_origin.as_deref().map(owner_key));
     for (o_key, types) in &owner_types {
-        if !types.iter().any(|t| t == "CNAME") {
+        let cname_count = types.iter().filter(|t| t.as_str() == "CNAME").count();
+        if cname_count == 0 {
             continue;
         }
         let sample = records.iter().find(|r| &r.owner_key == o_key);
         let display_owner = sample.map_or(o_key.as_str(), |r| r.owner.as_str());
-        let is_apex = sample.is_some_and(|r| r.raw_owner == "@")
-            || origin_key.as_ref().is_some_and(|ok| ok == o_key);
+        let is_apex = zone_apex_key.as_ref().is_some_and(|ak| ak == o_key)
+            || (zone_apex_key.is_none() && sample.is_some_and(|r| r.raw_owner == "@"));
         if is_apex {
             findings.push(AuditFinding {
                 title: "CNAME at zone apex".into(),
@@ -257,6 +270,17 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 owner: display_owner.to_owned(),
                 rr_type: "CNAME".into(),
                 detail: "CNAME at zone apex violates RFC 1034".into(),
+            });
+        }
+        if cname_count > 1 {
+            findings.push(AuditFinding {
+                title: "Multiple CNAME records".into(),
+                severity: Severity::High,
+                owner: display_owner.to_owned(),
+                rr_type: "CNAME".into(),
+                detail: format!(
+                    "Found {cname_count} CNAME records at '{display_owner}'; RFC 1034 permits at most one"
+                ),
             });
         }
         let has_other_non_dnssec = types
@@ -468,6 +492,18 @@ fn tokenize_zone(source: &str) -> Result<Vec<LogicalLine>, String> {
             while let Some(&c) = chars.peek() {
                 if c.is_whitespace() || matches!(c, ';' | '(' | ')' | '"') {
                     break;
+                }
+                if c == '\\' {
+                    chars.next();
+                    match chars.next() {
+                        Some(escaped) => word.push(escaped),
+                        None => {
+                            return Err(format!(
+                                "line {line_no}: trailing '\\' escape in DNS zone"
+                            ));
+                        }
+                    }
+                    continue;
                 }
                 word.push(c);
                 chars.next();
@@ -775,13 +811,12 @@ fn inspect_txt(
         let mut lookups = 0usize;
         let mut all_policy = None;
         for term in trimmed.split_whitespace().skip(1) {
-            let clean = term.trim_start_matches(['+', '-', '~', '?']);
-            let clean_lower = clean.to_ascii_lowercase();
-            let qual = if term.starts_with(['+', '-', '~', '?']) {
-                term.chars().next().unwrap()
-            } else {
-                '+'
+            let (qual, clean) = match term.chars().next() {
+                Some(q @ ('+' | '-' | '~' | '?')) => (q, &term[1..]),
+                _ => ('+', term),
             };
+            let term_lower = term.to_ascii_lowercase();
+            let clean_lower = clean.to_ascii_lowercase();
             if clean_lower == "all" {
                 all_policy = Some(qual);
             } else if clean_lower.starts_with("include:")
@@ -794,7 +829,7 @@ fn inspect_txt(
                 || clean_lower == "ptr"
                 || clean_lower.starts_with("ptr:")
                 || clean_lower.starts_with("exists:")
-                || clean_lower.starts_with("redirect=")
+                || term_lower.starts_with("redirect=")
             {
                 lookups += 1;
             }

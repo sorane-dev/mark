@@ -362,6 +362,9 @@ fn parse_rfc6901_pointer(pointer: &str) -> Result<Vec<String>, String> {
 }
 
 fn parse_array_index(token: &str) -> Result<usize, String> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("invalid array index '{token}'"));
+    }
     if token.len() > 1 && token.starts_with('0') {
         return Err(format!("leading zeros disallowed in array index '{token}'"));
     }
@@ -389,6 +392,98 @@ fn count_value_nodes_capped(value: &Value, budget: usize) -> Option<usize> {
     Some(count)
 }
 
+fn replaced_target_nodes(doc: &Value, pointer: &str, budget: usize) -> usize {
+    let Ok(tokens) = parse_rfc6901_pointer(pointer) else {
+        return 0;
+    };
+    if tokens.is_empty() {
+        return count_value_nodes_capped(doc, budget).unwrap_or(0);
+    }
+    let Some((last, parent_tokens)) = tokens.split_last() else {
+        return 0;
+    };
+    let mut cur = doc;
+    for tok in parent_tokens {
+        cur = match cur {
+            Value::Object(map) => match map.get(tok) {
+                Some(v) => v,
+                None => return 0,
+            },
+            Value::Array(arr) => match parse_array_index(tok).ok().and_then(|i| arr.get(i)) {
+                Some(v) => v,
+                None => return 0,
+            },
+            _ => return 0,
+        };
+    }
+    if let Value::Object(map) = cur
+        && let Some(existing) = map.get(last)
+    {
+        count_value_nodes_capped(existing, budget).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn rfc6902_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(ba), Value::Bool(bb)) => ba == bb,
+        (Value::Number(na), Value::Number(nb)) => json_numbers_eq(na, nb),
+        (Value::String(sa), Value::String(sb)) => sa == sb,
+        (Value::Array(aa), Value::Array(ab)) => {
+            aa.len() == ab.len() && aa.iter().zip(ab.iter()).all(|(x, y)| rfc6902_eq(x, y))
+        }
+        (Value::Object(oa), Value::Object(ob)) => {
+            oa.len() == ob.len()
+                && oa
+                    .iter()
+                    .all(|(k, va)| ob.get(k).is_some_and(|vb| rfc6902_eq(va, vb)))
+        }
+        _ => false,
+    }
+}
+
+fn json_numbers_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+    if let (Some(ia), Some(ib)) = (a.as_i64(), b.as_i64()) {
+        return ia == ib;
+    }
+    if let (Some(ua), Some(ub)) = (a.as_u64(), b.as_u64()) {
+        return ua == ub;
+    }
+    if (a.as_i64().is_some() && b.as_u64().is_some())
+        || (a.as_u64().is_some() && b.as_i64().is_some())
+    {
+        return false;
+    }
+    let int_vs_float = |i: i128, f: f64| -> bool {
+        if !f.is_finite() || f.fract() != 0.0 {
+            return false;
+        }
+        if f < (i64::MIN as f64) || f > (u64::MAX as f64) {
+            return false;
+        }
+        let fi = f as i128;
+        fi == i && (fi as f64) == f
+    };
+    match (
+        a.as_i64()
+            .map(i128::from)
+            .or_else(|| a.as_u64().map(i128::from)),
+        b.as_i64()
+            .map(i128::from)
+            .or_else(|| b.as_u64().map(i128::from)),
+    ) {
+        (Some(ia), None) => b.as_f64().is_some_and(|fb| int_vs_float(ia, fb)),
+        (None, Some(ib)) => a.as_f64().is_some_and(|fa| int_vs_float(ib, fa)),
+        (None, None) => match (a.as_f64(), b.as_f64()) {
+            (Some(fa), Some(fb)) => fa == fb,
+            _ => a == b,
+        },
+        _ => unreachable!(),
+    }
+}
+
 fn apply_all_patch_steps(doc: &mut Value, steps: &[PatchStep<'_>]) -> Result<(), String> {
     let mut total_nodes = count_value_nodes_capped(doc, MAX_SIMULATED_NODES)
         .ok_or_else(|| format!("target document exceeds {MAX_SIMULATED_NODES} JSON nodes"))?;
@@ -409,13 +504,15 @@ fn apply_single_step(
             let raw_val = step.value.expect("validated value");
             let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
                 .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
-            if total_nodes.saturating_add(added) > MAX_SIMULATED_NODES {
+            let replaced = replaced_target_nodes(doc, step.path, *total_nodes);
+            let next_total = total_nodes.saturating_sub(replaced).saturating_add(added);
+            if next_total > MAX_SIMULATED_NODES {
                 return Err(format!(
                     "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
                 ));
             }
             add_at_pointer(doc, step.path, raw_val.clone())?;
-            *total_nodes += added;
+            *total_nodes = next_total;
             Ok(())
         }
         "remove" => {
@@ -447,7 +544,12 @@ fn apply_single_step(
                 return Ok(());
             }
             let moved = remove_at_pointer(doc, from)?;
-            add_at_pointer(doc, step.path, moved)
+            if let Some(overwritten) = add_at_pointer(doc, step.path, moved)?
+                && let Some(n) = count_value_nodes_capped(&overwritten, *total_nodes)
+            {
+                *total_nodes = total_nodes.saturating_sub(n);
+            }
+            Ok(())
         }
         "copy" => {
             let from = step.from.expect("validated from");
@@ -458,19 +560,21 @@ fn apply_single_step(
                 ));
             }
             let src = get_at_pointer(doc, from)?;
-            let remaining = MAX_SIMULATED_NODES.saturating_sub(*total_nodes);
+            let replaced = replaced_target_nodes(doc, step.path, *total_nodes);
+            let base = total_nodes.saturating_sub(replaced);
+            let remaining = MAX_SIMULATED_NODES.saturating_sub(base);
             let added = count_value_nodes_capped(src, remaining).ok_or_else(|| {
                 format!("simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes")
             })?;
             let copied = src.clone();
             add_at_pointer(doc, step.path, copied)?;
-            *total_nodes += added;
+            *total_nodes = base + added;
             Ok(())
         }
         "test" => {
             let expected = step.value.expect("validated value");
             let actual = get_at_pointer(doc, step.path)?;
-            if actual != expected {
+            if !rfc6902_eq(actual, expected) {
                 return Err(format!(
                     "expected {}, found {}",
                     summarize_value(expected),
@@ -521,30 +625,27 @@ fn get_at_pointer<'a>(mut doc: &'a Value, pointer: &str) -> Result<&'a Value, St
     Ok(doc)
 }
 
-fn add_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<(), String> {
+fn add_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<Option<Value>, String> {
     let tokens = parse_rfc6901_pointer(pointer)?;
     if tokens.is_empty() {
-        *doc = value;
-        return Ok(());
+        let old = std::mem::replace(doc, value);
+        return Ok(Some(old));
     }
     let (last, parent_tokens) = tokens.split_last().expect("non-empty tokens");
     let parent = resolve_parent_mut(doc, parent_tokens)?;
     match parent {
-        Value::Object(map) => {
-            map.insert(last.clone(), value);
-            Ok(())
-        }
+        Value::Object(map) => Ok(map.insert(last.clone(), value)),
         Value::Array(arr) => {
             if last == "-" {
                 arr.push(value);
-                Ok(())
+                Ok(None)
             } else {
                 let idx = parse_array_index(last)?;
                 if idx > arr.len() {
                     return Err(format!("array index {idx} out of bounds"));
                 }
                 arr.insert(idx, value);
-                Ok(())
+                Ok(None)
             }
         }
         _ => Err("cannot add to non-container target".into()),
@@ -603,6 +704,7 @@ fn replace_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<()
 
 fn summarize_value(value: &Value) -> String {
     let rendered = match value {
+        Value::Null => "null".into(),
         Value::String(_) => serde_json::to_string(value).unwrap_or_default(),
         Value::Array(arr) if arr.len() > 8 => format!("[{} items]", arr.len()),
         Value::Object(map) if map.len() > 16 => format!("{{{} keys}}", map.len()),

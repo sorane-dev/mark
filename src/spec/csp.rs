@@ -74,38 +74,44 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     let (report_only, policy_body) = strip_header_prefix(trimmed);
     let mut parsed_directives = Vec::new();
-    let mut seen_names = BTreeSet::new();
     let mut total_tokens = 0usize;
 
-    for raw_seg in policy_body.split(';') {
-        let seg = raw_seg.trim();
-        if seg.is_empty() {
+    for raw_policy in policy_body.split(',') {
+        let policy = raw_policy.trim();
+        if policy.is_empty() {
             continue;
         }
-        if parsed_directives.len() >= MAX_SPEC_ROWS {
-            return Err("CSP policy exceeds 1024 directives".into());
+        let mut seen_names = BTreeSet::new();
+        for raw_seg in policy.split(';') {
+            let seg = raw_seg.trim();
+            if seg.is_empty() {
+                continue;
+            }
+            if parsed_directives.len() >= MAX_SPEC_ROWS {
+                return Err("CSP policy exceeds 1024 directives".into());
+            }
+            let mut tokens = seg.split_whitespace();
+            let raw_name = tokens.next().unwrap_or_default();
+            if raw_name.is_empty()
+                || !raw_name
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+            {
+                return Err(format!("invalid CSP directive name '{raw_name}'"));
+            }
+            let name = raw_name.to_ascii_lowercase();
+            let values: Vec<String> = tokens.map(str::to_owned).collect();
+            total_tokens += 1 + values.len();
+            if total_tokens > MAX_CSP_TOKENS {
+                return Err("CSP policy exceeds 4096 tokens".into());
+            }
+            let duplicate = !seen_names.insert(name.clone());
+            parsed_directives.push(ParsedDirective {
+                name,
+                values,
+                duplicate,
+            });
         }
-        let mut tokens = seg.split_whitespace();
-        let raw_name = tokens.next().unwrap_or_default();
-        if raw_name.is_empty()
-            || !raw_name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
-        {
-            return Err(format!("invalid CSP directive name '{raw_name}'"));
-        }
-        let name = raw_name.to_ascii_lowercase();
-        let values: Vec<String> = tokens.map(str::to_owned).collect();
-        total_tokens += 1 + values.len();
-        if total_tokens > MAX_CSP_TOKENS {
-            return Err("CSP policy exceeds 4096 tokens".into());
-        }
-        let duplicate = !seen_names.insert(name.clone());
-        parsed_directives.push(ParsedDirective {
-            name,
-            values,
-            duplicate,
-        });
     }
 
     if parsed_directives.is_empty() {
@@ -158,7 +164,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
     let default_is_none = effective_values
         .get("default-src")
-        .is_some_and(|vals| vals.iter().any(|v| v.eq_ignore_ascii_case("'none'")));
+        .is_some_and(|vals| vals.len() == 1 && vals[0].eq_ignore_ascii_case("'none'"));
     if !effective_values.contains_key("object-src") && !default_is_none {
         findings.push(Finding {
             title: "Missing object-src".into(),
@@ -333,10 +339,14 @@ fn has_nonce_hash_or_strict_dynamic(values: &[String]) -> bool {
     values.iter().any(|v| {
         let lower = v.to_ascii_lowercase();
         lower == "'strict-dynamic'"
-            || lower.starts_with("'nonce-")
-            || lower.starts_with("'sha256-")
-            || lower.starts_with("'sha384-")
-            || lower.starts_with("'sha512-")
+            || ["'nonce-", "'sha256-", "'sha384-", "'sha512-"]
+                .iter()
+                .any(|prefix| {
+                    lower
+                        .strip_prefix(prefix)
+                        .and_then(|rest| rest.strip_suffix('\''))
+                        .is_some_and(|payload| !payload.is_empty())
+                })
     })
 }
 
@@ -443,6 +453,13 @@ fn analyze_directive(
                         findings,
                     );
                 }
+            } else if dir.name == "script-src-attr" {
+                push(
+                    Risk::High,
+                    "Unsafe inline scripts",
+                    "'unsafe-inline' allows inline script event handlers".into(),
+                    findings,
+                );
             } else if is_style {
                 push(
                     Risk::Medium,
@@ -471,7 +488,8 @@ fn analyze_directive(
                     format!("Permissive source '{tok}' weakens execution boundaries"),
                     findings,
                 );
-            } else if category == "Fetch" && (tok == "*" || lower == "http:") {
+            } else if matches!(category, "Fetch" | "Navigation") && (tok == "*" || lower == "http:")
+            {
                 push(
                     Risk::Medium,
                     "Broad fetch source",

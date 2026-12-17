@@ -122,6 +122,13 @@ fn repr(value: &Value) -> String {
     }
 }
 
+fn literal_repr(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        _ => repr(value),
+    }
+}
+
 fn entries(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
     value
         .as_object()
@@ -302,7 +309,7 @@ fn direct_schema_type(
             {
                 "object".into()
             } else if let Some(constant) = schema.get("const") {
-                format!("const {}", repr(constant))
+                format!("const {}", literal_repr(constant))
             } else {
                 String::new()
             }
@@ -377,31 +384,44 @@ pub(crate) fn schema_constraints(schema: &Value, target: &Value) -> String {
             .filter(|value| !value.is_null())
             .or_else(|| target.get(key).filter(|value| !value.is_null()))
     };
+    let raw_attr = |key: &str| schema.get(key).or_else(|| target.get(key));
     let mut parts = Vec::new();
     if let Some(variants) = attr("enum").and_then(Value::as_array)
         && !variants.is_empty()
     {
-        let joined = variants.iter().map(repr).collect::<Vec<_>>().join(", ");
+        let joined = variants
+            .iter()
+            .map(literal_repr)
+            .collect::<Vec<_>>()
+            .join(", ");
         parts.push(format!("enum: {joined}"));
     }
-    if let Some(constant) = attr("const") {
-        parts.push(format!("const: {}", repr(constant)));
+    if let Some(constant) = raw_attr("const") {
+        parts.push(format!("const: {}", literal_repr(constant)));
     }
-    if let Some(default_val) = attr("default") {
-        parts.push(format!("default: {}", repr(default_val)));
+    if let Some(default_val) = raw_attr("default") {
+        parts.push(format!("default: {}", literal_repr(default_val)));
     }
     if let Some(pattern) = attr("pattern").and_then(Value::as_str) {
         parts.push(format!("pattern: {pattern}"));
     }
     match (attr("minimum"), attr("exclusiveMinimum")) {
         (Some(min), Some(Value::Bool(true))) => parts.push(format!("> {}", repr(min))),
-        (_, Some(emin)) if !emin.is_boolean() => parts.push(format!("> {}", repr(emin))),
+        (Some(min), Some(emin)) if !emin.is_boolean() => {
+            parts.push(format!(">= {}", repr(min)));
+            parts.push(format!("> {}", repr(emin)));
+        }
+        (None, Some(emin)) if !emin.is_boolean() => parts.push(format!("> {}", repr(emin))),
         (Some(min), _) => parts.push(format!(">= {}", repr(min))),
         _ => {}
     }
     match (attr("maximum"), attr("exclusiveMaximum")) {
         (Some(max), Some(Value::Bool(true))) => parts.push(format!("< {}", repr(max))),
-        (_, Some(emax)) if !emax.is_boolean() => parts.push(format!("< {}", repr(emax))),
+        (Some(max), Some(emax)) if !emax.is_boolean() => {
+            parts.push(format!("<= {}", repr(max)));
+            parts.push(format!("< {}", repr(emax)));
+        }
+        (None, Some(emax)) if !emax.is_boolean() => parts.push(format!("< {}", repr(emax))),
         (Some(max), _) => parts.push(format!("<= {}", repr(max))),
         _ => {}
     }

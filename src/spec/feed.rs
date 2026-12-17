@@ -205,8 +205,13 @@ fn parse_atom(root: roxmltree::Node<'_, '_>) -> Result<ParsedFeedTuple, String> 
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let raw_summary = child_text(node, "summary").if_empty_then(|| child_text(node, "content"));
-        let summary = crate::util::truncate_within(&strip_html_tags(&raw_summary), 240);
+        let (raw_summary, summary_is_html) = atom_summary(node);
+        let summary_clean = if summary_is_html {
+            strip_html_tags(&raw_summary)
+        } else {
+            raw_summary.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let summary = crate::util::truncate_within(&summary_clean, 240);
 
         items.push(FeedEntry {
             title: entry_title,
@@ -222,17 +227,38 @@ fn parse_atom(root: roxmltree::Node<'_, '_>) -> Result<ParsedFeedTuple, String> 
     Ok(("Atom 1.0", title, link, updated, items))
 }
 
+fn node_descendant_text(node: roxmltree::Node<'_, '_>) -> String {
+    node.descendants()
+        .filter(roxmltree::Node::is_text)
+        .filter_map(|d| d.text())
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn atom_summary(parent: roxmltree::Node<'_, '_>) -> (String, bool) {
+    for name in ["summary", "content"] {
+        if let Some(el) = parent
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+        {
+            let text = node_descendant_text(el);
+            if !text.is_empty() {
+                let is_html = el
+                    .attribute("type")
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("html"));
+                return (text, is_html);
+            }
+        }
+    }
+    (String::new(), false)
+}
+
 fn child_text(parent: roxmltree::Node<'_, '_>, name: &str) -> String {
     parent
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == name)
-        .map(|n| {
-            n.descendants()
-                .filter_map(|d| d.text())
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        })
+        .map(node_descendant_text)
         .unwrap_or_default()
 }
 
@@ -260,33 +286,60 @@ fn atom_link(parent: roxmltree::Node<'_, '_>) -> String {
 }
 
 fn strip_html_tags(raw: &str) -> String {
+    let bytes = raw.as_bytes();
     let mut plain = String::with_capacity(raw.len());
-    let mut in_tag = false;
     let mut prev_space = true;
-    for ch in raw.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                if !prev_space {
-                    plain.push(' ');
-                    prev_space = true;
-                }
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes
+                .get(i + 1)
+                .is_some_and(|&b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+            && let Some(tag_end) = find_html_tag_end(raw, i)
+        {
+            i = tag_end;
+            if !prev_space {
+                plain.push(' ');
+                prev_space = true;
             }
-            _ if in_tag => {}
-            c if c.is_whitespace() => {
-                if !prev_space {
-                    plain.push(' ');
-                    prev_space = true;
-                }
+            continue;
+        }
+        let ch = raw[i..].chars().next().expect("valid utf-8 boundary");
+        i += ch.len_utf8();
+        if ch.is_whitespace() {
+            if !prev_space {
+                plain.push(' ');
+                prev_space = true;
             }
-            other => {
-                plain.push(other);
-                prev_space = false;
-            }
+        } else {
+            plain.push(ch);
+            prev_space = false;
         }
     }
     plain.trim().to_owned()
+}
+
+fn find_html_tag_end(raw: &str, start: usize) -> Option<usize> {
+    if raw[start..].starts_with("<!--") {
+        return raw[start + 4..].find("-->").map(|rel| start + 4 + rel + 3);
+    }
+    let bytes = raw.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut pos = start + 1;
+    while pos < bytes.len() {
+        let b = bytes[pos];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            return Some(pos + 1);
+        }
+        pos += 1;
+    }
+    None
 }
 
 trait EmptyFallback {

@@ -132,19 +132,9 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             };
                             let mut cells = vec![Cell::Text(para.text.clone())];
                             if !para.items.is_empty() {
-                                let items_summary = para
-                                    .items
-                                    .iter()
-                                    .map(|item| {
-                                        if item.title.is_empty() {
-                                            item.text.clone()
-                                        } else {
-                                            format!("{} {}", item.title, item.text)
-                                        }
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                                cells.push(Cell::Text(items_summary));
+                                let mut item_lines = Vec::new();
+                                append_tree_items(&para.items, 0, &mut item_lines);
+                                cells.push(Cell::Text(item_lines.join("\n")));
                             }
                             Entry { name: label, cells }
                         })
@@ -167,6 +157,10 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             let mut rows = Vec::new();
             for article in &doc.articles {
                 let art_label = format_article_heading(article);
+                if article.paragraphs.is_empty() {
+                    rows.push(vec![art_label, String::new(), String::new(), String::new()]);
+                    continue;
+                }
                 for (p_idx, para) in article.paragraphs.iter().enumerate() {
                     let p_label = if para.num_label.is_empty() {
                         format!("{}", p_idx + 1)
@@ -191,6 +185,26 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             Ok(html)
         }
         LawLayout::Provision => Ok(render_provision_html(&doc, &title, &config, include_source)),
+    }
+}
+
+fn append_tree_items(items: &[LawItem], depth: usize, lines: &mut Vec<String>) {
+    if depth >= 16 {
+        return;
+    }
+    let indent = "  ".repeat(depth);
+    for item in items {
+        let label = if item.title.is_empty() {
+            item.text.clone()
+        } else if item.text.is_empty() {
+            item.title.clone()
+        } else {
+            format!("{} {}", item.title, item.text)
+        };
+        if !label.is_empty() {
+            lines.push(format!("{indent}{label}"));
+        }
+        append_tree_items(&item.subitems, depth + 1, lines);
     }
 }
 
@@ -237,30 +251,41 @@ fn render_provision_html(
             .unwrap();
         }
         html.push_str("<div class=\"law-body\">\n");
-        for (p_idx, para) in article.paragraphs.iter().enumerate() {
-            html.push_str("<div class=\"law-paragraph\"><p>");
-            if p_idx == 0 && !article.title.trim().is_empty() {
-                write!(
+        if article.paragraphs.is_empty() {
+            if !article.title.trim().is_empty() {
+                writeln!(
                     html,
-                    "<strong class=\"law-article-title\">{}</strong> ",
+                    "<div class=\"law-paragraph\"><p><strong class=\"law-article-title\">{}</strong></p></div>",
                     escape(article.title.trim())
                 )
                 .unwrap();
             }
-            if !para.num_label.trim().is_empty() {
-                write!(
-                    html,
-                    "<span class=\"law-paragraph-num\">{}</span> ",
-                    escape(para.num_label.trim())
-                )
-                .unwrap();
+        } else {
+            for (p_idx, para) in article.paragraphs.iter().enumerate() {
+                html.push_str("<div class=\"law-paragraph\"><p>");
+                if p_idx == 0 && !article.title.trim().is_empty() {
+                    write!(
+                        html,
+                        "<strong class=\"law-article-title\">{}</strong> ",
+                        escape(article.title.trim())
+                    )
+                    .unwrap();
+                }
+                if !para.num_label.trim().is_empty() {
+                    write!(
+                        html,
+                        "<span class=\"law-paragraph-num\">{}</span> ",
+                        escape(para.num_label.trim())
+                    )
+                    .unwrap();
+                }
+                html.push_str(&escape(para.text.trim()));
+                html.push_str("</p>\n");
+                if !para.items.is_empty() {
+                    append_items_html(&mut html, &para.items, false);
+                }
+                html.push_str("</div>\n");
             }
-            html.push_str(&escape(para.text.trim()));
-            html.push_str("</p>\n");
-            if !para.items.is_empty() {
-                append_items_html(&mut html, &para.items, false);
-            }
-            html.push_str("</div>\n");
         }
         html.push_str("</div>\n</article>\n");
     }
@@ -540,7 +565,9 @@ fn collect_clean_text(node: Node<'_, '_>) -> String {
         if current.is_element() && matches!(current.tag_name().name(), "Rt" | "Rp") {
             continue;
         }
-        if let Some(text) = current.text() {
+        if current.is_text()
+            && let Some(text) = current.text()
+        {
             out.push_str(text);
         }
         if depth >= MAX_XML_DEPTH {

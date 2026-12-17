@@ -179,20 +179,122 @@ fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
                         return Err("unterminated escape in GraphQL string literal".into());
                     }
                     match bytes[i] {
-                        b'n' => value.push('\n'),
-                        b'r' => value.push('\r'),
-                        b't' => value.push('\t'),
-                        b'"' => value.push('"'),
-                        b'\\' => value.push('\\'),
-                        b'/' => value.push('/'),
+                        b'b' => {
+                            value.push('\u{0008}');
+                            i += 1;
+                        }
+                        b'f' => {
+                            value.push('\u{000C}');
+                            i += 1;
+                        }
+                        b'n' => {
+                            value.push('\n');
+                            i += 1;
+                        }
+                        b'r' => {
+                            value.push('\r');
+                            i += 1;
+                        }
+                        b't' => {
+                            value.push('\t');
+                            i += 1;
+                        }
+                        b'"' => {
+                            value.push('"');
+                            i += 1;
+                        }
+                        b'\\' => {
+                            value.push('\\');
+                            i += 1;
+                        }
+                        b'/' => {
+                            value.push('/');
+                            i += 1;
+                        }
+                        b'u' => {
+                            i += 1;
+                            if bytes.get(i) == Some(&b'{') {
+                                let start_hex = i + 1;
+                                let Some(rel_end) =
+                                    bytes[start_hex..].iter().position(|&b| b == b'}')
+                                else {
+                                    return Err(
+                                        "unclosed '\\u{' escape in GraphQL string literal".into()
+                                    );
+                                };
+                                let hex = &source[start_hex..start_hex + rel_end];
+                                if hex.is_empty()
+                                    || hex.len() > 6
+                                    || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+                                {
+                                    return Err(
+                                        "invalid '\\u{...}' escape in GraphQL string literal"
+                                            .into(),
+                                    );
+                                }
+                                let cp = u32::from_str_radix(hex, 16).map_err(
+                                    |_| "invalid '\\u{...}' escape in GraphQL string literal",
+                                )?;
+                                let ch = char::from_u32(cp).ok_or_else(|| {
+                                    "invalid Unicode scalar in GraphQL '\\u{...}' escape".to_owned()
+                                })?;
+                                value.push(ch);
+                                i = start_hex + rel_end + 1;
+                            } else {
+                                let hex = source
+                                    .get(i..i + 4)
+                                    .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+                                    .ok_or_else(|| {
+                                        "invalid '\\uXXXX' escape in GraphQL string literal"
+                                            .to_owned()
+                                    })?;
+                                let code = u16::from_str_radix(hex, 16).map_err(
+                                    |_| "invalid '\\uXXXX' escape in GraphQL string literal",
+                                )?;
+                                i += 4;
+                                if (0xD800..=0xDBFF).contains(&code) {
+                                    let lo_hex = source
+                                        .get(i..i + 2)
+                                        .filter(|p| *p == "\\u")
+                                        .and_then(|_| source.get(i + 2..i + 6))
+                                        .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+                                        .ok_or_else(|| {
+                                            "unpaired UTF-16 surrogate in GraphQL string literal"
+                                                .to_owned()
+                                        })?;
+                                    let lo = u16::from_str_radix(lo_hex, 16).map_err(
+                                        |_| "invalid UTF-16 surrogate in GraphQL string literal",
+                                    )?;
+                                    if !(0xDC00..=0xDFFF).contains(&lo) {
+                                        return Err(
+                                            "unpaired UTF-16 surrogate in GraphQL string literal"
+                                                .into(),
+                                        );
+                                    }
+                                    let cp = 0x10000
+                                        + (((u32::from(code) - 0xD800) << 10)
+                                            | (u32::from(lo) - 0xDC00));
+                                    value.push(
+                                        char::from_u32(cp).expect("valid combined surrogate"),
+                                    );
+                                    i += 6;
+                                } else if (0xDC00..=0xDFFF).contains(&code) {
+                                    return Err(
+                                        "unpaired UTF-16 surrogate in GraphQL string literal"
+                                            .into(),
+                                    );
+                                } else {
+                                    value
+                                        .push(char::from_u32(u32::from(code)).expect("BMP scalar"));
+                                }
+                            }
+                        }
                         _ => {
                             let ch = source[i..].chars().next().unwrap_or('\0');
                             value.push(ch);
                             i += ch.len_utf8();
-                            continue;
                         }
                     }
-                    i += 1;
                 } else if bytes[i] == b'"' {
                     i += 1;
                     closed = true;
@@ -243,10 +345,30 @@ fn tokenize_graphql(source: &str) -> Result<Vec<Token>, String> {
                     return Err(format!("unexpected '-' in GraphQL at offset {start}"));
                 }
             }
-            while i < len
-                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'+' | b'-'))
-            {
+            if bytes[i] == b'0' {
                 i += 1;
+            } else {
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if bytes.get(i) == Some(&b'.') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if matches!(bytes.get(i), Some(b'e' | b'E')) {
+                let mut exp = i + 1;
+                if matches!(bytes.get(exp), Some(b'+' | b'-')) {
+                    exp += 1;
+                }
+                if bytes.get(exp).is_some_and(u8::is_ascii_digit) {
+                    i = exp;
+                    while i < len && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
             }
             tokens.push(Token::NumberLit(source[start..i].to_owned()));
             continue;
@@ -383,7 +505,7 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                     let m = parse_field_definitions(&tokens[pos + 1..end])?;
                     pos = end + 1;
                     m
-                } else if extended && !dirs.is_empty() {
+                } else if extended && (!dirs.is_empty() || !impls.is_empty()) {
                     Vec::new()
                 } else {
                     return Err(format!("expected '{{' body for GraphQL {kind} {name}"));
@@ -416,10 +538,20 @@ fn parse_graphql_definitions(tokens: &[Token]) -> Result<Vec<GqlEntry>, String> 
                     let m = parse_enum_values(&tokens[pos + 1..end])?;
                     pos = end + 1;
                     m
+                } else if extended && !dirs.is_empty() {
+                    Vec::new()
                 } else {
                     return Err(format!("expected '{{' body for GraphQL enum {name}"));
                 };
-                let mut relations = dirs.join(" ");
+                let mut relations = if extended {
+                    if dirs.is_empty() {
+                        "extend".into()
+                    } else {
+                        format!("extend · {}", dirs.join(" "))
+                    }
+                } else {
+                    dirs.join(" ")
+                };
                 append_description(&mut relations, desc);
                 defs.push(GqlEntry {
                     kind: "enum",
@@ -822,6 +954,14 @@ fn collect_selection_fields(slice: &[Token]) -> Vec<(String, String, String)> {
                         String::new(),
                     ));
                     pos += 1;
+                } else {
+                    out.push(("...".into(), "inline fragment".into(), String::new()));
+                }
+                let _ = skip_directives(slice, &mut pos);
+                if matches!(slice.get(pos), Some(Token::Punct('{')))
+                    && let Ok(end) = matching_brace(slice, pos)
+                {
+                    pos = end + 1;
                 }
             }
             Token::Name(first) => {
@@ -842,6 +982,7 @@ fn collect_selection_fields(slice: &[Token]) -> Vec<(String, String, String)> {
                 } else {
                     String::new()
                 };
+                let _ = skip_directives(slice, &mut pos);
                 out.push((name, "selection".into(), args));
                 if matches!(slice.get(pos), Some(Token::Punct('{')))
                     && let Ok(end) = matching_brace(slice, pos)
@@ -873,6 +1014,12 @@ fn format_token_slice(tokens: &[Token]) -> String {
                     out.push(*ch);
                     out.push(' ');
                 } else {
+                    if (*ch == '$' || *ch == '@')
+                        && !out.is_empty()
+                        && !out.ends_with(['(', '[', ':', '=', ' '])
+                    {
+                        out.push(' ');
+                    }
                     out.push(*ch);
                 }
             }

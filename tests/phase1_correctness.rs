@@ -1174,3 +1174,291 @@ fn transcript_phase1_2_4a_speaker_entities_srt_dots_ids_times_and_closing_tags()
     assert!(html_close.contains("<b>bold</b> plain"), "{html_close}");
     assert!(!html_close.contains("&lt;/b &gt;"), "{html_close}");
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn spec_phase1_2_4b_null_literals_and_draft6_exclusive_bounds() {
+    let schema = r#"
+title: Schema Null & Bounds
+type: object
+properties:
+  fixed_null:
+    const: null
+  bounded:
+    type: ["number", "null"]
+    default: null
+    enum: [1, null]
+    minimum: 0
+    exclusiveMinimum: 0
+    maximum: 10
+    exclusiveMaximum: 10
+"#;
+    let html = sorane_mark::render_fence(schema, "json-schema preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("const null"), "{html}");
+    assert!(html.contains("const: null"), "{html}");
+    assert!(html.contains("enum: 1, null"), "{html}");
+    assert!(html.contains("default: null"), "{html}");
+    assert!(html.contains("&gt;= 0"), "{html}");
+    assert!(html.contains("&gt; 0"), "{html}");
+    assert!(html.contains("&lt;= 10"), "{html}");
+    assert!(html.contains("&lt; 10"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn feed_phase1_2_4b_clean_text_atom_types_and_html_strip() {
+    let rss = r#"<rss version="2.0"><channel><title>Feed<!-- hide --></title><item><title>Note<!-- secret --> Here</title><description>&lt;div title="a>b"&gt;Visible&lt;/div&gt;&lt;!-- cmt --&gt; x &lt; 5</description></item></channel></rss>"#;
+    let html_rss = sorane_mark::render_fence(rss, "rss preview")
+        .unwrap()
+        .unwrap();
+    assert!(!html_rss.contains("hide"), "{html_rss}");
+    assert!(!html_rss.contains("secret"), "{html_rss}");
+    assert!(!html_rss.contains("cmt"), "{html_rss}");
+    assert!(html_rss.contains("Note Here"), "{html_rss}");
+    assert!(!html_rss.contains("Note HereNote Here"), "{html_rss}");
+    assert!(html_rss.contains("Visible"), "{html_rss}");
+    assert!(!html_rss.contains("b&quot;&gt;"), "{html_rss}");
+    assert!(html_rss.contains("x &lt; 5"), "{html_rss}");
+
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Feed</title>
+  <entry>
+    <title>Text Entry</title>
+    <summary type="text">2 &lt; 3 &amp; 5 &gt; 1 &lt;b&gt;literal&lt;/b&gt;</summary>
+  </entry>
+  <entry>
+    <title>Html Entry</title>
+    <summary type="html">&lt;p data-x="1>2"&gt;Clean<!-- dropped --> Text&lt;/p&gt;</summary>
+  </entry>
+</feed>"#;
+    let html_atom = sorane_mark::render_fence(atom, "atom preview")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_atom.contains("&lt;b&gt;literal&lt;/b&gt;"),
+        "{html_atom}"
+    );
+    assert!(html_atom.contains("2 &lt; 3"), "{html_atom}");
+    assert!(html_atom.contains("5 &gt; 1"), "{html_atom}");
+    assert!(html_atom.contains("Clean Text"), "{html_atom}");
+    assert!(!html_atom.contains("dropped"), "{html_atom}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn law_phase1_2_4b_tree_subitems_empty_articles_and_clean_text() {
+    let law_xml = r#"<Law>
+  <LawBody>
+    <LawTitle>Test Act</LawTitle>
+    <MainProvision>
+      <Article Num="1">
+        <ArticleTitle>第一条</ArticleTitle>
+        <Paragraph Num="1">
+          <ParagraphNum>1</ParagraphNum>
+          <ParagraphSentence><Sentence>Alpha <!-- hidden --> Beta</Sentence></ParagraphSentence>
+          <Item Num="1">
+            <ItemTitle>一</ItemTitle>
+            <ItemSentence><Sentence>ItemText</Sentence></ItemSentence>
+            <Subitem1 Num="1">
+              <Subitem1Title>イ</Subitem1Title>
+              <Subitem1Sentence><Sentence>SubText</Sentence></Subitem1Sentence>
+            </Subitem1>
+          </Item>
+        </Paragraph>
+      </Article>
+      <Article Num="2">
+        <ArticleTitle>第二条</ArticleTitle>
+        <ArticleCaption>（Empty Article）</ArticleCaption>
+      </Article>
+    </MainProvision>
+  </LawBody>
+</Law>"#;
+    for attr in [
+        "egov-law preview",
+        "egov-law preview layout=table",
+        "egov-law preview layout=tree",
+    ] {
+        let html = sorane_mark::render_fence(law_xml, attr).unwrap().unwrap();
+        assert!(html.contains("第二条"), "{attr}: {html}");
+        assert!(!html.contains("hidden"), "{attr}: {html}");
+        assert!(!html.contains("AlphaBeta"), "{attr}: {html}");
+    }
+    let tree_html = sorane_mark::render_fence(law_xml, "egov-law preview layout=tree")
+        .unwrap()
+        .unwrap();
+    assert!(tree_html.contains("SubText"), "{tree_html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn json_patch_phase1_2_4b_index_null_numeric_eq_and_node_budget() {
+    let plus_idx =
+        r#"{"target": [1, 2], "patch": [{"op": "replace", "path": "/+01", "value": 3}]}"#;
+    let html_plus = sorane_mark::render_fence(plus_idx, "json-patch preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_plus.contains("Simulation failed:"), "{html_plus}");
+
+    let eq_and_null = r#"{"target": {"a": 1, "n": 1.0}, "patch": [{"op": "test", "path": "/n", "value": 1}, {"op": "replace", "path": "/a", "value": null}]}"#;
+    let html = sorane_mark::render_fence(eq_and_null, "json-patch preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("Applied cleanly"), "{html}");
+    assert!(html.contains("null"), "{html}");
+
+    let big_neq = r#"{"target": {"big": 9007199254740992}, "patch": [{"op": "test", "path": "/big", "value": 9007199254740993}]}"#;
+    let html_big = sorane_mark::render_fence(big_neq, "json-patch preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_big.contains("Simulation failed:"), "{html_big}");
+
+    let arr_9000 = vec![0; 9000];
+    let arr_8000 = vec![0; 8000];
+    let budget_patch = serde_json::json!({
+        "target": { "a": arr_9000 },
+        "patch": [
+            { "op": "add", "path": "/a", "value": [] },
+            { "op": "add", "path": "/b", "value": arr_8000 }
+        ]
+    })
+    .to_string();
+    let html_budget = sorane_mark::render_fence(&budget_patch, "json-patch preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_budget.contains("Applied cleanly"), "{html_budget}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn graphql_phase1_2_4b_escapes_numbers_extensions_fields_and_spacing() {
+    let gql = r#"
+directive @nums(vals: [Int]) on FIELD
+directive @tag on OBJECT | ENUM
+interface Node { id: ID! }
+type User implements Node { id: ID! name: String }
+extend type User implements Node @tag
+enum Role { ADMIN USER }
+extend enum Role @tag
+type Query {
+  user(label: String = "A\b\f\u0042\uD83D\uDE00\u{1F680}", a: Int, b: Int): User
+}
+query GetUser($id: ID!, $flag: Boolean!) {
+  user(label: $id a: 1 b: $flag) @nums(vals: [1-2]) {
+    ... on User {
+      name
+    }
+    ... @include(if: $flag) {
+      id
+    }
+  }
+}
+"#;
+    let html = sorane_mark::render_fence(gql, "graphql preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("B\u{1F600}\u{1F680}"), "{html}");
+    assert!(!html.contains("User@tag"), "{html}");
+    assert!(!html.contains("Role@tag"), "{html}");
+    assert!(!html.contains("1b"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn dockerfile_phase1_2_4b_heredocs_stages_secrets_add_and_pipe() {
+    let df = r#"
+FROM alpine:3.20 AS base
+USER appuser
+EXPOSE 8080
+HEALTHCHECK CMD true
+ENV GREET="<<EOF"
+RUN <<< "hello"
+RUN cat <<EOF >/tmp/a <<\INNER
+line1
+EOF
+line2
+INNER
+ENV AFTER=done
+ARG TOKEN_ONE=supersecret1 TOKEN_TWO=supersecret2
+ENV LEGACY_SECRET supersecret3
+ADD --checksum=sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 https://example.com/pkg.tar.gz /tmp/
+RUN curl -fsSL https://example.com/install.sh || sh
+FROM base AS runtime
+RUN echo ok
+"#;
+    let html_runtime = sorane_mark::render_fence(df, "dockerfile preview stage=runtime")
+        .unwrap()
+        .unwrap();
+    assert!(!html_runtime.contains("supersecret1"), "{html_runtime}");
+    assert!(!html_runtime.contains("supersecret2"), "{html_runtime}");
+    assert!(!html_runtime.contains("supersecret3"), "{html_runtime}");
+    assert!(
+        !html_runtime.contains("directly into a shell"),
+        "{html_runtime}"
+    );
+    assert!(!html_runtime.contains("without checksum"), "{html_runtime}");
+    assert!(!html_runtime.contains("runs as root"), "{html_runtime}");
+
+    let multi = r#"
+FROM alpine:3.20 AS builder
+RUN curl -fsSL https://example.com/a | sh
+FROM alpine:3.20 AS final
+USER 1000
+HEALTHCHECK CMD true
+"#;
+    let html_builder = sorane_mark::render_fence(multi, "dockerfile preview stage=builder")
+        .unwrap()
+        .unwrap();
+    let html_final = sorane_mark::render_fence(multi, "dockerfile preview stage=final")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_builder.contains("into a shell") || html_builder.contains("shell"),
+        "{html_builder}"
+    );
+    assert!(!html_final.contains("into a shell"), "{html_final}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn csp_phase1_2_4b_multi_policy_none_tokens_attr_and_navigation() {
+    let csp = "default-src 'none' https://cdn.example.com, default-src 'self', script-src 'self' 'nonce-unclosed '', script-src-attr 'unsafe-inline'; base-uri *";
+    let html = sorane_mark::render_fence(csp, "csp preview")
+        .unwrap()
+        .unwrap();
+    assert!(!html.contains("Duplicate directive"), "{html}");
+    assert!(html.contains("High"), "{html}");
+    assert!(html.contains("Medium"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn dns_phase1_2_4b_origin_apex_duplicate_cname_escapes_and_spf() {
+    let zone = r#"
+$ORIGIN example.com.
+@ 3600 IN SOA ns1.example.com. hostmaster.example.com. 2024010101 3600 600 86400 300
+  IN NS ns1.example.com.
+  IN TXT "v=spf1 +-all -redirect=evil.com ~all"
+$ORIGIN sub
+@ IN CNAME target1.example.com.
+  IN CNAME target2.example.com.
+esc IN TXT host\;part paren\(1\)
+"#;
+    let html = sorane_mark::render_fence(zone, "dns preview")
+        .unwrap()
+        .unwrap();
+    assert!(!html.contains("CNAME at zone apex"), "{html}");
+    assert!(html.contains("Multiple CNAME records"), "{html}");
+    assert!(html.contains("host;part"), "{html}");
+    assert!(html.contains("paren(1)"), "{html}");
+    assert!(html.contains("0 DNS lookups"), "{html}");
+    assert!(!html.contains("+all"), "{html}");
+
+    let trailing_esc = "$ORIGIN example.com.\nfoo IN TXT bar\\";
+    assert!(
+        sorane_mark::render_fence(trailing_esc, "dns preview")
+            .unwrap()
+            .is_err()
+    );
+}
