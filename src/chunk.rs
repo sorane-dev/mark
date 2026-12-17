@@ -867,21 +867,30 @@ fn format_roadmap_plain_text(source: &str) -> Option<String> {
                 if label.is_empty() {
                     continue;
                 }
-                let start = item.get("start").and_then(Value::as_u64).unwrap_or(1) as usize;
-                let span = item.get("span").and_then(Value::as_u64).unwrap_or(1) as usize;
+                let start = item
+                    .get("start")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, u64::from(u32::MAX)) as usize;
+                let span = item
+                    .get("span")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .min(u64::from(u32::MAX)) as usize;
                 let milestone = item
                     .get("milestone")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let span_end = start.saturating_add(span.saturating_sub(1));
                 let period_desc = if !periods.is_empty() && start >= 1 && start <= periods.len() {
-                    let end = (start + span.saturating_sub(1)).min(periods.len());
+                    let end = span_end.min(periods.len()).max(start);
                     if start == end {
                         periods[start - 1].clone()
                     } else {
                         format!("{}〜{}", periods[start - 1], periods[end - 1])
                     }
                 } else {
-                    format!("{start}..{}", start + span.saturating_sub(1))
+                    format!("{start}..{span_end}")
                 };
                 let mark = if milestone {
                     " [マイルストーン]"

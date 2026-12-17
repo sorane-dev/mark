@@ -158,11 +158,16 @@ impl WorkspaceIndex {
     pub(crate) fn on_close(&mut self, uri: &str, render_options: &RenderOptions) {
         if let Some(path) = uri_to_path(uri).map(|p| normalize_lexical(&p))
             && is_markdown_file(&path)
-            && self.roots.iter().any(|root| path.starts_with(root))
-            && let Ok(meta) = fs::metadata(&path)
+            && let Ok(canon) = fs::canonicalize(&path)
+            && self
+                .roots
+                .iter()
+                .any(|root| fs::canonicalize(root).is_ok_and(|cr| canon.starts_with(cr)))
+            && let Ok(meta) = fs::symlink_metadata(&path)
+            && !meta.file_type().is_symlink()
             && meta.is_file()
             && meta.len() as usize <= MAX_FILE_BYTES
-            && let Ok(text) = fs::read_to_string(&path)
+            && let Ok(text) = fs::read_to_string(&canon)
         {
             let (rel_path, rel_stem) = compute_rel_parts(&self.roots, Some(&path), uri);
             let (analysis, policies) = analyze_doc_parts(&text, render_options);
@@ -264,7 +269,6 @@ impl WorkspaceIndex {
             for root in &self.roots {
                 base_candidates.push(normalize_lexical(&root.join(rooted)));
             }
-            base_candidates.push(normalize_lexical(Path::new(decoded)));
         } else if let Some(cur) = current_path.as_deref()
             && let Some(parent) = cur.parent()
         {
@@ -276,6 +280,10 @@ impl WorkspaceIndex {
         }
 
         for candidate in &base_candidates {
+            if !self.roots.is_empty() && !self.roots.iter().any(|root| candidate.starts_with(root))
+            {
+                continue;
+            }
             if let Some(doc) = self.find_by_path_with_md_fallback(candidate) {
                 return Some(doc);
             }

@@ -40,6 +40,7 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
     let timezone = attribute(attrs, "timezone").unwrap_or_else(|| "UTC".into());
     let cst = IcalCst::parse(source).map_err(|error| error.to_string())?;
     let calendar = cst.decode();
+    validate_calendar_components(&calendar.components, to)?;
     let mut events: Vec<_> = calendar
         .components
         .iter()
@@ -90,12 +91,12 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
             IcalValue::DateTime(value) => value.0.as_ref(),
             _ => return Err("invalid DTSTART".into()),
         };
-        IcalRecurDateTime::parse(start).map_err(|_| "invalid DTSTART")?;
+        let dtstart = IcalRecurDateTime::parse(start).map_err(|_| "invalid DTSTART")?;
         for prop in &event.props {
             if let IcalValue::Recur(value) = &prop.value {
                 let rule =
                     IcalRecurRule::parse(value.0.as_ref()).map_err(|error| error.to_string())?;
-                validate_recurrence(&rule)?;
+                validate_recurrence(&rule, Some(dtstart), to.seconds())?;
             }
         }
         if event.props.iter().flat_map(|prop| &prop.params).any(|param| {
@@ -404,7 +405,96 @@ fn render_time(
     .unwrap();
 }
 
-fn validate_recurrence(rule: &IcalRecurRule) -> Result<(), String> {
+const MAX_CALENDAR_COMPONENTS: usize = 512;
+const MAX_VTIMEZONES: usize = 64;
+const MAX_CALENDAR_COMPONENT_DEPTH: usize = 8;
+const MAX_RECURRENCE_PERIODS: i64 = 20_000;
+
+fn validate_calendar_components(
+    components: &[IcalComponent<'_>],
+    to: IcalRecurDateTime,
+) -> Result<(), String> {
+    let mut total_components = 0usize;
+    let mut vtimezones = 0usize;
+    validate_component_slice(
+        components,
+        0,
+        false,
+        to,
+        &mut total_components,
+        &mut vtimezones,
+    )
+}
+
+fn validate_component_slice(
+    components: &[IcalComponent<'_>],
+    depth: usize,
+    in_vtimezone: bool,
+    to: IcalRecurDateTime,
+    total_components: &mut usize,
+    vtimezones: &mut usize,
+) -> Result<(), String> {
+    if depth > MAX_CALENDAR_COMPONENT_DEPTH {
+        return Err("calendar component nesting exceeds 8 levels".into());
+    }
+    for component in components {
+        *total_components += 1;
+        if *total_components > MAX_CALENDAR_COMPONENTS {
+            return Err("calendar exceeds 512 components".into());
+        }
+        let is_vtimezone = in_vtimezone || &*component.name == "VTIMEZONE";
+        if &*component.name == "VTIMEZONE" {
+            *vtimezones += 1;
+            if *vtimezones > MAX_VTIMEZONES {
+                return Err("calendar exceeds 64 VTIMEZONE definitions".into());
+            }
+        }
+        let dtstart = field(component, IcalPropKind::DtStart).and_then(|prop| {
+            let raw = match &prop.value {
+                IcalValue::Date(value) => value.0.as_ref(),
+                IcalValue::DateTime(value) => value.0.as_ref(),
+                _ => return None,
+            };
+            IcalRecurDateTime::parse(raw).ok()
+        });
+        if is_vtimezone
+            && let Some(start) = dtstart
+            && start.year < to.year - 500
+        {
+            return Err("VTIMEZONE DTSTART is more than 500 years before range end".into());
+        }
+        for prop in &component.props {
+            if let IcalValue::Recur(value) = &prop.value {
+                let rule =
+                    IcalRecurRule::parse(value.0.as_ref()).map_err(|error| error.to_string())?;
+                if is_vtimezone
+                    && matches!(
+                        rule.freq,
+                        IcalRecurFreq::Secondly | IcalRecurFreq::Minutely | IcalRecurFreq::Hourly
+                    )
+                {
+                    return Err("VTIMEZONE recurrence frequency cannot be hourly or finer".into());
+                }
+                validate_recurrence(&rule, dtstart, to.seconds())?;
+            }
+        }
+        validate_component_slice(
+            &component.components,
+            depth + 1,
+            is_vtimezone,
+            to,
+            total_components,
+            vtimezones,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_recurrence(
+    rule: &IcalRecurRule,
+    dtstart: Option<IcalRecurDateTime>,
+    range_end_seconds: i64,
+) -> Result<(), String> {
     if matches!(rule.freq, IcalRecurFreq::Secondly | IcalRecurFreq::Minutely)
         && rule.count.is_none_or(|count| count > 512)
     {
@@ -412,6 +502,28 @@ fn validate_recurrence(rule: &IcalRecurRule) -> Result<(), String> {
     }
     if rule.count.is_some_and(|count| count > 4_096) {
         return Err("recurrence COUNT exceeds 4096".into());
+    }
+    if let Some(start) = dtstart {
+        let effective_end = rule
+            .until
+            .map_or(range_end_seconds, |u| u.seconds().min(range_end_seconds));
+        if effective_end > start.seconds() {
+            let span_secs = effective_end.saturating_sub(start.seconds());
+            let freq_secs: i64 = match rule.freq {
+                IcalRecurFreq::Secondly => 1,
+                IcalRecurFreq::Minutely => 60,
+                IcalRecurFreq::Hourly => 3_600,
+                IcalRecurFreq::Daily => DAY,
+                IcalRecurFreq::Weekly => 7 * DAY,
+                IcalRecurFreq::Monthly => 28 * DAY,
+                IcalRecurFreq::Yearly => 365 * DAY,
+            };
+            let step_secs = freq_secs.saturating_mul(i64::from(rule.interval.max(1)));
+            let estimated_periods = (span_secs / step_secs).saturating_add(1);
+            if rule.count.is_none() && estimated_periods > MAX_RECURRENCE_PERIODS {
+                return Err("recurrence range spans too many periods".into());
+            }
+        }
     }
     let days: usize = match rule.freq {
         IcalRecurFreq::Yearly => {

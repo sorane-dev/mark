@@ -209,7 +209,7 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     for statement in statements {
         match statement {
             Statement::CreateTable(def) if matches(&def.name.to_string()) => {
-                total_rows += def.columns.len() + def.constraints.len();
+                total_rows += (def.columns.len() + def.constraints.len()).max(1);
                 if total_rows > MAX_SPEC_ROWS {
                     return Err("SQL DDL preview exceeds 1024 entries".into());
                 }

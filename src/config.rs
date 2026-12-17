@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, error::Error, fmt};
 
 use serde::Deserialize;
 
-use crate::{ChunkOptions, LintOptions, RenderOptions, StandaloneOptions};
+use crate::{
+    Audience, ChunkOptions, CriticMarkup, GlossaryTerm, HeadingIds, LintOptions, ManualProfile,
+    NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
+};
 
 /// Error returned when parsing or validating a [`ProjectConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +23,217 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
-/// Named profile overrides declared under `[profiles.<name>]` in `sorane-mark.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct RenderOptionsPatch {
+    heading_ids: Option<HeadingIds>,
+    audience: Option<Audience>,
+    manual_profile: Option<ManualProfile>,
+    critic_markup: Option<CriticMarkup>,
+    bibliographies: Option<BTreeMap<String, String>>,
+    glossary: Option<BTreeMap<String, GlossaryTerm>>,
+    note_links: Option<BTreeMap<String, NoteLink>>,
+    image_links: Option<BTreeMap<String, String>>,
+    highlight_code: Option<bool>,
+    targets: Option<Vec<String>>,
+    preserve_speaker_notes: Option<bool>,
+    vars: Option<BTreeMap<String, serde_json::Value>>,
+    includes: Option<BTreeMap<String, String>>,
+}
+
+impl RenderOptionsPatch {
+    fn apply_onto(&self, base: &RenderOptions) -> RenderOptions {
+        let mut merged = base.clone();
+        if let Some(v) = self.heading_ids {
+            merged.heading_ids = v;
+        }
+        if let Some(v) = self.audience {
+            merged.audience = Some(v);
+        }
+        if let Some(v) = self.manual_profile {
+            merged.manual_profile = Some(v);
+        }
+        if let Some(v) = self.critic_markup {
+            merged.critic_markup = v;
+        }
+        if let Some(map) = &self.bibliographies {
+            merged
+                .bibliographies
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.glossary {
+            merged
+                .glossary
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.note_links {
+            merged
+                .note_links
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.image_links {
+            merged
+                .image_links
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(v) = self.highlight_code {
+            merged.highlight_code = v;
+        }
+        if let Some(v) = &self.targets {
+            merged.targets = v.clone();
+        }
+        if let Some(v) = self.preserve_speaker_notes {
+            merged.preserve_speaker_notes = v;
+        }
+        if let Some(map) = &self.vars {
+            merged
+                .vars
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.includes {
+            merged
+                .includes
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        merged
+    }
+
+    fn to_options(&self) -> RenderOptions {
+        self.apply_onto(&RenderOptions::default())
+    }
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct LintOptionsPatch {
+    rules: Option<BTreeMap<String, RuleLevel>>,
+    include_render_diagnostics: Option<bool>,
+    check_fences: Option<bool>,
+    custom_secret_patterns: Option<Vec<String>>,
+}
+
+impl LintOptionsPatch {
+    fn apply_onto(&self, base: &LintOptions) -> LintOptions {
+        let mut merged = base.clone();
+        if let Some(rules) = &self.rules {
+            merged
+                .rules
+                .extend(rules.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        if let Some(v) = self.include_render_diagnostics {
+            merged.include_render_diagnostics = v;
+        }
+        if let Some(v) = self.check_fences {
+            merged.check_fences = v;
+        }
+        if let Some(patterns) = &self.custom_secret_patterns {
+            merged
+                .custom_secret_patterns
+                .extend(patterns.iter().cloned());
+        }
+        merged
+    }
+
+    fn to_options(&self) -> LintOptions {
+        self.apply_onto(&LintOptions::default())
+    }
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StandaloneOptionsPatch {
+    title: Option<String>,
+    lang: Option<String>,
+    print_styles: Option<bool>,
+}
+
+impl StandaloneOptionsPatch {
+    fn apply_onto(&self, base: &StandaloneOptions) -> StandaloneOptions {
+        let mut merged = base.clone();
+        if let Some(v) = &self.title {
+            merged.title = Some(v.clone());
+        }
+        if let Some(v) = &self.lang {
+            merged.lang = Some(v.clone());
+        }
+        if let Some(v) = self.print_styles {
+            merged.print_styles = v;
+        }
+        merged
+    }
+
+    fn to_options(&self) -> StandaloneOptions {
+        self.apply_onto(&StandaloneOptions::default())
+    }
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ChunkOptionsPatch {
+    max_chars: Option<usize>,
+    max_heading_level: Option<u8>,
+    include_code_in_text: Option<bool>,
+    overlap_chars: Option<usize>,
+    attach_referenced_footnotes: Option<bool>,
+    repeat_table_headers: Option<bool>,
+    expand_structured_fences: Option<bool>,
+    doc_id: Option<String>,
+}
+
+impl ChunkOptionsPatch {
+    fn apply_onto(&self, base: &ChunkOptions) -> ChunkOptions {
+        let mut merged = base.clone();
+        if let Some(v) = self.max_chars {
+            merged.max_chars = Some(v);
+        }
+        if let Some(v) = self.max_heading_level {
+            merged.max_heading_level = v;
+        }
+        if let Some(v) = self.include_code_in_text {
+            merged.include_code_in_text = v;
+        }
+        if let Some(v) = self.overlap_chars {
+            merged.overlap_chars = v;
+        }
+        if let Some(v) = self.attach_referenced_footnotes {
+            merged.attach_referenced_footnotes = v;
+        }
+        if let Some(v) = self.repeat_table_headers {
+            merged.repeat_table_headers = v;
+        }
+        if let Some(v) = self.expand_structured_fences {
+            merged.expand_structured_fences = v;
+        }
+        if let Some(v) = &self.doc_id {
+            merged.doc_id = Some(v.clone());
+        }
+        merged
+    }
+
+    fn to_options(&self) -> ChunkOptions {
+        self.apply_onto(&ChunkOptions::default())
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProfileConfigRaw {
+    options: Option<RenderOptionsPatch>,
+    lint: Option<LintOptionsPatch>,
+    theme: Option<String>,
+    theme_tokens_css: Option<String>,
+    theme_tokens_json: Option<String>,
+    theme_light: Option<String>,
+    theme_dark: Option<String>,
+    standalone: Option<StandaloneOptionsPatch>,
+    cache_dir: Option<String>,
+    include_dir: Option<String>,
+    vars_files: Vec<String>,
+    chunks: Option<ChunkOptionsPatch>,
+}
+
+/// Named profile overrides declared under `[profiles.<name>]` in `sorane-mark.toml`.
+#[derive(Debug, Default, Clone)]
 pub struct ProfileConfig {
     /// Overrides merged onto root `[options]`.
     pub options: Option<RenderOptions>,
@@ -48,6 +259,37 @@ pub struct ProfileConfig {
     pub vars_files: Vec<String>,
     /// Overrides merged onto root `[chunks]`.
     pub chunks: Option<ChunkOptions>,
+    options_patch: Option<RenderOptionsPatch>,
+    lint_patch: Option<LintOptionsPatch>,
+    standalone_patch: Option<StandaloneOptionsPatch>,
+    chunks_patch: Option<ChunkOptionsPatch>,
+}
+
+impl<'de> Deserialize<'de> for ProfileConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = ProfileConfigRaw::deserialize(deserializer)?;
+        Ok(Self {
+            options: raw.options.as_ref().map(RenderOptionsPatch::to_options),
+            lint: raw.lint.as_ref().map(LintOptionsPatch::to_options),
+            theme: raw.theme,
+            theme_tokens_css: raw.theme_tokens_css,
+            theme_tokens_json: raw.theme_tokens_json,
+            theme_light: raw.theme_light,
+            theme_dark: raw.theme_dark,
+            standalone: raw
+                .standalone
+                .as_ref()
+                .map(StandaloneOptionsPatch::to_options),
+            cache_dir: raw.cache_dir,
+            include_dir: raw.include_dir,
+            vars_files: raw.vars_files,
+            chunks: raw.chunks.as_ref().map(ChunkOptionsPatch::to_options),
+            options_patch: raw.options,
+            lint_patch: raw.lint,
+            standalone_patch: raw.standalone,
+            chunks_patch: raw.chunks,
+        })
+    }
 }
 
 /// Repository or workspace configuration loaded from `sorane-mark.toml`.
@@ -111,6 +353,87 @@ fn validate_theme_fields(
         ));
     }
     Ok(())
+}
+
+struct ResolvedThemeFields {
+    theme: Option<String>,
+    theme_tokens_css: Option<String>,
+    theme_tokens_json: Option<String>,
+    theme_light: Option<String>,
+    theme_dark: Option<String>,
+}
+
+fn validate_profile_theme(
+    base: &ProjectConfig,
+    name: &str,
+    profile: &ProfileConfig,
+) -> Result<ResolvedThemeFields, ConfigError> {
+    if profile.theme_tokens_css.is_some() && profile.theme_tokens_json.is_some() {
+        return Err(ConfigError(format!(
+            "profile '{name}' cannot set both theme_tokens_css and theme_tokens_json"
+        )));
+    }
+    if profile.theme.as_deref() == Some("auto")
+        && (profile.theme_tokens_css.is_some() || profile.theme_tokens_json.is_some())
+    {
+        return Err(ConfigError(format!(
+            "profile '{name}' cannot combine theme = \"auto\" with theme_tokens_css or theme_tokens_json"
+        )));
+    }
+    if (profile.theme_light.is_some() || profile.theme_dark.is_some())
+        && profile.theme.as_deref().is_some_and(|t| t != "auto")
+    {
+        return Err(ConfigError(format!(
+            "profile '{name}' cannot combine theme_light/theme_dark with a non-auto theme"
+        )));
+    }
+
+    let mut theme = base.theme.clone();
+    let mut theme_tokens_css = base.theme_tokens_css.clone();
+    let mut theme_tokens_json = base.theme_tokens_json.clone();
+    let mut theme_light = base.theme_light.clone();
+    let mut theme_dark = base.theme_dark.clone();
+
+    if let Some(t) = &profile.theme {
+        theme = Some(t.clone());
+        if t == "auto" {
+            theme_tokens_css = None;
+            theme_tokens_json = None;
+        } else {
+            theme_light = None;
+            theme_dark = None;
+        }
+    }
+    if let Some(css) = &profile.theme_tokens_css {
+        theme_tokens_css = Some(css.clone());
+        theme_tokens_json = None;
+    }
+    if let Some(json) = &profile.theme_tokens_json {
+        theme_tokens_json = Some(json.clone());
+        theme_tokens_css = None;
+    }
+    if let Some(light) = &profile.theme_light {
+        theme_light = Some(light.clone());
+    }
+    if let Some(dark) = &profile.theme_dark {
+        theme_dark = Some(dark.clone());
+    }
+
+    validate_theme_fields(
+        theme.as_deref(),
+        theme_tokens_css.as_deref(),
+        theme_tokens_json.as_deref(),
+        theme_light.as_deref(),
+        theme_dark.as_deref(),
+        &format!("profile '{name}' in sorane-mark.toml"),
+    )?;
+    Ok(ResolvedThemeFields {
+        theme,
+        theme_tokens_css,
+        theme_tokens_json,
+        theme_light,
+        theme_dark,
+    })
 }
 
 fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> RenderOptions {
@@ -251,8 +574,8 @@ impl ProjectConfig {
             config.theme_dark.as_deref(),
             "sorane-mark.toml",
         )?;
-        for name in config.profiles.keys() {
-            config.resolve_profile(name)?;
+        for (name, profile) in &config.profiles {
+            validate_profile_theme(&config, name, profile)?;
         }
         Ok(config)
     }
@@ -302,60 +625,38 @@ impl ProjectConfig {
             }
         })?;
 
-        if profile.theme_tokens_css.is_some() && profile.theme_tokens_json.is_some() {
-            return Err(ConfigError(format!(
-                "profile '{name}' cannot set both theme_tokens_css and theme_tokens_json"
-            )));
-        }
-        if profile.theme.as_deref() == Some("auto")
-            && (profile.theme_tokens_css.is_some() || profile.theme_tokens_json.is_some())
-        {
-            return Err(ConfigError(format!(
-                "profile '{name}' cannot combine theme = \"auto\" with theme_tokens_css or theme_tokens_json"
-            )));
-        }
-        if (profile.theme_light.is_some() || profile.theme_dark.is_some())
-            && profile.theme.as_deref().is_some_and(|t| t != "auto")
-        {
-            return Err(ConfigError(format!(
-                "profile '{name}' cannot combine theme_light/theme_dark with a non-auto theme"
-            )));
-        }
+        let ResolvedThemeFields {
+            theme,
+            theme_tokens_css,
+            theme_tokens_json,
+            theme_light,
+            theme_dark,
+        } = validate_profile_theme(self, name, profile)?;
 
         let mut resolved = self.clone();
-        if let Some(overlay) = &profile.options {
+        if let Some(patch) = &profile.options_patch {
+            let base = resolved.options.take().unwrap_or_default();
+            resolved.options = Some(patch.apply_onto(&base));
+        } else if let Some(overlay) = &profile.options {
             let base = resolved.options.take().unwrap_or_default();
             resolved.options = Some(merge_render_options(&base, overlay));
         }
-        if let Some(overlay) = &profile.lint {
+        if let Some(patch) = &profile.lint_patch {
+            let base = resolved.lint.take().unwrap_or_default();
+            resolved.lint = Some(patch.apply_onto(&base));
+        } else if let Some(overlay) = &profile.lint {
             let base = resolved.lint.take().unwrap_or_default();
             resolved.lint = Some(merge_lint_options(&base, overlay));
         }
-        if let Some(theme) = &profile.theme {
-            resolved.theme = Some(theme.clone());
-            if theme == "auto" {
-                resolved.theme_tokens_css = None;
-                resolved.theme_tokens_json = None;
-            } else {
-                resolved.theme_light = None;
-                resolved.theme_dark = None;
-            }
-        }
-        if let Some(css) = &profile.theme_tokens_css {
-            resolved.theme_tokens_css = Some(css.clone());
-            resolved.theme_tokens_json = None;
-        }
-        if let Some(json) = &profile.theme_tokens_json {
-            resolved.theme_tokens_json = Some(json.clone());
-            resolved.theme_tokens_css = None;
-        }
-        if let Some(light) = &profile.theme_light {
-            resolved.theme_light = Some(light.clone());
-        }
-        if let Some(dark) = &profile.theme_dark {
-            resolved.theme_dark = Some(dark.clone());
-        }
-        if let Some(overlay) = &profile.standalone {
+        resolved.theme = theme;
+        resolved.theme_tokens_css = theme_tokens_css;
+        resolved.theme_tokens_json = theme_tokens_json;
+        resolved.theme_light = theme_light;
+        resolved.theme_dark = theme_dark;
+        if let Some(patch) = &profile.standalone_patch {
+            let base = resolved.standalone.take().unwrap_or_default();
+            resolved.standalone = Some(patch.apply_onto(&base));
+        } else if let Some(overlay) = &profile.standalone {
             let base = resolved.standalone.take().unwrap_or_default();
             resolved.standalone = Some(merge_standalone_options(&base, overlay));
         }
@@ -368,19 +669,13 @@ impl ProjectConfig {
         resolved
             .vars_files
             .extend(profile.vars_files.iter().cloned());
-        if let Some(overlay) = &profile.chunks {
+        if let Some(patch) = &profile.chunks_patch {
+            let base = resolved.chunks.take().unwrap_or_default();
+            resolved.chunks = Some(patch.apply_onto(&base));
+        } else if let Some(overlay) = &profile.chunks {
             let base = resolved.chunks.take().unwrap_or_default();
             resolved.chunks = Some(merge_chunk_options(&base, overlay));
         }
-
-        validate_theme_fields(
-            resolved.theme.as_deref(),
-            resolved.theme_tokens_css.as_deref(),
-            resolved.theme_tokens_json.as_deref(),
-            resolved.theme_light.as_deref(),
-            resolved.theme_dark.as_deref(),
-            &format!("profile '{name}' in sorane-mark.toml"),
-        )?;
 
         Ok(resolved)
     }

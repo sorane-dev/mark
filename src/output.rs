@@ -327,7 +327,19 @@ pub(crate) fn standalone_html_parts(
     }
     css.push_str(STANDALONE_LAYOUT_CSS);
     if let Some(theme_css) = theme_css {
-        css.push_str(theme_css);
+        // Escape </style sequences so caller-provided CSS cannot close the enclosing <style> element.
+        let bytes = theme_css.as_bytes();
+        let mut cursor = 0;
+        while let Some(rel) = bytes[cursor..]
+            .windows(7)
+            .position(|window| window.eq_ignore_ascii_case(b"</style"))
+        {
+            let hit = cursor + rel;
+            css.push_str(&theme_css[cursor..hit]);
+            css.push_str("\\3c ");
+            cursor = hit + 1;
+        }
+        css.push_str(&theme_css[cursor..]);
         if !css.ends_with('\n') {
             css.push('\n');
         }
@@ -377,4 +389,25 @@ fn extract_theme_var<'a>(theme_css: &'a str, name: &str) -> Option<&'a str> {
 fn has_japanese(text: &str) -> bool {
     text.chars()
         .any(|ch| matches!(ch, 'ぁ'..='ヿ' | '一'..='鿿'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_html_parts_neutralizes_style_breakout() {
+        let html = standalone_html_parts(
+            "<p>ok</p>",
+            None,
+            &[],
+            Some("body{color:red}</style><script>alert(1)</script></STYLE >"),
+            &StandaloneOptions::default(),
+        );
+        let lower = html.to_ascii_lowercase();
+        assert_eq!(lower.matches("</style").count(), 1, "{html}");
+        assert!(html.contains("\\3c /style"), "{html}");
+        let after_style = lower.split_once("</style>").unwrap().1;
+        assert!(!after_style.contains("<script"), "{html}");
+    }
 }

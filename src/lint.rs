@@ -804,9 +804,12 @@ fn check_potential_secret(
 
     for (label, pattern) in BUILTIN_SECRETS.iter() {
         for found in pattern.find_iter(text) {
-            let start = ctx.body.original(found.start());
-            let end = ctx.body.original(found.end()).max(start);
-            if reported.insert((start, end)) {
+            if is_synthetic_redaction(ctx, found.start(), found.end()) {
+                continue;
+            }
+            if reported.insert((found.start(), found.end())) {
+                let start = ctx.body.original(found.start());
+                let end = ctx.body.original(found.end()).max(start);
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -824,9 +827,9 @@ fn check_potential_secret(
             if is_synthetic_redaction(ctx, found.start(), found.end()) {
                 continue;
             }
-            let start = ctx.body.original(found.start());
-            let end = ctx.body.original(found.end()).max(start);
-            if reported.insert((start, end)) {
+            if reported.insert((found.start(), found.end())) {
+                let start = ctx.body.original(found.start());
+                let end = ctx.body.original(found.end()).max(start);
                 let span = ctx.line_index.span_of(start, end);
                 push_span_issue(
                     issues,
@@ -845,9 +848,27 @@ fn check_potential_secret(
 
 fn is_synthetic_redaction(ctx: &AnalysisContext<'_>, start: usize, end: usize) -> bool {
     let text = ctx.body.text.as_ref();
-    let matched = &text[start..end];
-    ctx.body.source_offset(start).is_none()
-        && (matched == r"\[REDACTED\]" || matched == "REDACTED" || matched == "[REDACTED]")
+    let idx = ctx.body.spans.partition_point(|span| span.end <= start);
+    if ctx.body.spans.get(idx).is_some_and(|span| span.start < end) {
+        return false;
+    }
+    let gap_start = idx
+        .checked_sub(1)
+        .and_then(|prev| ctx.body.spans.get(prev))
+        .map_or(0, |span| span.end);
+    let gap_end = ctx
+        .body
+        .spans
+        .get(idx)
+        .map_or(text.len(), |span| span.start);
+    if start < gap_start || end > gap_end {
+        return false;
+    }
+    let Some(gap) = text.get(gap_start..gap_end) else {
+        return false;
+    };
+    let (chunks, rem) = gap.as_bytes().as_chunks::<{ br"\[REDACTED\]".len() }>();
+    !gap.is_empty() && rem.is_empty() && chunks.iter().all(|chunk| chunk == br"\[REDACTED\]")
 }
 
 fn check_policy_catalog(

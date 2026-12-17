@@ -329,7 +329,16 @@ fn format_article_heading(article: &LawArticle) -> String {
 }
 
 fn count_rows(doc: &LawDoc, budget: &mut usize) -> Result<(), String> {
+    if doc.articles.len() > MAX_SPEC_ROWS {
+        return Err(format!("legal document exceeds {MAX_SPEC_ROWS} articles"));
+    }
     for article in &doc.articles {
+        if article.paragraphs.is_empty() {
+            *budget = budget
+                .checked_sub(1)
+                .ok_or_else(|| format!("legal document exceeds {MAX_SPEC_ROWS} rows"))?;
+            continue;
+        }
         for para in &article.paragraphs {
             *budget = budget
                 .checked_sub(1)
@@ -524,19 +533,24 @@ fn child_sentence_text(parent: Node<'_, '_>, sentence_tag: &str) -> String {
 }
 
 fn collect_clean_text(node: Node<'_, '_>) -> String {
-    fn walk(node: Node<'_, '_>, out: &mut String) {
-        if node.is_element() && matches!(node.tag_name().name(), "Rt" | "Rp") {
-            return;
+    const MAX_XML_DEPTH: usize = 64;
+    let mut out = String::new();
+    let mut stack = vec![(node, 0usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if current.is_element() && matches!(current.tag_name().name(), "Rt" | "Rp") {
+            continue;
         }
-        if let Some(text) = node.text() {
+        if let Some(text) = current.text() {
             out.push_str(text);
         }
-        for child in node.children() {
-            walk(child, out);
+        if depth >= MAX_XML_DEPTH {
+            continue;
+        }
+        let mut children: Vec<_> = current.children().collect();
+        while let Some(child) = children.pop() {
+            stack.push((child, depth + 1));
         }
     }
-    let mut out = String::new();
-    walk(node, &mut out);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

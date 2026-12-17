@@ -739,27 +739,41 @@ fn parse_enum_values(slice: &[Token]) -> Result<Vec<(String, String, String)>, S
 }
 
 fn parse_type_ref(tokens: &[Token], pos: &mut usize) -> Result<String, String> {
-    let mut out = String::new();
-    match tokens.get(*pos) {
-        Some(Token::Punct('[')) => {
-            *pos += 1;
-            out.push('[');
-            out.push_str(&parse_type_ref(tokens, pos)?);
-            if !matches!(tokens.get(*pos), Some(Token::Punct(']'))) {
-                return Err("unclosed '[' in GraphQL type reference".into());
-            }
-            *pos += 1;
-            out.push(']');
+    const MAX_TYPE_DEPTH: usize = 32;
+    let mut depth = 0usize;
+    while matches!(tokens.get(*pos), Some(Token::Punct('['))) {
+        depth += 1;
+        if depth > MAX_TYPE_DEPTH {
+            return Err("GraphQL list type nesting exceeds 32 levels".into());
         }
+        *pos += 1;
+    }
+    let name = match tokens.get(*pos) {
         Some(Token::Name(name)) => {
             *pos += 1;
-            out.push_str(name);
+            name.as_str()
         }
         _ => return Err("expected GraphQL type name".into()),
+    };
+    let mut out = String::with_capacity(depth * 2 + name.len() + 2);
+    for _ in 0..depth {
+        out.push('[');
     }
+    out.push_str(name);
     if matches!(tokens.get(*pos), Some(Token::Punct('!'))) {
         *pos += 1;
         out.push('!');
+    }
+    for _ in 0..depth {
+        if !matches!(tokens.get(*pos), Some(Token::Punct(']'))) {
+            return Err("unclosed '[' in GraphQL type reference".into());
+        }
+        *pos += 1;
+        out.push(']');
+        if matches!(tokens.get(*pos), Some(Token::Punct('!'))) {
+            *pos += 1;
+            out.push('!');
+        }
     }
     Ok(out)
 }

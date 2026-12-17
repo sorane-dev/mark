@@ -211,19 +211,29 @@ impl Edits<'_> {
         self.cursor = range.end;
     }
 
+    fn replace_tracked(&mut self, range: Range<usize>, replacement: &str) -> Range<usize> {
+        self.copy_to(range.start);
+        let start = self.text.len();
+        self.text.push_str(replacement);
+        let end = self.text.len();
+        self.cursor = range.end;
+        start..end
+    }
+
     fn inline(
         &mut self,
         line: &str,
         offset: usize,
         literals: &[Range<usize>],
         edition: &Edition,
+        protected: &[Range<usize>],
     ) -> Result<(), MetadataError> {
         let mut pos = 0;
         while let Some(index) = line[pos..].find(REDACT) {
             let begin = pos + index;
             let at = offset + begin;
             pos = begin + REDACT.len();
-            if literal(literals, at) {
+            if literal(literals, at) || literal(protected, at) {
                 continue;
             }
             // Match the complete field, including nested Markdown brackets.
@@ -456,6 +466,14 @@ fn marker(line: &str) -> &str {
 }
 
 fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, MetadataError> {
+    select_with_protected(source, edition, &[])
+}
+
+fn select_with_protected<'a>(
+    source: &'a str,
+    edition: &Edition,
+    protected: &[Range<usize>],
+) -> Result<SelectedBody<'a>, MetadataError> {
     let slides = edition.slides && source.contains("<!--");
     if !slides && !source.contains(":::") && !source.contains(REDACT) {
         return Ok(SelectedBody::literal(source, edition.start));
@@ -479,7 +497,8 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
         let text = marker(line);
         let at = offset - text.len();
         let is_code = literal(&literals, at);
-        if slides && !is_code && text.starts_with("<!--") {
+        let in_include = literal(protected, at);
+        if slides && !is_code && !in_include && text.starts_with("<!--") {
             let end = source[at..]
                 .find("-->")
                 .ok_or_else(|| edition.error(at, "unclosed slide note"))?;
@@ -493,7 +512,7 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
             continue;
         }
         let width = text.bytes().take_while(|&b| b == b':').count();
-        if width >= 3 && !is_code {
+        if width >= 3 && !is_code && !in_include {
             let info = text[width..].trim();
             if info.is_empty() && stack.last().is_some_and(|c| width >= c.width) {
                 let container = stack.pop().unwrap();
@@ -512,7 +531,9 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
                 match action {
                     Action::Replace(_) => hidden = true,
                     Action::Unwrap => edits.replace(begin..offset, "\n"),
-                    Action::Keep if !hidden => edits.inline(line, begin, &literals, edition)?,
+                    Action::Keep if !hidden => {
+                        edits.inline(line, begin, &literals, edition, protected)?;
+                    }
                     Action::Keep => {}
                 }
                 stack.push(Container {
@@ -524,7 +545,7 @@ fn select<'a>(source: &'a str, edition: &Edition) -> Result<SelectedBody<'a>, Me
             }
         }
         if !hidden {
-            edits.inline(line, begin, &literals, edition)?;
+            edits.inline(line, begin, &literals, edition, protected)?;
         }
     }
     if let Some(open) = stack.first() {
@@ -594,10 +615,25 @@ fn resolve_targets(metadata: Option<&Metadata>, options: &RenderOptions) -> Vec<
 
 const MAX_INCLUDE_DEPTH: usize = 8;
 const MAX_INCLUDE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_INCLUDE_CALLS: usize = 256;
 
 static INCLUDE_INLINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\{[ \t]*include:([^\s{}]+)[ \t]*\}\}").expect("include placeholder pattern")
 });
+
+#[derive(Default)]
+struct IncludeState {
+    stack: Vec<String>,
+    total_bytes: usize,
+    calls: usize,
+    fm_cache: std::collections::HashMap<String, usize>,
+}
+
+struct ExpandedIncludes<'a> {
+    text: Cow<'a, str>,
+    spans: Vec<SourceSpan>,
+    protected: Vec<Range<usize>>,
+}
 
 pub(crate) fn parse_include_directive_line(line: &str) -> Option<&str> {
     let trimmed = line.trim();
@@ -614,46 +650,38 @@ pub(crate) fn parse_include_directive_line(line: &str) -> Option<&str> {
 fn expand_includes<'a>(
     source: &'a str,
     options: &RenderOptions,
-    format: MetadataFormat,
+    edition: &Edition<'_>,
     edition_start: usize,
-) -> Result<SelectedBody<'a>, MetadataError> {
+) -> Result<ExpandedIncludes<'a>, MetadataError> {
     if options.includes.is_empty()
         || (!source.contains(":::")
             && !source.contains("{{include:")
             && !source.contains("{{ include:"))
     {
-        return Ok(SelectedBody::literal(source, edition_start));
+        return Ok(ExpandedIncludes {
+            text: Cow::Borrowed(source),
+            spans: Vec::new(),
+            protected: Vec::new(),
+        });
     }
-    let mut stack = Vec::new();
-    let mut total_bytes = 0usize;
-    let (expanded, spans) = expand_includes_segment(
-        source,
-        options,
-        format,
-        edition_start,
-        &mut stack,
-        &mut total_bytes,
-    )?;
-    match expanded {
-        Cow::Borrowed(text) => Ok(SelectedBody::literal(text, edition_start)),
-        Cow::Owned(text) => Ok(SelectedBody {
-            text: Cow::Owned(text),
-            spans,
-        }),
-    }
+    let mut state = IncludeState::default();
+    expand_includes_segment(source, options, edition, edition_start, &mut state)
 }
 
 fn expand_includes_segment<'a>(
     source: &'a str,
     options: &RenderOptions,
-    format: MetadataFormat,
+    edition: &Edition<'_>,
     edition_start: usize,
-    stack: &mut Vec<String>,
-    total_bytes: &mut usize,
-) -> Result<(Cow<'a, str>, Vec<SourceSpan>), MetadataError> {
+    state: &mut IncludeState,
+) -> Result<ExpandedIncludes<'a>, MetadataError> {
     if !source.contains(":::") && !source.contains("{{include:") && !source.contains("{{ include:")
     {
-        return Ok((Cow::Borrowed(source), Vec::new()));
+        return Ok(ExpandedIncludes {
+            text: Cow::Borrowed(source),
+            spans: Vec::new(),
+            protected: Vec::new(),
+        });
     }
     let literals = code_ranges(source);
     let mut edits = Edits {
@@ -661,6 +689,7 @@ fn expand_includes_segment<'a>(
         start: edition_start,
         ..Edits::default()
     };
+    let mut protected = Vec::new();
     let mut offset = 0usize;
     for line in source.split_inclusive('\n') {
         let begin = offset;
@@ -675,16 +704,18 @@ fn expand_includes_segment<'a>(
                 path,
                 raw_fragment,
                 options,
-                format,
+                edition,
                 begin + edition_start,
-                stack,
-                total_bytes,
+                state,
             )?;
             let mut spliced = replacement;
             if !spliced.is_empty() && !spliced.ends_with('\n') && line.ends_with('\n') {
                 spliced.push('\n');
             }
-            edits.replace(begin..offset, &spliced);
+            let rep_range = edits.replace_tracked(begin..offset, &spliced);
+            if !rep_range.is_empty() {
+                protected.push(rep_range);
+            }
             continue;
         }
         if line.contains("include:") {
@@ -702,58 +733,93 @@ fn expand_includes_segment<'a>(
                     path,
                     raw_fragment,
                     options,
-                    format,
+                    edition,
                     at + edition_start,
-                    stack,
-                    total_bytes,
+                    state,
                 )?;
-                edits.replace(at..begin + whole.end(), &replacement);
+                let rep_range = edits.replace_tracked(at..begin + whole.end(), &replacement);
+                if !rep_range.is_empty() {
+                    protected.push(rep_range);
+                }
             }
         }
     }
     if edits.cursor == 0 {
-        return Ok((Cow::Borrowed(source), Vec::new()));
+        return Ok(ExpandedIncludes {
+            text: Cow::Borrowed(source),
+            spans: Vec::new(),
+            protected: Vec::new(),
+        });
     }
     edits.copy_to(source.len());
-    Ok((Cow::Owned(edits.text), edits.spans))
+    Ok(ExpandedIncludes {
+        text: Cow::Owned(edits.text),
+        spans: edits.spans,
+        protected,
+    })
 }
 
 fn resolve_include_fragment(
     path: &str,
     raw_fragment: &str,
     options: &RenderOptions,
-    format: MetadataFormat,
+    edition: &Edition<'_>,
     at_byte: usize,
-    stack: &mut Vec<String>,
-    total_bytes: &mut usize,
+    state: &mut IncludeState,
 ) -> Result<String, MetadataError> {
-    if stack.iter().any(|existing| existing == path) {
+    state.calls += 1;
+    if state.calls > MAX_INCLUDE_CALLS {
         return Err(MetadataError {
-            format,
+            format: edition.format,
+            message: format!(
+                "publication at byte {at_byte}: includes exceed {MAX_INCLUDE_CALLS} expansions"
+            ),
+        });
+    }
+    if state.stack.iter().any(|existing| existing == path) {
+        return Err(MetadataError {
+            format: edition.format,
             message: format!("publication at byte {at_byte}: cyclic include {path:?}"),
         });
     }
-    if stack.len() >= MAX_INCLUDE_DEPTH {
+    if state.stack.len() >= MAX_INCLUDE_DEPTH {
         return Err(MetadataError {
-            format,
+            format: edition.format,
             message: format!(
                 "publication at byte {at_byte}: include nesting exceeds {MAX_INCLUDE_DEPTH} levels"
             ),
         });
     }
-    let (_, body_start) = metadata::front_matter(raw_fragment)?;
-    let stripped = &raw_fragment[body_start..];
-    *total_bytes += stripped.len();
-    if *total_bytes > MAX_INCLUDE_BYTES {
+    state.total_bytes = state.total_bytes.saturating_add(raw_fragment.len());
+    if state.total_bytes > MAX_INCLUDE_BYTES {
         return Err(MetadataError {
-            format,
+            format: edition.format,
             message: format!("publication at byte {at_byte}: expanded includes exceed 4 MiB"),
         });
     }
-    stack.push(path.to_owned());
-    let (expanded, _) = expand_includes_segment(stripped, options, format, 0, stack, total_bytes)?;
-    stack.pop();
-    Ok(expanded.into_owned())
+    let body_start = if let Some(&cached) = state.fm_cache.get(path) {
+        cached
+    } else {
+        let (_, start) = metadata::front_matter(raw_fragment)?;
+        state.fm_cache.insert(path.to_owned(), start);
+        start
+    };
+    let stripped = &raw_fragment[body_start..];
+    state.stack.push(path.to_owned());
+    let expanded_res = expand_includes_segment(stripped, options, edition, 0, state);
+    state.stack.pop();
+    let expanded = expanded_res?;
+    let frag_edition = Edition {
+        parent: None,
+        start: 0,
+        ..*edition
+    };
+    let selected = select_with_protected(&expanded.text, &frag_edition, &expanded.protected)
+        .map_err(|err| MetadataError {
+            format: err.format,
+            message: format!("in included {path:?} at byte {at_byte}: {}", err.message),
+        })?;
+    Ok(selected.text.into_owned())
 }
 
 pub(crate) fn prepare<'a>(
@@ -764,7 +830,7 @@ pub(crate) fn prepare<'a>(
     let (metadata, start) = metadata::front_matter(source)?;
     let targets = resolve_targets(metadata.as_ref(), options);
     let edition = Edition::new(metadata.as_ref(), options, start, &targets);
-    let included = expand_includes(&source[start..], options, edition.format, start)?;
+    let included = expand_includes(&source[start..], options, &edition, start)?;
     let body = match included.text {
         Cow::Borrowed(text) => select(text, &edition)?,
         Cow::Owned(text) => {
@@ -772,13 +838,14 @@ pub(crate) fn prepare<'a>(
                 text: Cow::Owned(text),
                 spans: included.spans,
             };
-            let selected = select(
+            let selected = select_with_protected(
                 &base.text,
                 &Edition {
                     parent: Some(&base),
                     start: 0,
                     ..edition
                 },
+                &included.protected,
             )?;
             match selected.text {
                 Cow::Borrowed(_) => base,

@@ -172,6 +172,32 @@ pub struct SheetSpec {
     pub note: Option<String>,
 }
 
+const MAX_SHEET_DEPTH: usize = 8;
+
+fn validate_sheet_rows(rows: &[SheetRow], depth: usize) -> Result<(), String> {
+    if depth > MAX_SHEET_DEPTH {
+        return Err(format!("sheet nesting exceeds {MAX_SHEET_DEPTH} levels"));
+    }
+    for row in rows {
+        validate_sheet_cols(&row.cols, depth)?;
+    }
+    Ok(())
+}
+
+fn validate_sheet_cols(cols: &[SheetCol], depth: usize) -> Result<(), String> {
+    for col in cols {
+        if let Some(img) = &col.image
+            && !crate::inline::safe_url(img.src(), true)
+        {
+            return Err("sheet image URL uses an unsupported or unsafe scheme".into());
+        }
+        if !col.rows.is_empty() {
+            validate_sheet_rows(&col.rows, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
 /// Parse a `sheet`, `overview-sheet`, or `policy-sheet` YAML/JSON fence.
 pub fn parse_sheet_fence(raw: &str) -> Result<SheetSpec, String> {
     let val = parse_yaml(raw).map_err(|e| format!("invalid sheet YAML: {e}"))?;
@@ -184,6 +210,8 @@ pub fn parse_sheet_fence(raw: &str) -> Result<SheetSpec, String> {
     {
         return Err("sheet fence must declare at least one row, col, banner, or sidebar".into());
     }
+    validate_sheet_cols(&spec.cols, 0)?;
+    validate_sheet_rows(&spec.rows, 0)?;
     Ok(spec)
 }
 

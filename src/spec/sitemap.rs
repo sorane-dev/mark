@@ -69,10 +69,17 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     };
 
     let mut total_entries = 0usize;
+    let mut total_findings = 0usize;
     let mut hosts = BTreeSet::new();
     let mut seen_locs = BTreeSet::new();
     let mut findings = Vec::new();
     let mut row_entries = Vec::new();
+    let push_finding = |findings: &mut Vec<Finding>, total: &mut usize, finding: Finding| {
+        *total += 1;
+        if findings.len() < MAX_SPEC_ROWS {
+            findings.push(finding);
+        }
+    };
 
     for node in root
         .children()
@@ -105,42 +112,58 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
         let host = if loc.is_empty() {
             notes.push("missing <loc>".into());
-            findings.push(Finding {
-                title: "Missing <loc>".into(),
-                severity: Severity::High,
-                location: display_loc.clone(),
-                detail: format!("<{child_tag}> #{total_entries} is missing <loc>"),
-            });
+            push_finding(
+                &mut findings,
+                &mut total_findings,
+                Finding {
+                    title: "Missing <loc>".into(),
+                    severity: Severity::High,
+                    location: display_loc.clone(),
+                    detail: format!("<{child_tag}> #{total_entries} is missing <loc>"),
+                },
+            );
             None
         } else {
             let lower_loc = loc.to_ascii_lowercase();
             if lower_loc.starts_with("http://") {
                 notes.push("plaintext HTTP".into());
-                findings.push(Finding {
-                    title: "Plaintext HTTP URL".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: "Non-HTTPS URL in sitemap".into(),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    Finding {
+                        title: "Plaintext HTTP URL".into(),
+                        severity: Severity::Medium,
+                        location: display_loc.clone(),
+                        detail: "Non-HTTPS URL in sitemap".into(),
+                    },
+                );
             } else if !lower_loc.starts_with("https://") {
                 notes.push("non-absolute URL".into());
-                findings.push(Finding {
-                    title: "Non-absolute <loc> URL".into(),
-                    severity: Severity::High,
-                    location: display_loc.clone(),
-                    detail: format!(
-                        "Sitemap <loc> URL '{loc}' must start with https:// or http://"
-                    ),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    Finding {
+                        title: "Non-absolute <loc> URL".into(),
+                        severity: Severity::High,
+                        location: display_loc.clone(),
+                        detail: format!(
+                            "Sitemap <loc> URL '{loc}' must start with https:// or http://"
+                        ),
+                    },
+                );
             }
             if !seen_locs.insert(loc.clone()) {
                 notes.push("duplicate <loc>".into());
-                findings.push(Finding {
-                    title: "Duplicate <loc>".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: "Duplicate <loc> entry".into(),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    Finding {
+                        title: "Duplicate <loc>".into(),
+                        severity: Severity::Medium,
+                        location: display_loc.clone(),
+                        detail: "Duplicate <loc> entry".into(),
+                    },
+                );
             }
             extract_host(&loc).inspect(|h| {
                 hosts.insert(h.clone());
@@ -149,12 +172,16 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
         if !is_index && !changefreq.is_empty() && !is_valid_changefreq(&changefreq) {
             notes.push("invalid <changefreq>".into());
-            findings.push(Finding {
-                title: "Invalid <changefreq>".into(),
-                severity: Severity::Medium,
-                location: display_loc.clone(),
-                detail: format!("Unexpected <changefreq> value '{changefreq}'"),
-            });
+            push_finding(
+                &mut findings,
+                &mut total_findings,
+                Finding {
+                    title: "Invalid <changefreq>".into(),
+                    severity: Severity::Medium,
+                    location: display_loc.clone(),
+                    detail: format!("Unexpected <changefreq> value '{changefreq}'"),
+                },
+            );
         }
         if !is_index && !priority.is_empty() {
             let valid_prio = priority
@@ -162,12 +189,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 .is_ok_and(|p| p.is_finite() && (0.0..=1.0).contains(&p));
             if !valid_prio {
                 notes.push("invalid <priority>".into());
-                findings.push(Finding {
-                    title: "Invalid <priority>".into(),
-                    severity: Severity::Medium,
-                    location: display_loc.clone(),
-                    detail: format!("Sitemap <priority> '{priority}' must be between 0.0 and 1.0"),
-                });
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    Finding {
+                        title: "Invalid <priority>".into(),
+                        severity: Severity::Medium,
+                        location: display_loc.clone(),
+                        detail: format!(
+                            "Sitemap <priority> '{priority}' must be between 0.0 and 1.0"
+                        ),
+                    },
+                );
             }
         }
 
@@ -206,12 +239,16 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     if hosts.len() > 1 {
-        findings.push(Finding {
-            title: "Multiple hosts in sitemap".into(),
-            severity: Severity::Info,
-            location: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
-            detail: "Multiple hosts in single sitemap".into(),
-        });
+        push_finding(
+            &mut findings,
+            &mut total_findings,
+            Finding {
+                title: "Multiple hosts in sitemap".into(),
+                severity: Severity::Info,
+                location: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
+                detail: "Multiple hosts in single sitemap".into(),
+            },
+        );
     }
 
     let finding_entries: Vec<Entry> = findings
@@ -264,10 +301,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let kind_str = if is_index { "Sitemap index" } else { "URL set" };
     let entries_str = total_entries.to_string();
     let hosts_str = hosts.into_iter().collect::<Vec<_>>().join(", ");
-    let findings_str = if findings.is_empty() {
+    let findings_str = if total_findings == 0 {
         String::new()
     } else {
-        format!("{} issues", findings.len())
+        format!("{total_findings} issues")
     };
     let title = custom_title.unwrap_or_else(|| {
         if is_index {

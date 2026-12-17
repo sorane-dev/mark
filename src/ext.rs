@@ -289,35 +289,82 @@ mod disk_cache {
 
     impl FenceCache for DiskFenceCache {
         fn get(&mut self, key: &str) -> Option<String> {
+            use std::io::Read as _;
+
             if !is_safe_cache_key(key) {
                 self.misses += 1;
                 return None;
             }
-            let (_, path) = cache_entry_paths(&self.root, key);
-            if let Ok(meta) = fs::metadata(&path)
+            let (dir, path) = cache_entry_paths(&self.root, key);
+            if fs::symlink_metadata(&self.root)
+                .map(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+                .unwrap_or(true)
+                || fs::symlink_metadata(&dir)
+                    .map(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+                    .unwrap_or(true)
+            {
+                self.misses += 1;
+                return None;
+            }
+            if let Ok(meta) = fs::symlink_metadata(&path)
+                && !meta.file_type().is_symlink()
                 && meta.is_file()
                 && meta.len() <= MAX_CACHE_ENTRY_BYTES as u64
-                && let Ok(html) = fs::read_to_string(&path)
+                && let Ok(file) = fs::File::open(&path)
+                && let Ok(file_meta) = file.metadata()
+                && file_meta.is_file()
+                && file_meta.len() <= MAX_CACHE_ENTRY_BYTES as u64
             {
-                self.hits += 1;
-                Some(html)
-            } else {
-                self.misses += 1;
-                None
+                let mut buf = Vec::with_capacity(file_meta.len() as usize);
+                if file
+                    .take(MAX_CACHE_ENTRY_BYTES as u64 + 1)
+                    .read_to_end(&mut buf)
+                    .is_ok()
+                    && buf.len() <= MAX_CACHE_ENTRY_BYTES
+                    && let Ok(html) = String::from_utf8(buf)
+                {
+                    self.hits += 1;
+                    return Some(html);
+                }
             }
+            self.misses += 1;
+            None
         }
 
         fn insert(&mut self, key: String, html: String) {
+            use std::io::Write as _;
+
             if !is_safe_cache_key(&key) || html.len() > MAX_CACHE_ENTRY_BYTES {
+                return;
+            }
+            if fs::symlink_metadata(&self.root)
+                .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+            {
                 return;
             }
             let (dir, dest) = cache_entry_paths(&self.root, &key);
             if fs::create_dir_all(&dir).is_err() {
                 return;
             }
+            if fs::symlink_metadata(&dir)
+                .map(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+                .unwrap_or(true)
+                || fs::symlink_metadata(&dest).is_ok_and(|meta| meta.file_type().is_symlink())
+            {
+                return;
+            }
             let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
             let tmp = dir.join(format!("{key}.{}.{seq}.tmp", std::process::id()));
-            if fs::write(&tmp, html.as_bytes()).is_ok() {
+            let written = (|| -> std::io::Result<()> {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)?;
+                file.write_all(html.as_bytes())?;
+                file.flush()?;
+                Ok(())
+            })();
+            if written.is_ok() {
                 if fs::rename(&tmp, &dest).is_err() {
                     let _ = fs::remove_file(&tmp);
                 }

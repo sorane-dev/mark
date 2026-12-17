@@ -26,6 +26,8 @@ pub(crate) use attrs::table;
 pub(crate) use attrs::{attribute, catalog_title, nonempty_attr, uint_attr};
 use link::render_link;
 use qr::qr;
+#[cfg(feature = "browser-mockups")]
+pub(crate) use svg::has_external_css_url;
 pub(crate) use svg::{parse_xml, validate_svg};
 use svg::{svg_bytes, validate_user_svg};
 

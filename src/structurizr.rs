@@ -231,8 +231,10 @@ fn looks_like_structurizr_dsl(source: &str) -> bool {
         if t.is_empty() || t.starts_with("//") || t.starts_with('#') {
             continue;
         }
-        return t.len() >= 9
-            && t[..9].eq_ignore_ascii_case("workspace")
+        return t
+            .as_bytes()
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"workspace"))
             && t[9..]
                 .chars()
                 .next()
@@ -506,6 +508,7 @@ fn contains_db_keyword(text: &str) -> bool {
 fn contrast_ink(hex: &str) -> &'static str {
     if let Some(body) = hex.strip_prefix('#')
         && body.len() == 6
+        && body.is_ascii()
         && let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&body[0..2], 16),
             u8::from_str_radix(&body[2..4], 16),

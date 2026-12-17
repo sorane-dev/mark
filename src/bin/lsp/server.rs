@@ -60,6 +60,16 @@ impl Server {
         let Some(method) = msg.get("method").and_then(Value::as_str) else {
             return Vec::new();
         };
+        if self.shutting_down && method != "exit" {
+            return match id {
+                Some(req_id) => vec![json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": { "code": -32600, "message": "server is shutting down" }
+                })],
+                None => Vec::new(),
+            };
+        }
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
         match method {

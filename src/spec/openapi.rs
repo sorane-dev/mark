@@ -24,6 +24,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     let mut rows = Vec::new();
     let mut op_entries = Vec::new();
     let mut details = String::new();
+    let mut total_detail_rows = 0usize;
     for (path, methods) in entries(&root["paths"]) {
         let methods = local_target(methods, &root).unwrap_or(methods);
         for (method, operation) in entries(methods) {
@@ -91,6 +92,10 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                             repr(security),
                         ]);
                     }
+                }
+                total_detail_rows += params.len() + response_rows.len() + request_rows.len();
+                if total_detail_rows > MAX_SPEC_ROWS * 4 {
+                    return Err("OpenAPI preview exceeds 4096 operation detail entries".into());
                 }
 
                 if selected.is_some() && layout == Layout::Table {
@@ -275,6 +280,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                 && !schemas.is_empty()
             {
                 let mut schema_entries = Vec::new();
+                let mut total_schema_props = 0usize;
                 for (name, schema_val) in schemas {
                     if schema_entries.len() >= MAX_SPEC_ROWS {
                         break;
@@ -287,6 +293,10 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                         format!("{name} ({kind})")
                     };
                     let props = collect_schema_properties(target, &root, MAX_SPEC_ROWS)?;
+                    total_schema_props += props.len().max(1);
+                    if total_schema_props > MAX_SPEC_ROWS * 4 {
+                        return Err("OpenAPI preview exceeds 4096 schema properties".into());
+                    }
                     let prop_fields = if props.is_empty() {
                         let constraints = schema_constraints(schema_val, target);
                         if constraints.is_empty() {

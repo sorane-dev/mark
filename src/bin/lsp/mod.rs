@@ -125,7 +125,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     }
     if let Some(loaded_cfg) = loaded.as_ref() {
         for raw_path in &loaded_cfg.config.vars_files {
-            let vars_path = loaded_cfg.resolve_path(raw_path);
+            let vars_path = loaded_cfg
+                .resolve_confined_path(raw_path)
+                .map_err(|err| -> Box<dyn Error> { err })?;
             crate::project_config::load_vars_file(&vars_path, &mut render_options.vars)
                 .map_err(|err| -> Box<dyn Error> { err })?;
         }
@@ -134,15 +136,21 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         crate::project_config::load_vars_file(vars_path, &mut render_options.vars)
             .map_err(|err| -> Box<dyn Error> { err })?;
     }
-    let eff_include_dir = include_dir.or_else(|| {
-        loaded.as_ref().and_then(|loaded_cfg| {
-            loaded_cfg
-                .config
-                .include_dir
-                .as_deref()
-                .map(|dir| loaded_cfg.resolve_path(dir))
-        })
-    });
+    let eff_include_dir = match include_dir {
+        Some(dir) => Some(dir),
+        None => loaded
+            .as_ref()
+            .and_then(|loaded_cfg| {
+                loaded_cfg
+                    .config
+                    .include_dir
+                    .as_deref()
+                    .map(|d| (loaded_cfg, d))
+            })
+            .map(|(loaded_cfg, d)| loaded_cfg.resolve_confined_path(d))
+            .transpose()
+            .map_err(|err| -> Box<dyn Error> { err })?,
+    };
     if let Some(dir) = &eff_include_dir
         && dir.is_dir()
     {
@@ -159,12 +167,24 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     let mut writer = BufWriter::new(stdout.lock());
     let mut server = Server::new(render_options, lint_options);
 
-    while let Some(message) = protocol::read_message(&mut reader)? {
-        for outgoing in server.handle_message(message) {
-            protocol::write_message(&mut writer, &outgoing)?;
-        }
-        if let Some(code) = server.exit_code {
-            return Ok(code);
+    while let Some(msg) = protocol::read_message(&mut reader)? {
+        match msg {
+            protocol::IncomingMessage::ParseError(message) => {
+                let err = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": message }
+                });
+                protocol::write_message(&mut writer, &err)?;
+            }
+            protocol::IncomingMessage::Valid(message) => {
+                for outgoing in server.handle_message(message) {
+                    protocol::write_message(&mut writer, &outgoing)?;
+                }
+                if let Some(code) = server.exit_code {
+                    return Ok(code);
+                }
+            }
         }
     }
 

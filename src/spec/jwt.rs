@@ -71,6 +71,10 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
     for (key, value) in &header_map {
         let shown = if redacted_claims.iter().any(|r| r == key) {
             "<redacted>".to_owned()
+        } else if key == "jwk" && value.is_object() {
+            let mut sanitized = value.clone();
+            redact_jwk_object(&mut sanitized);
+            repr(&sanitized)
         } else {
             repr(value)
         };
@@ -126,17 +130,36 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
         });
     }
 
+    let is_redacted = |claim: &str| redacted_claims.contains(&claim);
     let lifetime = match (nbf.or(iat), exp) {
-        (Some(start), Some(end)) if end > start => format_duration(end - start),
+        (Some(start), Some(end)) if end > start => {
+            format_duration(i128::from(end) - i128::from(start))
+        }
         _ => String::new(),
     };
-    let alg_label = alg.unwrap_or_else(|| "missing".into());
-    let typ_label = header_map
-        .get("typ")
-        .and_then(Value::as_str)
-        .unwrap_or("JWT")
-        .to_owned();
-    let sub_label = payload_map.get("sub").map(repr).unwrap_or_default();
+    let alg_label = if is_redacted("alg") {
+        "<redacted>".into()
+    } else {
+        alg.unwrap_or_else(|| "missing".into())
+    };
+    let typ_label = if is_redacted("typ") {
+        "<redacted>".into()
+    } else {
+        header_map
+            .get("typ")
+            .and_then(Value::as_str)
+            .unwrap_or("JWT")
+            .to_owned()
+    };
+    let sub_label = if is_redacted("sub") {
+        if payload_map.contains_key("sub") {
+            "<redacted>".into()
+        } else {
+            String::new()
+        }
+    } else {
+        payload_map.get("sub").map(repr).unwrap_or_default()
+    };
     let sig_label = if signature_present {
         "Present (unverified)"
     } else {
@@ -321,11 +344,21 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
         "Public parameters only"
     };
 
+    let redacted_source;
+    let (disclosed_source, effective_lang) = if redacted_any {
+        let mut sanitized = root.clone();
+        redact_jwks_value(&mut sanitized);
+        redacted_source = serde_json::to_string_pretty(&sanitized).unwrap_or_else(|_| "{}".into());
+        (redacted_source.as_str(), "json")
+    } else {
+        (source, src_lang)
+    };
+
     let config = RenderConfig {
         prefix: "spec",
         title: &title,
-        source,
-        source_lang: src_lang,
+        source: disclosed_source,
+        source_lang: effective_lang,
         source_label: source_label_for_lang("jwks"),
         include_source,
     };
@@ -338,6 +371,28 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
     Ok(render_disclosure_view(
         layout, &config, &overview, &sections,
     ))
+}
+
+fn redact_jwk_object(value: &mut Value) {
+    if let Some(map) = value.as_object_mut() {
+        for &field in REDACTED_JWK_FIELDS {
+            if let Some(slot) = map.get_mut(field)
+                && !slot.is_null()
+            {
+                *slot = Value::String("<redacted>".into());
+            }
+        }
+    }
+}
+
+fn redact_jwks_value(root: &mut Value) {
+    if let Some(keys) = root.get_mut("keys").and_then(Value::as_array_mut) {
+        for key in keys {
+            redact_jwk_object(key);
+        }
+    } else {
+        redact_jwk_object(root);
+    }
 }
 
 struct ParsedJwtInput {
@@ -353,7 +408,11 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
         return Err("expected a compact JWT or structured header/payload mapping".into());
     }
 
-    let unbearer = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+    let unbearer = if trimmed
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bearer "))
+    {
         trimmed[7..].trim()
     } else {
         trimmed
@@ -446,7 +505,7 @@ fn claim_i64(value: Option<&Value>) -> Option<i64> {
         .or_else(|| val.as_u64().and_then(|u| i64::try_from(u).ok()))
 }
 
-fn format_duration(mut secs: i64) -> String {
+fn format_duration(mut secs: i128) -> String {
     let days = secs / 86_400;
     secs %= 86_400;
     let hours = secs / 3_600;

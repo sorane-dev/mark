@@ -543,9 +543,10 @@ fn is_markdown_path(path: &str) -> bool {
 }
 
 fn strip_markdown_ext(path: &str) -> &str {
-    if path.len() >= 9 && path[path.len() - 9..].eq_ignore_ascii_case(".markdown") {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 9 && bytes[bytes.len() - 9..].eq_ignore_ascii_case(b".markdown") {
         &path[..path.len() - 9]
-    } else if path.len() >= 3 && path[path.len() - 3..].eq_ignore_ascii_case(".md") {
+    } else if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
         &path[..path.len() - 3]
     } else {
         path

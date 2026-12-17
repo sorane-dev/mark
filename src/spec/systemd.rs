@@ -395,6 +395,12 @@ fn is_systemd_truthy(val: &str) -> bool {
     )
 }
 
+struct EnvToken {
+    raw: String,
+    unquoted: String,
+    outer_quote: Option<char>,
+}
+
 fn mask_environment_assignments(raw: &str, mask: bool, masked_count: &mut usize) -> (String, bool) {
     let tokens = split_quoted_tokens(raw);
     if tokens.is_empty() {
@@ -402,37 +408,31 @@ fn mask_environment_assignments(raw: &str, mask: bool, masked_count: &mut usize)
     }
     let mut out = Vec::with_capacity(tokens.len());
     let mut any_secret = false;
-    for (tok, was_quoted) in tokens {
-        if let Some((k, v)) = tok.split_once('=') {
+    for tok in tokens {
+        if let Some((k, v)) = tok.unquoted.split_once('=') {
             let (masked_v, sensitive) = mask_secret_if_sensitive(k.trim(), v.trim(), true);
             if sensitive {
                 any_secret = true;
-                let shown_v = if mask {
+                if mask {
                     *masked_count += 1;
-                    masked_v
+                    match tok.outer_quote {
+                        Some(q) => out.push(format!("{q}{k}={masked_v}{q}")),
+                        None => out.push(format!("{k}={masked_v}")),
+                    }
                 } else {
-                    v.to_owned()
-                };
-                if was_quoted {
-                    out.push(format!("\"{k}={shown_v}\""));
-                } else {
-                    out.push(format!("{k}={shown_v}"));
+                    out.push(tok.raw);
                 }
-            } else if was_quoted {
-                out.push(format!("\"{tok}\""));
             } else {
-                out.push(tok);
+                out.push(tok.raw);
             }
-        } else if was_quoted {
-            out.push(format!("\"{tok}\""));
         } else {
-            out.push(tok);
+            out.push(tok.raw);
         }
     }
     (out.join(" "), any_secret)
 }
 
-fn split_quoted_tokens(input: &str) -> Vec<(String, bool)> {
+fn split_quoted_tokens(input: &str) -> Vec<EnvToken> {
     let mut out = Vec::new();
     let mut chars = input.chars().peekable();
     while let Some(&ch) = chars.peek() {
@@ -440,32 +440,58 @@ fn split_quoted_tokens(input: &str) -> Vec<(String, bool)> {
             chars.next();
             continue;
         }
-        if ch == '"' {
-            chars.next();
-            let mut buf = String::new();
-            while let Some(c) = chars.next() {
-                if c == '\\' {
-                    if let Some(esc) = chars.next() {
-                        buf.push(esc);
-                    }
-                } else if c == '"' {
-                    break;
-                } else {
-                    buf.push(c);
-                }
-            }
-            out.push((buf, true));
+        let mut raw = String::new();
+        let mut unquoted = String::new();
+        let mut quote: Option<char> = None;
+        let outer_quote = if (ch == '"' || ch == '\'') && chars.clone().nth(1).is_some() {
+            Some(ch)
         } else {
-            let mut buf = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() {
-                    break;
-                }
-                buf.push(c);
-                chars.next();
+            None
+        };
+        let mut first = true;
+        let mut ended_with_outer_quote = false;
+        while let Some(&c) = chars.peek() {
+            if quote.is_none() && c.is_whitespace() {
+                break;
             }
-            out.push((buf, false));
+            chars.next();
+            raw.push(c);
+            match quote {
+                Some(q) if c == q => {
+                    quote = None;
+                    if !first && chars.peek().is_none_or(|n| n.is_whitespace()) {
+                        ended_with_outer_quote = true;
+                    }
+                }
+                Some('"') if c == '\\' => {
+                    if let Some(esc) = chars.next() {
+                        raw.push(esc);
+                        unquoted.push(esc);
+                    }
+                }
+                Some(_) => unquoted.push(c),
+                None if c == '"' || c == '\'' => {
+                    quote = Some(c);
+                }
+                None if c == '\\' => {
+                    if let Some(esc) = chars.next() {
+                        raw.push(esc);
+                        unquoted.push(esc);
+                    }
+                }
+                None => unquoted.push(c),
+            }
+            first = false;
         }
+        out.push(EnvToken {
+            raw,
+            unquoted,
+            outer_quote: if ended_with_outer_quote {
+                outer_quote
+            } else {
+                None
+            },
+        });
     }
     out
 }

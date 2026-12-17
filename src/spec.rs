@@ -191,7 +191,8 @@ pub(crate) fn join_nonempty(parts: &[&str], sep: &str) -> String {
 }
 
 pub(crate) fn schema_type(schema: &Value, root: &Value) -> String {
-    schema_type_depth(schema, root, 0, &mut Vec::new())
+    let mut budget = 256usize;
+    schema_type_depth(schema, root, 0, &mut Vec::new(), &mut budget)
 }
 
 fn schema_type_depth(
@@ -199,7 +200,12 @@ fn schema_type_depth(
     root: &Value,
     depth: usize,
     visited: &mut Vec<String>,
+    budget: &mut usize,
 ) -> String {
+    if *budget == 0 {
+        return "...".into();
+    }
+    *budget -= 1;
     if depth >= 8 {
         return repr(&schema["type"]);
     }
@@ -209,11 +215,11 @@ fn schema_type_depth(
         }
         if let Some(target) = local_target(schema, root) {
             visited.push(reference.to_owned());
-            let direct = direct_schema_type(schema, root, depth, visited);
+            let direct = direct_schema_type(schema, root, depth, visited, budget);
             let mut kind = if !direct.is_empty() {
                 direct
             } else {
-                schema_type_depth(target, root, depth + 1, visited)
+                schema_type_depth(target, root, depth + 1, visited, budget)
             };
             visited.pop();
             if schema["nullable"].as_bool() == Some(true)
@@ -228,7 +234,7 @@ fn schema_type_depth(
         }
         return reference.to_owned();
     }
-    direct_schema_type(schema, root, depth, visited)
+    direct_schema_type(schema, root, depth, visited, budget)
 }
 
 fn direct_schema_type(
@@ -236,10 +242,14 @@ fn direct_schema_type(
     root: &Value,
     depth: usize,
     visited: &mut Vec<String>,
+    budget: &mut usize,
 ) -> String {
+    if *budget == 0 {
+        return "...".into();
+    }
     let mut base = match schema.get("type") {
         Some(Value::String(kind)) if kind == "array" => {
-            format_array_type(schema, root, depth, visited)
+            format_array_type(schema, root, depth, visited, budget)
         }
         Some(Value::String(kind)) => {
             let fmt = text(&schema["format"]);
@@ -259,9 +269,10 @@ fn direct_schema_type(
             kinds
                 .iter()
                 .filter_map(Value::as_str)
+                .take(32)
                 .map(|kind| {
                     if kind == "array" {
-                        format_array_type(schema, root, depth, visited)
+                        format_array_type(schema, root, depth + 1, visited, budget)
                     } else if kind != "null" && !fmt.is_empty() && non_null_count == 1 {
                         format!("{kind} ({fmt})")
                     } else {
@@ -272,17 +283,18 @@ fn direct_schema_type(
                 .join(" | ")
         }
         _ => {
-            let mut combined = combinator_type(&schema["oneOf"], " | ", root, depth, visited);
+            let mut combined =
+                combinator_type(&schema["oneOf"], " | ", root, depth, visited, budget);
             if combined.is_empty() {
-                combined = combinator_type(&schema["anyOf"], " | ", root, depth, visited);
+                combined = combinator_type(&schema["anyOf"], " | ", root, depth, visited, budget);
             }
             if combined.is_empty() {
-                combined = combinator_type(&schema["allOf"], " & ", root, depth, visited);
+                combined = combinator_type(&schema["allOf"], " & ", root, depth, visited, budget);
             }
             if !combined.is_empty() {
                 combined
             } else if schema["items"].is_object() || schema["items"].is_array() {
-                format_array_type(schema, root, depth, visited)
+                format_array_type(schema, root, depth, visited, budget)
             } else if schema["properties"].is_object()
                 || schema
                     .get("additionalProperties")
@@ -310,18 +322,25 @@ fn format_array_type(
     root: &Value,
     depth: usize,
     visited: &mut Vec<String>,
+    budget: &mut usize,
 ) -> String {
     if schema["items"].is_object() {
-        let item = schema_type_depth(&schema["items"], root, depth + 1, visited);
+        let item = schema_type_depth(&schema["items"], root, depth + 1, visited, budget);
         if !item.is_empty() {
             return format!("array<{item}>");
         }
     } else if let Some(tuple_items) = schema["items"].as_array() {
-        let parts = tuple_items
-            .iter()
-            .map(|item| schema_type_depth(item, root, depth + 1, visited))
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
+        let mut parts = Vec::new();
+        for item in tuple_items.iter().take(32) {
+            if *budget == 0 {
+                parts.push("...".into());
+                break;
+            }
+            let formatted = schema_type_depth(item, root, depth + 1, visited, budget);
+            if !formatted.is_empty() {
+                parts.push(formatted);
+            }
+        }
         if !parts.is_empty() {
             return format!("array<[{}]>", parts.join(", "));
         }
@@ -335,12 +354,20 @@ fn combinator_type(
     root: &Value,
     depth: usize,
     visited: &mut Vec<String>,
+    budget: &mut usize,
 ) -> String {
-    items(variants)
-        .map(|variant| schema_type_depth(variant, root, depth + 1, visited))
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(sep)
+    let mut parts = Vec::new();
+    for variant in items(variants).take(32) {
+        if *budget == 0 {
+            parts.push("...".into());
+            break;
+        }
+        let formatted = schema_type_depth(variant, root, depth + 1, visited, budget);
+        if !formatted.is_empty() {
+            parts.push(formatted);
+        }
+    }
+    parts.join(sep)
 }
 
 pub(crate) fn schema_constraints(schema: &Value, target: &Value) -> String {

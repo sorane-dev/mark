@@ -2,6 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const MAX_SVG_USE_EXPAND: usize = 256;
+const MAX_SVG_EXPANDED_NODES: usize = 16_384;
+
 pub(crate) fn parse_xml(
     source: &str,
     nodes_limit: u32,
@@ -24,13 +30,10 @@ pub(crate) fn validate_svg(svg: &str) -> Result<(), &'static str> {
         return Err("diagram image exceeds 1 MiB");
     }
     let document = parse_xml(svg, 32_768).map_err(|_| "renderer returned invalid SVG")?;
-    if !document
-        .root_element()
-        .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
-    {
+    if !document.root_element().has_tag_name((SVG_NS, "svg")) {
         return Err("renderer did not return an SVG root");
     }
-    Ok(())
+    validate_svg_document(&document, true).map_err(|_| "renderer SVG contains disallowed content")
 }
 
 pub(super) fn validate_user_svg(svg: &str) -> Result<(), String> {
@@ -38,80 +41,303 @@ pub(super) fn validate_user_svg(svg: &str) -> Result<(), String> {
         return Err("diagram image exceeds 1 MiB".into());
     }
     let document = parse_xml(svg, 8_192).map_err(|_| "invalid SVG")?;
-    if !document
-        .root_element()
-        .has_tag_name(("http://www.w3.org/2000/svg", "svg"))
-    {
+    if !document.root_element().has_tag_name((SVG_NS, "svg")) {
         return Err("SVG fence requires an <svg> root element".into());
     }
+    validate_svg_document(&document, false)
+}
+
+fn validate_svg_document(
+    document: &roxmltree::Document<'_>,
+    allow_renderer_features: bool,
+) -> Result<(), String> {
     let mut ids = HashMap::new();
     let mut uses = Vec::new();
-    for node in document.descendants().filter(roxmltree::Node::is_element) {
-        let tag = node.tag_name().name();
-        if matches!(
-            tag.to_ascii_lowercase().as_str(),
-            "script" | "foreignobject" | "iframe" | "object" | "embed" | "handler" | "listener"
-        ) {
-            return Err(format!("SVG element <{tag}> is not allowed"));
+    let use_limit = if allow_renderer_features { 512 } else { 64 };
+
+    for node in document.descendants() {
+        if node.is_pi() {
+            return Err("SVG processing instructions are not allowed".into());
         }
-        if tag.eq_ignore_ascii_case("style") {
+        if !node.is_element() {
+            continue;
+        }
+        let tag = node.tag_name().name();
+        let lower_tag = tag.to_ascii_lowercase();
+        let inside_foreign_object = allow_renderer_features
+            && !lower_tag.eq("foreignobject")
+            && node.ancestors().skip(1).any(|a| {
+                a.is_element() && a.tag_name().name().eq_ignore_ascii_case("foreignObject")
+            });
+
+        if inside_foreign_object {
+            if !matches!(
+                node.tag_name().namespace(),
+                Some(XHTML_NS) | Some(SVG_NS) | None
+            ) {
+                return Err("SVG foreignObject element uses an unsupported namespace".into());
+            }
+            if !is_safe_foreign_object_tag(&lower_tag) {
+                return Err(format!("SVG foreignObject element <{tag}> is not allowed"));
+            }
+        } else {
+            if node.tag_name().namespace() != Some(SVG_NS) {
+                return Err("SVG elements must use the SVG namespace".into());
+            }
+            if is_disallowed_svg_tag(&lower_tag, allow_renderer_features) {
+                return Err(format!("SVG element <{tag}> is not allowed"));
+            }
+        }
+
+        if !inside_foreign_object && lower_tag == "style" {
+            if node.children().any(|child| child.is_element()) {
+                return Err("SVG <style> cannot contain child elements".into());
+            }
             let css: String = node
                 .children()
                 .filter(|child| child.is_text())
                 .filter_map(|child| child.text())
                 .collect();
-            if css.to_ascii_lowercase().contains("@import") || has_external_css_url(&css) {
+            if has_external_css_url(&css) {
                 return Err("SVG <style> cannot reference external resources".into());
             }
         }
+
         for attr in node.attributes() {
             let name = attr.name();
-            if name.len() >= 2 && name[..2].eq_ignore_ascii_case("on") {
+            if name
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"on"))
+            {
                 return Err("SVG event handler attributes are not allowed".into());
             }
-            let value = attr.value();
-            if name.eq_ignore_ascii_case("href") && !value.trim().starts_with('#') {
-                return Err("SVG href attributes must target local fragment IDs".into());
+            let lower_name = name.to_ascii_lowercase();
+            if matches!(
+                lower_name.as_str(),
+                "src" | "srcset" | "action" | "formaction" | "poster" | "data" | "codebase"
+            ) || (lower_name == "base" && attr.namespace() == Some(XML_NS))
+            {
+                return Err(format!("SVG attribute {name} is not allowed"));
             }
-            if has_external_css_url(value) {
+            let value = attr.value();
+            if lower_name == "href" {
+                let allow_http = allow_renderer_features && lower_tag == "a";
+                if !is_allowed_svg_url(value, allow_http) {
+                    return Err("SVG href attribute uses an unsupported target".into());
+                }
+            } else if has_external_css_url(value) {
                 return Err("SVG url() references must target local fragment IDs".into());
             }
         }
+
         if let Some(id) = node
             .attribute("id")
-            .or_else(|| node.attribute(("http://www.w3.org/XML/1998/namespace", "id")))
+            .or_else(|| node.attribute((XML_NS, "id")))
             .filter(|id| !id.is_empty())
         {
             ids.entry(id).or_insert(node);
         }
-        if tag.eq_ignore_ascii_case("use") {
+        if !inside_foreign_object && lower_tag == "use" {
             uses.push(node);
-            if uses.len() > 64 {
-                return Err("SVG contains more than 64 <use> elements".into());
+            if uses.len() > use_limit {
+                return Err(format!("SVG contains more than {use_limit} <use> elements"));
             }
         }
     }
-    let mut budget = 256usize;
+
+    let mut use_budget = MAX_SVG_USE_EXPAND;
+    let mut node_budget = MAX_SVG_EXPANDED_NODES;
     let mut visiting = HashSet::new();
     for use_node in uses {
-        check_svg_use(use_node, &ids, &mut visiting, &mut budget)?;
+        check_svg_use(
+            use_node,
+            &ids,
+            &mut visiting,
+            &mut use_budget,
+            &mut node_budget,
+        )?;
     }
     Ok(())
 }
 
-fn has_external_css_url(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    while let Some(pos) = rest.find("url(") {
-        let after = rest[pos + 4..].trim_start();
-        let target = after
-            .strip_prefix(['\'', '"'])
-            .unwrap_or(after)
-            .trim_start();
-        if !target.starts_with('#') {
-            return true;
+fn is_disallowed_svg_tag(lower_tag: &str, allow_foreign_object: bool) -> bool {
+    if lower_tag == "foreignobject" {
+        return !allow_foreign_object;
+    }
+    matches!(
+        lower_tag,
+        "script"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "handler"
+            | "listener"
+            | "set"
+            | "animate"
+            | "animatetransform"
+            | "animatemotion"
+            | "animatecolor"
+            | "mpath"
+            | "feimage"
+            | "meta"
+            | "base"
+            | "link"
+            | "audio"
+            | "video"
+            | "canvas"
+    )
+}
+
+fn is_safe_foreign_object_tag(lower_tag: &str) -> bool {
+    matches!(
+        lower_tag,
+        "body"
+            | "div"
+            | "span"
+            | "p"
+            | "br"
+            | "b"
+            | "i"
+            | "em"
+            | "strong"
+            | "code"
+            | "pre"
+            | "small"
+            | "sub"
+            | "sup"
+            | "ul"
+            | "ol"
+            | "li"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "hr"
+            | "kbd"
+            | "mark"
+            | "s"
+            | "u"
+            | "table"
+            | "thead"
+            | "tbody"
+            | "tr"
+            | "th"
+            | "td"
+            | "a"
+    )
+}
+
+fn is_allowed_svg_url(value: &str, allow_http_urls: bool) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    if trimmed.starts_with('#') {
+        return true;
+    }
+    allow_http_urls
+        && (trimmed
+            .as_bytes()
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+            || trimmed
+                .as_bytes()
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case(b"https://")))
+}
+
+pub(crate) fn has_external_css_url(text: &str) -> bool {
+    let mut input = cssparser::ParserInput::new(text);
+    let mut parser = cssparser::Parser::new(&mut input);
+    scan_css_tokens(&mut parser, false, 0)
+}
+
+fn scan_css_tokens<'i, 't>(
+    parser: &mut cssparser::Parser<'i, 't>,
+    in_image_set: bool,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    while let Ok(token) = parser.next() {
+        match token {
+            cssparser::Token::AtKeyword(kw) if kw.eq_ignore_ascii_case("import") => {
+                return true;
+            }
+            cssparser::Token::BadUrl(_) => return true,
+            cssparser::Token::UnquotedUrl(url) => {
+                if !is_allowed_svg_url(url.as_ref(), false) {
+                    return true;
+                }
+            }
+            cssparser::Token::QuotedString(s) if in_image_set => {
+                if !is_allowed_svg_url(s.as_ref(), false) {
+                    return true;
+                }
+            }
+            cssparser::Token::Function(name) => {
+                if name.eq_ignore_ascii_case("expression") {
+                    return true;
+                }
+                if name.eq_ignore_ascii_case("url") || name.eq_ignore_ascii_case("src") {
+                    let bad = parser.parse_nested_block(|nested| {
+                        let mut saw_url = false;
+                        while let Ok(inner) = nested.next() {
+                            match inner {
+                                cssparser::Token::QuotedString(s) if !saw_url => {
+                                    saw_url = true;
+                                    if !is_allowed_svg_url(s.as_ref(), false) {
+                                        return Ok::<bool, cssparser::ParseError<'i, ()>>(true);
+                                    }
+                                }
+                                _ => return Ok(true),
+                            }
+                        }
+                        Ok(!saw_url)
+                    });
+                    if !matches!(bad, Ok(false)) {
+                        return true;
+                    }
+                } else {
+                    let nested_image_set = in_image_set
+                        || name.eq_ignore_ascii_case("image-set")
+                        || name.eq_ignore_ascii_case("-webkit-image-set")
+                        || name.eq_ignore_ascii_case("image");
+                    let bad = parser.parse_nested_block(|nested| {
+                        Ok::<bool, cssparser::ParseError<'i, ()>>(scan_css_tokens(
+                            nested,
+                            nested_image_set,
+                            depth + 1,
+                        ))
+                    });
+                    if !matches!(bad, Ok(false)) {
+                        return true;
+                    }
+                }
+            }
+            cssparser::Token::ParenthesisBlock
+            | cssparser::Token::SquareBracketBlock
+            | cssparser::Token::CurlyBracketBlock => {
+                let bad = parser.parse_nested_block(|nested| {
+                    Ok::<bool, cssparser::ParseError<'i, ()>>(scan_css_tokens(
+                        nested,
+                        in_image_set,
+                        depth + 1,
+                    ))
+                });
+                if !matches!(bad, Ok(false)) {
+                    return true;
+                }
+            }
+            _ => {}
         }
-        rest = &rest[pos + 4..];
     }
     false
 }
@@ -120,30 +346,41 @@ fn check_svg_use<'a>(
     use_node: roxmltree::Node<'a, 'a>,
     ids: &HashMap<&'a str, roxmltree::Node<'a, 'a>>,
     visiting: &mut HashSet<roxmltree::NodeId>,
-    budget: &mut usize,
+    use_budget: &mut usize,
+    node_budget: &mut usize,
 ) -> Result<(), String> {
-    *budget = budget
+    *use_budget = use_budget
         .checked_sub(1)
-        .ok_or("SVG <use> expansion exceeds 256 elements")?;
-    let Some(target_id) = use_node
+        .ok_or_else(|| format!("SVG <use> expansion exceeds {MAX_SVG_USE_EXPAND} elements"))?;
+    *node_budget = node_budget
+        .checked_sub(1)
+        .ok_or_else(|| format!("SVG <use> expansion exceeds {MAX_SVG_EXPANDED_NODES} nodes"))?;
+    let mut targets = Vec::new();
+    for attr in use_node
         .attributes()
-        .find(|attr| attr.name().eq_ignore_ascii_case("href"))
-        .and_then(|attr| attr.value().trim().strip_prefix('#'))
-    else {
-        return Ok(());
-    };
-    let Some(&target) = ids.get(target_id) else {
-        return Ok(());
-    };
-    if !visiting.insert(target.id()) {
-        return Err("SVG contains cyclic <use> references".into());
-    }
-    for desc in target
-        .descendants()
-        .filter(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case("use"))
+        .filter(|attr| attr.name().eq_ignore_ascii_case("href"))
     {
-        check_svg_use(desc, ids, visiting, budget)?;
+        let Some(target_id) = attr.value().trim().strip_prefix('#') else {
+            return Err("SVG href attribute uses an unsupported target".into());
+        };
+        if let Some(&target) = ids.get(target_id) {
+            targets.push(target);
+        }
     }
-    visiting.remove(&target.id());
+    for target in targets {
+        if !visiting.insert(target.id()) {
+            return Err("SVG contains cyclic <use> references".into());
+        }
+        for desc in target.descendants().skip(1).filter(|n| n.is_element()) {
+            if desc.tag_name().name().eq_ignore_ascii_case("use") {
+                check_svg_use(desc, ids, visiting, use_budget, node_budget)?;
+            } else {
+                *node_budget = node_budget.checked_sub(1).ok_or_else(|| {
+                    format!("SVG <use> expansion exceeds {MAX_SVG_EXPANDED_NODES} nodes")
+                })?;
+            }
+        }
+        visiting.remove(&target.id());
+    }
     Ok(())
 }

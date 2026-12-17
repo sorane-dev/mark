@@ -77,6 +77,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 rules_catalog
                     .entry(id.to_owned())
                     .or_insert((name, default_level, desc, help));
+                if rules_catalog.len() > MAX_SPEC_ROWS {
+                    return Err("SARIF preview exceeds 1024 rules".into());
+                }
             }
         }
 

@@ -25,6 +25,60 @@ impl LoadedProjectConfig {
     }
 
     #[allow(dead_code)]
+    pub(crate) fn resolve_confined_path(
+        &self,
+        raw: &str,
+    ) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+        use std::path::Component;
+
+        if raw.trim().is_empty() {
+            return Err("configuration path cannot be empty".into());
+        }
+        let candidate = Path::new(raw);
+        if candidate.is_absolute() {
+            return Err(format!("configuration path cannot be absolute: {raw}").into());
+        }
+        let mut rel = PathBuf::new();
+        let mut depth = 0usize;
+        for comp in candidate.components() {
+            match comp {
+                Component::Normal(part) => {
+                    rel.push(part);
+                    depth += 1;
+                }
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if depth == 0 {
+                        return Err(
+                            format!("configuration path escapes project directory: {raw}").into(),
+                        );
+                    }
+                    rel.pop();
+                    depth -= 1;
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!("configuration path cannot be rooted: {raw}").into());
+                }
+            }
+        }
+        let base_canon = fs::canonicalize(&self.dir)?;
+        let joined = self.dir.join(&rel);
+        for anc in joined.ancestors() {
+            if fs::symlink_metadata(anc).is_ok() {
+                let canon = fs::canonicalize(anc)?;
+                if !canon.starts_with(&base_canon) {
+                    return Err(format!(
+                        "configuration path escapes project directory via symlink: {raw}"
+                    )
+                    .into());
+                }
+                break;
+            }
+        }
+        Ok(joined)
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn apply_profile(
         &self,
         profile: Option<&str>,
@@ -172,12 +226,42 @@ fn find_config_upward(start_dir: &Path) -> Option<PathBuf> {
     } else {
         abs_start
     };
+    let raw_temp = std::env::temp_dir();
+    let canon_temp = fs::canonicalize(&raw_temp).ok();
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    #[cfg(unix)]
+    let expected_uid = {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::metadata(&dir)
+            .ok()
+            .or_else(|| dir.parent().and_then(|p| fs::metadata(p).ok()))
+            .map(|m| m.uid())
+    };
+
     loop {
+        if dir.parent().is_none() || dir == raw_temp {
+            break;
+        }
+        if let Some(ref ct) = canon_temp
+            && (dir == *ct || fs::canonicalize(&dir).ok().as_deref() == Some(ct.as_path()))
+        {
+            break;
+        }
+        #[cfg(unix)]
+        if let Some(uid) = expected_uid {
+            use std::os::unix::fs::MetadataExt as _;
+            if fs::metadata(&dir).ok().is_some_and(|m| m.uid() != uid) {
+                break;
+            }
+        }
         for name in ["sorane-mark.toml", ".sorane-mark.toml"] {
             let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
             }
+        }
+        if dir.join(".git").exists() || home_dir.as_deref().is_some_and(|home| dir == home) {
+            break;
         }
         if !dir.pop() {
             break;

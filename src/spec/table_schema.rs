@@ -7,7 +7,9 @@ use crate::disclosure::{
     parse_layout, render_source_only, render_tree, source_label_for_lang,
 };
 
-use super::{Rendered, entries, items, nonempty_attr, repr, table, text, value_with_lang};
+use super::{
+    MAX_SPEC_ROWS, Rendered, entries, items, nonempty_attr, repr, table, text, value_with_lang,
+};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let layout = parse_layout(attrs, Layout::Table, false)?;
@@ -102,6 +104,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ]);
     }
     for key in items(&schema["uniqueKeys"]) {
+        if keys.len() >= MAX_SPEC_ROWS {
+            return Err("table schema exceeds 1024 key entries".into());
+        }
         keys.push(vec![
             "Unique key".into(),
             names_list(key)?,
@@ -110,6 +115,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ]);
     }
     for foreign in items(&schema["foreignKeys"]) {
+        if keys.len() >= MAX_SPEC_ROWS {
+            return Err("table schema exceeds 1024 key entries".into());
+        }
         let reference = &foreign["reference"];
         let resource = reference.get("resource").map_or(Ok(""), |resource| {
             resource

@@ -310,6 +310,9 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
     if let Some(net_map) = obj.get("networks").and_then(Value::as_object)
         && !net_map.is_empty()
     {
+        if net_map.len() > MAX_SPEC_ROWS {
+            return Err("Docker Compose preview exceeds 1024 networks".into());
+        }
         sections.push(Section {
             title: "Networks".into(),
             columns: vec!["Network".into(), "Driver / Config".into()],
@@ -325,6 +328,9 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
     if let Some(vol_map) = obj.get("volumes").and_then(Value::as_object)
         && !vol_map.is_empty()
     {
+        if vol_map.len() > MAX_SPEC_ROWS {
+            return Err("Docker Compose preview exceeds 1024 volumes".into());
+        }
         sections.push(Section {
             title: "Volumes".into(),
             columns: vec!["Volume".into(), "Driver / Config".into()],

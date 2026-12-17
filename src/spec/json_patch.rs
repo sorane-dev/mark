@@ -8,7 +8,7 @@ use crate::disclosure::{
 };
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, nonempty_attr, render_disclosure_view, repr,
+    MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view, repr,
     value_with_lang,
 };
 
@@ -370,30 +370,80 @@ fn parse_array_index(token: &str) -> Result<usize, String> {
         .map_err(|_| format!("invalid array index '{token}'"))
 }
 
+const MAX_SIMULATED_NODES: usize = 16_384;
+
+fn count_value_nodes_capped(value: &Value, budget: usize) -> Option<usize> {
+    let mut stack = vec![value];
+    let mut count = 0usize;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        if count > budget {
+            return None;
+        }
+        match node {
+            Value::Array(arr) => stack.extend(arr.iter()),
+            Value::Object(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+    Some(count)
+}
+
 fn apply_all_patch_steps(doc: &mut Value, steps: &[PatchStep<'_>]) -> Result<(), String> {
+    let mut total_nodes = count_value_nodes_capped(doc, MAX_SIMULATED_NODES)
+        .ok_or_else(|| format!("target document exceeds {MAX_SIMULATED_NODES} JSON nodes"))?;
     for (idx, step) in steps.iter().enumerate() {
-        apply_single_step(doc, step).map_err(|e| format!("step {} ({}): {e}", idx + 1, step.op))?;
+        apply_single_step(doc, step, &mut total_nodes)
+            .map_err(|e| format!("step {} ({}): {e}", idx + 1, step.op))?;
     }
     Ok(())
 }
 
-fn apply_single_step(doc: &mut Value, step: &PatchStep<'_>) -> Result<(), String> {
+fn apply_single_step(
+    doc: &mut Value,
+    step: &PatchStep<'_>,
+    total_nodes: &mut usize,
+) -> Result<(), String> {
     match step.op {
         "add" => {
-            let val = step.value.expect("validated value").clone();
-            add_at_pointer(doc, step.path, val)
+            let raw_val = step.value.expect("validated value");
+            let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
+                .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
+            if total_nodes.saturating_add(added) > MAX_SIMULATED_NODES {
+                return Err(format!(
+                    "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
+                ));
+            }
+            add_at_pointer(doc, step.path, raw_val.clone())?;
+            *total_nodes += added;
+            Ok(())
         }
         "remove" => {
-            let _ = remove_at_pointer(doc, step.path)?;
+            let removed = remove_at_pointer(doc, step.path)?;
+            if let Some(n) = count_value_nodes_capped(&removed, *total_nodes) {
+                *total_nodes = total_nodes.saturating_sub(n);
+            }
             Ok(())
         }
         "replace" => {
-            let val = step.value.expect("validated value").clone();
-            replace_at_pointer(doc, step.path, val)
+            let raw_val = step.value.expect("validated value");
+            let added = count_value_nodes_capped(raw_val, MAX_SIMULATED_NODES)
+                .ok_or_else(|| "patch value exceeds simulated document size limit".to_owned())?;
+            let existing = get_at_pointer(doc, step.path)?;
+            let old_nodes = count_value_nodes_capped(existing, *total_nodes).unwrap_or(0);
+            if total_nodes.saturating_sub(old_nodes).saturating_add(added) > MAX_SIMULATED_NODES {
+                return Err(format!(
+                    "simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes"
+                ));
+            }
+            replace_at_pointer(doc, step.path, raw_val.clone())?;
+            *total_nodes = total_nodes.saturating_sub(old_nodes).saturating_add(added);
+            Ok(())
         }
         "move" => {
             let from = step.from.expect("validated from");
             if from == step.path {
+                let _ = get_at_pointer(doc, from)?;
                 return Ok(());
             }
             let moved = remove_at_pointer(doc, from)?;
@@ -401,8 +451,21 @@ fn apply_single_step(doc: &mut Value, step: &PatchStep<'_>) -> Result<(), String
         }
         "copy" => {
             let from = step.from.expect("validated from");
-            let copied = get_at_pointer(doc, from)?.clone();
-            add_at_pointer(doc, step.path, copied)
+            if is_strict_or_same_prefix(from, step.path) && from != step.path {
+                return Err(format!(
+                    "cannot copy '{from}' into its own descendant '{}'",
+                    step.path
+                ));
+            }
+            let src = get_at_pointer(doc, from)?;
+            let remaining = MAX_SIMULATED_NODES.saturating_sub(*total_nodes);
+            let added = count_value_nodes_capped(src, remaining).ok_or_else(|| {
+                format!("simulated document exceeds {MAX_SIMULATED_NODES} JSON nodes")
+            })?;
+            let copied = src.clone();
+            add_at_pointer(doc, step.path, copied)?;
+            *total_nodes += added;
+            Ok(())
         }
         "test" => {
             let expected = step.value.expect("validated value");
@@ -541,7 +604,8 @@ fn replace_at_pointer(doc: &mut Value, pointer: &str, value: Value) -> Result<()
 fn summarize_value(value: &Value) -> String {
     let rendered = match value {
         Value::String(_) => serde_json::to_string(value).unwrap_or_default(),
-        Value::Array(arr) if arr.len() > 8 => format!("[{} items]", items(value).count()),
+        Value::Array(arr) if arr.len() > 8 => format!("[{} items]", arr.len()),
+        Value::Object(map) if map.len() > 16 => format!("{{{} keys}}", map.len()),
         _ => repr(value),
     };
     if rendered.chars().count() > 140 {

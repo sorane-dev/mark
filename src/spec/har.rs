@@ -40,6 +40,7 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
         Some("false") => false,
         Some(_) => return Err("expected headers=true or false".into()),
     };
+    let mask = super::config::parse_mask_attr(attrs)?;
     let layout = parse_layout(attrs, Layout::Tree, !allow_exchange)?;
     let include_source = parse_include_source(attrs)?;
 
@@ -100,15 +101,20 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
             continue;
         }
 
-        let summary_name = format!("{} {}", ex.method, ex.url);
+        let display_url = if mask {
+            redact_har_url(&ex.url)
+        } else {
+            ex.url.clone()
+        };
+        let summary_name = format!("{} {}", ex.method, display_url);
         let status_label = match (ex.status, ex.status_text.is_empty()) {
             (Some(code), false) => format!("{code} {}", ex.status_text),
             (Some(code), true) => code.to_string(),
             (None, _) => String::new(),
         };
         let time_label = ex.time_ms.map(format_duration).unwrap_or_default();
-        let req_headers_str = format_headers(&ex.req_headers);
-        let res_headers_str = format_headers(&ex.res_headers);
+        let req_headers_str = format_headers(&ex.req_headers, mask);
+        let res_headers_str = format_headers(&ex.res_headers, mask);
         let mut cells = vec![Cell::Text(status_label), Cell::Text(time_label)];
         if show_headers {
             cells.push(Cell::Text(req_headers_str));
@@ -477,12 +483,105 @@ fn parse_raw_http(source: &str) -> Result<HttpExchange, String> {
     })
 }
 
-fn format_headers(headers: &[(String, String)]) -> String {
+fn is_sensitive_har_header(name: &str, value: &str) -> bool {
+    if value.trim().is_empty() {
+        return false;
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "api-key"
+            | "x-auth-token"
+            | "x-access-token"
+            | "x-csrf-token"
+            | "x-xsrf-token"
+            | "x-secret-key"
+            | "proxy-authenticate"
+            | "www-authenticate"
+    ) || super::config::mask_secret_if_sensitive(name, value, true).1
+}
+
+fn format_headers(headers: &[(String, String)], mask: bool) -> String {
     headers
         .iter()
-        .map(|(name, value)| format!("{name}: {value}"))
+        .map(|(name, value)| {
+            if mask && is_sensitive_har_header(name, value) {
+                format!("{name}: ********")
+            } else {
+                format!("{name}: {value}")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+fn redact_har_url(url: &str) -> String {
+    let redacted_auth = super::config::redact_url_password(url);
+    let working = redacted_auth.as_deref().unwrap_or(url);
+    let (before_frag, frag) = match working.split_once('#') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (working, None),
+    };
+    let Some((base, query)) = before_frag.split_once('?') else {
+        return working.to_owned();
+    };
+    let mut masked_any = false;
+    let masked_pairs: Vec<String> = query
+        .split('&')
+        .map(|pair| {
+            let Some((k, v)) = pair.split_once('=') else {
+                return pair.to_owned();
+            };
+            let norm: String = k
+                .trim()
+                .chars()
+                .map(|c| match c {
+                    '-' | '.' => '_',
+                    _ => c.to_ascii_lowercase(),
+                })
+                .collect();
+            let is_sensitive_param = matches!(
+                norm.as_str(),
+                "token"
+                    | "api_key"
+                    | "apikey"
+                    | "access_token"
+                    | "refresh_token"
+                    | "id_token"
+                    | "secret"
+                    | "client_secret"
+                    | "password"
+                    | "passwd"
+                    | "auth"
+                    | "sig"
+                    | "signature"
+                    | "session"
+                    | "sessionid"
+                    | "code"
+                    | "key"
+            ) || super::config::mask_secret_if_sensitive(k, v, true).1;
+            if !v.is_empty() && is_sensitive_param {
+                masked_any = true;
+                format!("{k}=********")
+            } else {
+                pair.to_owned()
+            }
+        })
+        .collect();
+    if !masked_any {
+        return working.to_owned();
+    }
+    let mut out = format!("{base}?{}", masked_pairs.join("&"));
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
 }
 
 fn truncate_body(body: &str) -> String {

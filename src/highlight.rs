@@ -140,19 +140,30 @@ impl CodeFenceMeta {
             start_line = n;
         }
 
+        hl.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(hl.len());
+        for (start, end) in hl {
+            if let Some(last) = merged.last_mut()
+                && start <= last.1.saturating_add(1)
+            {
+                last.1 = last.1.max(end);
+            } else {
+                merged.push((start, end));
+            }
+        }
+
         Self {
             lang,
             title,
-            hl,
+            hl: merged,
             linenos,
             start_line,
         }
     }
 
     fn is_line_highlighted(&self, line_no: usize) -> bool {
-        self.hl
-            .iter()
-            .any(|&(start, end)| line_no >= start && line_no <= end)
+        let idx = self.hl.partition_point(|&(start, _)| start <= line_no);
+        idx > 0 && self.hl[idx - 1].1 >= line_no
     }
 }
 
@@ -310,7 +321,10 @@ pub(crate) fn render_code_block(
         format!(" class=\"language-{}\"", crate::inline::escape(&meta.lang))
     };
 
-    let pre = if !meta.hl.is_empty() || meta.linenos {
+    let line_markup = (!meta.hl.is_empty() || meta.linenos)
+        && content.len() <= MAX_HIGHLIGHT_BYTES
+        && content.lines().nth(8_000).is_none();
+    let pre = if line_markup {
         let body_html = highlighted.unwrap_or_else(|| crate::inline::escape(content));
         let lines = split_highlighted_lines(&body_html);
         let mut inner = String::with_capacity(body_html.len() + lines.len() * 40);
@@ -1851,6 +1865,10 @@ fn highlight_markdown(src: &str, out: &mut String) {
 
 fn highlight_markdown_inline(line: &str, out: &mut String) {
     let bytes = line.as_bytes();
+    let mut cached_br: Option<usize> = None;
+    let mut no_more_br = false;
+    let mut cached_par: Option<usize> = None;
+    let mut no_more_par = false;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
@@ -1862,16 +1880,44 @@ fn highlight_markdown_inline(line: &str, out: &mut String) {
             let end = scan_raw_backtick(bytes, i);
             push_span(out, "hl-str", &line[i..end]);
             i = end;
-        } else if b == b'['
-            && let Some(close_br) = line[i + 1..].find(']')
-            && line.as_bytes().get(i + 1 + close_br + 1) == Some(&b'(')
-            && let Some(close_par) = line[i + 1 + close_br + 2..].find(')')
-        {
-            let text_end = i + 1 + close_br + 1;
-            let url_end = text_end + 1 + close_par + 1;
-            push_span(out, "hl-tag", &line[i..text_end]);
-            push_span(out, "hl-attr", &line[text_end..url_end]);
-            i = url_end;
+        } else if b == b'[' {
+            let close_br_abs = if no_more_br {
+                None
+            } else if let Some(pos) = cached_br.filter(|&pos| pos > i) {
+                Some(pos)
+            } else {
+                let found = line[i + 1..].find(']').map(|rel| i + 1 + rel);
+                if found.is_none() {
+                    no_more_br = true;
+                }
+                cached_br = found;
+                found
+            };
+            let close_par_abs = close_br_abs.and_then(|br| {
+                if bytes.get(br + 1) != Some(&b'(') || no_more_par {
+                    return None;
+                }
+                if let Some(pos) = cached_par.filter(|&pos| pos >= br + 2) {
+                    Some(pos)
+                } else {
+                    let found = line[br + 2..].find(')').map(|rel| br + 2 + rel);
+                    if found.is_none() {
+                        no_more_par = true;
+                    }
+                    cached_par = found;
+                    found
+                }
+            });
+            if let (Some(br), Some(par)) = (close_br_abs, close_par_abs) {
+                let text_end = br + 1;
+                let url_end = par + 1;
+                push_span(out, "hl-tag", &line[i..text_end]);
+                push_span(out, "hl-attr", &line[text_end..url_end]);
+                i = url_end;
+            } else {
+                push_escaped(out, &line[i..i + 1]);
+                i += 1;
+            }
         } else {
             push_escaped(out, &line[i..i + 1]);
             i += 1;

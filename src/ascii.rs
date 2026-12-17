@@ -476,13 +476,17 @@ fn parse_structured_mapping(source: &str) -> Result<ParsedPacketTuple, String> {
         };
         let (start, end) = if let Some(range) = field.range.as_deref() {
             let (s, e) = parse_bit_range_pair(range)?;
-            cursor = e + 1;
+            cursor = e
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (s, e)
         } else if let (Some(s), Some(e)) = (field.start, field.end) {
             if s > e {
                 return Err(format!("invalid bit range {s}..={e} for {name}"));
             }
-            cursor = e + 1;
+            cursor = e
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (s, e)
         } else if let Some(width) = field.bits {
             if width == 0 {
@@ -492,10 +496,14 @@ fn parse_structured_mapping(source: &str) -> Result<ParsedPacketTuple, String> {
             let e = s
                 .checked_add(width - 1)
                 .ok_or_else(|| "bit offset overflow".to_owned())?;
-            cursor = e + 1;
+            cursor = e
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (s, e)
         } else if let Some(s) = field.start {
-            cursor = s + 1;
+            cursor = s
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (s, s)
         } else {
             return Err(format!("field '{name}' requires bits, start/end, or range"));
@@ -589,11 +597,15 @@ fn parse_packet_dsl(source: &str) -> Result<ParsedPacketTuple, String> {
                 .checked_add(width - 1)
                 .ok_or_else(|| "bit offset overflow".to_owned())?;
             let start = cursor;
-            cursor = end + 1;
+            cursor = end
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (start, end)
         } else {
             let (s, e) = parse_bit_range_pair(spec)?;
-            cursor = e + 1;
+            cursor = e
+                .checked_add(1)
+                .ok_or_else(|| "bit offset overflow".to_owned())?;
             (s, e)
         };
         fields.push(ParsedField {

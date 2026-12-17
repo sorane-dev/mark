@@ -244,12 +244,12 @@ fn load_preview_theme(
     let Some(loaded) = loaded_cfg else {
         return Ok(None);
     };
-    let resolve_spec = |raw: &str| {
-        let resolved = loaded.resolve_path(raw);
+    let resolve_spec = |raw: &str| -> Result<PathBuf> {
+        let resolved = loaded.resolve_confined_path(raw)?;
         if !resolved.exists() && matches!(raw, "light" | "dark" | "auto") {
-            PathBuf::from(raw)
+            Ok(PathBuf::from(raw))
         } else {
-            resolved
+            Ok(resolved)
         }
     };
     if loaded.config.theme.as_deref() == Some("auto")
@@ -257,11 +257,11 @@ fn load_preview_theme(
         || loaded.config.theme_dark.is_some()
     {
         let light = match loaded.config.theme_light.as_deref() {
-            Some(path) => load_single_theme(&resolve_spec(path), None)?,
+            Some(path) => load_single_theme(&resolve_spec(path)?, None)?,
             None => Theme::light(),
         };
         let dark = match loaded.config.theme_dark.as_deref() {
-            Some(path) => load_single_theme(&resolve_spec(path), None)?,
+            Some(path) => load_single_theme(&resolve_spec(path)?, None)?,
             None => Theme::dark(),
         };
         return Ok(Some(PreviewTheme::Dual { light, dark }));
@@ -269,15 +269,21 @@ fn load_preview_theme(
     let Some(raw) = loaded.config.theme.as_deref() else {
         return Ok(None);
     };
-    let spec = resolve_spec(raw);
+    let spec = resolve_spec(raw)?;
     let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
-        Some((true, loaded.resolve_path(css)))
+        Some((true, loaded.resolve_confined_path(css)?))
     } else {
         loaded
             .config
             .theme_tokens_json
             .as_deref()
-            .map(|json| (false, loaded.resolve_path(json)))
+            .map(|json| {
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+                    false,
+                    loaded.resolve_confined_path(json)?,
+                ))
+            })
+            .transpose()?
     };
     Ok(Some(PreviewTheme::Single(load_single_theme(
         &spec,
@@ -736,7 +742,19 @@ impl Snapshot {
             None => "",
         };
         let tgt_str = view.target.as_deref().unwrap_or("");
-        format!("\"{}:{aud_str}:{tgt_str}\"", self.revision)
+        if tgt_str
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            format!("\"{}:{aud_str}:{tgt_str}\"", self.revision)
+        } else {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for &b in tgt_str.as_bytes() {
+                hash ^= u64::from(b);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+            format!("\"{}:{aud_str}:h-{hash:016x}\"", self.revision)
+        }
     }
 
     fn render_for_view(
@@ -779,6 +797,9 @@ impl Snapshot {
             }
         })
         .to_string();
+        if self.view_cache.len() >= 32 {
+            self.view_cache.clear();
+        }
         self.view_cache.insert(view.cache_key(), json.clone());
         (json, tag)
     }
@@ -925,7 +946,7 @@ pub fn run() -> Result<()> {
     if let Some(loaded) = loaded_cfg.as_ref() {
         for raw_path in &loaded.config.vars_files {
             crate::project_config::load_vars_file(
-                &loaded.resolve_path(raw_path),
+                &loaded.resolve_confined_path(raw_path)?,
                 &mut options.vars,
             )?;
         }
@@ -943,23 +964,26 @@ pub fn run() -> Result<()> {
     } else if let Some(ref dir) = parsed.cache_dir {
         Some(dir.clone())
     } else {
-        loaded_cfg.as_ref().and_then(|loaded| {
-            loaded
-                .config
-                .cache_dir
-                .as_deref()
-                .map(|dir| loaded.resolve_path(dir))
-        })
+        loaded_cfg
+            .as_ref()
+            .and_then(|loaded| loaded.config.cache_dir.as_deref().map(|dir| (loaded, dir)))
+            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
+            .transpose()?
     };
-    let eff_include_dir = parsed.include_dir.clone().or_else(|| {
-        loaded_cfg.as_ref().and_then(|loaded| {
-            loaded
-                .config
-                .include_dir
-                .as_deref()
-                .map(|dir| loaded.resolve_path(dir))
-        })
-    });
+    let eff_include_dir = match parsed.include_dir.clone() {
+        Some(dir) => Some(dir),
+        None => loaded_cfg
+            .as_ref()
+            .and_then(|loaded| {
+                loaded
+                    .config
+                    .include_dir
+                    .as_deref()
+                    .map(|dir| (loaded, dir))
+            })
+            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
+            .transpose()?,
+    };
     let include_watch_owned: Option<(PathBuf, bool)> = if let Some(dir) = eff_include_dir {
         Some((dir, true))
     } else if is_markdown_preview_path(&parsed.input) {
@@ -1006,8 +1030,12 @@ pub fn run() -> Result<()> {
                 .find(|h| h.field.equiv(name))
                 .map(|h| h.value.as_str())
         };
+        let host_ok = {
+            let mut hosts = req.headers().iter().filter(|h| h.field.equiv("Host"));
+            hosts.next().is_some_and(|h| h.value.as_str() == host) && hosts.next().is_none()
+        };
         let (req_path, req_query) = req.url().split_once('?').unwrap_or((req.url(), ""));
-        let mut response = if req.method() != &Method::Get || header("Host") != Some(&host) {
+        let mut response = if req.method() != &Method::Get || !host_ok {
             Response::from_string("").with_status_code(403)
         } else if req_path == root {
             Response::from_string(page.clone()).with_header(
@@ -1028,9 +1056,12 @@ pub fn run() -> Result<()> {
             if header("If-None-Match") == Some(&tag) {
                 Response::from_string("").with_status_code(304)
             } else {
-                Response::from_string(body)
-                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
-                    .with_header(Header::from_bytes("ETag", tag).unwrap())
+                let mut res = Response::from_string(body)
+                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+                if let Ok(etag) = Header::from_bytes("ETag", tag) {
+                    res.add_header(etag);
+                }
+                res
             }
         } else {
             Response::from_string("").with_status_code(404)
@@ -1345,6 +1376,36 @@ mod tests {
             &options,
         );
         assert!(!dialects_targets.contains(&"事項".to_owned()));
+    }
+
+    #[test]
+    fn etag_for_view_hashes_non_ascii_and_caps_view_cache() {
+        let mut snap = Snapshot::new();
+        snap.revision = 3;
+        snap.cached_source = Some("# Hi\n".into());
+
+        let clean = DocumentViewOverride {
+            audience: Some(Audience::Internal),
+            target: Some("slides".into()),
+        };
+        assert_eq!(snap.etag_for_view(&clean), "\"3:internal:slides\"");
+
+        let hostile = DocumentViewOverride {
+            audience: Some(Audience::External),
+            target: Some("slides\"\r\nX-Inject: 1 日本語".into()),
+        };
+        let tag = snap.etag_for_view(&hostile);
+        assert!(tag.starts_with("\"3:external:h-"), "{tag}");
+        assert!(tiny_http::Header::from_bytes(&b"ETag"[..], tag.as_bytes()).is_ok());
+
+        for i in 0..40 {
+            let view = DocumentViewOverride {
+                audience: None,
+                target: Some(format!("target-{i}")),
+            };
+            snap.render_for_view(Path::new("doc.md"), &RenderOptions::default(), None, &view);
+        }
+        assert!(snap.view_cache.len() <= 32, "len={}", snap.view_cache.len());
     }
 
     struct Cleanup<'a>(&'a Path);

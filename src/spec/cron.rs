@@ -130,6 +130,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 } else {
                     next_runs = runs.join(", ");
                     for (idx, ts) in runs.iter().enumerate() {
+                        if next_run_entries.len() >= MAX_SPEC_ROWS {
+                            break;
+                        }
                         next_run_entries.push(Entry {
                             name: format!("{} #{}", job.label, idx + 1),
                             cells: vec![Cell::Text(ts.clone())],

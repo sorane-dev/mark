@@ -93,6 +93,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     if samples.is_empty() && families.is_empty() {
         return Err("expected at least one metric family or sample".into());
     }
+    if families.len() > MAX_SPEC_ROWS {
+        return Err("metrics preview exceeds 1024 metric families".into());
+    }
 
     fn family_kind(meta: &FamilyMeta) -> &str {
         if meta.kind.is_empty() {

@@ -39,7 +39,13 @@ pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (S
     if !mask {
         return (value.to_owned(), false);
     }
-    let upper = key.to_ascii_uppercase();
+    let upper: String = key
+        .chars()
+        .map(|c| match c {
+            '-' | '.' => '_',
+            _ => c.to_ascii_uppercase(),
+        })
+        .collect();
     if !value.is_empty() && SENSITIVE_KEY_TOKENS.iter().any(|tok| upper.contains(tok)) {
         return ("********".into(), true);
     }
@@ -49,7 +55,7 @@ pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (S
     (value.to_owned(), false)
 }
 
-fn redact_url_password(value: &str) -> Option<String> {
+pub(super) fn redact_url_password(value: &str) -> Option<String> {
     let scheme_end = value.find("://")?;
     let after_scheme = &value[scheme_end + 3..];
     let authority_end = after_scheme

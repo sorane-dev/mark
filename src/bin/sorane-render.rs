@@ -209,8 +209,55 @@ fn with_suffix(rel: &Path, suffix: &str) -> PathBuf {
     out
 }
 
+static ATOMIC_WRITE_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+fn write_file_atomic_no_symlink(dest: &Path, content: &[u8]) -> Result<(), Box<dyn Error>> {
+    use std::io::Write as _;
+
+    if fs::symlink_metadata(dest).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(format!("refusing to write through symlink: {}", dest.display()).into());
+    }
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("output");
+    let tmp = parent.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+    let written = (|| -> io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(content)?;
+        file.flush()?;
+        Ok(())
+    })();
+    if let Err(err) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    if let Err(err) = fs::rename(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
 fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box<dyn Error>> {
+    if rel
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(format!("invalid batch output relative path: {}", rel.display()).into());
+    }
     let dest = out_dir.join(rel);
+    if fs::symlink_metadata(&dest).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(format!("refusing to access symlink destination: {}", dest.display()).into());
+    }
     if let Ok(existing) = fs::read(&dest)
         && existing == content.as_bytes()
     {
@@ -219,8 +266,7 @@ fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Result<(), Box
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(dest, content)?;
-    Ok(())
+    write_file_atomic_no_symlink(&dest, content.as_bytes())
 }
 
 fn normalize_ws_path(raw: &str) -> String {
@@ -694,23 +740,28 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     } else if let Some(dir) = cache_dir {
         Some(dir)
     } else {
-        loaded_cfg.as_ref().and_then(|loaded| {
-            loaded
-                .config
-                .cache_dir
-                .as_deref()
-                .map(|dir| loaded.resolve_path(dir))
-        })
+        loaded_cfg
+            .as_ref()
+            .and_then(|loaded| loaded.config.cache_dir.as_deref().map(|dir| (loaded, dir)))
+            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
+            .transpose()
+            .map_err(|err| -> Box<dyn Error> { err })?
     };
-    let eff_include_dir: Option<PathBuf> = include_dir.or_else(|| {
-        loaded_cfg.as_ref().and_then(|loaded| {
-            loaded
-                .config
-                .include_dir
-                .as_deref()
-                .map(|dir| loaded.resolve_path(dir))
-        })
-    });
+    let eff_include_dir: Option<PathBuf> = match include_dir {
+        Some(dir) => Some(dir),
+        None => loaded_cfg
+            .as_ref()
+            .and_then(|loaded| {
+                loaded
+                    .config
+                    .include_dir
+                    .as_deref()
+                    .map(|dir| (loaded, dir))
+            })
+            .map(|(loaded, dir)| loaded.resolve_confined_path(dir))
+            .transpose()
+            .map_err(|err| -> Box<dyn Error> { err })?,
+    };
     let mut options = cli_options
         .or_else(|| cfg_ref.and_then(|c| c.options.clone()))
         .unwrap_or_default();
@@ -722,7 +773,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     }
     if let Some(loaded) = loaded_cfg.as_ref() {
         for raw_path in &loaded.config.vars_files {
-            let vars_path = loaded.resolve_path(raw_path);
+            let vars_path = loaded
+                .resolve_confined_path(raw_path)
+                .map_err(|err| -> Box<dyn Error> { err })?;
             project_config::load_vars_file(&vars_path, &mut options.vars)
                 .map_err(|err| -> Box<dyn Error> { err })?;
         }
@@ -877,7 +930,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                     let fixed = fix_lint(&source, &options, &lint_options)
                         .map_err(|err| format!("{}: {err}", item.display_path))?;
                     if !fixed.applied.is_empty() {
-                        fs::write(&item.path, &fixed.source)
+                        write_file_atomic_no_symlink(&item.path, fixed.source.as_bytes())
                             .map_err(|err| format!("{}: {err}", item.display_path))?;
                         eprintln!(
                             "Fixed {} issue(s) in {}",
@@ -1243,7 +1296,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
                 .ok_or("--fix requires a file path (cannot modify stdin)")?;
             let fixed = fix_lint(&source, &options, &lint_options)?;
             if !fixed.applied.is_empty() {
-                fs::write(file, &fixed.source)?;
+                write_file_atomic_no_symlink(Path::new(file), fixed.source.as_bytes())?;
                 eprintln!("Fixed {} issue(s) in {single_uri}", fixed.applied.len());
             }
             fixed.remaining
@@ -1419,12 +1472,17 @@ enum LoadedTheme {
     Dual { light: Theme, dark: Theme },
 }
 
-fn resolve_config_theme_spec(loaded: &project_config::LoadedProjectConfig, raw: &str) -> PathBuf {
-    let resolved = loaded.resolve_path(raw);
+fn resolve_config_theme_spec(
+    loaded: &project_config::LoadedProjectConfig,
+    raw: &str,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let resolved = loaded
+        .resolve_confined_path(raw)
+        .map_err(|err| -> Box<dyn Error> { err })?;
     if !resolved.exists() && matches!(raw, "light" | "dark" | "auto") {
-        PathBuf::from(raw)
+        Ok(PathBuf::from(raw))
     } else {
-        resolved
+        Ok(resolved)
     }
 }
 
@@ -1483,18 +1541,14 @@ fn resolve_loaded_theme(
         if token_file.is_some() {
             return Err("external theme tokens cannot be combined with dual themes".into());
         }
-        let cfg_light = loaded_cfg.and_then(|c| {
-            c.config
-                .theme_light
-                .as_deref()
-                .map(|r| resolve_config_theme_spec(c, r))
-        });
-        let cfg_dark = loaded_cfg.and_then(|c| {
-            c.config
-                .theme_dark
-                .as_deref()
-                .map(|r| resolve_config_theme_spec(c, r))
-        });
+        let cfg_light = loaded_cfg
+            .and_then(|c| c.config.theme_light.as_deref().map(|r| (c, r)))
+            .map(|(c, r)| resolve_config_theme_spec(c, r))
+            .transpose()?;
+        let cfg_dark = loaded_cfg
+            .and_then(|c| c.config.theme_dark.as_deref().map(|r| (c, r)))
+            .map(|(c, r)| resolve_config_theme_spec(c, r))
+            .transpose()?;
         let light = match theme_light_file.or(cfg_light) {
             Some(spec) => load_single_theme(&spec, None)?,
             None => Theme::light(),
@@ -1514,25 +1568,36 @@ fn resolve_loaded_theme(
             || loaded.config.theme_dark.is_some()
         {
             let light = match loaded.config.theme_light.as_deref() {
-                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw), None)?,
+                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw)?, None)?,
                 None => Theme::light(),
             };
             let dark = match loaded.config.theme_dark.as_deref() {
-                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw), None)?,
+                Some(raw) => load_single_theme(&resolve_config_theme_spec(loaded, raw)?, None)?,
                 None => Theme::dark(),
             };
             return Ok(LoadedTheme::Dual { light, dark });
         }
         if let Some(raw) = loaded.config.theme.as_deref() {
-            let spec = resolve_config_theme_spec(loaded, raw);
+            let spec = resolve_config_theme_spec(loaded, raw)?;
             let tokens = if let Some(ref css) = loaded.config.theme_tokens_css {
-                Some((true, loaded.resolve_path(css)))
+                Some((
+                    true,
+                    loaded
+                        .resolve_confined_path(css)
+                        .map_err(|err| -> Box<dyn Error> { err })?,
+                ))
             } else {
                 loaded
                     .config
                     .theme_tokens_json
                     .as_deref()
-                    .map(|json| (false, loaded.resolve_path(json)))
+                    .map(|json| {
+                        loaded
+                            .resolve_confined_path(json)
+                            .map(|path| (false, path))
+                            .map_err(|err| -> Box<dyn Error> { err })
+                    })
+                    .transpose()?
             };
             return Ok(LoadedTheme::Single(load_single_theme(&spec, tokens)?));
         }
