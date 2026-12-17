@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
 use sorane_mark::{
     CriticMarkup, LintOptions, RenderOptions, RuleLevel, analyze, fix_lint, lint, lint_workspace,
     parse_policy_refs_fence, render, resolve_markdown,
@@ -11,7 +10,7 @@ use sorane_mark::{
 #[cfg(feature = "specifications")]
 #[test]
 fn p1_1_amendment_diff_preserves_spaces_newlines_and_skips_null() {
-    let payload = json!({
+    let payload = serde_json::json!({
         "items": [
             {
                 "before": "alpha foo\ngamma",

@@ -262,11 +262,37 @@ fn renderer_and_mutex_fence_cache_work_across_threads() {
     });
     assert_eq!(actual, expected);
 
-    let cache_guard = mem_cache.lock().unwrap();
-    // 1 shared invariant qr + 12 unique invariant qrs -> 13 unique entries, 24 total lookups per pass.
-    assert!(cache_guard.hits() > 0, "expected shared fence cache hits");
-    assert!(!cache_guard.is_empty());
-    drop(cache_guard);
+    let (mem_hits_pass1, mem_misses_pass1) = {
+        let cache_guard = mem_cache.lock().unwrap();
+        // 1 shared invariant qr + 12 unique invariant qrs -> 13 unique entries, 24 total lookups per pass.
+        assert_eq!(cache_guard.len(), docs.len() + 1);
+        assert_eq!(cache_guard.hits() + cache_guard.misses(), docs.len() * 2);
+        (cache_guard.hits(), cache_guard.misses())
+    };
+    let mem_second_pass: Vec<String> = thread::scope(|scope| {
+        let handles: Vec<_> = docs
+            .iter()
+            .map(|src| {
+                let r = &renderer;
+                let c = &mem_cache;
+                scope.spawn(move || {
+                    let mut cache_ref = c;
+                    let mut ext = RenderExtensions::new().with_cache(&mut cache_ref);
+                    r.render_with_extensions(src, &mut ext)
+                        .unwrap()
+                        .document
+                        .html
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(mem_second_pass, expected);
+    {
+        let cache_guard = mem_cache.lock().unwrap();
+        assert_eq!(cache_guard.misses(), mem_misses_pass1);
+        assert_eq!(cache_guard.hits(), mem_hits_pass1 + docs.len() * 2);
+    }
 
     let tmp = make_temp_dir("thread-disk-cache");
     let disk_cache = Mutex::new(DiskFenceCache::open(tmp.0.join("cache")).unwrap());
@@ -345,7 +371,37 @@ fn renderer_and_mutex_fence_cache_work_across_threads() {
         for out in diag_outputs {
             assert_eq!(out, expected_diag);
         }
-        assert!(diag_cache.lock().unwrap().hits() > 0);
+        let (diag_hits_pass1, diag_misses_pass1) = {
+            let g = diag_cache.lock().unwrap();
+            assert!(!g.is_empty());
+            (g.hits(), g.misses())
+        };
+        let diag_second_pass: Vec<String> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..6)
+                .map(|_| {
+                    let r = &renderer;
+                    let c = &diag_cache;
+                    scope.spawn(move || {
+                        let mut cache_ref = c;
+                        let mut ext = RenderExtensions::new().with_cache(&mut cache_ref);
+                        r.render_with_extensions(diagram_src, &mut ext)
+                            .unwrap()
+                            .document
+                            .html
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for out in diag_second_pass {
+            assert_eq!(out, expected_diag);
+        }
+        let diag_guard = diag_cache.lock().unwrap();
+        assert_eq!(diag_guard.misses(), diag_misses_pass1);
+        assert!(
+            diag_guard.hits() > diag_hits_pass1,
+            "expected shared diagram cache hits on second pass"
+        );
     }
 }
 
