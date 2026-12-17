@@ -343,15 +343,19 @@ fn summarize_resource_diff(
         let b_val = b_obj.and_then(|m| m.get(&key));
         let a_val = a_obj.and_then(|m| m.get(&key));
         let u_val = u_obj.and_then(|m| m.get(&key));
+        let b_norm = b_val.filter(|v| !v.is_null());
+        let a_norm = a_val.filter(|v| !v.is_null());
         let b_sens = whole_b_sens || is_sensitive(bs_obj.and_then(|m| m.get(&key)));
         let a_sens = whole_a_sens || is_sensitive(as_obj.and_then(|m| m.get(&key)));
         let a_unk = whole_unknown || is_unknown(u_val);
+        let b_sens_eff = b_norm.is_some() && b_sens;
+        let a_sens_eff = (a_norm.is_some() || a_unk) && a_sens;
 
         let changed = match action_key {
-            "create" => a_val.is_some_and(|v| !v.is_null()) || a_unk || a_sens,
-            "delete" => b_val.is_some_and(|v| !v.is_null()) || b_sens,
+            "create" => a_norm.is_some() || a_unk,
+            "delete" => b_norm.is_some(),
             "no-op" => false,
-            _ => b_val != a_val || a_unk || b_sens != a_sens,
+            _ => b_norm != a_norm || a_unk || b_sens_eff != a_sens_eff,
         };
         if !changed {
             continue;
@@ -369,16 +373,16 @@ fn summarize_resource_diff(
         };
         let line = match action_key {
             "create" => {
-                let after_str = format_side(&key, a_val, a_sens, a_unk, mask, masked_count);
+                let after_str = format_side(&key, a_val, a_sens_eff, a_unk, mask, masked_count);
                 format!("{key} = {after_str}{forces}")
             }
             "delete" => {
-                let before_str = format_side(&key, b_val, b_sens, false, mask, masked_count);
+                let before_str = format_side(&key, b_val, b_sens_eff, false, mask, masked_count);
                 format!("{key} = {before_str}")
             }
             _ => {
-                let before_str = format_side(&key, b_val, b_sens, false, mask, masked_count);
-                let after_str = format_side(&key, a_val, a_sens, a_unk, mask, masked_count);
+                let before_str = format_side(&key, b_val, b_sens_eff, false, mask, masked_count);
+                let after_str = format_side(&key, a_val, a_sens_eff, a_unk, mask, masked_count);
                 format!("{key}: {before_str} -> {after_str}{forces}")
             }
         };
@@ -397,18 +401,21 @@ fn summarize_resource_diff(
         if let Some(reason) = action_reason.filter(|s| !s.is_empty()) {
             return reason.replace('_', " ");
         }
-        if let (Some(b), Some(a)) = (before, after)
-            && (!b.is_object() || !a.is_object())
-        {
-            let b_str = format_side("value", Some(b), whole_b_sens, false, mask, masked_count);
+        let b_is_obj = before.is_some_and(Value::is_object);
+        let a_is_obj = after.is_some_and(Value::is_object);
+        if (before.is_some() || after.is_some() || whole_unknown) && (!b_is_obj || !a_is_obj) {
+            let b_str = format_side("value", before, whole_b_sens, false, mask, masked_count);
             let a_str = format_side(
                 "value",
-                Some(a),
+                after,
                 whole_a_sens,
                 whole_unknown,
                 mask,
                 masked_count,
             );
+            if action_key == "create" && (after.is_some_and(|v| !v.is_null()) || whole_unknown) {
+                return a_str;
+            }
             if b_str != a_str {
                 return format!("{b_str} -> {a_str}");
             }
@@ -461,7 +468,7 @@ fn format_side(
     mask: bool,
     masked_count: &mut usize,
 ) -> String {
-    if mask && sensitive {
+    if mask && sensitive && (val.is_some_and(|v| !v.is_null()) || unknown) {
         *masked_count += 1;
         return "(sensitive value)".into();
     }
@@ -486,8 +493,12 @@ fn format_side(
             if was_masked {
                 *masked_count += 1;
                 shown
-            } else if unknown && matches!(v, Value::Array(_) | Value::Object(_)) {
-                format!("{shown} (partial; known after apply)")
+            } else if unknown {
+                if matches!(v, Value::Array(_) | Value::Object(_)) {
+                    format!("{shown} (partial; known after apply)")
+                } else {
+                    "(known after apply)".into()
+                }
             } else {
                 crate::util::truncate_within(&shown, 80)
             }

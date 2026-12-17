@@ -45,10 +45,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         if let Some(comment) = line.strip_prefix('#') {
             let body = comment.trim_start();
             if let Some(rest) = body.strip_prefix("HELP ") {
-                let (name, text) = split_meta_pair(rest, idx + 1)?;
+                let (name, text) = split_meta_pair(rest, idx + 1, true)?;
                 families.entry(name).or_default().help = text.to_owned();
             } else if let Some(rest) = body.strip_prefix("TYPE ") {
-                let (name, ty) = split_meta_pair(rest, idx + 1)?;
+                let (name, ty) = split_meta_pair(rest, idx + 1, false)?;
                 let kind = ty.trim().to_ascii_lowercase();
                 if !matches!(
                     kind.as_str(),
@@ -69,7 +69,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 }
                 families.entry(name).or_default().kind = kind;
             } else if let Some(rest) = body.strip_prefix("UNIT ") {
-                let (name, unit) = split_meta_pair(rest, idx + 1)?;
+                let (name, unit) = split_meta_pair(rest, idx + 1, true)?;
                 families.entry(name).or_default().unit = unit.trim().to_owned();
             }
             continue;
@@ -82,8 +82,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         samples.push(sample);
     }
 
+    let declared_families: BTreeSet<String> = families.keys().cloned().collect();
     for sample in &mut samples {
-        sample.family = resolve_sample_family(&sample.name, &families);
+        sample.family = resolve_sample_family(&sample.name, &declared_families);
         families
             .entry(sample.family.clone())
             .or_default()
@@ -199,11 +200,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ))
 }
 
-fn split_meta_pair(rest: &str, line_no: usize) -> Result<(String, &str), String> {
+fn split_meta_pair(
+    rest: &str,
+    line_no: usize,
+    allow_empty_value: bool,
+) -> Result<(String, &str), String> {
     let trimmed = rest.trim_start();
-    let split = trimmed
-        .find(char::is_whitespace)
-        .ok_or_else(|| format!("expected metric name and value on line {line_no}"))?;
+    let Some(split) = trimmed.find(char::is_whitespace) else {
+        if allow_empty_value {
+            if !is_metric_name(trimmed) {
+                return Err(format!("invalid metric name '{trimmed}' on line {line_no}"));
+            }
+            return Ok((trimmed.to_owned(), ""));
+        }
+        return Err(format!("expected metric name and value on line {line_no}"));
+    };
     let name = &trimmed[..split];
     if !is_metric_name(name) {
         return Err(format!("invalid metric name '{name}' on line {line_no}"));
@@ -240,7 +251,7 @@ fn parse_sample_line(
     if !matches!(
         val_tok.to_ascii_lowercase().as_str(),
         "+inf" | "-inf" | "inf" | "nan"
-    ) && val_tok.parse::<f64>().is_err()
+    ) && !val_tok.parse::<f64>().is_ok_and(f64::is_finite)
     {
         return Err(format!(
             "invalid metric value '{val_tok}' on line {line_no}"
@@ -248,7 +259,7 @@ fn parse_sample_line(
     }
     let timestamp = match value_tokens.next() {
         Some(ts) => {
-            if ts.parse::<f64>().is_err() {
+            if !ts.parse::<f64>().is_ok_and(f64::is_finite) {
                 return Err(format!("invalid metric timestamp '{ts}' on line {line_no}"));
             }
             ts.to_owned()
@@ -342,6 +353,10 @@ fn parse_label_block<'a>(
         rest = after_quote[consumed..].trim_start();
         if let Some(after_comma) = rest.strip_prefix(',') {
             rest = after_comma;
+        } else if !rest.starts_with('}') {
+            return Err(format!(
+                "expected ',' or '}}' in label block on line {line_no}"
+            ));
         }
     }
 }
@@ -355,15 +370,15 @@ fn is_metric_name(name: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
 }
 
-fn resolve_sample_family(sample_name: &str, families: &BTreeMap<String, FamilyMeta>) -> String {
-    if families.contains_key(sample_name) {
+fn resolve_sample_family(sample_name: &str, declared: &BTreeSet<String>) -> String {
+    if declared.contains(sample_name) {
         return sample_name.to_owned();
     }
     for suffix in [
         "_bucket", "_sum", "_count", "_total", "_created", "_info", "_gcount", "_gsum",
     ] {
         if let Some(stem) = sample_name.strip_suffix(suffix)
-            && families.contains_key(stem)
+            && declared.contains(stem)
         {
             return stem.to_owned();
         }

@@ -71,9 +71,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let line_no = idx + 1;
         let line_no_comment = strip_robots_comment(raw_line).trim();
         if line_no_comment.is_empty() {
-            // Blank line closes current group? In RFC 9309, groups are separated by non-member lines or new User-agent after rules.
-            // Resetting in_agent_header ensures any subsequent User-agent starts a fresh group.
-            in_agent_header = false;
+            // RFC 9309 §2.2.1 permits blank/comment lines between consecutive User-agent lines.
             continue;
         }
         if directive_count >= MAX_SPEC_ROWS {
@@ -121,8 +119,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                         detail: format!("Duplicate User-agent group for '{val}'"),
                     });
                 }
-                all_agents.insert(val.to_owned());
-                if let Some(ref mut grp) = current_group {
+                all_agents.insert(lower_agent);
+                if let Some(ref mut grp) = current_group
+                    && !grp.agents.iter().any(|a| a.eq_ignore_ascii_case(val))
+                {
                     grp.agents.push(val.to_owned());
                 }
             }
@@ -189,7 +189,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                         agent: agents_joined,
                         directive: if is_allow { "Allow" } else { "Disallow" }.into(),
                         value: if val.is_empty() {
-                            "(empty — allow all)".into()
+                            if is_allow {
+                                "(empty — no effect)"
+                            } else {
+                                "(empty — allow all)"
+                            }
+                            .into()
                         } else {
                             val.to_owned()
                         },

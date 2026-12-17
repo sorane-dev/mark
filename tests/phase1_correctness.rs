@@ -1707,3 +1707,491 @@ fn gherkin_phase1_2_4c1_unnamed_feature_table_caption() {
     assert!(html.contains("<caption>Gherkin</caption>"), "{html}");
     assert!(!html.contains("<caption></caption>"), "{html}");
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn jwt_phase1_2_4c2_float_dates_whitespace_alg_redacted_lifetime_and_yaml() {
+    let float_and_redact = serde_json::json!({
+        "header": { "alg": "  HS256  " },
+        "payload": { "iat": 1704067200.5_f64, "exp": 1704070800.5_f64, "sub": "u1" },
+        "signature": "sig"
+    })
+    .to_string();
+    let html_redacted = sorane_mark::render_fence(&float_and_redact, "jwt preview redact=exp")
+        .unwrap()
+        .unwrap();
+    assert!(
+        !html_redacted.contains("Header is missing 'alg' claim"),
+        "{html_redacted}"
+    );
+    assert!(
+        !html_redacted.contains("missing expiration"),
+        "{html_redacted}"
+    );
+    assert!(html_redacted.contains("2024-01-01"), "{html_redacted}");
+    assert!(!html_redacted.contains(">1h<"), "{html_redacted}");
+
+    let blank_alg = r#"{"header":{"alg":"   "},"payload":{"exp":1893456000},"signature":"sig"}"#;
+    let html_blank = sorane_mark::render_fence(blank_alg, "jwt preview")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_blank.contains("Header is missing &#x27;alg&#x27; claim")
+            || html_blank.contains("Header is missing 'alg' claim"),
+        "{html_blank}"
+    );
+
+    let none_alg = r#"{"header":{"alg":" none "},"payload":{"exp":1893456000},"signature":""}"#;
+    let html_none = sorane_mark::render_fence(none_alg, "jwt preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_none.contains("unsigned token"), "{html_none}");
+
+    let dotted_yaml =
+        "#v1.0\nheader:\n  alg: HS256\npayload:\n  iss: a.b\n  exp: 1893456000\nsignature: sig\n";
+    let html_yaml = sorane_mark::render_fence(dotted_yaml, "jwt preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_yaml.contains("HS256"), "{html_yaml}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn k8s_phase1_2_4c2_empty_digest_space_latest_and_numeric_env() {
+    let pod1 = r#"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web1
+spec:
+  containers:
+    - name: app
+      image: "nginx@sha256:"
+      env:
+        - name: PIN_SECRET
+          value: 123456
+"#;
+    let html1 = sorane_mark::render_fence(pod1, "k8s preview")
+        .unwrap()
+        .unwrap();
+    assert!(html1.contains("unpinned image"), "{html1}");
+    assert!(html1.contains("hardcoded secret env"), "{html1}");
+    assert!(!html1.contains("123456"), "{html1}");
+    assert!(html1.contains("********"), "{html1}");
+
+    let pod2 = r#"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web2
+spec:
+  containers:
+    - name: app
+      image: "nginx:latest "
+"#;
+    let html2 = sorane_mark::render_fence(pod2, "k8s preview")
+        .unwrap()
+        .unwrap();
+    assert!(html2.contains("unpinned image"), "{html2}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn metrics_phase1_2_4c2_empty_meta_label_sep_finite_and_order_independent() {
+    let ok_meta = "# HELP empty_help \n# UNIT empty_unit \nempty_help 1\nempty_unit 2\n";
+    let html_meta = sorane_mark::render_fence(ok_meta, "prometheus preview")
+        .unwrap()
+        .unwrap();
+    assert!(html_meta.contains("empty_help"), "{html_meta}");
+    assert!(html_meta.contains("empty_unit"), "{html_meta}");
+
+    for bad in [
+        "m{a=\"1\" b=\"2\"} 1\n",
+        "m 1 NaN\n",
+        "m infinity\n",
+        "# TYPE empty_type \nempty_type 1\n",
+    ] {
+        assert!(
+            sorane_mark::render_fence(bad, "prometheus preview")
+                .unwrap()
+                .is_err(),
+            "expected error for {bad}"
+        );
+    }
+
+    let order1 = "jobs 5\njobs_total 10\n";
+    let order2 = "jobs_total 10\njobs 5\n";
+    let html1 = sorane_mark::render_fence(order1, "prometheus preview")
+        .unwrap()
+        .unwrap();
+    let html2 = sorane_mark::render_fence(order2, "prometheus preview")
+        .unwrap()
+        .unwrap();
+    assert!(html1.contains("jobs_total"), "{html1}");
+    assert!(html2.contains("jobs_total"), "{html2}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn nginx_phase1_2_4c2_dedup_scoping_http_directives_fragments_and_unix() {
+    let dup_tokens = "server { server_tokens on; listen 80; }";
+    let html_dup = sorane_mark::render_fence(dup_tokens, "nginx preview")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        html_dup
+            .matches("server_tokens on exposes Nginx version details")
+            .count(),
+        1,
+        "{html_dup}"
+    );
+
+    let top_loc = "location / { autoindex on; }";
+    let html_loc = sorane_mark::render_fence(top_loc, "nginx preview")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        html_loc
+            .matches("Directory listing enabled (autoindex on)")
+            .count(),
+        1,
+        "{html_loc}"
+    );
+
+    let mixed_servers = r#"
+http {
+    ssl_protocols TLSv1;
+    autoindex on;
+    server {
+        server_tokens off;
+        listen 80;
+    }
+    server {
+        listen 81;
+        location / {
+            return 301 https://example.com/docs#sec;
+            proxy_pass http://unix:/run/app.sock:;
+        }
+        location /auth {
+            proxy_pass http://user:pass@localhost:8080;
+        }
+    }
+}
+"#;
+    let html_mixed = sorane_mark::render_fence(mixed_servers, "nginx preview")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_mixed.contains("Consider disabling server_tokens"),
+        "{html_mixed}"
+    );
+    assert!(
+        html_mixed.contains("Legacy TLS/SSL protocol enabled"),
+        "{html_mixed}"
+    );
+    assert!(
+        html_mixed.contains("Directory listing enabled (autoindex on)"),
+        "{html_mixed}"
+    );
+    assert!(html_mixed.contains("docs#sec"), "{html_mixed}");
+    assert!(!html_mixed.contains("Plaintext proxy_pass"), "{html_mixed}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn openapi_phase1_2_4c2_31_siblings_content_param_and_empty_fallbacks() {
+    let spec = r##"
+openapi: "3.1.0"
+info:
+  title: OpenAPI Fixes
+  version: "1.0"
+paths:
+  /check:
+    post:
+      operationId: checkOp
+      parameters:
+        - name: filter
+          in: query
+          content:
+            application/json:
+              schema:
+                type: integer
+      responses:
+        "204": {}
+components:
+  schemas:
+    Base:
+      type: object
+      description: Base description
+      properties:
+        base_id:
+          type: string
+    Child:
+      $ref: "#/components/schemas/Base"
+      description: null
+      properties:
+        extra:
+          type: string
+        empty_prop: {}
+"##;
+    let html = sorane_mark::render_fence(spec, "openapi preview layout=tree")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("extra"), "{html}");
+    assert!(html.contains("Base description"), "{html}");
+    assert!(html.contains("application/json: integer"), "{html}");
+    assert!(html.contains("204"), "{html}");
+    assert!(html.contains("empty_prop"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn robots_phase1_2_4c2_blank_lines_allow_empty_and_agent_dedup() {
+    let robots = concat!(
+        "User-agent: Googlebot\n",
+        "\n",
+        "# comment between agent headers\n",
+        "User-agent: googlebot\n",
+        "Allow:\n",
+        "Disallow: /tmp/\n",
+    );
+    let html = sorane_mark::render_fence(robots, "robots preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("(empty — no effect)"), "{html}");
+    assert!(!html.contains("(empty — allow all)"), "{html}");
+    assert!(!html.contains("Duplicate User-agent"), "{html}");
+    assert!(!html.contains("Googlebot, googlebot"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn sarif_phase1_2_4c2_extensions_fallbacks_nonfail_suppressions_and_msg() {
+    let sarif = serde_json::json!({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": { "name": "Scanner", "rules": [] },
+                "extensions": [{
+                    "name": "Ext",
+                    "rules": [{
+                        "id": "EXT001",
+                        "defaultConfiguration": { "level": "error" }
+                    }]
+                }]
+            },
+            "results": [
+                {
+                    "ruleId": "",
+                    "level": "",
+                    "rule": { "index": 0, "toolComponent": { "index": 0 } },
+                    "message": { "text": "OnlyOnce", "markdown": "IgnoredMd" },
+                    "suppressions": [{ "status": "rejected" }]
+                },
+                {
+                    "ruleId": "PASS01",
+                    "kind": "pass",
+                    "message": { "text": "CleanCheck" }
+                }
+            ]
+        }]
+    })
+    .to_string();
+    let html = sorane_mark::render_fence(&sarif, "sarif preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("EXT001"), "{html}");
+    assert!(html.contains("OnlyOnce"), "{html}");
+    assert!(!html.contains("IgnoredMd"), "{html}");
+    assert!(!html.contains("[suppressed]"), "{html}");
+    assert!(html.contains(">none<"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn sitemap_phase1_2_4c2_comments_userinfo_and_invalid_host() {
+    let xml = concat!(
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">",
+        "<url><loc><!-- c -->https://user:pass@example.com/a<!-- d -->b</loc></url>",
+        "<url><loc>https://</loc></url>",
+        "<url><loc>https://[::1/bad</loc></url>",
+        "</urlset>"
+    );
+    let html = sorane_mark::render_fence(xml, "sitemap preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("example.com/ab"), "{html}");
+    assert!(html.contains("example.com"), "{html}");
+    assert!(!html.contains("user:pass@example.com</"), "{html}");
+    assert!(
+        html.contains("Invalid &lt;loc&gt; URL") || html.contains("Invalid <loc> URL"),
+        "{html}"
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn systemd_phase1_2_4c2_continuation_comments_and_quoted_execstart() {
+    let unit = concat!(
+        "[Unit]\n",
+        "Description=Line1 \\\n",
+        "# inline comment\n",
+        "  Line2\n",
+        "\n",
+        "[Service]\n",
+        "User=app\n",
+        "NoNewPrivileges=true\n",
+        "ProtectSystem=strict\n",
+        "PrivateTmp=true\n",
+        "ExecStart=-\"/usr/local/bin/my service\" --serve\n",
+    );
+    let html = sorane_mark::render_fence(unit, "systemd preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("Line2"), "{html}");
+    assert!(!html.contains("Non-absolute ExecStart"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn table_schema_phase1_2_4c2_null_missing_values_repr_constraints_and_blank_title() {
+    let schema = serde_json::json!({
+        "title": "   ",
+        "missingValues": ["NA"],
+        "fields": [{
+            "name": "code",
+            "type": "string",
+            "missingValues": null,
+            "constraints": {
+                "pattern": "^[A-Z]+$",
+                "minLength": null
+            }
+        }]
+    })
+    .to_string();
+    let html = sorane_mark::render_fence(&schema, "table-schema preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("<caption>Table Schema</caption>"), "{html}");
+    assert!(html.contains("NA"), "{html}");
+    assert!(html.contains("pattern: ^[A-Z]+$"), "{html}");
+    assert!(!html.contains("minLength"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn tfplan_phase1_2_4c2_null_diffs_sensitivity_unknown_scalars_and_create() {
+    let plan = serde_json::json!({
+        "resource_changes": [
+            {
+                "address": "null_resource.update_case",
+                "type": "null_resource",
+                "name": "update_case",
+                "change": {
+                    "actions": ["update"],
+                    "before": { "same_null": null, "etag": "v1" },
+                    "after": { "etag": "v1" },
+                    "after_unknown": { "etag": true }
+                }
+            },
+            {
+                "address": "null_resource.sensitive_null",
+                "type": "null_resource",
+                "name": "sensitive_null",
+                "change": {
+                    "actions": ["update"],
+                    "before": { "x": null },
+                    "after": { "x": null },
+                    "after_sensitive": true
+                }
+            },
+            {
+                "address": "null_resource.scalar_create",
+                "type": "null_resource",
+                "name": "scalar_create",
+                "change": {
+                    "actions": ["create"],
+                    "after": null,
+                    "after_unknown": true
+                }
+            }
+        ]
+    })
+    .to_string();
+    let html = sorane_mark::render_fence(&plan, "tfplan preview")
+        .unwrap()
+        .unwrap();
+    assert!(!html.contains("null -&gt; null"), "{html}");
+    assert!(
+        html.contains("etag: v1 -&gt; (known after apply)"),
+        "{html}"
+    );
+    assert!(!html.contains("sensitive value"), "{html}");
+    assert!(html.contains("(known after apply)"), "{html}");
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn traceability_phase1_2_4c2_typeless_sql_myst_labels_and_examples_tags() {
+    let ddl_html = sorane_mark::render_fence(
+        "CREATE TABLE notes (id, body);",
+        "sql-ddl dialect=sqlite layout=tree",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(ddl_html.contains("id"), "{ddl_html}");
+    assert!(ddl_html.contains("body"), "{ddl_html}");
+    assert!(ddl_html.contains("(untyped)"), "{ddl_html}");
+
+    let reqs = "requirements:\n  - id: REQ_C2\n    title: Check\n    decisions: ['doc.md#myst_lbl']\n    tests: ['t.feature#EX_TAG']\n";
+    let targets = std::collections::BTreeMap::from([
+        ("doc.md".into(), "(myst_lbl)=\n# Titled Section\n".into()),
+        (
+            "t.feature".into(),
+            "Feature: Out\n  Scenario Outline: SO\n    Given <x>\n    @EX_TAG\n    Examples:\n      | x |\n      | 1 |\n"
+                .into(),
+        ),
+    ]);
+    let report =
+        sorane_mark::check_traceability(reqs, &targets, &sorane_mark::RenderOptions::default())
+            .unwrap();
+    assert_eq!(
+        report[0].decisions[0].status,
+        sorane_mark::ReferenceStatus::Found
+    );
+    assert_eq!(
+        report[0].tests[0].status,
+        sorane_mark::ReferenceStatus::Found
+    );
+}
+
+#[cfg(feature = "specifications")]
+#[test]
+fn vex_phase1_2_4c2_empty_identifiers_and_cpe23_subcomponents() {
+    let vex = serde_json::json!({
+        "@context": "https://openvex.dev/ns/v0.2.0",
+        "statements": [{
+            "vulnerability": {
+                "name": "",
+                "@id": "https://example.org/vex/1"
+            },
+            "status": "affected",
+            "products": [{
+                "@id": "",
+                "identifiers": { "cpe23": "cpe:2.3:a:ex:app:1.0:*:*:*:*:*:*:*" },
+                "subcomponents": [
+                    "",
+                    { "@id": "", "identifiers": { "cpe23": "cpe:2.3:a:ex:lib:2.0:*:*:*:*:*:*:*" } }
+                ]
+            }]
+        }]
+    })
+    .to_string();
+    let html = sorane_mark::render_fence(&vex, "vex preview")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains("https://example.org/vex/1"), "{html}");
+    assert!(html.contains("cpe:2.3:a:ex:app:1.0"), "{html}");
+    assert!(html.contains("cpe:2.3:a:ex:lib:2.0"), "{html}");
+    assert!(!html.contains("[, "), "{html}");
+}

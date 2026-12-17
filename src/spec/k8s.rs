@@ -472,7 +472,9 @@ fn inspect_pod_spec(
                 if env_name.is_empty() {
                     continue;
                 }
-                if let Some(val) = env.get("value").and_then(Value::as_str) {
+                if let Some(raw_val) = env.get("value").filter(|v| !v.is_null()) {
+                    let val_owned = repr(raw_val);
+                    let val = val_owned.as_str();
                     let (shown, masked) = mask_secret_if_sensitive(env_name, val, true);
                     if masked {
                         *masked_count += usize::from(mask);
@@ -520,7 +522,11 @@ fn inspect_pod_spec(
 }
 
 fn is_unpinned_image(image: &str) -> bool {
-    if image.contains("@sha256:") {
+    let image = image.trim();
+    if image
+        .split_once("@sha256:")
+        .is_some_and(|(_, d)| !d.is_empty())
+    {
         return false;
     }
     let last_segment = image.rsplit('/').next().unwrap_or(image);

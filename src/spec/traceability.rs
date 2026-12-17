@@ -257,6 +257,11 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
                         .into_iter()
                         .map(|row| {
                             let detail = join_nonempty(&[row[1].as_str(), row[2].as_str()], " ");
+                            let detail = if detail.is_empty() {
+                                "(untyped)".to_owned()
+                            } else {
+                                detail
+                            };
                             (row[0].clone(), detail)
                         })
                         .collect();

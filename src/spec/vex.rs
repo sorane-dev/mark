@@ -77,11 +77,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
 
         let vuln = &statement["vulnerability"];
-        let vuln_name = vuln["name"]
-            .as_str()
-            .or_else(|| vuln["@id"].as_str())
-            .or_else(|| vuln.as_str())
-            .filter(|s| !s.trim().is_empty())
+        let vuln_name = nonempty_str(&vuln["name"])
+            .or_else(|| nonempty_str(&vuln["@id"]))
+            .or_else(|| nonempty_str(vuln))
             .ok_or("OpenVEX statements require a vulnerability identifier")?;
 
         if status_filter
@@ -161,23 +159,24 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     ))
 }
 
+fn nonempty_str(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
 fn format_products(value: &Value) -> String {
     let mut labels = Vec::new();
     for product in items(value) {
-        let base = if let Some(raw) = product.as_str() {
-            raw
-        } else {
-            product["@id"]
-                .as_str()
-                .or_else(|| product["identifiers"]["purl"].as_str())
-                .or_else(|| product["identifiers"]["cpe23"].as_str())
-                .unwrap_or_default()
-        };
+        let base = nonempty_str(product)
+            .or_else(|| nonempty_str(&product["@id"]))
+            .or_else(|| nonempty_str(&product["identifiers"]["purl"]))
+            .or_else(|| nonempty_str(&product["identifiers"]["cpe23"]))
+            .unwrap_or_default();
         let subs: Vec<&str> = items(&product["subcomponents"])
             .filter_map(|sub| {
-                sub.as_str()
-                    .or_else(|| sub["@id"].as_str())
-                    .or_else(|| sub["identifiers"]["purl"].as_str())
+                nonempty_str(sub)
+                    .or_else(|| nonempty_str(&sub["@id"]))
+                    .or_else(|| nonempty_str(&sub["identifiers"]["purl"]))
+                    .or_else(|| nonempty_str(&sub["identifiers"]["cpe23"]))
             })
             .collect();
         let entry = match (base.trim().is_empty(), subs.is_empty()) {

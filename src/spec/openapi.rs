@@ -145,12 +145,13 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                                 (true, false) => name,
                             };
                             let val = join_nonempty(&[row[3].as_str(), row[4].as_str()], " · ");
+                            let val = if val.is_empty() { "any".into() } else { val };
                             (key, val)
                         })
                         .collect();
                     let request_fields = request_rows
                         .into_iter()
-                        .filter_map(|row| {
+                        .map(|row| {
                             let label = if row[2].is_empty() {
                                 "Request".to_owned()
                             } else {
@@ -170,12 +171,13 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                                 ],
                                 " · ",
                             );
-                            (!val.is_empty()).then_some((key, val))
+                            let val = if val.is_empty() { "—".into() } else { val };
+                            (key, val)
                         })
                         .collect();
                     let response_fields = response_rows
                         .into_iter()
-                        .filter_map(|row| {
+                        .map(|row| {
                             let key = if row[2].is_empty() {
                                 format!("{} response", row[0])
                             } else {
@@ -185,7 +187,8 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                                 &[row[3].as_str(), row[1].as_str(), row[4].as_str()],
                                 " · ",
                             );
-                            (!val.is_empty()).then_some((key, val))
+                            let val = if val.is_empty() { "—".into() } else { val };
+                            (key, val)
                         })
                         .collect();
                     let entry_name = if deprecated {
@@ -292,7 +295,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                     } else {
                         format!("{name} ({kind})")
                     };
-                    let props = collect_schema_properties(target, &root, MAX_SPEC_ROWS)?;
+                    let props = collect_schema_properties(schema_val, &root, MAX_SPEC_ROWS)?;
                     total_schema_props += props.len().max(1);
                     if total_schema_props > MAX_SPEC_ROWS * 4 {
                         return Err("OpenAPI preview exceeds 4096 schema properties".into());
@@ -318,6 +321,11 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                                     ],
                                     " · ",
                                 );
+                                let detail = if detail.is_empty() {
+                                    "any".into()
+                                } else {
+                                    detail
+                                };
                                 (prop.name, detail)
                             })
                             .collect()
@@ -328,6 +336,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                             Cell::Text(repr(
                                 schema_val
                                     .get("description")
+                                    .filter(|v| !v.is_null())
                                     .unwrap_or(&target["description"]),
                             )),
                             Cell::Fields {
@@ -407,7 +416,11 @@ pub(super) fn json_schema(source: &str, attrs: &str) -> Rendered {
     if props.is_empty() {
         return Err("expected a schema with properties".into());
     }
-    let caption = text(root.get("title").unwrap_or(&schema["title"]));
+    let caption = text(
+        root.get("title")
+            .filter(|v| !v.is_null())
+            .unwrap_or(&schema["title"]),
+    );
     let title = if caption.is_empty() {
         "JSON Schema"
     } else {
@@ -487,11 +500,30 @@ fn parameters(
     let mut rows = Vec::<Vec<String>>::new();
     for param in items(&methods["parameters"]).chain(items(&operation["parameters"])) {
         let target = local_target(param, root).unwrap_or(param);
+        let schema_ty = schema_type(&target["schema"], root);
+        let param_type = if schema_ty.is_empty() && target["content"].is_object() {
+            media_types(target, root)
+                .filter_map(|(media, schema)| {
+                    if media.is_empty() && schema.is_empty() {
+                        None
+                    } else if schema.is_empty() {
+                        Some(media)
+                    } else if media.is_empty() {
+                        Some(schema)
+                    } else {
+                        Some(format!("{media}: {schema}"))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            schema_ty
+        };
         let row = vec![
             repr(&target["name"]),
             repr(&target["in"]),
             repr(&target["required"]),
-            schema_type(&target["schema"], root),
+            param_type,
             repr(&param["$ref"]),
         ];
         if !row[0].is_empty()

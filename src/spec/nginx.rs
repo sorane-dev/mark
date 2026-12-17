@@ -97,9 +97,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         parent_add_header: false,
         server_tokens_off: false,
         has_http_or_server: false,
+        in_location: false,
     };
-    let mut global_server_tokens_off = false;
-    let mut global_has_http_or_server = false;
+    let mut any_unprotected_scope = false;
 
     walk_nodes(
         &nodes,
@@ -110,14 +110,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         &mut upstreams,
         &mut top_directives,
         &mut findings,
-        &mut global_server_tokens_off,
-        &mut global_has_http_or_server,
+        &mut any_unprotected_scope,
     );
 
-    if global_has_http_or_server
-        && !global_server_tokens_off
-        && !findings.iter().any(|f| f.title == "server_tokens enabled")
-    {
+    if any_unprotected_scope {
         findings.push(Finding {
             title: "Consider disabling server_tokens".into(),
             severity: Severity::Info,
@@ -270,6 +266,7 @@ struct WalkContext {
     parent_add_header: bool,
     server_tokens_off: bool,
     has_http_or_server: bool,
+    in_location: bool,
 }
 
 fn tokenize_nginx(source: &str) -> Result<Vec<Tok>, String> {
@@ -347,7 +344,7 @@ fn tokenize_nginx(source: &str) -> Result<Vec<Tok>, String> {
 
         let mut word = String::new();
         while let Some(&c) = chars.peek() {
-            if c.is_whitespace() || matches!(c, '{' | '}' | ';' | '#') {
+            if c.is_whitespace() || matches!(c, '{' | '}' | ';') {
                 break;
             }
             word.push(c);
@@ -473,12 +470,12 @@ fn walk_nodes(
     upstreams: &mut Vec<UpstreamSummary>,
     top_directives: &mut Vec<Entry>,
     findings: &mut Vec<Finding>,
-    global_server_tokens_off: &mut bool,
-    global_has_http_or_server: &mut bool,
-) {
+    any_unprotected_scope: &mut bool,
+) -> (bool, bool) {
     let scope_label = ctx.server_label.as_deref().unwrap_or("global");
     let mut local_add_header = ctx.parent_add_header;
     let mut local_tokens_off = ctx.server_tokens_off;
+    let mut local_explicit_on = false;
 
     // First pass in current block: detect add_header and server_tokens at this scope.
     for node in nodes {
@@ -492,13 +489,14 @@ fn walk_nodes(
                     .is_some_and(|a| a.eq_ignore_ascii_case("off"))
                 {
                     local_tokens_off = true;
-                    *global_server_tokens_off = true;
+                    local_explicit_on = false;
                 } else if node
                     .args
                     .first()
                     .is_some_and(|a| a.eq_ignore_ascii_case("on"))
                 {
                     local_tokens_off = false;
+                    local_explicit_on = true;
                     findings.push(Finding {
                         title: "server_tokens enabled".into(),
                         severity: Severity::Medium,
@@ -513,14 +511,60 @@ fn walk_nodes(
     for node in nodes {
         match (node.name.as_str(), &node.children) {
             ("http", Some(children)) => {
-                *global_has_http_or_server = true;
+                for child in children {
+                    if child.children.is_some() {
+                        continue;
+                    }
+                    match child.name.as_str() {
+                        "ssl_protocols" => {
+                            let bad: Vec<&str> = child
+                                .args
+                                .iter()
+                                .map(String::as_str)
+                                .filter(|p| {
+                                    matches!(
+                                        p.to_ascii_uppercase().as_str(),
+                                        "SSLV2" | "SSLV3" | "TLSV1" | "TLSV1.1"
+                                    )
+                                })
+                                .collect();
+                            if !bad.is_empty() {
+                                findings.push(Finding {
+                                    title: "Legacy TLS/SSL protocol".into(),
+                                    severity: Severity::High,
+                                    scope: "http".into(),
+                                    detail: format!(
+                                        "Legacy TLS/SSL protocol enabled ({})",
+                                        bad.join(", ")
+                                    ),
+                                });
+                            }
+                        }
+                        "autoindex"
+                            if child
+                                .args
+                                .first()
+                                .is_some_and(|a| a.eq_ignore_ascii_case("on")) =>
+                        {
+                            findings.push(Finding {
+                                title: "Directory listing enabled".into(),
+                                severity: Severity::Medium,
+                                scope: "http".into(),
+                                detail: "Directory listing enabled (autoindex on)".into(),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                let servers_before = servers.len();
                 let next_ctx = WalkContext {
                     server_label: Some("http".into()),
                     parent_add_header: local_add_header,
                     server_tokens_off: local_tokens_off,
                     has_http_or_server: true,
+                    in_location: false,
                 };
-                walk_nodes(
+                let (http_off, http_on) = walk_nodes(
                     children,
                     &next_ctx,
                     upstream_names,
@@ -529,9 +573,11 @@ fn walk_nodes(
                     upstreams,
                     top_directives,
                     findings,
-                    global_server_tokens_off,
-                    global_has_http_or_server,
+                    any_unprotected_scope,
                 );
+                if servers.len() == servers_before && !http_off && !http_on {
+                    *any_unprotected_scope = true;
+                }
             }
             ("upstream", Some(children)) => {
                 let name = node
@@ -547,7 +593,6 @@ fn walk_nodes(
                 upstreams.push(UpstreamSummary { name, backends });
             }
             ("server", Some(children)) => {
-                *global_has_http_or_server = true;
                 let server_names = collect_arg_values(children, "server_name");
                 let listens = collect_arg_values(children, "listen");
                 let srv_label = if !server_names.is_empty() {
@@ -559,7 +604,6 @@ fn walk_nodes(
                 };
 
                 let mut tls_notes = Vec::new();
-                let mut srv_tokens_off = local_tokens_off;
                 let mut srv_add_header = local_add_header;
                 for child in children {
                     if child.children.is_some() {
@@ -607,29 +651,6 @@ fn walk_nodes(
                                 detail: "Directory listing enabled (autoindex on)".into(),
                             });
                         }
-                        "server_tokens"
-                            if child
-                                .args
-                                .first()
-                                .is_some_and(|a| a.eq_ignore_ascii_case("off")) =>
-                        {
-                            srv_tokens_off = true;
-                            *global_server_tokens_off = true;
-                        }
-                        "server_tokens"
-                            if child
-                                .args
-                                .first()
-                                .is_some_and(|a| a.eq_ignore_ascii_case("on")) =>
-                        {
-                            srv_tokens_off = false;
-                            findings.push(Finding {
-                                title: "server_tokens enabled".into(),
-                                severity: Severity::Medium,
-                                scope: srv_label.clone(),
-                                detail: "server_tokens on exposes Nginx version details".into(),
-                            });
-                        }
                         "add_header" => srv_add_header = true,
                         _ => {}
                     }
@@ -639,10 +660,11 @@ fn walk_nodes(
                 let next_ctx = WalkContext {
                     server_label: Some(srv_label.clone()),
                     parent_add_header: srv_add_header,
-                    server_tokens_off: srv_tokens_off,
+                    server_tokens_off: local_tokens_off,
                     has_http_or_server: true,
+                    in_location: false,
                 };
-                walk_nodes(
+                let (srv_off, srv_on) = walk_nodes(
                     children,
                     &next_ctx,
                     upstream_names,
@@ -651,9 +673,11 @@ fn walk_nodes(
                     upstreams,
                     top_directives,
                     findings,
-                    global_server_tokens_off,
-                    global_has_http_or_server,
+                    any_unprotected_scope,
                 );
+                if !srv_off && !srv_on {
+                    *any_unprotected_scope = true;
+                }
                 let location_count = locations.len() - locs_before;
 
                 servers.push(ServerSummary {
@@ -752,9 +776,11 @@ fn walk_nodes(
                 // Recurse into any nested location blocks.
                 let next_ctx = WalkContext {
                     parent_add_header: ctx.parent_add_header || loc_has_add_header,
+                    server_tokens_off: local_tokens_off,
+                    in_location: true,
                     ..ctx.clone()
                 };
-                walk_nodes(
+                let _ = walk_nodes(
                     children,
                     &next_ctx,
                     upstream_names,
@@ -763,12 +789,11 @@ fn walk_nodes(
                     upstreams,
                     top_directives,
                     findings,
-                    global_server_tokens_off,
-                    global_has_http_or_server,
+                    any_unprotected_scope,
                 );
             }
             (_, Some(children)) => {
-                walk_nodes(
+                let _ = walk_nodes(
                     children,
                     ctx,
                     upstream_names,
@@ -777,12 +802,11 @@ fn walk_nodes(
                     upstreams,
                     top_directives,
                     findings,
-                    global_server_tokens_off,
-                    global_has_http_or_server,
+                    any_unprotected_scope,
                 );
             }
             (dir_name, None) => {
-                if !ctx.has_http_or_server {
+                if !ctx.has_http_or_server && !ctx.in_location {
                     if dir_name == "autoindex"
                         && node
                             .args
@@ -804,6 +828,7 @@ fn walk_nodes(
             }
         }
     }
+    (local_tokens_off, local_explicit_on)
 }
 
 fn collect_arg_values(children: &[Node], directive: &str) -> Vec<String> {
@@ -833,15 +858,19 @@ fn is_nonlocal_plaintext_http(url: &str, upstream_names: &BTreeSet<String>) -> b
     let Some(rest) = lower.strip_prefix("http://") else {
         return false;
     };
+    if rest.starts_with("unix:") {
+        return false;
+    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = if authority.starts_with('[') {
-        authority
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let host = if hostport.starts_with('[') {
+        hostport
             .split(']')
             .next()
             .unwrap_or("")
             .trim_start_matches('[')
     } else {
-        authority.split(':').next().unwrap_or("")
+        hostport.split(':').next().unwrap_or("")
     };
     !matches!(host, "127.0.0.1" | "localhost" | "::1") && !upstream_names.contains(host)
 }

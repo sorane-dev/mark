@@ -131,11 +131,16 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
     }
 
     let is_redacted = |claim: &str| redacted_claims.contains(&claim);
-    let lifetime = match (nbf.or(iat), exp) {
-        (Some(start), Some(end)) if end > start => {
-            format_duration(i128::from(end) - i128::from(start))
+    let start_claim = if nbf.is_some() { "nbf" } else { "iat" };
+    let lifetime = if is_redacted("exp") || is_redacted(start_claim) {
+        String::new()
+    } else {
+        match (nbf.or(iat), exp) {
+            (Some(start), Some(end)) if end > start => {
+                format_duration(i128::from(end) - i128::from(start))
+            }
+            _ => String::new(),
         }
-        _ => String::new(),
     };
     let alg_label = if is_redacted("alg") {
         "<redacted>".into()
@@ -419,9 +424,7 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
     };
 
     let segments: Vec<&str> = unbearer.split('.').collect();
-    if !unbearer.starts_with('{')
-        && segments.len() == 3
-        && !segments[0].contains(char::is_whitespace)
+    if !unbearer.starts_with('{') && segments.len() == 3 && !unbearer.contains(char::is_whitespace)
     {
         if segments[0].is_empty() || segments[1].is_empty() {
             return Err("compact JWT requires non-empty header and payload segments".into());
@@ -447,7 +450,12 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
             let _ = decode_base64url(segments[2])
                 .map_err(|err| format!("invalid JWT signature encoding: {err}"))?;
         }
-        let alg = header.get("alg").and_then(Value::as_str).map(str::to_owned);
+        let alg = header
+            .get("alg")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         return Ok(ParsedJwtInput {
             header,
             payload,
@@ -477,6 +485,8 @@ fn parse_jwt_input(source: &str) -> Result<ParsedJwtInput, String> {
     let alg = entries(obj.get("header").unwrap_or(&Value::Null))
         .find(|(k, _)| *k == "alg")
         .and_then(|(_, v)| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_owned);
     Ok(ParsedJwtInput {
         header,
@@ -503,6 +513,11 @@ fn claim_i64(value: Option<&Value>) -> Option<i64> {
     let val = value?;
     val.as_i64()
         .or_else(|| val.as_u64().and_then(|u| i64::try_from(u).ok()))
+        .or_else(|| {
+            val.as_f64()
+                .filter(|f| f.is_finite() && *f >= i64::MIN as f64 && *f < i64::MAX as f64)
+                .map(|f| f.trunc() as i64)
+        })
 }
 
 fn format_duration(mut secs: i128) -> String {

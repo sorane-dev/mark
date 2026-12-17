@@ -89,27 +89,48 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 return Err("SARIF preview exceeds 1024 results".into());
             }
 
-            let rule_index = result["ruleIndex"]
-                .as_u64()
-                .or_else(|| result["rule"]["index"].as_u64())
-                .and_then(|idx| usize::try_from(idx).ok())
-                .and_then(|idx| driver_rules.get(idx).copied());
+            fn nonempty_str(v: &Value) -> Option<&str> {
+                v.as_str().filter(|s| !s.trim().is_empty())
+            }
 
-            let rule_id = result["ruleId"]
-                .as_str()
-                .or_else(|| result["rule"]["id"].as_str())
-                .or_else(|| rule_index.and_then(|rule| rule["id"].as_str()))
-                .filter(|id| !id.trim().is_empty())
+            let rule_index = result["rule"]["toolComponent"]["index"]
+                .as_u64()
+                .and_then(|ext_idx| usize::try_from(ext_idx).ok())
+                .and_then(|ext_idx| {
+                    let r_idx = result["rule"]["index"]
+                        .as_u64()
+                        .or_else(|| result["ruleIndex"].as_u64())
+                        .and_then(|idx| usize::try_from(idx).ok())?;
+                    items(&run["tool"]["extensions"])
+                        .nth(ext_idx)
+                        .and_then(|ext| items(&ext["rules"]).nth(r_idx))
+                })
+                .or_else(|| {
+                    result["ruleIndex"]
+                        .as_u64()
+                        .or_else(|| result["rule"]["index"].as_u64())
+                        .and_then(|idx| usize::try_from(idx).ok())
+                        .and_then(|idx| driver_rules.get(idx).copied())
+                });
+
+            let rule_id = nonempty_str(&result["ruleId"])
+                .or_else(|| nonempty_str(&result["rule"]["id"]))
+                .or_else(|| rule_index.and_then(|rule| nonempty_str(&rule["id"])))
                 .unwrap_or("(unspecified)");
 
             let rule_meta = rule_index.or_else(|| rules_by_id.get(rule_id).copied());
-            let level = result["level"]
-                .as_str()
+            let kind = nonempty_str(&result["kind"]).unwrap_or("fail");
+            let level = nonempty_str(&result["level"])
                 .or_else(|| {
-                    rule_meta.and_then(|rule| rule["defaultConfiguration"]["level"].as_str())
+                    (kind == "fail")
+                        .then(|| {
+                            rule_meta.and_then(|rule| {
+                                nonempty_str(&rule["defaultConfiguration"]["level"])
+                            })
+                        })
+                        .flatten()
                 })
-                .filter(|lvl| !lvl.trim().is_empty())
-                .unwrap_or("warning");
+                .unwrap_or(if kind == "fail" { "warning" } else { "none" });
 
             match level {
                 "error" => error_count += 1,
@@ -131,22 +152,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 continue;
             }
 
-            let suppressed = result["suppressions"]
-                .as_array()
-                .is_some_and(|list| !list.is_empty());
+            let suppressed = result["suppressions"].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|s| s["status"].as_str().is_none_or(|st| st == "accepted"))
+            });
             let level_display = if suppressed {
                 format!("{level} [suppressed]")
             } else {
                 level.to_owned()
             };
 
-            let message = join_nonempty(
-                &[
-                    text(&result["message"]["text"]),
-                    text(&result["message"]["markdown"]),
-                ],
-                " ",
-            );
+            let message = first_nonempty(
+                text(&result["message"]["text"]),
+                text(&result["message"]["markdown"]),
+            )
+            .to_owned();
             let physical = &result["locations"][0]["physicalLocation"];
             let location = format_location(physical);
             let snippet = crate::util::truncate_single_line(

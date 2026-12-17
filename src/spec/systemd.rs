@@ -144,8 +144,11 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 "PrivateTmp" => private_tmp = is_systemd_truthy(val_trimmed),
                 "Restart" => restart_policy = val_trimmed.to_ascii_lowercase(),
                 "ExecStart" => {
-                    if let Some(cmd_raw) = val_trimmed.split_whitespace().next() {
-                        let cmd = cmd_raw.trim_start_matches(['-', '@', '+', '!', ':']);
+                    let stripped = val_trimmed.trim_start_matches(['-', '@', '+', '!', ':']);
+                    if let Some(first_tok) = split_quoted_tokens(stripped).into_iter().next() {
+                        let cmd = first_tok
+                            .unquoted
+                            .trim_start_matches(['-', '@', '+', '!', ':']);
                         if !cmd.is_empty() && !cmd.starts_with('/') {
                             notes.push("relative ExecStart".into());
                             findings.push(Finding {
@@ -351,8 +354,11 @@ fn parse_unit_lines(source: &str) -> Vec<(usize, String)> {
         let line_no = idx + 1;
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         let trimmed = line.trim();
+        if trimmed.starts_with(['#', ';']) {
+            continue;
+        }
         if buf.is_empty() {
-            if trimmed.is_empty() || trimmed.starts_with(['#', ';']) {
+            if trimmed.is_empty() {
                 continue;
             }
             cur_line = line_no;

@@ -43,15 +43,16 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let format_val: String = format.strip_prefix("fmt:").unwrap_or(format).into();
         let missing_val = field
             .get("missingValues")
-            .or_else(|| schema.get("missingValues"))
+            .filter(|v| !v.is_null())
+            .or_else(|| schema.get("missingValues").filter(|v| !v.is_null()))
             .map_or_else(|| "[\"\"]".into(), repr);
         let constraint_pairs: Vec<(String, String)> = entries(constraints)
-            .filter(|(key, _)| *key != "required")
+            .filter(|(key, value)| *key != "required" && !value.is_null())
             .map(|(key, value)| (key.to_owned(), repr(value)))
             .collect();
         let constraints_str = entries(constraints)
-            .filter(|(key, _)| *key != "required")
-            .map(|(key, value)| format!("{key}: {value}"))
+            .filter(|(key, value)| *key != "required" && !value.is_null())
+            .map(|(key, value)| format!("{key}: {}", repr(value)))
             .collect::<Vec<_>>()
             .join(" · ");
         let categories_val = repr(&field["categories"]);
@@ -91,6 +92,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| {
         schema["title"]
             .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or("Table Schema")
             .to_owned()
     });

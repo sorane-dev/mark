@@ -125,6 +125,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             None
         } else {
             let lower_loc = loc.to_ascii_lowercase();
+            let parsed_host = extract_host(&loc);
             if lower_loc.starts_with("http://") {
                 notes.push("plaintext HTTP".into());
                 push_finding(
@@ -152,6 +153,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     },
                 );
             }
+            if (lower_loc.starts_with("https://") || lower_loc.starts_with("http://"))
+                && parsed_host.is_none()
+            {
+                notes.push("invalid URL host".into());
+                push_finding(
+                    &mut findings,
+                    &mut total_findings,
+                    Finding {
+                        title: "Invalid <loc> URL".into(),
+                        severity: Severity::High,
+                        location: display_loc.clone(),
+                        detail: format!("Sitemap <loc> URL '{loc}' has an invalid or missing host"),
+                    },
+                );
+            }
             if !seen_locs.insert(loc.clone()) {
                 notes.push("duplicate <loc>".into());
                 push_finding(
@@ -165,7 +181,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     },
                 );
             }
-            extract_host(&loc).inspect(|h| {
+            parsed_host.inspect(|h| {
                 hosts.insert(h.clone());
             })
         };
@@ -337,11 +353,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 }
 
 fn child_text(parent: Node<'_, '_>, tag: &str) -> Option<String> {
-    parent
+    let elem = parent
         .children()
-        .find(|n| n.is_element() && n.tag_name().name() == tag)
-        .and_then(|n| n.text())
-        .map(|s| s.trim().to_owned())
+        .find(|n| n.is_element() && n.tag_name().name() == tag)?;
+    let combined: String = elem
+        .children()
+        .filter(Node::is_text)
+        .filter_map(|n| n.text())
+        .collect();
+    Some(combined.trim().to_owned())
 }
 
 fn extract_host(url: &str) -> Option<String> {
@@ -350,10 +370,15 @@ fn extract_host(url: &str) -> Option<String> {
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))?;
     let authority = rest.split(['/', '?', '#']).next()?;
-    let host = if authority.starts_with('[') {
-        authority.split(']').next()?.trim_start_matches('[')
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let host = if let Some(after_open) = hostport.strip_prefix('[') {
+        let (addr, after_close) = after_open.split_once(']')?;
+        if !after_close.is_empty() && !after_close.starts_with(':') {
+            return None;
+        }
+        addr
     } else {
-        authority.split(':').next()?
+        hostport.split(':').next()?
     };
     (!host.is_empty()).then(|| host.to_owned())
 }
