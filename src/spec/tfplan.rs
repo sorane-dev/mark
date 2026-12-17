@@ -4,24 +4,20 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
+use super::config::mask_secret_if_sensitive;
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, entries, items, join_nonempty,
+    nonempty_attr, push_section, text, value_with_lang,
 };
 
 const MAX_DIFF_ATTRS: usize = 16;
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
-    let show_noop = parse_noop_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
+    let mask = bool_attr(attrs, "mask", true)?;
+    let show_noop = bool_attr(attrs, "noop", false)?;
     let action_filter = attribute(attrs, "action");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -165,25 +161,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !resource_entries.is_empty() {
-        sections.push(Section {
-            title: "Resource changes".into(),
-            columns: vec![
-                "Resource".into(),
-                "Action".into(),
-                "Type".into(),
-                "Changes".into(),
-            ],
-            entries: resource_entries,
-        });
-    }
-    if !output_entries.is_empty() {
-        sections.push(Section {
-            title: "Output changes".into(),
-            columns: vec!["Output".into(), "Action".into(), "Value".into()],
-            entries: output_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Resource changes",
+        &["Resource", "Action", "Type", "Changes"],
+        resource_entries,
+    );
+    push_section(
+        &mut sections,
+        "Output changes",
+        &["Output", "Action", "Value"],
+        output_entries,
+    );
 
     let mut summary_parts = vec![
         format!("{add_count} to add"),
@@ -221,27 +210,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_note.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: src_lang,
-            source_label: source_label_for_lang("tfplan"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
-}
-
-fn parse_noop_attr(attrs: &str) -> Result<bool, String> {
-    match attribute(attrs, "noop").as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err("expected noop=true or false".into()),
-    }
+    Ok(spec_layout
+        .view(&title, source, src_lang, "tfplan")
+        .render(&overview, &sections))
 }
 
 fn matches_action_filter(action_key: &str, filter: Option<&str>, show_noop: bool) -> bool {

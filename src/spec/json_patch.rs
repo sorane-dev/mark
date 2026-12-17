@@ -2,13 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view, repr,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, nonempty_attr, push_section, repr,
     value_with_lang,
 };
 
@@ -22,8 +19,7 @@ struct PatchStep<'a> {
 }
 
 pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Patch (RFC 6902)".into());
     let op_filter = attribute(attrs, "op");
     if let Some(ref want) = op_filter
@@ -141,47 +137,38 @@ pub(super) fn render_json_patch(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !entries_list.is_empty() {
-        sections.push(Section {
-            title: "Operations".into(),
-            columns: vec!["Op".into(), "Path".into(), "From".into(), "Value".into()],
-            entries: entries_list,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Operations",
+        &["Op", "Path", "From", "Value"],
+        entries_list,
+    );
     if !sim_output.is_empty() {
-        sections.push(Section {
-            title: "Simulation result".into(),
-            columns: vec!["Check".into(), "Value".into()],
-            entries: vec![Entry {
+        push_section(
+            &mut sections,
+            "Simulation result",
+            &["Check", "Value"],
+            vec![Entry {
                 name: "Result".into(),
                 cells: vec![Cell::Text(sim_output)],
             }],
-        });
+        );
     }
 
     let count_str = steps.len().to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("json-patch"),
-        include_source,
-    };
     let overview = [
         ("Standard", "RFC 6902"),
         ("Operations", count_str.as_str()),
         ("Target simulation", sim_status.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "json-patch")
+        .render(&overview, &sections))
 }
 
 pub(super) fn render_merge_patch(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, true)?;
     let title =
         nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Merge Patch (RFC 7396)".into());
 
@@ -223,42 +210,34 @@ pub(super) fn render_merge_patch(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !entries_list.is_empty() {
-        sections.push(Section {
-            title: "Leaf changes".into(),
-            columns: vec!["Pointer".into(), "Action".into(), "Value".into()],
-            entries: entries_list,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Leaf changes",
+        &["Pointer", "Action", "Value"],
+        entries_list,
+    );
     if !sim_output.is_empty() {
-        sections.push(Section {
-            title: "Simulation result".into(),
-            columns: vec!["Check".into(), "Value".into()],
-            entries: vec![Entry {
+        push_section(
+            &mut sections,
+            "Simulation result",
+            &["Check", "Value"],
+            vec![Entry {
                 name: "Result".into(),
                 cells: vec![Cell::Text(sim_output)],
             }],
-        });
+        );
     }
 
     let change_count = flat_ops.len().to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("json-merge-patch"),
-        include_source,
-    };
     let overview = [
         ("Standard", "RFC 7396"),
         ("Leaf changes", change_count.as_str()),
         ("Target simulation", sim_status.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "json-merge-patch")
+        .render(&overview, &sections))
 }
 
 fn collect_merge_ops(

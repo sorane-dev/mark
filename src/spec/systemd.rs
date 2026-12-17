@@ -2,30 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::config::mask_secret_if_sensitive;
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, bool_attr,
+    findings_section, findings_summary_count, nonempty_attr, push_section,
 };
-
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
 
 struct Directive {
     section: String,
@@ -34,17 +17,9 @@ struct Directive {
     notes: Vec<String>,
 }
 
-struct Finding {
-    title: String,
-    severity: Severity,
-    section: String,
-    detail: String,
-}
-
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let section_filter = attribute(attrs, "section");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -116,10 +91,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             shown_val = masked_env;
             if any_secret {
                 notes.push("sensitive value".into());
-                findings.push(Finding {
+                findings.push(AuditFinding {
                     title: "Inline secret in Environment=".into(),
                     severity: Severity::Medium,
-                    section: sec.to_owned(),
+                    subject: sec.to_owned(),
                     detail:
                         "Inline secret in Environment=; consider LoadCredential or EnvironmentFile"
                             .into(),
@@ -151,10 +126,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                             .trim_start_matches(['-', '@', '+', '!', ':']);
                         if !cmd.is_empty() && !cmd.starts_with('/') {
                             notes.push("relative ExecStart".into());
-                            findings.push(Finding {
+                            findings.push(AuditFinding {
                                 title: "Non-absolute ExecStart".into(),
                                 severity: Severity::High,
-                                section: "Service".into(),
+                                subject: "Service".into(),
                                 detail: format!(
                                     "ExecStart must use an absolute executable path, found '{cmd}'"
                                 ),
@@ -184,47 +159,47 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 || service_user.eq_ignore_ascii_case("root")
                 || service_user == "0")
         {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Service runs as root".into(),
                 severity: Severity::High,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "Set a dedicated User= or DynamicUser=yes instead of running as root"
                     .into(),
             });
         }
         if !no_new_privileges {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Missing NoNewPrivileges=true".into(),
                 severity: Severity::Medium,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail:
                     "Missing NoNewPrivileges=true allows privilege escalation via setuid/file caps"
                         .into(),
             });
         }
         if !matches!(protect_system.as_str(), "strict" | "full") {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "ProtectSystem not hardened".into(),
                 severity: Severity::Medium,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "ProtectSystem is not set to strict or full".into(),
             });
         }
         if !private_tmp {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "Missing PrivateTmp=true".into(),
                 severity: Severity::Info,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "Missing PrivateTmp=true shares /tmp and /var/tmp with the host".into(),
             });
         }
         if (restart_policy.is_empty() || restart_policy == "no")
             && !service_type.eq_ignore_ascii_case("oneshot")
         {
-            findings.push(Finding {
+            findings.push(AuditFinding {
                 title: "No automatic Restart policy".into(),
                 severity: Severity::Info,
-                section: "Service".into(),
+                subject: "Service".into(),
                 detail: "No automatic Restart policy configured".into(),
             });
         }
@@ -248,47 +223,22 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .filter(|f| {
-            section_filter
-                .as_deref()
-                .is_none_or(|want| f.section.eq_ignore_ascii_case(want))
-        })
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.section.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !directive_entries.is_empty() {
-        sections.push(Section {
-            title: "Directives".into(),
-            columns: vec![
-                "Key".into(),
-                "Section".into(),
-                "Value".into(),
-                "Notes".into(),
-            ],
-            entries: directive_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Hardening findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Section".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Directives",
+        &["Key", "Section", "Value", "Notes"],
+        directive_entries,
+    );
+    let want_section = section_filter.as_deref();
+    if let Some(section) = findings_section(
+        "Hardening findings",
+        "Section",
+        findings
+            .iter()
+            .filter(|f| want_section.is_none_or(|want| f.subject.eq_ignore_ascii_case(want))),
+    ) {
+        sections.push(section);
     }
 
     let title = custom_title.unwrap_or_else(|| {
@@ -309,11 +259,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     };
     let sections_list = sections_seen.into_iter().collect::<Vec<_>>().join(", ");
     let directives_count = directives.len().to_string();
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_summary = findings_summary_count(findings.len());
     let masked_summary = if masked_count > 0 {
         format!("{masked_count} secret values")
     } else {
@@ -330,19 +276,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "systemd",
-            source_label: source_label_for_lang("systemd"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "systemd", "systemd")
+        .render(&overview, &sections))
 }
 
 fn parse_unit_lines(source: &str) -> Vec<(usize, String)> {
@@ -416,11 +352,12 @@ fn mask_environment_assignments(raw: &str, mask: bool, masked_count: &mut usize)
     let mut any_secret = false;
     for tok in tokens {
         if let Some((k, v)) = tok.unquoted.split_once('=') {
-            let (masked_v, sensitive) = mask_secret_if_sensitive(k.trim(), v.trim(), true);
-            if sensitive {
+            let (k_trim, v_trim) = (k.trim(), v.trim());
+            if super::config::is_sensitive_secret(k_trim, v_trim) {
                 any_secret = true;
                 if mask {
                     *masked_count += 1;
+                    let (masked_v, _) = mask_secret_if_sensitive(k_trim, v_trim, true);
                     match tok.outer_quote {
                         Some(q) => out.push(format!("{q}{k}={masked_v}{q}")),
                         None => out.push(format!("{k}={masked_v}")),

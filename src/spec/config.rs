@@ -2,12 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use super::{
+    Cell, Entry, Layout, MAX_SPEC_ROWS, Rendered, Section, SpecLayout, attribute, bool_attr,
+    nonempty_attr,
 };
-
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
 
 const SENSITIVE_KEY_TOKENS: &[&str] = &[
     "SECRET",
@@ -27,26 +25,36 @@ const SENSITIVE_KEY_TOKENS: &[&str] = &[
     "MASTER_KEY",
 ];
 
-pub(super) fn parse_mask_attr(attrs: &str) -> Result<bool, String> {
-    match attribute(attrs, "mask").as_deref() {
-        None | Some("true") => Ok(true),
-        Some("false") => Ok(false),
-        Some(_) => Err("expected mask=true or false".into()),
+fn normalize_secret_byte(byte: u8) -> u8 {
+    match byte {
+        b'-' | b'.' => b'_',
+        _ => byte.to_ascii_uppercase(),
     }
+}
+
+pub(super) fn is_sensitive_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    SENSITIVE_KEY_TOKENS.iter().any(|tok| {
+        let token = tok.as_bytes();
+        bytes.len() >= token.len()
+            && bytes.windows(token.len()).any(|window| {
+                window
+                    .iter()
+                    .zip(token.iter())
+                    .all(|(&actual, &expected)| normalize_secret_byte(actual) == expected)
+            })
+    })
+}
+
+pub(super) fn is_sensitive_secret(key: &str, value: &str) -> bool {
+    (!value.is_empty() && is_sensitive_key(key)) || url_password_span(value).is_some()
 }
 
 pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (String, bool) {
     if !mask {
         return (value.to_owned(), false);
     }
-    let upper: String = key
-        .chars()
-        .map(|c| match c {
-            '-' | '.' => '_',
-            _ => c.to_ascii_uppercase(),
-        })
-        .collect();
-    if !value.is_empty() && SENSITIVE_KEY_TOKENS.iter().any(|tok| upper.contains(tok)) {
+    if !value.is_empty() && is_sensitive_key(key) {
         return ("********".into(), true);
     }
     if let Some(masked_dsn) = redact_url_password(value) {
@@ -55,9 +63,10 @@ pub(super) fn mask_secret_if_sensitive(key: &str, value: &str, mask: bool) -> (S
     (value.to_owned(), false)
 }
 
-pub(super) fn redact_url_password(value: &str) -> Option<String> {
+fn url_password_span(value: &str) -> Option<(usize, usize)> {
     let scheme_end = value.find("://")?;
-    let after_scheme = &value[scheme_end + 3..];
+    let base = scheme_end + 3;
+    let after_scheme = &value[base..];
     let authority_end = after_scheme
         .find(['/', '?', '#'])
         .unwrap_or(after_scheme.len());
@@ -68,18 +77,17 @@ pub(super) fn redact_url_password(value: &str) -> Option<String> {
     if colon_pos + 1 >= userinfo.len() {
         return None;
     }
-    let user = &userinfo[..colon_pos];
-    let host_and_rest = &after_scheme[at_pos..];
-    Some(format!(
-        "{}://{user}:********{host_and_rest}",
-        &value[..scheme_end]
-    ))
+    Some((base + colon_pos + 1, base + at_pos))
+}
+
+pub(super) fn redact_url_password(value: &str) -> Option<String> {
+    let (start, end) = url_password_span(value)?;
+    Some(format!("{}********{}", &value[..start], &value[end..]))
 }
 
 pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let prefix_filter = attribute(attrs, "prefix");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Environment variables".into());
 
@@ -136,11 +144,11 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one KEY=VALUE entry in .env".into());
     }
 
-    let sections = vec![Section {
-        title: "Variables".into(),
-        columns: vec!["Key".into(), "Value".into(), "Handling".into()],
-        entries: entries_list,
-    }];
+    let sections = vec![Section::new(
+        "Variables",
+        &["Key", "Value", "Handling"],
+        entries_list,
+    )];
 
     let total_str = seen.len().to_string();
     let masked_str = masked_count.to_string();
@@ -150,30 +158,19 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         String::new()
     };
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "dotenv",
-        source_label: source_label_for_lang("dotenv"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "dotenv", "dotenv");
     let overview = [
         ("Variables", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
         ("Duplicate keys", dup_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let section_filter = attribute(attrs, "section");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "INI configuration".into());
 
@@ -238,38 +235,23 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one section or key in INI".into());
     }
 
-    let sections = vec![Section {
-        title: "Settings".into(),
-        columns: vec!["Section".into(), "Key".into(), "Value".into()],
-        entries: rows,
-    }];
+    let sections = vec![Section::new("Settings", &["Section", "Key", "Value"], rows)];
 
     let sec_str = section_names.len().to_string();
     let masked_str = masked_count.to_string();
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "ini",
-        source_label: source_label_for_lang("ini"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "ini", "ini");
     let overview = [
         ("Sections", sec_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let prefix_filter = attribute(attrs, "prefix");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Java properties".into());
 
@@ -307,32 +289,18 @@ pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
         return Err("expected at least one key-value entry in properties".into());
     }
 
-    let sections = vec![Section {
-        title: "Properties".into(),
-        columns: vec!["Key".into(), "Value".into()],
-        entries: rows,
-    }];
+    let sections = vec![Section::new("Properties", &["Key", "Value"], rows)];
 
     let total_str = total.to_string();
     let masked_str = masked_count.to_string();
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "properties",
-        source_label: source_label_for_lang("properties"),
-        include_source,
-    };
-
+    let view = spec_layout.view(&title, source, "properties", "properties");
     let overview = [
         ("Properties", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 fn parse_env_value(raw: &str) -> Result<String, String> {

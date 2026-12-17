@@ -4,14 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    render_source_only, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries as obj_entries, items, nonempty_attr,
-    render_disclosure_view, repr, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, entries as obj_entries, items,
+    nonempty_attr, push_section, repr, text, value_with_lang,
 };
 
 const MAX_DISPLAY_HEADERS: usize = 64;
@@ -35,14 +32,9 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
         Some(raw) => Some(parse_status_filter(&raw)?),
         None => None,
     };
-    let show_headers = match attribute(attrs, "headers").as_deref() {
-        None | Some("true") => true,
-        Some("false") => false,
-        Some(_) => return Err("expected headers=true or false".into()),
-    };
-    let mask = super::config::parse_mask_attr(attrs)?;
-    let layout = parse_layout(attrs, Layout::Tree, !allow_exchange)?;
-    let include_source = parse_include_source(attrs)?;
+    let show_headers = bool_attr(attrs, "headers", true)?;
+    let mask = bool_attr(attrs, "mask", true)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, !allow_exchange)?;
 
     let (creator, exchanges, default_title, source_lang) = if allow_exchange {
         parse_http_exchange_or_har(source)?
@@ -53,16 +45,9 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
     };
 
     let title = nonempty_attr(attrs, "title").unwrap_or(default_title);
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    let view = spec_layout.view(&title, source, source_lang, source_lang);
+    if view.is_source() {
+        return Ok(view.render_source());
     }
 
     let mut status_buckets: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -130,8 +115,8 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
         });
     }
 
-    let columns: Vec<String> = if show_headers {
-        [
+    let columns: &[&str] = if show_headers {
+        &[
             "Request",
             "Status",
             "Time",
@@ -140,25 +125,12 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
             "Response headers",
             "Response body",
         ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
     } else {
-        ["Request", "Status", "Time", "Request body", "Response body"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        &["Request", "Status", "Time", "Request body", "Response body"]
     };
 
-    let sections = if section_entries.is_empty() {
-        Vec::new()
-    } else {
-        vec![Section {
-            title: "Exchanges".into(),
-            columns,
-            entries: section_entries,
-        }]
-    };
+    let mut sections = Vec::new();
+    push_section(&mut sections, "Exchanges", columns, section_entries);
 
     let exchange_count = exchanges.len().to_string();
     let statuses_summary = status_buckets
@@ -181,9 +153,7 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
         ("Total time", total_time_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(view.render(&overview, &sections))
 }
 
 #[derive(Clone, Copy)]
@@ -513,7 +483,7 @@ fn is_sensitive_har_header(name: &str, value: &str) -> bool {
             | "x-secret-key"
             | "proxy-authenticate"
             | "www-authenticate"
-    ) || super::config::mask_secret_if_sensitive(name, value, true).1
+    ) || super::config::is_sensitive_secret(name, value)
 }
 
 fn format_headers(headers: &[(String, String)], mask: bool) -> String {
@@ -574,7 +544,7 @@ fn redact_har_url(url: &str) -> String {
                     | "sessionid"
                     | "code"
                     | "key"
-            ) || super::config::mask_secret_if_sensitive(k, v, true).1;
+            ) || super::config::is_sensitive_secret(k, v);
             if !v.is_empty() && is_sensitive_param {
                 masked_any = true;
                 format!("{k}=********")

@@ -4,14 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, text,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, items, join_nonempty, nonempty_attr,
+    nonempty_str, push_section, text,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -36,8 +33,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Err("expected level=error, warning, note, or none".into());
     }
     let rule_filter = attribute(attrs, "rule");
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
 
     let mut tool_names = Vec::new();
     let mut findings = Vec::new();
@@ -87,10 +83,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             total_results += 1;
             if total_results > MAX_SPEC_ROWS {
                 return Err("SARIF preview exceeds 1024 results".into());
-            }
-
-            fn nonempty_str(v: &Value) -> Option<&str> {
-                v.as_str().filter(|s| !s.trim().is_empty())
             }
 
             let rule_index = result["rule"]["toolComponent"]["index"]
@@ -197,23 +189,15 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         Some(tool) => format!("SARIF 2.1.0 ({tool})"),
         None => "SARIF 2.1.0".into(),
     });
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "json",
-        source_label: source_label_for_lang("json"),
-        include_source,
-    };
 
-    let cols = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
     let mut sections = Vec::new();
-    if matches!(view.as_str(), "findings" | "all") && !findings.is_empty() {
-        sections.push(Section {
-            title: "Findings".into(),
-            columns: cols(&["Rule", "Level", "Location", "Message", "Snippet", "Tool"]),
-            entries: findings,
-        });
+    if matches!(view.as_str(), "findings" | "all") {
+        push_section(
+            &mut sections,
+            "Findings",
+            &["Rule", "Level", "Location", "Message", "Snippet", "Tool"],
+            findings,
+        );
     }
     if matches!(view.as_str(), "rules" | "all") {
         let rule_entries: Vec<Entry> = rules_catalog
@@ -227,13 +211,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .collect(),
             })
             .collect();
-        if !rule_entries.is_empty() {
-            sections.push(Section {
-                title: "Rules".into(),
-                columns: cols(&["Rule", "Name", "Default level", "Description", "Help URL"]),
-                entries: rule_entries,
-            });
-        }
+        push_section(
+            &mut sections,
+            "Rules",
+            &["Rule", "Name", "Default level", "Description", "Help URL"],
+            rule_entries,
+        );
     }
 
     let tools_summary = tool_names.join(", ");
@@ -253,9 +236,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Notes", notes_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "json", "json")
+        .render(&overview, &sections))
 }
 
 fn format_location(physical: &Value) -> String {

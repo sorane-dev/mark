@@ -4,19 +4,16 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, collect_schema_properties, entries, items, join_nonempty,
-    local_target, nonempty_attr, repr, schema_type, table, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, collect_schema_properties, entries, items,
+    join_nonempty, local_target, nonempty_attr, push_section, repr, schema_type, table, text,
+    value_with_lang,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let (root, source_lang) = value_with_lang(source)?;
     if !matches!(text(&root["asyncapi"]), "3.0.0" | "3.1.0") {
         return Err("expected an AsyncAPI 3.0 or 3.1 document".into());
@@ -160,16 +157,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             .unwrap_or("AsyncAPI")
             .to_owned()
     });
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    let view = spec_layout.view(&title, source, source_lang, source_lang);
+    if view.is_source() {
+        return Ok(view.render_source());
     }
 
     let mut examples = Vec::new();
@@ -186,7 +176,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             let ex_name = first_text(&example["name"], &example["summary"]).to_owned();
             let ex_headers = repr(&example["headers"]);
             let ex_payload = repr(&example["payload"]);
-            if layout == Layout::Tree {
+            if spec_layout.layout == Layout::Tree {
                 let label = if ex_name.is_empty() {
                     format!("Example {}", msg_examples.len() + 1)
                 } else {
@@ -210,7 +200,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             let props = collect_schema_properties(schema, &root, remaining)
                 .map_err(|_| "AsyncAPI preview exceeds 512 example and schema rows".to_owned())?;
             detail_count += props.len();
-            if layout == Layout::Tree {
+            if spec_layout.layout == Layout::Tree {
                 for prop in props {
                     let req = if prop.required { "required" } else { "" };
                     let detail = join_nonempty(
@@ -244,7 +234,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 }
             }
         }
-        if layout == Layout::Tree {
+        if spec_layout.layout == Layout::Tree {
             let summary = message_summary(message, &root);
             message_entries.push(Entry {
                 name: message.name.clone(),
@@ -268,22 +258,20 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         }
     }
 
-    match layout {
-        Layout::Source => unreachable!(),
-        Layout::Table => {
-            let mut html = String::new();
+    view.render_with_table(
+        |html| {
             if !operation_rows.is_empty() {
                 html.push_str(&table(
                     &format!("{title} · Operations"),
                     &["Operation", "Action", "Channel", "Summary", "Reference"],
-                    operation_rows,
+                    operation_rows.iter().cloned(),
                 ));
             }
             if !channel_rows.is_empty() {
                 html.push_str(&table(
                     &format!("{title} · Channels"),
                     &["Channel", "Address", "Summary", "Reference"],
-                    channel_rows,
+                    channel_rows.iter().cloned(),
                 ));
             }
             if !messages.is_empty() {
@@ -310,12 +298,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     ));
                 }
             }
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+            Ok(())
+        },
+        || {
             let op_count = operation_rows.len().to_string();
             let chan_count = channel_rows.len().to_string();
             let msg_count = message_entries.len().to_string();
@@ -327,62 +312,44 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 ("Messages", msg_count.as_str()),
             ];
             let mut sections = Vec::new();
-            if !operation_rows.is_empty() {
-                sections.push(Section {
-                    title: "Operations".into(),
-                    columns: vec![
-                        "Operation".into(),
-                        "Action".into(),
-                        "Channel".into(),
-                        "Summary".into(),
-                        "Reference".into(),
-                    ],
-                    entries: rows_to_entries(operation_rows),
-                });
-            }
-            if !channel_rows.is_empty() {
-                sections.push(Section {
-                    title: "Channels".into(),
-                    columns: vec![
-                        "Channel".into(),
-                        "Address".into(),
-                        "Summary".into(),
-                        "Reference".into(),
-                    ],
-                    entries: rows_to_entries(channel_rows),
-                });
-            }
-            if !message_entries.is_empty() {
-                sections.push(Section {
-                    title: "Messages".into(),
-                    columns: vec![
-                        "Message".into(),
-                        "Channel".into(),
-                        "Content type".into(),
-                        "Payload".into(),
-                        "Headers".into(),
-                        "Description".into(),
-                        "Reference".into(),
-                        "Fields".into(),
-                        "Examples".into(),
-                    ],
-                    entries: message_entries,
-                });
-            }
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            push_section(
+                &mut sections,
+                "Operations",
+                &["Operation", "Action", "Channel", "Summary", "Reference"],
+                rows_to_entries(&operation_rows),
+            );
+            push_section(
+                &mut sections,
+                "Channels",
+                &["Channel", "Address", "Summary", "Reference"],
+                rows_to_entries(&channel_rows),
+            );
+            push_section(
+                &mut sections,
+                "Messages",
+                &[
+                    "Message",
+                    "Channel",
+                    "Content type",
+                    "Payload",
+                    "Headers",
+                    "Description",
+                    "Reference",
+                    "Fields",
+                    "Examples",
+                ],
+                message_entries,
+            );
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
-fn rows_to_entries(rows: Vec<Vec<String>>) -> Vec<Entry> {
-    rows.into_iter()
-        .map(|row| {
-            let mut iter = row.into_iter();
-            let name = iter.next().unwrap_or_default();
-            Entry {
-                name,
-                cells: iter.map(Cell::Text).collect(),
-            }
+fn rows_to_entries(rows: &[Vec<String>]) -> Vec<Entry> {
+    rows.iter()
+        .map(|row| Entry {
+            name: row.first().cloned().unwrap_or_default(),
+            cells: row.iter().skip(1).cloned().map(Cell::Text).collect(),
         })
         .collect()
 }

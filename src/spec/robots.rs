@@ -2,29 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    findings_summary_count, nonempty_attr, push_section,
 };
-
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
 
 struct RuleRow {
     agent: String,
@@ -39,13 +22,6 @@ struct SitemapRow {
     notes: Vec<String>,
 }
 
-struct Finding {
-    title: String,
-    severity: Severity,
-    scope: String,
-    detail: String,
-}
-
 struct AgentGroup {
     agents: Vec<String>,
     has_disallow_root: bool,
@@ -53,8 +29,7 @@ struct AgentGroup {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let agent_filter = attribute(attrs, "agent");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "robots.txt".into());
 
@@ -112,10 +87,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     in_agent_header = true;
                 }
                 if seen_agents_prev.contains(&lower_agent) {
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Duplicate User-agent group".into(),
                         severity: Severity::Medium,
-                        scope: val.to_owned(),
+                        subject: val.to_owned(),
                         detail: format!("Duplicate User-agent group for '{val}'"),
                     });
                 }
@@ -134,19 +109,19 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     "https"
                 } else if lower_url.starts_with("http://") {
                     notes.push("plaintext HTTP".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Plaintext Sitemap URL".into(),
                         severity: Severity::Info,
-                        scope: "Sitemap".into(),
+                        subject: "Sitemap".into(),
                         detail: format!("Sitemap URL '{val}' uses plaintext HTTP"),
                     });
                     "http"
                 } else {
                     notes.push("relative/invalid URL".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Non-absolute Sitemap URL".into(),
                         severity: Severity::High,
-                        scope: "Sitemap".into(),
+                        subject: "Sitemap".into(),
                         detail: format!(
                             "Sitemap URL '{val}' must be absolute (https:// or http://)"
                         ),
@@ -168,10 +143,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     let scope = current_group
                         .as_ref()
                         .map_or_else(|| "(none)".into(), |g| g.agents.join(", "));
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Malformed robots path".into(),
                         severity: Severity::Medium,
-                        scope,
+                        subject: scope,
                         detail: format!("Path '{val}' in {field} should start with '/'"),
                     });
                 }
@@ -202,10 +177,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     });
                 } else {
                     notes.push("no User-agent".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Orphan rule".into(),
                         severity: Severity::High,
-                        scope: "(before User-agent)".into(),
+                        subject: "(before User-agent)".into(),
                         detail: format!(
                             "Rule '{field}: {val}' appears before any User-agent directive"
                         ),
@@ -226,28 +201,28 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     .as_ref()
                     .map_or_else(|| "(none)".into(), |g| g.agents.join(", "));
                 if current_group.is_none() {
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Orphan Crawl-delay".into(),
                         severity: Severity::High,
-                        scope: "(before User-agent)".into(),
+                        subject: "(before User-agent)".into(),
                         detail: format!(
                             "Rule 'Crawl-delay: {val}' appears before any User-agent directive"
                         ),
                     });
                 } else if !valid_delay {
                     notes.push("invalid numeric delay".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Invalid Crawl-delay".into(),
                         severity: Severity::High,
-                        scope: agent_scope.clone(),
+                        subject: agent_scope.clone(),
                         detail: format!("Crawl-delay '{val}' must be a non-negative number"),
                     });
                 } else {
                     notes.push("non-standard (ignored by Googlebot)".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "Crawl-delay is non-standard".into(),
                         severity: Severity::Info,
-                        scope: agent_scope.clone(),
+                        subject: agent_scope.clone(),
                         detail: "Crawl-delay is non-standard (ignored by Googlebot)".into(),
                     });
                 }
@@ -309,59 +284,27 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.scope.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !rule_entries.is_empty() {
-        sections.push(Section {
-            title: "Rules".into(),
-            columns: vec![
-                "User-agent".into(),
-                "Directive".into(),
-                "Value".into(),
-                "Notes".into(),
-            ],
-            entries: rule_entries,
-        });
-    }
-    if !sitemap_entries.is_empty() {
-        sections.push(Section {
-            title: "Sitemaps".into(),
-            columns: vec!["Sitemap".into(), "Scheme".into(), "Notes".into()],
-            entries: sitemap_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Scope".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Rules",
+        &["User-agent", "Directive", "Value", "Notes"],
+        rule_entries,
+    );
+    push_section(
+        &mut sections,
+        "Sitemaps",
+        &["Sitemap", "Scheme", "Notes"],
+        sitemap_entries,
+    );
+    if let Some(section) = findings_section("Audit findings", "Scope", &findings) {
+        sections.push(section);
     }
 
     let agents_cnt = all_agents.len().to_string();
     let rules_cnt = rules.len().to_string();
     let sitemaps_cnt = sitemaps.len().to_string();
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_summary = findings_summary_count(findings.len());
 
     let overview = [
         ("Agents", agents_cnt.as_str()),
@@ -370,19 +313,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "robots",
-            source_label: source_label_for_lang("robots"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "robots", "robots")
+        .render(&overview, &sections))
 }
 
 fn strip_robots_comment(line: &str) -> &str {
@@ -392,12 +325,12 @@ fn strip_robots_comment(line: &str) -> &str {
     }
 }
 
-fn finalize_group(grp: &AgentGroup, findings: &mut Vec<Finding>) {
+fn finalize_group(grp: &AgentGroup, findings: &mut Vec<AuditFinding>) {
     if grp.has_disallow_root && !grp.has_allow && grp.agents.iter().any(|a| a.trim() == "*") {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Blocks all crawlers".into(),
             severity: Severity::Medium,
-            scope: "*".into(),
+            subject: "*".into(),
             detail: "Blocks all crawlers from the entire site (Disallow: /)".into(),
         });
     }

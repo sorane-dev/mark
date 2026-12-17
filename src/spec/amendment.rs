@@ -6,16 +6,13 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    disclosure::{
-        Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        parse_layout, render_disclosure_view, source_label_for_lang,
-    },
+    disclosure::{Cell, Entry, Layout, Section, append_source_disclosure},
     fence::{attribute, nonempty_attr},
     inline::{escape, escape_into},
     util::has_japanese,
 };
 
-use super::{Rendered, repr, value_with_lang};
+use super::{Rendered, SpecLayout, bool_attr, repr, value_with_lang};
 
 const MAX_AMENDMENT_ITEMS: usize = 256;
 const MAX_LCS_CELLS: usize = 250_000;
@@ -34,13 +31,8 @@ enum ColumnOrder {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let diff_enabled = match attribute(attrs, "diff").as_deref() {
-        None | Some("true") => true,
-        Some("false") => false,
-        Some(_) => return Err("expected diff=true or false".into()),
-    };
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let diff_enabled = bool_attr(attrs, "diff", true)?;
     let attr_order = match attribute(attrs, "order").as_deref() {
         None => None,
         Some("after-first") => Some(ColumnOrder::AfterFirst),
@@ -201,26 +193,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     } else {
         "yaml"
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang("amendment"),
-        include_source,
-    };
-
-    if matches!(layout, Layout::Tree | Layout::Source) {
-        let mut columns = vec![if japanese { "条項" } else { "Provision" }.into()];
+    let view = spec_layout.view(&title, source, source_lang, "amendment");
+    if view.is_source() {
+        return Ok(view.render_source());
+    }
+    if view.layout == Layout::Tree {
+        let mut columns = vec![if japanese { "条項" } else { "Provision" }];
         if order == ColumnOrder::AfterFirst {
-            columns.push(after_label.clone());
-            columns.push(before_label.clone());
+            columns.push(after_label.as_str());
+            columns.push(before_label.as_str());
         } else {
-            columns.push(before_label.clone());
-            columns.push(after_label.clone());
+            columns.push(before_label.as_str());
+            columns.push(after_label.as_str());
         }
         if has_note {
-            columns.push(if japanese { "備考" } else { "Notes" }.into());
+            columns.push(if japanese { "備考" } else { "Notes" });
         }
         let entries = items
             .iter()
@@ -248,12 +235,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 Entry { name, cells }
             })
             .collect();
-        let section = Section {
-            title: title.clone(),
-            columns,
-            entries,
-        };
-        return Ok(render_disclosure_view(layout, &config, &[], &[section]));
+        let section = Section::new(title.as_str(), &columns, entries);
+        return Ok(view.render_tree(&[], &[section]));
     }
 
     let mut html = format!(
@@ -331,18 +314,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         html.push_str("</tr>\n");
     }
     html.push_str("</tbody>\n</table>\n");
-    if include_source {
-        append_source_disclosure(
-            &mut html,
-            &RenderConfig {
-                prefix: "spec",
-                title: "",
-                source,
-                source_lang: "amendment",
-                source_label: source_label_for_lang("amendment"),
-                include_source: true,
-            },
-        );
+    if view.config.include_source {
+        let src_view = spec_layout.view("", source, "amendment", "amendment");
+        append_source_disclosure(&mut html, &src_view.config);
     }
     html.push_str("</figure>\n");
     Ok(html)

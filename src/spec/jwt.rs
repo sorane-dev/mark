@@ -3,22 +3,18 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Map, Value};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, format_utc_epoch, items, join_nonempty,
-    nonempty_attr, render_disclosure_view, repr, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, entries, format_utc_epoch, items,
+    join_nonempty, nonempty_attr, push_section, repr, value_with_lang,
 };
 
 const REDACTED_JWK_FIELDS: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 const TIMESTAMP_CLAIMS: &[&str] = &["exp", "nbf", "iat", "auth_time"];
 
 pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JWT inspection".into());
     let redact_raw = attribute(attrs, "redact").unwrap_or_default();
     let redacted_claims: Vec<&str> = redact_raw
@@ -83,13 +79,12 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
             cells: vec![Cell::Text(shown)],
         });
     }
-    if !header_entries.is_empty() {
-        sections.push(Section {
-            title: "Header".into(),
-            columns: vec!["Parameter".into(), "Value".into()],
-            entries: header_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Header",
+        &["Parameter", "Value"],
+        header_entries,
+    );
 
     let mut payload_entries = Vec::with_capacity(payload_map.len());
     for (key, value) in &payload_map {
@@ -107,19 +102,19 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
             cells: vec![Cell::Text(shown)],
         });
     }
-    if !payload_entries.is_empty() {
-        sections.push(Section {
-            title: "Payload claims".into(),
-            columns: vec!["Claim".into(), "Value".into()],
-            entries: payload_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Payload claims",
+        &["Claim", "Value"],
+        payload_entries,
+    );
 
     if !warnings.is_empty() {
-        sections.push(Section {
-            title: "Security notices".into(),
-            columns: vec!["Check".into(), "Detail".into()],
-            entries: warnings
+        push_section(
+            &mut sections,
+            "Security notices",
+            &["Check", "Detail"],
+            warnings
                 .iter()
                 .enumerate()
                 .map(|(idx, msg)| Entry {
@@ -127,7 +122,7 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
                     cells: vec![Cell::Text(msg.clone())],
                 })
                 .collect(),
-        });
+        );
     }
 
     let is_redacted = |claim: &str| redacted_claims.contains(&claim);
@@ -171,15 +166,6 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
         "Empty"
     };
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "jwt",
-        source_label: source_label_for_lang("jwt"),
-        include_source,
-    };
-
     let overview = [
         ("Verification", "Unverified (static inspection only)"),
         ("Algorithm", alg_label.as_str()),
@@ -189,14 +175,13 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
         ("Lifetime", lifetime.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "jwt", "jwt")
+        .render(&overview, &sections))
 }
 
 pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "JSON Web Key Set".into());
     let filter_kid = attribute(attrs, "kid");
     let filter_kty = attribute(attrs, "kty");
@@ -320,27 +305,25 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !key_entries.is_empty() {
-        sections.push(Section {
-            title: "Keys".into(),
-            columns: vec![
-                "Key ID".into(),
-                "Type".into(),
-                "Algorithm".into(),
-                "Use / Ops".into(),
-                "Parameters".into(),
-                "Secret material".into(),
-            ],
-            entries: key_entries,
-        });
-    }
-    if !sensitive_notes.is_empty() {
-        sections.push(Section {
-            title: "Security notices".into(),
-            columns: vec!["Key".into(), "Notice".into()],
-            entries: sensitive_notes,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Keys",
+        &[
+            "Key ID",
+            "Type",
+            "Algorithm",
+            "Use / Ops",
+            "Parameters",
+            "Secret material",
+        ],
+        key_entries,
+    );
+    push_section(
+        &mut sections,
+        "Security notices",
+        &["Key", "Notice"],
+        sensitive_notes,
+    );
 
     let total_str = keys.len().to_string();
     let redaction_status = if redacted_any {
@@ -359,23 +342,14 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
         (source, src_lang)
     };
 
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source: disclosed_source,
-        source_lang: effective_lang,
-        source_label: source_label_for_lang("jwks"),
-        include_source,
-    };
-
     let overview = [
         ("Key count", total_str.as_str()),
         ("Secret handling", redaction_status),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, disclosed_source, effective_lang, "jwks")
+        .render(&overview, &sections))
 }
 
 fn redact_jwk_object(value: &mut Value) {

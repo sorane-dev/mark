@@ -2,32 +2,15 @@
 
 use std::{collections::HashMap, fmt::Write as _};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::config::mask_secret_if_sensitive;
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, bool_attr,
+    findings_section, findings_summary_count, is_unpinned_image, nonempty_attr, push_section,
 };
 
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
 const MAX_STAGES: usize = 128;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
 
 struct StageInfo {
     index: usize,
@@ -49,18 +32,14 @@ struct ParsedInstruction {
     notes: Vec<String>,
 }
 
-struct Finding {
-    title: String,
-    severity: Severity,
+struct StageFinding {
     stage_index: usize,
-    stage: String,
-    detail: String,
+    finding: AuditFinding,
 }
 
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let stage_filter = attribute(attrs, "stage");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -72,7 +51,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     let mut stages: Vec<StageInfo> = Vec::new();
     let mut stage_alias_idx: HashMap<String, usize> = HashMap::new();
     let mut instructions: Vec<ParsedInstruction> = Vec::new();
-    let mut findings: Vec<Finding> = Vec::new();
+    let mut findings: Vec<StageFinding> = Vec::new();
     let mut masked_count = 0usize;
 
     for (line_no, raw_stmt) in logical {
@@ -122,14 +101,16 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                     && is_unpinned_image(&image)
                 {
                     notes.push("unpinned base image".into());
-                    findings.push(Finding {
-                        title: "Unpinned base image".into(),
-                        severity: Severity::Medium,
+                    findings.push(StageFinding {
                         stage_index,
-                        stage: stage_label.clone(),
-                        detail: format!(
-                            "Base image '{image}' uses :latest or omits an explicit tag/digest"
-                        ),
+                        finding: AuditFinding {
+                            title: "Unpinned base image".into(),
+                            severity: Severity::Medium,
+                            subject: stage_label.clone(),
+                            detail: format!(
+                                "Base image '{image}' uses :latest or omits an explicit tag/digest"
+                            ),
+                        },
                     });
                 }
 
@@ -162,14 +143,16 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 args_display = crate::util::truncate_within(&rendered_args, 120);
                 if secret_found {
                     notes.push("sensitive key".into());
-                    findings.push(Finding {
-                        title: format!("Secret in {keyword}"),
-                        severity: Severity::High,
+                    findings.push(StageFinding {
                         stage_index,
-                        stage: stage_label,
-                        detail: format!(
-                            "Secret value baked into image layer via {keyword}; use runtime mounts or BuildKit secrets"
-                        ),
+                        finding: AuditFinding {
+                            title: format!("Secret in {keyword}"),
+                            severity: Severity::High,
+                            subject: stage_label,
+                            detail: format!(
+                                "Secret value baked into image layer via {keyword}; use runtime mounts or BuildKit secrets"
+                            ),
+                        },
                     });
                 }
                 if let Some(st) = stages.last_mut() {
@@ -211,23 +194,28 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                     {
                         if !has_checksum {
                             notes.push("remote URL ADD".into());
-                            findings.push(Finding {
-                                title: "Remote ADD without checksum".into(),
-                                severity: Severity::High,
+                            findings.push(StageFinding {
                                 stage_index: st.index,
-                                stage: st.label.clone(),
-                                detail: "ADD fetches a remote URL without checksum verification"
-                                    .into(),
+                                finding: AuditFinding {
+                                    title: "Remote ADD without checksum".into(),
+                                    severity: Severity::High,
+                                    subject: st.label.clone(),
+                                    detail:
+                                        "ADD fetches a remote URL without checksum verification"
+                                            .into(),
+                                },
                             });
                         }
                     } else if !sources.iter().any(|s| is_archive_name(s)) {
                         notes.push("prefer COPY".into());
-                        findings.push(Finding {
-                            title: "Prefer COPY over ADD".into(),
-                            severity: Severity::Info,
+                        findings.push(StageFinding {
                             stage_index: st.index,
-                            stage: st.label.clone(),
-                            detail: "Prefer COPY over ADD for non-archive local files".into(),
+                            finding: AuditFinding {
+                                title: "Prefer COPY over ADD".into(),
+                                severity: Severity::Info,
+                                subject: st.label.clone(),
+                                detail: "Prefer COPY over ADD for non-archive local files".into(),
+                            },
                         });
                     }
                 }
@@ -238,22 +226,26 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                     let lower = rest.to_ascii_lowercase();
                     if pipes_remote_download_to_shell(&lower) {
                         notes.push("curl/wget | sh".into());
-                        findings.push(Finding {
-                            title: "Remote script piped to shell".into(),
-                            severity: Severity::High,
+                        findings.push(StageFinding {
                             stage_index: st.index,
-                            stage: st.label.clone(),
-                            detail: "Pipes remote download directly into shell".into(),
+                            finding: AuditFinding {
+                                title: "Remote script piped to shell".into(),
+                                severity: Severity::High,
+                                subject: st.label.clone(),
+                                detail: "Pipes remote download directly into shell".into(),
+                            },
                         });
                     }
                     if lower.contains("apt-get upgrade") || lower.contains("apk upgrade") {
                         notes.push("package upgrade".into());
-                        findings.push(Finding {
-                            title: "Unpinned OS package upgrade".into(),
-                            severity: Severity::Info,
+                        findings.push(StageFinding {
                             stage_index: st.index,
-                            stage: st.label.clone(),
-                            detail: "Avoid apt-get/apk upgrade in image layers to keep builds reproducible".into(),
+                            finding: AuditFinding {
+                                title: "Unpinned OS package upgrade".into(),
+                                severity: Severity::Info,
+                                subject: st.label.clone(),
+                                detail: "Avoid apt-get/apk upgrade in image layers to keep builds reproducible".into(),
+                            },
                         });
                     }
                 }
@@ -262,12 +254,14 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 if let Some(st) = stages.last_mut() {
                     st.instruction_count += 1;
                     notes.push("deprecated".into());
-                    findings.push(Finding {
-                        title: "Deprecated MAINTAINER".into(),
-                        severity: Severity::Info,
+                    findings.push(StageFinding {
                         stage_index: st.index,
-                        stage: st.label.clone(),
-                        detail: "Deprecated MAINTAINER instruction; use LABEL org.opencontainers.image.authors".into(),
+                        finding: AuditFinding {
+                            title: "Deprecated MAINTAINER".into(),
+                            severity: Severity::Info,
+                            subject: st.label.clone(),
+                            detail: "Deprecated MAINTAINER instruction; use LABEL org.opencontainers.image.authors".into(),
+                        },
                     });
                 }
             }
@@ -309,21 +303,25 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 .get(..5)
                 .is_some_and(|head| head.eq_ignore_ascii_case(b"root:"));
         if runs_as_root {
-            findings.push(Finding {
-                title: "Final stage runs as root".into(),
-                severity: Severity::High,
+            findings.push(StageFinding {
                 stage_index: final_stage.index,
-                stage: label.clone(),
-                detail: "Add a non-root USER in the final image stage".into(),
+                finding: AuditFinding {
+                    title: "Final stage runs as root".into(),
+                    severity: Severity::High,
+                    subject: label.clone(),
+                    detail: "Add a non-root USER in the final image stage".into(),
+                },
             });
         }
         if final_stage.healthcheck.is_empty() {
-            findings.push(Finding {
-                title: "Missing HEALTHCHECK".into(),
-                severity: Severity::Info,
+            findings.push(StageFinding {
                 stage_index: final_stage.index,
-                stage: label.clone(),
-                detail: "No HEALTHCHECK instruction in final stage".into(),
+                finding: AuditFinding {
+                    title: "Missing HEALTHCHECK".into(),
+                    severity: Severity::Info,
+                    subject: label.clone(),
+                    detail: "No HEALTHCHECK instruction in final stage".into(),
+                },
             });
         }
     }
@@ -384,69 +382,46 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .filter(|f| match &stage_filter {
-            None => true,
-            Some(want) => {
-                matched_stages.get(f.stage_index).copied().unwrap_or(false)
-                    || f.stage.eq_ignore_ascii_case(want)
-                    || f.stage.strip_prefix('#').is_some_and(|s| {
-                        s == want
-                            || s.strip_prefix(want.as_str())
-                                .is_some_and(|rest| rest.starts_with(' '))
-                    })
-            }
-        })
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.stage.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !stage_entries.is_empty() {
-        sections.push(Section {
-            title: "Stages".into(),
-            columns: vec![
-                "Stage".into(),
-                "Base image".into(),
-                "User".into(),
-                "Ports".into(),
-                "Healthcheck".into(),
-                "Instructions".into(),
-            ],
-            entries: stage_entries,
-        });
-    }
-    if !inst_entries.is_empty() {
-        sections.push(Section {
-            title: "Instructions".into(),
-            columns: vec![
-                "#".into(),
-                "Stage".into(),
-                "Instruction".into(),
-                "Arguments".into(),
-                "Notes".into(),
-            ],
-            entries: inst_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Stage".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Stages",
+        &[
+            "Stage",
+            "Base image",
+            "User",
+            "Ports",
+            "Healthcheck",
+            "Instructions",
+        ],
+        stage_entries,
+    );
+    push_section(
+        &mut sections,
+        "Instructions",
+        &["#", "Stage", "Instruction", "Arguments", "Notes"],
+        inst_entries,
+    );
+    let want_stage = stage_filter.as_deref();
+    if let Some(section) = findings_section(
+        "Audit findings",
+        "Stage",
+        findings
+            .iter()
+            .filter(|f| {
+                want_stage.is_none_or(|want| {
+                    matched_stages.get(f.stage_index).copied().unwrap_or(false)
+                        || f.finding.subject.eq_ignore_ascii_case(want)
+                        || f.finding.subject.strip_prefix('#').is_some_and(|s| {
+                            s == want
+                                || s.strip_prefix(want)
+                                    .is_some_and(|rest| rest.starts_with(' '))
+                        })
+                })
+            })
+            .map(|f| &f.finding),
+    ) {
+        sections.push(section);
     }
 
     let final_stage = stages.last().expect("at least one stage");
@@ -461,11 +436,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         final_stage.user.as_str()
     };
     let inst_count_str = instructions.len().to_string();
-    let findings_str = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_str = findings_summary_count(findings.len());
     let masked_str = if masked_count > 0 {
         format!("{masked_count} sensitive values")
     } else {
@@ -489,19 +460,9 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         ("Masked", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "dockerfile",
-            source_label: source_label_for_lang(language),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "dockerfile", language)
+        .render(&overview, &sections))
 }
 
 fn parse_logical_lines(source: &str) -> Result<Vec<(usize, String)>, String> {
@@ -720,17 +681,6 @@ fn parse_from_args(rest: &str) -> Option<(String, String)> {
     Some((image, alias))
 }
 
-fn is_unpinned_image(image: &str) -> bool {
-    if image.contains("@sha256:") {
-        return false;
-    }
-    let last_segment = image.rsplit('/').next().unwrap_or(image);
-    match last_segment.split_once(':') {
-        None => true,
-        Some((_, tag)) => tag.is_empty() || tag.eq_ignore_ascii_case("latest"),
-    }
-}
-
 fn inspect_and_mask_assignments(
     keyword: &str,
     rest: &str,
@@ -748,13 +698,12 @@ fn inspect_and_mask_assignments(
         let (key, val) = split_keyword_args(trimmed);
         if !key.is_empty() {
             let unquoted = trim_matching_quotes(val);
-            let (masked_val, sensitive) = mask_secret_if_sensitive(key, unquoted, true);
-            if sensitive {
+            if super::config::is_sensitive_secret(key, unquoted) {
                 let shown = if mask {
                     *masked_count += 1;
-                    masked_val.as_str()
+                    mask_secret_if_sensitive(key, unquoted, true).0
                 } else {
-                    val
+                    val.to_owned()
                 };
                 return (format!("{key} {shown}"), true);
             }
@@ -774,16 +723,15 @@ fn inspect_and_mask_assignments(
         }
         if had_equals {
             let unquoted = trim_matching_quotes(val);
-            let (masked_val, sensitive) = mask_secret_if_sensitive(key, unquoted, true);
-            if sensitive {
+            if super::config::is_sensitive_secret(key, unquoted) {
                 any_secret = true;
-                let shown = if mask {
+                if mask {
                     *masked_count += 1;
-                    masked_val.as_str()
+                    let (masked_val, _) = mask_secret_if_sensitive(key, unquoted, true);
+                    let _ = write!(out, "{key}={masked_val}");
                 } else {
-                    val
-                };
-                let _ = write!(out, "{key}={shown}");
+                    let _ = write!(out, "{key}={val}");
+                }
             } else {
                 let _ = write!(out, "{key}={val}");
             }

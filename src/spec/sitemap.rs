@@ -4,56 +4,19 @@ use std::collections::BTreeSet;
 
 use roxmltree::Node;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 use crate::fence::parse_xml;
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
-
-struct Finding {
-    title: String,
-    severity: Severity,
-    location: String,
-    detail: String,
-}
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    findings_summary_count, nonempty_attr, push_section, usize_attr,
+};
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let host_filter = attribute(attrs, "host");
     let custom_title = nonempty_attr(attrs, "title");
-    let limit = match attribute(attrs, "limit") {
-        Some(raw) => {
-            let n: usize = raw
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid sitemap limit '{raw}'"))?;
-            if !(1..=500).contains(&n) {
-                return Err("expected sitemap limit between 1 and 500".into());
-            }
-            n
-        }
-        None => 100,
-    };
+    let limit = usize_attr(attrs, "limit", 100, 1, 500, "sitemap limit")?;
 
     let doc = parse_xml(source, 65_536).map_err(|error| format!("invalid XML sitemap: {error}"))?;
     let root = doc.root_element();
@@ -74,12 +37,13 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let mut seen_locs = BTreeSet::new();
     let mut findings = Vec::new();
     let mut row_entries = Vec::new();
-    let push_finding = |findings: &mut Vec<Finding>, total: &mut usize, finding: Finding| {
-        *total += 1;
-        if findings.len() < MAX_SPEC_ROWS {
-            findings.push(finding);
-        }
-    };
+    let push_finding =
+        |findings: &mut Vec<AuditFinding>, total: &mut usize, finding: AuditFinding| {
+            *total += 1;
+            if findings.len() < MAX_SPEC_ROWS {
+                findings.push(finding);
+            }
+        };
 
     for node in root
         .children()
@@ -115,10 +79,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             push_finding(
                 &mut findings,
                 &mut total_findings,
-                Finding {
+                AuditFinding {
                     title: "Missing <loc>".into(),
                     severity: Severity::High,
-                    location: display_loc.clone(),
+                    subject: display_loc.clone(),
                     detail: format!("<{child_tag}> #{total_entries} is missing <loc>"),
                 },
             );
@@ -131,10 +95,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 push_finding(
                     &mut findings,
                     &mut total_findings,
-                    Finding {
+                    AuditFinding {
                         title: "Plaintext HTTP URL".into(),
                         severity: Severity::Medium,
-                        location: display_loc.clone(),
+                        subject: display_loc.clone(),
                         detail: "Non-HTTPS URL in sitemap".into(),
                     },
                 );
@@ -143,10 +107,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 push_finding(
                     &mut findings,
                     &mut total_findings,
-                    Finding {
+                    AuditFinding {
                         title: "Non-absolute <loc> URL".into(),
                         severity: Severity::High,
-                        location: display_loc.clone(),
+                        subject: display_loc.clone(),
                         detail: format!(
                             "Sitemap <loc> URL '{loc}' must start with https:// or http://"
                         ),
@@ -160,10 +124,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 push_finding(
                     &mut findings,
                     &mut total_findings,
-                    Finding {
+                    AuditFinding {
                         title: "Invalid <loc> URL".into(),
                         severity: Severity::High,
-                        location: display_loc.clone(),
+                        subject: display_loc.clone(),
                         detail: format!("Sitemap <loc> URL '{loc}' has an invalid or missing host"),
                     },
                 );
@@ -173,10 +137,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 push_finding(
                     &mut findings,
                     &mut total_findings,
-                    Finding {
+                    AuditFinding {
                         title: "Duplicate <loc>".into(),
                         severity: Severity::Medium,
-                        location: display_loc.clone(),
+                        subject: display_loc.clone(),
                         detail: "Duplicate <loc> entry".into(),
                     },
                 );
@@ -191,10 +155,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             push_finding(
                 &mut findings,
                 &mut total_findings,
-                Finding {
+                AuditFinding {
                     title: "Invalid <changefreq>".into(),
                     severity: Severity::Medium,
-                    location: display_loc.clone(),
+                    subject: display_loc.clone(),
                     detail: format!("Unexpected <changefreq> value '{changefreq}'"),
                 },
             );
@@ -208,10 +172,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                 push_finding(
                     &mut findings,
                     &mut total_findings,
-                    Finding {
+                    AuditFinding {
                         title: "Invalid <priority>".into(),
                         severity: Severity::Medium,
-                        location: display_loc.clone(),
+                        subject: display_loc.clone(),
                         detail: format!(
                             "Sitemap <priority> '{priority}' must be between 0.0 and 1.0"
                         ),
@@ -258,70 +222,39 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         push_finding(
             &mut findings,
             &mut total_findings,
-            Finding {
+            AuditFinding {
                 title: "Multiple hosts in sitemap".into(),
                 severity: Severity::Info,
-                location: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
+                subject: hosts.iter().cloned().collect::<Vec<_>>().join(", "),
                 detail: "Multiple hosts in single sitemap".into(),
             },
         );
     }
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.location.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !row_entries.is_empty() {
-        sections.push(if is_index {
-            Section {
-                title: "Sitemaps".into(),
-                columns: vec!["Sitemap".into(), "Last modified".into(), "Notes".into()],
-                entries: row_entries,
-            }
-        } else {
-            Section {
-                title: "URLs".into(),
-                columns: vec![
-                    "URL".into(),
-                    "Last modified".into(),
-                    "Changefreq".into(),
-                    "Priority".into(),
-                    "Notes".into(),
-                ],
-                entries: row_entries,
-            }
-        });
+    if is_index {
+        push_section(
+            &mut sections,
+            "Sitemaps",
+            &["Sitemap", "Last modified", "Notes"],
+            row_entries,
+        );
+    } else {
+        push_section(
+            &mut sections,
+            "URLs",
+            &["URL", "Last modified", "Changefreq", "Priority", "Notes"],
+            row_entries,
+        );
     }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Location".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    if let Some(section) = findings_section("Audit findings", "Location", &findings) {
+        sections.push(section);
     }
 
     let kind_str = if is_index { "Sitemap index" } else { "URL set" };
     let entries_str = total_entries.to_string();
     let hosts_str = hosts.into_iter().collect::<Vec<_>>().join(", ");
-    let findings_str = if total_findings == 0 {
-        String::new()
-    } else {
-        format!("{total_findings} issues")
-    };
+    let findings_str = findings_summary_count(total_findings);
     let title = custom_title.unwrap_or_else(|| {
         if is_index {
             "XML Sitemap Index".into()
@@ -337,19 +270,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "xml",
-            source_label: source_label_for_lang("sitemap"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "xml", "sitemap")
+        .render(&overview, &sections))
 }
 
 fn child_text(parent: Node<'_, '_>, tag: &str) -> Option<String> {

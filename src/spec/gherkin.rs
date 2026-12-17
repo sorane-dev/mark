@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, nonempty_attr, table};
 
-use super::{MAX_SPEC_ROWS, Rendered};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout};
 
 pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let tag = attribute(attrs, "tag");
     let title_attr = nonempty_attr(attrs, "title");
     let feature =
@@ -56,7 +52,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                     return Err("Gherkin preview exceeds 1024 rows".into());
                 }
                 row_count += 1;
-                if layout == Layout::Table {
+                if spec_layout.layout == Layout::Table {
                     let mut content = step.to_string();
                     if let Some(docstring) = &step.docstring {
                         content.push_str(" · ");
@@ -66,7 +62,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         append_gherkin_table(&mut content, data);
                     }
                     rows.push(vec![label.into(), scenario.name.clone(), content]);
-                } else if layout == Layout::Tree {
+                } else if spec_layout.layout == Layout::Tree {
                     let mut detail = step.value.clone();
                     if let Some(docstring) = &step.docstring {
                         detail.push_str(" · ");
@@ -85,7 +81,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         return Err("Gherkin preview exceeds 1024 rows".into());
                     }
                     row_count += 1;
-                    if layout == Layout::Table {
+                    if spec_layout.layout == Layout::Table {
                         let mut content = example
                             .name
                             .as_deref()
@@ -93,7 +89,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                             .to_owned();
                         append_gherkin_table(&mut content, example_table);
                         rows.push(vec![label.into(), scenario.name.clone(), content]);
-                    } else if layout == Layout::Tree {
+                    } else if spec_layout.layout == Layout::Tree {
                         let example_label = example
                             .name
                             .as_deref()
@@ -117,7 +113,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                 }
             }
             total_scenarios += 1;
-            if layout == Layout::Tree {
+            if spec_layout.layout == Layout::Tree {
                 let scenario_tags = join_tags(&scenario.tags);
                 let scenario_desc = scenario
                     .description
@@ -147,7 +143,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                 });
             }
         }
-        if layout == Layout::Tree && !group_entries.is_empty() {
+        if spec_layout.layout == Layout::Tree && !group_entries.is_empty() {
             section_groups.push((rule, group_entries));
         }
     }
@@ -161,24 +157,13 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             &feature.name
         }
     });
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang: "gherkin",
-        source_label: source_label_for_lang("gherkin"),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let mut html = table(title, &["Rule", "Scenario", "Step or example"], rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+    let view = spec_layout.view(title, source, "gherkin", "gherkin");
+    view.render_with_table(
+        |html| {
+            *html = table(title, &["Rule", "Scenario", "Step or example"], rows);
+            Ok(())
+        },
+        || {
             let feature_desc = feature.description.as_deref().unwrap_or("").trim();
             let feature_tags = join_tags(&feature.tags);
             let scenarios_count = total_scenarios.to_string();
@@ -198,22 +183,16 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         Some(_) => "Rule".into(),
                         None => "Scenarios".into(),
                     };
-                    Section {
-                        title: section_title,
-                        columns: vec![
-                            "Scenario".into(),
-                            "Tags".into(),
-                            "Description".into(),
-                            "Steps".into(),
-                            "Examples".into(),
-                        ],
+                    Section::new(
+                        section_title,
+                        &["Scenario", "Tags", "Description", "Steps", "Examples"],
                         entries,
-                    }
+                    )
                 })
                 .collect::<Vec<_>>();
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn join_tags(tags: &[String]) -> String {

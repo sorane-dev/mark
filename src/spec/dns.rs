@@ -3,27 +3,12 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    findings_summary_count, nonempty_attr, push_section,
 };
-
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::High => "High",
-        }
-    }
-}
 
 #[derive(Clone)]
 struct Token {
@@ -48,17 +33,13 @@ struct OwnerStats {
     has_other_non_dnssec: bool,
 }
 
-struct AuditFinding {
-    title: String,
-    severity: Severity,
-    owner: String,
+struct DnsAuditFinding {
     rr_type: String,
-    detail: String,
+    finding: AuditFinding,
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let type_filter = attribute(attrs, "type");
     let name_filter = attribute(attrs, "name");
     let custom_title = nonempty_attr(attrs, "title");
@@ -249,15 +230,17 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     for stats in owner_stats.values() {
         if stats.spf_count > 1 {
             let display_owner = &records[stats.first_record_idx].owner;
-            findings.push(AuditFinding {
-                title: "Multiple SPF records".into(),
-                severity: Severity::High,
-                owner: display_owner.clone(),
+            findings.push(DnsAuditFinding {
                 rr_type: "TXT".into(),
-                detail: format!(
-                    "Found {} v=spf1 TXT records at '{display_owner}'; RFC 7208 permits at most one",
-                    stats.spf_count
-                ),
+                finding: AuditFinding {
+                    title: "Multiple SPF records".into(),
+                    severity: Severity::High,
+                    subject: display_owner.clone(),
+                    detail: format!(
+                        "Found {} v=spf1 TXT records at '{display_owner}'; RFC 7208 permits at most one",
+                        stats.spf_count
+                    ),
+                },
             });
         }
     }
@@ -272,44 +255,46 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let is_apex = zone_apex_key.as_ref().is_some_and(|ak| ak == o_key)
             || (zone_apex_key.is_none() && sample.raw_owner == "@");
         if is_apex {
-            findings.push(AuditFinding {
-                title: "CNAME at zone apex".into(),
-                severity: Severity::High,
-                owner: display_owner.clone(),
+            findings.push(DnsAuditFinding {
                 rr_type: "CNAME".into(),
-                detail: "CNAME at zone apex violates RFC 1034".into(),
+                finding: AuditFinding {
+                    title: "CNAME at zone apex".into(),
+                    severity: Severity::High,
+                    subject: display_owner.clone(),
+                    detail: "CNAME at zone apex violates RFC 1034".into(),
+                },
             });
         }
         if stats.cname_count > 1 {
-            findings.push(AuditFinding {
-                title: "Multiple CNAME records".into(),
-                severity: Severity::High,
-                owner: display_owner.clone(),
+            findings.push(DnsAuditFinding {
                 rr_type: "CNAME".into(),
-                detail: format!(
-                    "Found {} CNAME records at '{display_owner}'; RFC 1034 permits at most one",
-                    stats.cname_count
-                ),
+                finding: AuditFinding {
+                    title: "Multiple CNAME records".into(),
+                    severity: Severity::High,
+                    subject: display_owner.clone(),
+                    detail: format!(
+                        "Found {} CNAME records at '{display_owner}'; RFC 1034 permits at most one",
+                        stats.cname_count
+                    ),
+                },
             });
         }
         if stats.has_other_non_dnssec {
-            findings.push(AuditFinding {
-                title: "CNAME coexistence conflict".into(),
-                severity: Severity::High,
-                owner: display_owner.clone(),
+            findings.push(DnsAuditFinding {
                 rr_type: "CNAME".into(),
-                detail: "CNAME cannot coexist with other records at the same owner (RFC 1034)"
-                    .into(),
+                finding: AuditFinding {
+                    title: "CNAME coexistence conflict".into(),
+                    severity: Severity::High,
+                    subject: display_owner.clone(),
+                    detail: "CNAME cannot coexist with other records at the same owner (RFC 1034)"
+                        .into(),
+                },
             });
         }
     }
 
     let total_records = records.len().to_string();
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_summary = findings_summary_count(findings.len());
     let name_filter_lower = name_filter.as_deref().map(str::to_ascii_lowercase);
 
     let record_entries: Vec<Entry> = records
@@ -336,54 +321,28 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .into_iter()
-        .filter(|f| {
-            type_filter
-                .as_deref()
-                .is_none_or(|want| f.rr_type.eq_ignore_ascii_case(want))
-        })
-        .filter(|f| {
-            name_filter_lower
-                .as_deref()
-                .is_none_or(|needle| f.owner.to_ascii_lowercase().contains(needle))
-        })
-        .map(|f| Entry {
-            name: f.title,
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.owner),
-                Cell::Text(f.detail),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !record_entries.is_empty() {
-        sections.push(Section {
-            title: "Records".into(),
-            columns: vec![
-                "Owner".into(),
-                "TTL".into(),
-                "Class".into(),
-                "Type".into(),
-                "Data".into(),
-                "Notes".into(),
-            ],
-            entries: record_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Owner".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Records",
+        &["Owner", "TTL", "Class", "Type", "Data", "Notes"],
+        record_entries,
+    );
+    let want_type = type_filter.as_deref();
+    let want_name = name_filter_lower.as_deref();
+    if let Some(section) = findings_section(
+        "Audit findings",
+        "Owner",
+        findings
+            .iter()
+            .filter(|f| want_type.is_none_or(|want| f.rr_type.eq_ignore_ascii_case(want)))
+            .filter(|f| {
+                want_name
+                    .is_none_or(|needle| f.finding.subject.to_ascii_lowercase().contains(needle))
+            })
+            .map(|f| &f.finding),
+    ) {
+        sections.push(section);
     }
 
     let origin_display = origin.as_deref().unwrap_or("");
@@ -411,19 +370,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "dns",
-            source_label: source_label_for_lang("dns"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "dns", "dns")
+        .render(&overview, &sections))
 }
 
 struct LogicalLine {
@@ -659,7 +608,7 @@ fn analyze_record(
     rdata: &[Token],
     soa_summary: &mut String,
     spf_count: &mut usize,
-    findings: &mut Vec<AuditFinding>,
+    findings: &mut Vec<DnsAuditFinding>,
 ) -> (String, Vec<String>) {
     let mut notes = Vec::new();
     if rr_type == "TXT" {
@@ -673,12 +622,14 @@ fn analyze_record(
         "SOA" => {
             if rdata.len() != 7 {
                 notes.push("Invalid SOA field count".into());
-                findings.push(AuditFinding {
-                    title: "Invalid SOA record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!("SOA expects 7 fields, found {}", rdata.len()),
+                    finding: AuditFinding {
+                        title: "Invalid SOA record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!("SOA expects 7 fields, found {}", rdata.len()),
+                    },
                 });
             } else {
                 let mname = &rdata[0].text;
@@ -695,13 +646,15 @@ fn analyze_record(
                     && parse_bind_duration(minimum).is_some();
                 if !valid_timers {
                     notes.push("Invalid SOA numeric timer".into());
-                    findings.push(AuditFinding {
-                        title: "Invalid SOA timer".into(),
-                        severity: Severity::High,
-                        owner: owner.to_owned(),
+                    findings.push(DnsAuditFinding {
                         rr_type: rr_type.into(),
-                        detail: "SOA serial and timer fields must be numeric or BIND durations"
-                            .into(),
+                        finding: AuditFinding {
+                            title: "Invalid SOA timer".into(),
+                            severity: Severity::High,
+                            subject: owner.to_owned(),
+                            detail: "SOA serial and timer fields must be numeric or BIND durations"
+                                .into(),
+                        },
                     });
                 } else {
                     if soa_summary.is_empty() {
@@ -716,36 +669,44 @@ fn analyze_record(
         "A" => {
             if rdata.len() != 1 || rdata[0].text.parse::<Ipv4Addr>().is_err() {
                 notes.push("Invalid IPv4 address".into());
-                findings.push(AuditFinding {
-                    title: "Invalid A record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!("'{}' is not a valid IPv4 address", raw_display),
+                    finding: AuditFinding {
+                        title: "Invalid A record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!("'{}' is not a valid IPv4 address", raw_display),
+                    },
                 });
             }
         }
         "AAAA" => {
             if rdata.len() != 1 || rdata[0].text.parse::<Ipv6Addr>().is_err() {
                 notes.push("Invalid IPv6 address".into());
-                findings.push(AuditFinding {
-                    title: "Invalid AAAA record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!("'{}' is not a valid IPv6 address", raw_display),
+                    finding: AuditFinding {
+                        title: "Invalid AAAA record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!("'{}' is not a valid IPv6 address", raw_display),
+                    },
                 });
             }
         }
         "MX" => {
             if rdata.len() != 2 || rdata[0].text.parse::<u16>().is_err() {
                 notes.push("Invalid MX record".into());
-                findings.push(AuditFinding {
-                    title: "Invalid MX record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!("MX expects '<priority> <exchange>', found '{raw_display}'"),
+                    finding: AuditFinding {
+                        title: "Invalid MX record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!(
+                            "MX expects '<priority> <exchange>', found '{raw_display}'"
+                        ),
+                    },
                 });
             } else {
                 notes.push(format!("priority {}", rdata[0].text));
@@ -758,14 +719,16 @@ fn analyze_record(
                 && rdata[2].text.parse::<u16>().is_ok();
             if !valid {
                 notes.push("Invalid SRV record".into());
-                findings.push(AuditFinding {
-                    title: "Invalid SRV record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!(
-                        "SRV expects '<priority> <weight> <port> <target>', found '{raw_display}'"
-                    ),
+                    finding: AuditFinding {
+                        title: "Invalid SRV record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!(
+                            "SRV expects '<priority> <weight> <port> <target>', found '{raw_display}'"
+                        ),
+                    },
                 });
             } else {
                 notes.push(format!(
@@ -777,12 +740,16 @@ fn analyze_record(
         "CAA" => {
             if rdata.len() < 3 || rdata[0].text.parse::<u8>().is_err() {
                 notes.push("Invalid CAA record".into());
-                findings.push(AuditFinding {
-                    title: "Invalid CAA record".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: rr_type.into(),
-                    detail: format!("CAA expects '<flags> <tag> <value>', found '{raw_display}'"),
+                    finding: AuditFinding {
+                        title: "Invalid CAA record".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: format!(
+                            "CAA expects '<flags> <tag> <value>', found '{raw_display}'"
+                        ),
+                    },
                 });
             } else {
                 let flags = &rdata[0].text;
@@ -809,7 +776,7 @@ fn inspect_txt(
     txt: &str,
     notes: &mut Vec<String>,
     spf_count: &mut usize,
-    findings: &mut Vec<AuditFinding>,
+    findings: &mut Vec<DnsAuditFinding>,
 ) {
     let trimmed = txt.trim();
 
@@ -841,23 +808,27 @@ fn inspect_txt(
         }
         notes.push(format!("SPF ({lookups} DNS lookups)"));
         if lookups > 10 {
-            findings.push(AuditFinding {
-                title: "SPF lookup limit exceeded".into(),
-                severity: Severity::High,
-                owner: owner.to_owned(),
+            findings.push(DnsAuditFinding {
                 rr_type: "TXT".into(),
-                detail: format!("Exceeds 10 DNS lookup limit ({lookups} lookups, RFC 7208)"),
+                finding: AuditFinding {
+                    title: "SPF lookup limit exceeded".into(),
+                    severity: Severity::High,
+                    subject: owner.to_owned(),
+                    detail: format!("Exceeds 10 DNS lookup limit ({lookups} lookups, RFC 7208)"),
+                },
             });
         }
         match all_policy {
             Some('+') => {
                 notes.push("+all (Pass all)".into());
-                findings.push(AuditFinding {
-                    title: "Permissive SPF +all".into(),
-                    severity: Severity::High,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: "TXT".into(),
-                    detail: "SPF '+all' permits any sender".into(),
+                    finding: AuditFinding {
+                        title: "Permissive SPF +all".into(),
+                        severity: Severity::High,
+                        subject: owner.to_owned(),
+                        detail: "SPF '+all' permits any sender".into(),
+                    },
                 });
             }
             Some('~') => notes.push("~all (SoftFail)".into()),
@@ -878,12 +849,14 @@ fn inspect_txt(
         if let Some(pol) = policy {
             notes.push(format!("DMARC p={pol}"));
             if pol == "none" {
-                findings.push(AuditFinding {
-                    title: "DMARC monitoring only".into(),
-                    severity: Severity::Info,
-                    owner: owner.to_owned(),
+                findings.push(DnsAuditFinding {
                     rr_type: "TXT".into(),
-                    detail: "DMARC policy is p=none (no enforcement)".into(),
+                    finding: AuditFinding {
+                        title: "DMARC monitoring only".into(),
+                        severity: Severity::Info,
+                        subject: owner.to_owned(),
+                        detail: "DMARC policy is p=none (no enforcement)".into(),
+                    },
                 });
             }
         } else {

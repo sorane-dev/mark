@@ -4,8 +4,13 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-pub(super) use crate::disclosure::render_disclosure_view;
-use crate::fence::{attribute, nonempty_attr, table};
+pub(super) use crate::disclosure::{Cell, Entry, Layout, Section};
+use crate::disclosure::{
+    RenderConfig, append_source_disclosure, parse_include_source, parse_layout,
+    render_disclosure_view, render_source_only, render_tree, source_label_for_lang,
+};
+use crate::fence::uint_attr;
+pub(super) use crate::fence::{attribute, nonempty_attr, table};
 
 mod amendment;
 mod asyncapi;
@@ -42,6 +47,202 @@ mod vex;
 type Rendered = Result<String, String>;
 
 const MAX_SPEC_ROWS: usize = 1_024;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Severity {
+    Info,
+    Medium,
+    High,
+}
+
+impl Severity {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+}
+
+pub(super) struct AuditFinding {
+    pub(super) title: String,
+    pub(super) severity: Severity,
+    pub(super) subject: String,
+    pub(super) detail: String,
+}
+
+pub(super) fn findings_section<'a>(
+    title: &str,
+    subject_column: &str,
+    findings: impl IntoIterator<Item = &'a AuditFinding>,
+) -> Option<Section> {
+    let entries: Vec<Entry> = findings
+        .into_iter()
+        .map(|finding| Entry {
+            name: finding.title.clone(),
+            cells: vec![
+                Cell::Text(finding.severity.label().into()),
+                Cell::Text(finding.subject.clone()),
+                Cell::Text(finding.detail.clone()),
+            ],
+        })
+        .collect();
+    (!entries.is_empty()).then(|| {
+        Section::new(
+            title,
+            &["Finding", "Severity", subject_column, "Detail"],
+            entries,
+        )
+    })
+}
+
+pub(super) fn findings_summary_count(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!("{count} issues")
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SpecLayout {
+    pub(super) layout: Layout,
+    pub(super) include_source: bool,
+}
+
+impl SpecLayout {
+    pub(super) fn parse(attrs: &str, default: Layout, json_alias: bool) -> Result<Self, String> {
+        Ok(Self {
+            layout: parse_layout(attrs, default, json_alias)?,
+            include_source: parse_include_source(attrs)?,
+        })
+    }
+
+    pub(super) fn view<'a>(
+        self,
+        title: &'a str,
+        source: &'a str,
+        source_lang: &'a str,
+        source_label_lang: &str,
+    ) -> SpecView<'a> {
+        SpecView {
+            layout: self.layout,
+            config: RenderConfig {
+                prefix: "spec",
+                title,
+                source,
+                source_lang,
+                source_label: source_label_for_lang(source_label_lang),
+                include_source: self.include_source,
+            },
+        }
+    }
+}
+
+pub(super) struct SpecView<'a> {
+    pub(super) layout: Layout,
+    pub(super) config: RenderConfig<'a>,
+}
+
+impl<'a> SpecView<'a> {
+    pub(super) fn with_prefix(mut self, prefix: &'a str) -> Self {
+        self.config.prefix = prefix;
+        self
+    }
+
+    pub(super) fn is_source(&self) -> bool {
+        self.layout == Layout::Source
+    }
+
+    pub(super) fn render_source(&self) -> String {
+        render_source_only(&self.config)
+    }
+
+    pub(super) fn render_tree(&self, overview: &[(&str, &str)], sections: &[Section]) -> String {
+        render_tree(&self.config, overview, sections)
+    }
+
+    pub(super) fn render(&self, overview: &[(&str, &str)], sections: &[Section]) -> String {
+        render_disclosure_view(self.layout, &self.config, overview, sections)
+    }
+
+    pub(super) fn render_with_table<FTab, FTree>(
+        &self,
+        render_table: FTab,
+        render_tree_view: FTree,
+    ) -> Rendered
+    where
+        FTab: FnOnce(&mut String) -> Result<(), String>,
+        FTree: FnOnce() -> Rendered,
+    {
+        match self.layout {
+            Layout::Source => Ok(render_source_only(&self.config)),
+            Layout::Table => {
+                let mut html = String::new();
+                render_table(&mut html)?;
+                if self.config.include_source {
+                    append_source_disclosure(&mut html, &self.config);
+                }
+                Ok(html)
+            }
+            Layout::Tree => render_tree_view(),
+        }
+    }
+}
+
+pub(super) fn bool_attr(attrs: &str, name: &str, default: bool) -> Result<bool, String> {
+    match attribute(attrs, name).as_deref() {
+        None => Ok(default),
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(_) => Err(format!("expected {name}=true or false")),
+    }
+}
+
+pub(super) fn usize_attr(
+    attrs: &str,
+    name: &str,
+    default: usize,
+    min: usize,
+    max: usize,
+    label: &str,
+) -> Result<usize, String> {
+    uint_attr(attrs, name, default as u32, min as u32, max as u32, || {
+        format!("expected {label} between {min} and {max}")
+    })
+    .map(|value| value as usize)
+}
+
+pub(super) fn push_section(
+    sections: &mut Vec<Section>,
+    title: impl Into<String>,
+    columns: &[&str],
+    entries: Vec<Entry>,
+) {
+    if !entries.is_empty() {
+        sections.push(Section::new(title, columns, entries));
+    }
+}
+
+pub(super) fn nonempty_str(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
+pub(super) fn is_unpinned_image(image: &str) -> bool {
+    let image = image.trim();
+    if image
+        .split_once("@sha256:")
+        .is_some_and(|(_, d)| !d.is_empty())
+    {
+        return false;
+    }
+    let last_segment = image.rsplit('/').next().unwrap_or(image);
+    match last_segment.split_once(':') {
+        None => true,
+        Some((_, tag)) => tag.is_empty() || tag.eq_ignore_ascii_case("latest"),
+    }
+}
 
 pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     match language {

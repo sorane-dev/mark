@@ -2,14 +2,11 @@
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    render_source_only, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, repr, text,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, items, join_nonempty, nonempty_attr,
+    nonempty_str, push_section, repr, text,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -33,8 +30,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     {
         return Err("expected status=affected, fixed, not_affected, or under_investigation".into());
     }
-    let layout = parse_layout(attrs, Layout::Tree, true)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, true)?;
     let doc_id = text(&root["@id"]);
     let author = text(&root["author"]);
     let role = text(&root["role"]);
@@ -42,16 +38,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let version = repr(&root["version"]);
 
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "OpenVEX".into());
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "json",
-        source_label: source_label_for_lang("json"),
-        include_source,
-    };
-    if layout == Layout::Source {
-        return Ok(render_source_only(&config));
+    let view = spec_layout.view(&title, source, "json", "json");
+    if view.is_source() {
+        return Ok(view.render_source());
     }
 
     let mut affected = 0usize;
@@ -118,22 +107,20 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         });
     }
 
-    let sections = if entries.is_empty() {
-        Vec::new()
-    } else {
-        vec![Section {
-            title: "Statements".into(),
-            columns: vec![
-                "Vulnerability".into(),
-                "Status".into(),
-                "Products".into(),
-                "Justification".into(),
-                "Impact / Action".into(),
-                "Aliases".into(),
-            ],
-            entries,
-        }]
-    };
+    let mut sections = Vec::new();
+    push_section(
+        &mut sections,
+        "Statements",
+        &[
+            "Vulnerability",
+            "Status",
+            "Products",
+            "Justification",
+            "Impact / Action",
+            "Aliases",
+        ],
+        entries,
+    );
 
     let total_str = statements.len().to_string();
     let affected_str = affected.to_string();
@@ -154,13 +141,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Under investigation", investigating_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
-}
-
-fn nonempty_str(value: &Value) -> Option<&str> {
-    value.as_str().filter(|s| !s.trim().is_empty())
+    Ok(view.render(&overview, &sections))
 }
 
 fn format_products(value: &Value) -> String {

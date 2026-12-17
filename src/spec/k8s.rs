@@ -4,21 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
+use super::config::mask_secret_if_sensitive;
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, repr, text,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, entries, is_unpinned_image, items,
+    join_nonempty, nonempty_attr, push_section, repr, text,
 };
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let kind_filter = attribute(attrs, "kind");
     let ns_filter = attribute(attrs, "namespace");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Kubernetes manifests".into());
@@ -123,39 +119,24 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !resource_entries.is_empty() {
-        sections.push(Section {
-            title: "Resources".into(),
-            columns: vec![
-                "Resource".into(),
-                "Kind".into(),
-                "Namespace".into(),
-                "Summary".into(),
-                "Alerts".into(),
-            ],
-            entries: resource_entries,
-        });
-    }
-    if !container_entries.is_empty() {
-        sections.push(Section {
-            title: "Containers".into(),
-            columns: vec![
-                "Container".into(),
-                "Image".into(),
-                "Ports".into(),
-                "Resources".into(),
-                "Env / Security".into(),
-            ],
-            entries: container_entries,
-        });
-    }
-    if !config_entries.is_empty() {
-        sections.push(Section {
-            title: "Config & Secrets".into(),
-            columns: vec!["Key".into(), "Resource".into(), "Value".into()],
-            entries: config_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Resources",
+        &["Resource", "Kind", "Namespace", "Summary", "Alerts"],
+        resource_entries,
+    );
+    push_section(
+        &mut sections,
+        "Containers",
+        &["Container", "Image", "Ports", "Resources", "Env / Security"],
+        container_entries,
+    );
+    push_section(
+        &mut sections,
+        "Config & Secrets",
+        &["Key", "Resource", "Value"],
+        config_entries,
+    );
 
     let kinds_summary = kind_counts
         .iter()
@@ -183,19 +164,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_note.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: src_lang,
-            source_label: source_label_for_lang("k8s"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "k8s")
+        .render(&overview, &sections))
 }
 
 fn parse_manifests_input(source: &str) -> Result<(Vec<Value>, &'static str), String> {
@@ -475,17 +446,20 @@ fn inspect_pod_spec(
                 if let Some(raw_val) = env.get("value").filter(|v| !v.is_null()) {
                     let val_owned = repr(raw_val);
                     let val = val_owned.as_str();
-                    let (shown, masked) = mask_secret_if_sensitive(env_name, val, true);
-                    if masked {
-                        *masked_count += usize::from(mask);
-                        push_alert("hardcoded secret env");
-                    }
-                    let displayed = if mask {
-                        shown
+                    if mask {
+                        let (shown, masked) = mask_secret_if_sensitive(env_name, val, true);
+                        if masked {
+                            *masked_count += 1;
+                            push_alert("hardcoded secret env");
+                        }
+                        env_parts.push(format!("{env_name}={shown}"));
                     } else {
-                        crate::util::truncate_within(val, 40)
-                    };
-                    env_parts.push(format!("{env_name}={displayed}"));
+                        if super::config::is_sensitive_secret(env_name, val) {
+                            push_alert("hardcoded secret env");
+                        }
+                        let displayed = crate::util::truncate_within(val, 40);
+                        env_parts.push(format!("{env_name}={displayed}"));
+                    }
                 } else if let Some(vf) = env.get("valueFrom").and_then(Value::as_object) {
                     let source_ref = if let Some(sr) = vf.get("secretKeyRef") {
                         format!("secret:{}/{}", text(&sr["name"]), text(&sr["key"]))
@@ -519,21 +493,6 @@ fn inspect_pod_spec(
         }
     }
     Ok(())
-}
-
-fn is_unpinned_image(image: &str) -> bool {
-    let image = image.trim();
-    if image
-        .split_once("@sha256:")
-        .is_some_and(|(_, d)| !d.is_empty())
-    {
-        return false;
-    }
-    let last_segment = image.rsplit('/').next().unwrap_or(image);
-    match last_segment.split_once(':') {
-        None => true,
-        Some((_, tag)) => tag.is_empty() || tag.eq_ignore_ascii_case("latest"),
-    }
 }
 
 fn summarize_resources(res: &Value) -> String {

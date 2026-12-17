@@ -2,39 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout};
+
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    nonempty_attr, push_section,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
 const MAX_CSP_TOKENS: usize = 4_096;
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Risk {
-    Ok,
-    Info,
-    Medium,
-    High,
-}
-
-impl Risk {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ok => "OK",
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-
-    fn raise(&mut self, other: Self) {
-        if other > *self {
-            *self = other;
-        }
-    }
-}
 
 struct ParsedDirective {
     name: String,
@@ -42,16 +17,8 @@ struct ParsedDirective {
     duplicate: bool,
 }
 
-struct Finding {
-    title: String,
-    severity: Risk,
-    directive: String,
-    detail: String,
-}
-
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let directive_filter = attribute(attrs, "directive");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -147,7 +114,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             cells: vec![
                 Cell::Text(category.into()),
                 Cell::Text(sources_text),
-                Cell::Text(risk.label().into()),
+                Cell::Text(risk_label(risk).into()),
                 Cell::Text(notes.join("; ")),
             ],
         });
@@ -155,10 +122,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
 
     // Policy-level missing directives.
     if !effective_values.contains_key("default-src") {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Missing default-src".into(),
-            severity: Risk::Medium,
-            directive: "default-src".into(),
+            severity: Severity::Medium,
+            subject: "default-src".into(),
             detail: "Uncovered fetch directives have no fallback restriction".into(),
         });
     }
@@ -166,80 +133,60 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         .get("default-src")
         .is_some_and(|vals| vals.len() == 1 && vals[0].eq_ignore_ascii_case("'none'"));
     if !effective_values.contains_key("object-src") && !default_is_none {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Missing object-src".into(),
-            severity: Risk::Medium,
-            directive: "object-src".into(),
+            severity: Severity::Medium,
+            subject: "object-src".into(),
             detail: "Consider setting object-src 'none' to block legacy plugin embeds".into(),
         });
     }
     if !effective_values.contains_key("base-uri") {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Missing base-uri".into(),
-            severity: Risk::Medium,
-            directive: "base-uri".into(),
+            severity: Severity::Medium,
+            subject: "base-uri".into(),
             detail: "Consider setting base-uri 'self' or 'none' to block base tag injection".into(),
         });
     }
     if !effective_values.contains_key("frame-ancestors") {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Missing frame-ancestors".into(),
-            severity: Risk::Info,
-            directive: "frame-ancestors".into(),
+            severity: Severity::Info,
+            subject: "frame-ancestors".into(),
             detail: "No CSP clickjacking protection via frame-ancestors".into(),
         });
     }
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .filter(|f| {
-            directive_filter
-                .as_deref()
-                .is_none_or(|want| f.directive.eq_ignore_ascii_case(want))
-        })
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.directive.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !directive_entries.is_empty() {
-        sections.push(Section {
-            title: "Directives".into(),
-            columns: vec![
-                "Directive".into(),
-                "Category".into(),
-                "Sources".into(),
-                "Risk".into(),
-                "Notes".into(),
-            ],
-            entries: directive_entries,
-        });
-    }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Directive".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    push_section(
+        &mut sections,
+        "Directives",
+        &["Directive", "Category", "Sources", "Risk", "Notes"],
+        directive_entries,
+    );
+    let want_dir = directive_filter.as_deref();
+    if let Some(section) = findings_section(
+        "Findings",
+        "Directive",
+        findings
+            .iter()
+            .filter(|f| want_dir.is_none_or(|want| f.subject.eq_ignore_ascii_case(want))),
+    ) {
+        sections.push(section);
     }
 
-    let high_count = findings.iter().filter(|f| f.severity == Risk::High).count();
+    let high_count = findings
+        .iter()
+        .filter(|f| f.severity == Severity::High)
+        .count();
     let med_count = findings
         .iter()
-        .filter(|f| f.severity == Risk::Medium)
+        .filter(|f| f.severity == Severity::Medium)
         .count();
-    let info_count = findings.iter().filter(|f| f.severity == Risk::Info).count();
+    let info_count = findings
+        .iter()
+        .filter(|f| f.severity == Severity::Info)
+        .count();
     let findings_summary = if high_count + med_count + info_count == 0 {
         "No high-risk issues".into()
     } else {
@@ -276,19 +223,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "csp",
-            source_label: source_label_for_lang("csp"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "csp", "csp")
+        .render(&overview, &sections))
 }
 
 fn strip_header_prefix(input: &str) -> (bool, &str) {
@@ -350,28 +287,39 @@ fn has_nonce_hash_or_strict_dynamic(values: &[String]) -> bool {
     })
 }
 
+fn risk_label(risk: Option<Severity>) -> &'static str {
+    risk.map_or("OK", Severity::label)
+}
+
+fn raise_risk(slot: &mut Option<Severity>, other: Severity) {
+    if slot.is_none_or(|current| other > current) {
+        *slot = Some(other);
+    }
+}
+
 fn analyze_directive(
     dir: &ParsedDirective,
     report_only: bool,
     category: &str,
-    findings: &mut Vec<Finding>,
-) -> (Risk, Vec<String>) {
-    let mut risk = Risk::Ok;
+    findings: &mut Vec<AuditFinding>,
+) -> (Option<Severity>, Vec<String>) {
+    let mut risk: Option<Severity> = None;
     let mut notes = Vec::new();
-    let mut push = |sev: Risk, title: &str, detail: String, findings: &mut Vec<Finding>| {
-        risk.raise(sev);
-        notes.push(detail.clone());
-        findings.push(Finding {
-            title: title.into(),
-            severity: sev,
-            directive: dir.name.clone(),
-            detail,
-        });
-    };
+    let mut push =
+        |sev: Severity, title: &str, detail: String, findings: &mut Vec<AuditFinding>| {
+            raise_risk(&mut risk, sev);
+            notes.push(detail.clone());
+            findings.push(AuditFinding {
+                title: title.into(),
+                severity: sev,
+                subject: dir.name.clone(),
+                detail,
+            });
+        };
 
     if dir.duplicate {
         push(
-            Risk::Medium,
+            Severity::Medium,
             "Duplicate directive",
             "Duplicate directive is ignored by browsers (W3C CSP3)".into(),
             findings,
@@ -379,7 +327,7 @@ fn analyze_directive(
     }
     if category == "Unknown" {
         push(
-            Risk::Medium,
+            Severity::Medium,
             "Unknown directive",
             format!("Unrecognized directive '{}'", dir.name),
             findings,
@@ -388,7 +336,7 @@ fn analyze_directive(
 
     if dir.name == "report-uri" {
         push(
-            Risk::Info,
+            Severity::Info,
             "Deprecated report-uri",
             "Deprecated; prefer report-to".into(),
             findings,
@@ -396,7 +344,7 @@ fn analyze_directive(
     }
     if dir.name == "block-all-mixed-content" {
         push(
-            Risk::Info,
+            Severity::Info,
             "Deprecated directive",
             "Deprecated; superseded by upgrade-insecure-requests".into(),
             findings,
@@ -404,7 +352,7 @@ fn analyze_directive(
     }
     if dir.name == "frame-ancestors" && report_only {
         push(
-            Risk::Medium,
+            Severity::Medium,
             "Ignored in Report-Only",
             "frame-ancestors is ignored in Report-Only headers".into(),
             findings,
@@ -425,7 +373,7 @@ fn analyze_directive(
         let lower = tok.to_ascii_lowercase();
         if is_unquoted_keyword(tok) {
             push(
-                Risk::High,
+                Severity::High,
                 "Unquoted keyword",
                 format!("Unquoted keyword '{tok}' is treated as a hostname"),
                 findings,
@@ -440,14 +388,14 @@ fn analyze_directive(
             ) {
                 if nonce_or_hash {
                     push(
-                        Risk::Info,
+                        Severity::Info,
                         "'unsafe-inline' ignored",
                         "'unsafe-inline' ignored due to nonce/hash/strict-dynamic".into(),
                         findings,
                     );
                 } else {
                     push(
-                        Risk::High,
+                        Severity::High,
                         "Unsafe inline scripts",
                         "'unsafe-inline' allows inline script execution".into(),
                         findings,
@@ -455,14 +403,14 @@ fn analyze_directive(
                 }
             } else if dir.name == "script-src-attr" {
                 push(
-                    Risk::High,
+                    Severity::High,
                     "Unsafe inline scripts",
                     "'unsafe-inline' allows inline script event handlers".into(),
                     findings,
                 );
             } else if is_style {
                 push(
-                    Risk::Medium,
+                    Severity::Medium,
                     "Unsafe inline styles",
                     "'unsafe-inline' permits inline CSS".into(),
                     findings,
@@ -472,7 +420,7 @@ fn analyze_directive(
             && matches!(dir.name.as_str(), "script-src" | "default-src")
         {
             push(
-                Risk::High,
+                Severity::High,
                 "Unsafe eval",
                 "'unsafe-eval' permits dynamic code evaluation (eval/Function)".into(),
                 findings,
@@ -483,7 +431,7 @@ fn analyze_directive(
         {
             if is_high_impact_fetch {
                 push(
-                    Risk::High,
+                    Severity::High,
                     "Overbroad source expression",
                     format!("Permissive source '{tok}' weakens execution boundaries"),
                     findings,
@@ -491,7 +439,7 @@ fn analyze_directive(
             } else if matches!(category, "Fetch" | "Navigation") && (tok == "*" || lower == "http:")
             {
                 push(
-                    Risk::Medium,
+                    Severity::Medium,
                     "Broad fetch source",
                     format!("Permissive source '{tok}' allows wildcard or plaintext HTTP"),
                     findings,
@@ -499,9 +447,9 @@ fn analyze_directive(
             }
         } else if lower.starts_with("http://") {
             let sev = if is_high_impact_fetch {
-                Risk::High
+                Severity::High
             } else {
-                Risk::Medium
+                Severity::Medium
             };
             push(
                 sev,

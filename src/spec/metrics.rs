@@ -2,12 +2,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, nonempty_attr, push_section};
 
 #[derive(Default)]
 struct FamilyMeta {
@@ -27,8 +24,7 @@ struct MetricSample {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Prometheus / OpenMetrics".into());
     let filter_metric = attribute(attrs, "metric").or_else(|| attribute(attrs, "name"));
     let filter_type = attribute(attrs, "type");
@@ -161,44 +157,21 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !family_entries.is_empty() {
-        sections.push(Section {
-            title: "Metric families".into(),
-            columns: vec![
-                "Metric".into(),
-                "Type".into(),
-                "Unit".into(),
-                "Samples".into(),
-                "Help".into(),
-            ],
-            entries: family_entries,
-        });
-    }
-    if !sample_entries.is_empty() {
-        sections.push(Section {
-            title: "Samples".into(),
-            columns: vec![
-                "Metric".into(),
-                "Labels".into(),
-                "Value".into(),
-                "Timestamp".into(),
-                "Exemplar".into(),
-            ],
-            entries: sample_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Metric families",
+        &["Metric", "Type", "Unit", "Samples", "Help"],
+        family_entries,
+    );
+    push_section(
+        &mut sections,
+        "Samples",
+        &["Metric", "Labels", "Value", "Timestamp", "Exemplar"],
+        sample_entries,
+    );
 
     let family_count = families.len().to_string();
     let label_count = labels_seen.len().to_string();
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "prometheus",
-        source_label: source_label_for_lang("prometheus"),
-        include_source,
-    };
 
     let overview = [
         ("Families", family_count.as_str()),
@@ -206,9 +179,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Label keys", label_count.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "prometheus", "prometheus")
+        .render(&overview, &sections))
 }
 
 fn split_meta_pair(

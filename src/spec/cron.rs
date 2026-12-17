@@ -2,15 +2,12 @@
 
 use serde::Deserialize;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::metadata::parse_yaml;
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, days_from_civil, format_utc_epoch, nonempty_attr,
-    render_disclosure_view,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, days_from_civil, format_utc_epoch,
+    nonempty_attr, push_section, usize_attr,
 };
 
 #[derive(Deserialize)]
@@ -75,28 +72,10 @@ impl FieldSet {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Cron schedule".into());
-    let has_seconds = match attribute(attrs, "seconds").as_deref() {
-        None => false,
-        Some("true") => true,
-        Some("false") => false,
-        Some(_) => return Err("expected seconds=true or false".into()),
-    };
-    let count = match attribute(attrs, "count") {
-        Some(raw) => {
-            let n: usize = raw
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid count value {raw}"))?;
-            if !(1..=10).contains(&n) {
-                return Err("expected count between 1 and 10".into());
-            }
-            n
-        }
-        None => 5,
-    };
+    let has_seconds = bool_attr(attrs, "seconds", false)?;
+    let count = usize_attr(attrs, "count", 5, 1, 10, "count")?;
     let from_epoch = match attribute(attrs, "from") {
         Some(raw) => Some(parse_from_timestamp(&raw)?),
         None => None,
@@ -164,56 +143,43 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         });
     }
 
-    let mut columns = vec![
-        "Job".into(),
-        "Expression".into(),
-        "Description".into(),
-        "Command".into(),
-    ];
-    if from_epoch.is_some() {
-        columns.push("Next runs (UTC)".into());
-    }
+    let columns: &[&str] = if from_epoch.is_some() {
+        &[
+            "Job",
+            "Expression",
+            "Description",
+            "Command",
+            "Next runs (UTC)",
+        ]
+    } else {
+        &["Job", "Expression", "Description", "Command"]
+    };
 
-    let mut sections = vec![Section {
-        title: "Scheduled jobs".into(),
-        columns,
-        entries: job_entries,
-    }];
+    let mut sections = vec![Section::new("Scheduled jobs", columns, job_entries)];
 
-    if !env_vars.is_empty() {
-        sections.push(Section {
-            title: "Environment".into(),
-            columns: vec!["Variable".into(), "Value".into()],
-            entries: env_vars
-                .into_iter()
-                .map(|(k, v)| Entry {
-                    name: k,
-                    cells: vec![Cell::Text(v)],
-                })
-                .collect(),
-        });
-    }
+    push_section(
+        &mut sections,
+        "Environment",
+        &["Variable", "Value"],
+        env_vars
+            .into_iter()
+            .map(|(k, v)| Entry {
+                name: k,
+                cells: vec![Cell::Text(v)],
+            })
+            .collect(),
+    );
 
-    if !next_run_entries.is_empty() {
-        sections.push(Section {
-            title: "Upcoming UTC runs".into(),
-            columns: vec!["Occurrence".into(), "UTC timestamp".into()],
-            entries: next_run_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Upcoming UTC runs",
+        &["Occurrence", "UTC timestamp"],
+        next_run_entries,
+    );
 
     let job_count = jobs.len().to_string();
     let tz = timezone.unwrap_or_else(|| "System / UTC".into());
     let anchor = from_epoch.map(format_utc_epoch).unwrap_or_default();
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("cron"),
-        include_source,
-    };
 
     let overview = [
         ("Jobs", job_count.as_str()),
@@ -221,9 +187,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Anchor (UTC)", anchor.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "cron")
+        .render(&overview, &sections))
 }
 
 fn looks_like_structured_cron(source: &str) -> bool {

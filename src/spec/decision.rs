@@ -3,14 +3,11 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, nonempty_attr, parse_xml, table};
 use crate::metadata::parse_yaml;
 
-use super::{MAX_SPEC_ROWS, Rendered, detect_source_lang, repr};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr};
 
 #[derive(Deserialize)]
 struct Decisions {
@@ -34,8 +31,7 @@ struct DecisionRule {
 }
 
 pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title_attr = nonempty_attr(attrs, "title");
     let decision: Decisions = parse_yaml(source).map_err(|error| error.to_string())?;
     let has_annotations = decision
@@ -83,24 +79,13 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
     });
     let full_title = caption(base_title, &decision.hit_policy);
     let src_lang = detect_source_lang(source);
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &full_title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang(src_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let mut html = table(&full_title, &headers, rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+    let view = spec_layout.view(&full_title, source, src_lang, src_lang);
+    view.render_with_table(
+        |html| {
+            *html = table(&full_title, &headers, rows.iter().cloned());
+            Ok(())
+        },
+        || {
             let inputs_joined = decision.inputs.join(", ");
             let outputs_joined = decision.outputs.join(", ");
             let rule_count = rows.len().to_string();
@@ -112,24 +97,20 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
                 ("Rules", rule_count.as_str()),
             ];
             let mut columns = Vec::with_capacity(headers.len() + 1);
-            columns.push("Rule".into());
-            columns.extend(headers.into_iter().map(str::to_owned));
+            columns.push("Rule");
+            columns.extend(headers.iter().copied());
             let entries = rows
-                .into_iter()
+                .iter()
                 .enumerate()
                 .map(|(index, row)| Entry {
                     name: format!("Rule {}", index + 1),
-                    cells: row.into_iter().map(Cell::Text).collect(),
+                    cells: row.iter().cloned().map(Cell::Text).collect(),
                 })
                 .collect();
-            let sections = [Section {
-                title: "Rules".into(),
-                columns,
-                entries,
-            }];
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            let sections = [Section::new("Rules", &columns, entries)];
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn caption(title: &str, policy: &str) -> String {
@@ -141,8 +122,7 @@ fn caption(title: &str, policy: &str) -> String {
 }
 
 pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let selected = attribute(attrs, "decision");
     let xml = parse_xml(source, 8_192).map_err(|error| error.to_string())?;
     let root = xml.root_element();
@@ -240,28 +220,20 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
     } else {
         "DMN".into()
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "xml",
-        source_label: source_label_for_lang("xml"),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let mut html = String::new();
+    let view = spec_layout.view(&title, source, "xml", "xml");
+    view.render_with_table(
+        |html| {
             for item in &decisions {
                 let header_refs = item.headers.iter().map(String::as_str).collect::<Vec<_>>();
-                html.push_str(&table(&item.caption, &header_refs, item.rows.clone()));
+                html.push_str(&table(
+                    &item.caption,
+                    &header_refs,
+                    item.rows.iter().cloned(),
+                ));
             }
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+            Ok(())
+        },
+        || {
             let decision_count = decisions.len().to_string();
             let rule_count = total_rows.to_string();
             let overview = [
@@ -269,30 +241,26 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                 ("Rules", rule_count.as_str()),
             ];
             let sections = decisions
-                .into_iter()
+                .iter()
                 .map(|item| {
                     let mut columns = Vec::with_capacity(item.headers.len() + 1);
-                    columns.push("Rule".into());
-                    columns.extend(item.headers);
+                    columns.push("Rule");
+                    columns.extend(item.headers.iter().map(String::as_str));
                     let entries = item
                         .rows
-                        .into_iter()
+                        .iter()
                         .enumerate()
                         .map(|(index, row)| Entry {
                             name: format!("Rule {}", index + 1),
-                            cells: row.into_iter().map(Cell::Text).collect(),
+                            cells: row.iter().cloned().map(Cell::Text).collect(),
                         })
                         .collect();
-                    Section {
-                        title: item.caption,
-                        columns,
-                        entries,
-                    }
+                    Section::new(item.caption.as_str(), &columns, entries)
                 })
                 .collect::<Vec<_>>();
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn element_text(node: roxmltree::Node<'_, '_>) -> String {

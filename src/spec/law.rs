@@ -8,13 +8,12 @@ use serde_json::Value;
 use crate::{
     disclosure::{
         Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-        render_disclosure_view, render_source_only, source_label_for_lang,
     },
     fence::{attribute, nonempty_attr, parse_xml, table},
     inline::escape,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, detect_source_lang, repr, value_with_lang};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr, value_with_lang};
 
 const MAX_XML_NODES: u32 = 8_192;
 const MAX_SUBITEM_DEPTH: usize = 16;
@@ -99,18 +98,55 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     } else {
         detect_source_lang(source)
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(language),
+    let spec_layout = SpecLayout {
+        layout: match layout {
+            LawLayout::Source => Layout::Source,
+            LawLayout::Tree => Layout::Tree,
+            LawLayout::Table | LawLayout::Provision => Layout::Table,
+        },
         include_source,
     };
+    let view = spec_layout.view(&title, source, source_lang, language);
 
-    match layout {
-        LawLayout::Source => Ok(render_source_only(&config)),
-        LawLayout::Tree => {
+    if layout == LawLayout::Provision {
+        return Ok(render_provision_html(
+            &doc,
+            &title,
+            &view.config,
+            include_source,
+        ));
+    }
+
+    view.render_with_table(
+        |html| {
+            let mut rows = Vec::new();
+            for article in &doc.articles {
+                let art_label = format_article_heading(article);
+                if article.paragraphs.is_empty() {
+                    rows.push(vec![art_label, String::new(), String::new(), String::new()]);
+                    continue;
+                }
+                for (p_idx, para) in article.paragraphs.iter().enumerate() {
+                    let p_label = if para.num_label.is_empty() {
+                        format!("{}", p_idx + 1)
+                    } else {
+                        para.num_label.clone()
+                    };
+                    if !para.text.is_empty() || para.items.is_empty() {
+                        rows.push(vec![
+                            art_label.clone(),
+                            p_label.clone(),
+                            String::new(),
+                            para.text.clone(),
+                        ]);
+                    }
+                    push_item_rows(&art_label, &p_label, "", &para.items, &mut rows);
+                }
+            }
+            *html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
+            Ok(())
+        },
+        || {
             let mut overview = Vec::new();
             if let Some(law_num) = &doc.law_num {
                 overview.push(("Law Number", law_num.as_str()));
@@ -139,53 +175,12 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                             Entry { name: label, cells }
                         })
                         .collect();
-                    Section {
-                        title: heading,
-                        columns: vec!["Paragraph".into(), "Text".into(), "Items".into()],
-                        entries,
-                    }
+                    Section::new(heading, &["Paragraph", "Text", "Items"], entries)
                 })
                 .collect();
-            Ok(render_disclosure_view(
-                Layout::Tree,
-                &config,
-                &overview,
-                &sections,
-            ))
-        }
-        LawLayout::Table => {
-            let mut rows = Vec::new();
-            for article in &doc.articles {
-                let art_label = format_article_heading(article);
-                if article.paragraphs.is_empty() {
-                    rows.push(vec![art_label, String::new(), String::new(), String::new()]);
-                    continue;
-                }
-                for (p_idx, para) in article.paragraphs.iter().enumerate() {
-                    let p_label = if para.num_label.is_empty() {
-                        format!("{}", p_idx + 1)
-                    } else {
-                        para.num_label.clone()
-                    };
-                    if !para.text.is_empty() || para.items.is_empty() {
-                        rows.push(vec![
-                            art_label.clone(),
-                            p_label.clone(),
-                            String::new(),
-                            para.text.clone(),
-                        ]);
-                    }
-                    push_item_rows(&art_label, &p_label, "", &para.items, &mut rows);
-                }
-            }
-            let mut html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        LawLayout::Provision => Ok(render_provision_html(&doc, &title, &config, include_source)),
-    }
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn append_tree_items(items: &[LawItem], depth: usize, lines: &mut Vec<String>) {

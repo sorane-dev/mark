@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 use crate::fence::parse_xml;
 
-use super::{Rendered, attribute, nonempty_attr, render_disclosure_view};
+use super::{Rendered, SpecLayout, attribute, nonempty_attr, push_section, usize_attr};
 
 struct FeedEntry {
     title: String,
@@ -17,23 +14,10 @@ struct FeedEntry {
 }
 
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let custom_title = nonempty_attr(attrs, "title");
     let category_filter = attribute(attrs, "category");
-    let limit = match attribute(attrs, "limit") {
-        Some(raw) => {
-            let n: usize = raw
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid feed limit {raw}"))?;
-            if !(1..=200).contains(&n) {
-                return Err("expected feed limit between 1 and 200".into());
-            }
-            n
-        }
-        None => 50,
-    };
+    let limit = usize_attr(attrs, "limit", 50, 1, 200, "feed limit")?;
 
     let doc = parse_xml(source, 32_768).map_err(|error| format!("invalid XML feed: {error}"))?;
     let root = doc.root_element();
@@ -68,19 +52,12 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         .collect();
 
     let mut sections = Vec::new();
-    if !filtered.is_empty() {
-        sections.push(Section {
-            title: "Feed entries".into(),
-            columns: vec![
-                "Title".into(),
-                "Published".into(),
-                "Categories".into(),
-                "Link".into(),
-                "Summary".into(),
-            ],
-            entries: filtered,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Feed entries",
+        &["Title", "Published", "Categories", "Link", "Summary"],
+        filtered,
+    );
 
     let heading = custom_title.unwrap_or_else(|| {
         if feed_title.is_empty() {
@@ -90,14 +67,6 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         }
     });
     let total_str = items.len().to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &heading,
-        source,
-        source_lang: language,
-        source_label: source_label_for_lang(language),
-        include_source,
-    };
 
     let overview = [
         ("Format", format_name),
@@ -107,9 +76,9 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         ("Entries", total_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&heading, source, language, language)
+        .render(&overview, &sections))
 }
 
 type ParsedFeedTuple = (&'static str, String, String, String, Vec<FeedEntry>);

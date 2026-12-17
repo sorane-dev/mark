@@ -2,20 +2,16 @@
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 
-use super::config::{mask_secret_if_sensitive, parse_mask_attr};
+use super::config::mask_secret_if_sensitive;
 use super::{
-    MAX_SPEC_ROWS, Rendered, attribute, entries, items, join_nonempty, nonempty_attr,
-    render_disclosure_view, repr, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, bool_attr, entries, items, join_nonempty,
+    nonempty_attr, push_section, repr, text, value_with_lang,
 };
 
 pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let job_filter = attribute(attrs, "job");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -137,43 +133,21 @@ pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !job_entries.is_empty() {
-        sections.push(Section {
-            title: "Jobs".into(),
-            columns: vec![
-                "Job".into(),
-                "Runs on".into(),
-                "Needs".into(),
-                "Environment".into(),
-                "Matrix".into(),
-                "Steps".into(),
-            ],
-            entries: job_entries,
-        });
-    }
-    if !step_entries.is_empty() {
-        sections.push(Section {
-            title: "Steps".into(),
-            columns: vec![
-                "Step".into(),
-                "Kind".into(),
-                "Action / Command".into(),
-                "Pinning".into(),
-            ],
-            entries: step_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Jobs",
+        &["Job", "Runs on", "Needs", "Environment", "Matrix", "Steps"],
+        job_entries,
+    );
+    push_section(
+        &mut sections,
+        "Steps",
+        &["Step", "Kind", "Action / Command", "Pinning"],
+        step_entries,
+    );
 
     let job_count = entries(jobs_val).count().to_string();
     let unpinned_str = unpinned_actions.to_string();
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("github-actions"),
-        include_source,
-    };
 
     let overview = [
         ("Triggers", triggers.as_str()),
@@ -183,15 +157,14 @@ pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
         ("Mutable action refs", unpinned_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "github-actions")
+        .render(&overview, &sections))
 }
 
 pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
-    let mask = parse_mask_attr(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
+    let mask = bool_attr(attrs, "mask", true)?;
     let service_filter = attribute(attrs, "service");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -284,28 +257,26 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !service_entries.is_empty() {
-        sections.push(Section {
-            title: "Services".into(),
-            columns: vec![
-                "Service".into(),
-                "Image / Build".into(),
-                "Ports".into(),
-                "Depends on".into(),
-                "Volumes".into(),
-                "Networks".into(),
-                "Runtime".into(),
-            ],
-            entries: service_entries,
-        });
-    }
-    if !env_entries.is_empty() {
-        sections.push(Section {
-            title: "Service environment".into(),
-            columns: vec!["Key".into(), "Value".into(), "Handling".into()],
-            entries: env_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Services",
+        &[
+            "Service",
+            "Image / Build",
+            "Ports",
+            "Depends on",
+            "Volumes",
+            "Networks",
+            "Runtime",
+        ],
+        service_entries,
+    );
+    push_section(
+        &mut sections,
+        "Service environment",
+        &["Key", "Value", "Handling"],
+        env_entries,
+    );
 
     if let Some(net_map) = obj.get("networks").and_then(Value::as_object)
         && !net_map.is_empty()
@@ -313,17 +284,17 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
         if net_map.len() > MAX_SPEC_ROWS {
             return Err("Docker Compose preview exceeds 1024 networks".into());
         }
-        sections.push(Section {
-            title: "Networks".into(),
-            columns: vec!["Network".into(), "Driver / Config".into()],
-            entries: net_map
+        sections.push(Section::new(
+            "Networks",
+            &["Network", "Driver / Config"],
+            net_map
                 .iter()
                 .map(|(k, v)| Entry {
                     name: k.clone(),
                     cells: vec![Cell::Text(summarize_value_compact(v))],
                 })
                 .collect(),
-        });
+        ));
     }
     if let Some(vol_map) = obj.get("volumes").and_then(Value::as_object)
         && !vol_map.is_empty()
@@ -331,31 +302,22 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
         if vol_map.len() > MAX_SPEC_ROWS {
             return Err("Docker Compose preview exceeds 1024 volumes".into());
         }
-        sections.push(Section {
-            title: "Volumes".into(),
-            columns: vec!["Volume".into(), "Driver / Config".into()],
-            entries: vol_map
+        sections.push(Section::new(
+            "Volumes",
+            &["Volume", "Driver / Config"],
+            vol_map
                 .iter()
                 .map(|(k, v)| Entry {
                     name: k.clone(),
                     cells: vec![Cell::Text(summarize_value_compact(v))],
                 })
                 .collect(),
-        });
+        ));
     }
 
     let svc_count = entries(services_val).count().to_string();
     let masked_str = masked_secrets.to_string();
     let version = text(&root["version"]);
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang("docker-compose"),
-        include_source,
-    };
 
     let overview = [
         ("Services", svc_count.as_str()),
@@ -363,9 +325,9 @@ pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
         ("Masked secrets", masked_str.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, src_lang, "docker-compose")
+        .render(&overview, &sections))
 }
 
 fn summarize_triggers(val: Option<&Value>) -> String {

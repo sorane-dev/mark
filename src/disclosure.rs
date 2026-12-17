@@ -102,6 +102,17 @@ pub(crate) struct Section {
     pub(crate) entries: Vec<Entry>,
 }
 
+#[cfg(feature = "specifications")]
+impl Section {
+    pub(crate) fn new(title: impl Into<String>, columns: &[&str], entries: Vec<Entry>) -> Self {
+        Self {
+            title: title.into(),
+            columns: columns.iter().map(|&col| col.to_owned()).collect(),
+            entries,
+        }
+    }
+}
+
 pub(crate) struct RenderConfig<'a> {
     pub(crate) prefix: &'a str,
     pub(crate) title: &'a str,

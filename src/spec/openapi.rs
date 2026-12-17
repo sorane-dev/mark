@@ -4,20 +4,17 @@ use std::{collections::HashMap, fmt::Write as _};
 
 use serde_json::Value;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, table};
 
 use super::{
-    MAX_SPEC_ROWS, Rendered, collect_object_properties, collect_schema_properties, entries, items,
-    join_nonempty, local_target, repr, schema_constraints, schema_type, text, value_with_lang,
+    MAX_SPEC_ROWS, Rendered, SpecLayout, collect_object_properties, collect_schema_properties,
+    entries, items, join_nonempty, local_target, push_section, repr, schema_constraints,
+    schema_type, text, value_with_lang,
 };
 
 pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let selected = attribute(attrs, "operation");
     let (root, source_lang) = value_with_lang(source)?;
     if !text(&root["openapi"]).starts_with("3.") || !root["paths"].is_object() {
@@ -49,12 +46,12 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
             op_count += 1;
             let deprecated = operation["deprecated"].as_bool() == Some(true);
             let summary = repr(&operation["summary"]);
-            let upper_method = if layout == Layout::Table || layout == Layout::Tree {
+            let upper_method = if matches!(spec_layout.layout, Layout::Table | Layout::Tree) {
                 method.to_ascii_uppercase()
             } else {
                 String::new()
             };
-            if layout == Layout::Table {
+            if spec_layout.layout == Layout::Table {
                 let table_summary = match (summary.is_empty(), deprecated) {
                     (false, true) => format!("{summary} [deprecated]"),
                     (true, true) => "[deprecated]".into(),
@@ -68,7 +65,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                 ]);
             }
 
-            if selected.is_some() || layout == Layout::Tree {
+            if selected.is_some() || spec_layout.layout == Layout::Tree {
                 let (mut params, mut index_by_key) = match &path_params {
                     Some(cached) => cached.clone(),
                     None => {
@@ -126,7 +123,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                     return Err("OpenAPI preview exceeds 4096 operation detail entries".into());
                 }
 
-                if selected.is_some() && layout == Layout::Table {
+                if selected.is_some() && spec_layout.layout == Layout::Table {
                     if !params.is_empty() {
                         details.push_str(&table(
                             "Parameters",
@@ -155,7 +152,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                             request_rows,
                         ));
                     }
-                } else if layout == Layout::Tree {
+                } else if spec_layout.layout == Layout::Tree {
                     let param_fields = params
                         .into_iter()
                         .map(|row| {
@@ -264,25 +261,14 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     } else {
         caption
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let mut out = table(title, &["Method", "Path", "Operation", "Summary"], rows);
-            out.push_str(&details);
-            if include_source {
-                append_source_disclosure(&mut out, &config);
-            }
-            Ok(out)
-        }
-        Layout::Tree => {
+    let view = spec_layout.view(title, source, source_lang, source_lang);
+    view.render_with_table(
+        |html| {
+            *html = table(title, &["Method", "Path", "Operation", "Summary"], rows);
+            html.push_str(&details);
+            Ok(())
+        },
+        || {
             let op_count = op_entries.len().to_string();
             let selected_op = selected.as_deref().unwrap_or_default();
             let overview = [
@@ -291,19 +277,19 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                 ("Operations", op_count.as_str()),
                 ("Operation", selected_op),
             ];
-            let mut sections = vec![Section {
-                title: "Operations".into(),
-                columns: vec![
-                    "Operation".into(),
-                    "Operation ID".into(),
-                    "Summary".into(),
-                    "Status".into(),
-                    "Parameters".into(),
-                    "Request".into(),
-                    "Responses".into(),
+            let mut sections = vec![Section::new(
+                "Operations",
+                &[
+                    "Operation",
+                    "Operation ID",
+                    "Summary",
+                    "Status",
+                    "Parameters",
+                    "Request",
+                    "Responses",
                 ],
-                entries: op_entries,
-            }];
+                op_entries,
+            )];
             if selected.is_none()
                 && let Some(schemas) = root["components"]["schemas"].as_object()
                 && !schemas.is_empty()
@@ -372,22 +358,20 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                         ],
                     });
                 }
-                if !schema_entries.is_empty() {
-                    sections.push(Section {
-                        title: "Schemas".into(),
-                        columns: vec!["Schema".into(), "Description".into(), "Properties".into()],
-                        entries: schema_entries,
-                    });
-                }
+                push_section(
+                    &mut sections,
+                    "Schemas",
+                    &["Schema", "Description", "Properties"],
+                    schema_entries,
+                );
             }
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 pub(super) fn json_schema(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let (root, source_lang) = value_with_lang(source)?;
     let schema = local_target(&root, &root).unwrap_or(&root);
     let mut props = collect_schema_properties(&root, &root, MAX_SPEC_ROWS)
@@ -452,37 +436,26 @@ pub(super) fn json_schema(source: &str, attrs: &str) -> Rendered {
     } else {
         caption
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang,
-        source_label: source_label_for_lang(source_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            let rows = props.into_iter().map(|prop| {
+    let view = spec_layout.view(title, source, source_lang, source_lang);
+    view.render_with_table(
+        |html| {
+            let rows = props.iter().map(|prop| {
                 vec![
-                    prop.name,
-                    prop.schema_type,
+                    prop.name.clone(),
+                    prop.schema_type.clone(),
                     if prop.required { "yes" } else { "" }.into(),
-                    prop.constraints,
-                    prop.description,
+                    prop.constraints.clone(),
+                    prop.description.clone(),
                 ]
             });
-            let mut html = table(
+            *html = table(
                 title,
                 &["Property", "Type", "Required", "Constraints", "Description"],
                 rows,
             );
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+            Ok(())
+        },
+        || {
             let prop_count = props.len().to_string();
             let root_type = schema_type(schema, &root);
             let overview = [
@@ -491,31 +464,25 @@ pub(super) fn json_schema(source: &str, attrs: &str) -> Rendered {
                 ("Properties", prop_count.as_str()),
             ];
             let entries = props
-                .into_iter()
+                .iter()
                 .map(|prop| Entry {
-                    name: prop.name,
+                    name: prop.name.clone(),
                     cells: vec![
-                        Cell::Text(prop.schema_type),
+                        Cell::Text(prop.schema_type.clone()),
                         Cell::Text(if prop.required { "yes" } else { "" }.into()),
-                        Cell::Text(prop.constraints),
-                        Cell::Text(prop.description),
+                        Cell::Text(prop.constraints.clone()),
+                        Cell::Text(prop.description.clone()),
                     ],
                 })
                 .collect();
-            let sections = [Section {
-                title: "Properties".into(),
-                columns: vec![
-                    "Property".into(),
-                    "Type".into(),
-                    "Required".into(),
-                    "Constraints".into(),
-                    "Description".into(),
-                ],
+            let sections = [Section::new(
+                "Properties",
+                &["Property", "Type", "Required", "Constraints", "Description"],
                 entries,
-            }];
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            )];
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn append_parameters(

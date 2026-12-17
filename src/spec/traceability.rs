@@ -2,14 +2,11 @@
 
 use serde::Deserialize;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
-    parse_layout, render_source_only, render_tree, source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, nonempty_attr, table};
 use crate::metadata::parse_yaml;
 
-use super::{MAX_SPEC_ROWS, Rendered, detect_source_lang, join_nonempty};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, join_nonempty, push_section};
 
 mod check;
 pub use check::{ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability};
@@ -38,8 +35,7 @@ struct Requirement {
 }
 
 pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title_attr = nonempty_attr(attrs, "title");
     let status_filter = nonempty_attr(attrs, "status");
     let status_want = status_filter.as_deref().map(str::trim);
@@ -61,22 +57,14 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             &trace.title
         }
     });
-    let src_lang = if layout == Layout::Source || include_source {
+    let src_lang = if spec_layout.layout == Layout::Source || spec_layout.include_source {
         detect_source_lang(source)
     } else {
         ""
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang: src_lang,
-        source_label: source_label_for_lang(src_lang),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
+    let view = spec_layout.view(title, source, src_lang, src_lang);
+    view.render_with_table(
+        |html| {
             let mut has_status = false;
             let mut has_owner = false;
             let mut has_notes = false;
@@ -98,31 +86,28 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             if has_notes {
                 headers.push("Notes");
             }
-            let rows = filtered.into_iter().map(|requirement| {
+            let rows = filtered.iter().map(|requirement| {
                 let mut row = vec![
-                    requirement.id,
-                    requirement.title,
+                    requirement.id.clone(),
+                    requirement.title.clone(),
                     requirement.decisions.join(", "),
                     requirement.tests.join(", "),
                 ];
                 if has_status {
-                    row.push(requirement.status);
+                    row.push(requirement.status.clone());
                 }
                 if has_owner {
-                    row.push(requirement.owner);
+                    row.push(requirement.owner.clone());
                 }
                 if has_notes {
-                    row.push(requirement.notes);
+                    row.push(requirement.notes.clone());
                 }
                 row
             });
-            let mut html = table(title, &headers, rows);
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
-        }
-        Layout::Tree => {
+            *html = table(title, &headers, rows);
+            Ok(())
+        },
+        || {
             let total = filtered.len();
             let mut with_decisions = 0usize;
             let mut with_tests = 0usize;
@@ -137,15 +122,15 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             let total_str = total.to_string();
             let dec_cov = format!("{with_decisions}/{total}");
             let test_cov = format!("{with_tests}/{total}");
-            let filter_str = status_filter.unwrap_or_default();
+            let filter_str = status_filter.as_deref().unwrap_or_default();
             let overview = [
                 ("Requirements", total_str.as_str()),
                 ("With decisions", dec_cov.as_str()),
                 ("With tests", test_cov.as_str()),
-                ("Filter", filter_str.as_str()),
+                ("Filter", filter_str),
             ];
             let entries = filtered
-                .into_iter()
+                .iter()
                 .map(|req| {
                     let name = if req.title.trim().is_empty() {
                         req.id.clone()
@@ -155,32 +140,32 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
                     Entry {
                         name,
                         cells: vec![
-                            Cell::Text(req.title),
-                            Cell::Text(req.status),
-                            Cell::Text(req.owner),
+                            Cell::Text(req.title.clone()),
+                            Cell::Text(req.status.clone()),
+                            Cell::Text(req.owner.clone()),
                             Cell::Text(req.decisions.join(", ")),
                             Cell::Text(req.tests.join(", ")),
-                            Cell::Text(req.notes),
+                            Cell::Text(req.notes.clone()),
                         ],
                     }
                 })
                 .collect();
-            let sections = [Section {
-                title: "Requirements".into(),
-                columns: vec![
-                    "Requirement".into(),
-                    "Title".into(),
-                    "Status".into(),
-                    "Owner".into(),
-                    "Decisions".into(),
-                    "Tests".into(),
-                    "Notes".into(),
+            let sections = [Section::new(
+                "Requirements",
+                &[
+                    "Requirement",
+                    "Title",
+                    "Status",
+                    "Owner",
+                    "Decisions",
+                    "Tests",
+                    "Notes",
                 ],
                 entries,
-            }];
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            )];
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }
 
 fn read_requirements(source: &str) -> Result<Traceability, String> {
@@ -200,8 +185,7 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
         dialect::{Dialect, PostgreSqlDialect, SQLiteDialect},
         parser::Parser,
     };
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let (dialect, dialect_label): (&dyn Dialect, &str) =
         match attribute(attrs, "dialect").as_deref() {
             None | Some("postgres" | "postgresql") => (&PostgreSqlDialect {}, "PostgreSQL"),
@@ -237,7 +221,7 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
                     first_table_name = table_name.clone();
                 }
                 table_count += 1;
-                match layout {
+                match spec_layout.layout {
                     Layout::Source => {}
                     Layout::Table => {
                         let col_rows = def.columns.iter().map(|column| {
@@ -322,7 +306,7 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
                 if total_rows > MAX_SPEC_ROWS {
                     return Err("SQL DDL preview exceeds 1024 entries".into());
                 }
-                match layout {
+                match spec_layout.layout {
                     Layout::Source => {}
                     Layout::Table => {
                         let definition = index.to_string();
@@ -359,23 +343,13 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     } else {
         "SQL DDL"
     };
-    let config = RenderConfig {
-        prefix: "spec",
-        title,
-        source,
-        source_lang: "sql",
-        source_label: source_label_for_lang("sql"),
-        include_source,
-    };
-    match layout {
-        Layout::Source => Ok(render_source_only(&config)),
-        Layout::Table => {
-            if include_source {
-                append_source_disclosure(&mut output, &config);
-            }
-            Ok(output)
-        }
-        Layout::Tree => {
+    let view = spec_layout.view(title, source, "sql", "sql");
+    view.render_with_table(
+        |html| {
+            *html = output;
+            Ok(())
+        },
+        || {
             let tables_count = table_entries.len().to_string();
             let indexes_count = index_entries.len().to_string();
             let overview = [
@@ -384,21 +358,19 @@ pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
                 ("Indexes", indexes_count.as_str()),
             ];
             let mut sections = Vec::new();
-            if !table_entries.is_empty() {
-                sections.push(Section {
-                    title: "Tables".into(),
-                    columns: vec!["Table".into(), "Columns".into(), "Constraints".into()],
-                    entries: table_entries,
-                });
-            }
-            if !index_entries.is_empty() {
-                sections.push(Section {
-                    title: "Indexes".into(),
-                    columns: vec!["Index".into(), "Table".into(), "Definition".into()],
-                    entries: index_entries,
-                });
-            }
-            Ok(render_tree(&config, &overview, &sections))
-        }
-    }
+            push_section(
+                &mut sections,
+                "Tables",
+                &["Table", "Columns", "Constraints"],
+                table_entries,
+            );
+            push_section(
+                &mut sections,
+                "Indexes",
+                &["Index", "Table", "Definition"],
+                index_entries,
+            );
+            Ok(view.render_tree(&overview, &sections))
+        },
+    )
 }

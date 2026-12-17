@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
-};
+use crate::disclosure::{Cell, Entry, Layout};
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, attribute, nonempty_attr, push_section};
 
 #[derive(Clone, PartialEq, Eq)]
 enum Token {
@@ -24,8 +21,7 @@ struct GqlEntry {
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Tree, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let type_filter = attribute(attrs, "type");
     let kind_filter = attribute(attrs, "kind");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "GraphQL specification".into());
@@ -79,44 +75,28 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     }
 
     let mut sections = Vec::new();
-    if !summary_entries.is_empty() {
-        sections.push(Section {
-            title: "Definitions".into(),
-            columns: vec![
-                "Name".into(),
-                "Kind".into(),
-                "Details / Directives".into(),
-                "Members".into(),
-            ],
-            entries: summary_entries,
-        });
-    }
-    if !member_entries.is_empty() {
-        sections.push(Section {
-            title: "Fields & members".into(),
-            columns: vec![
-                "Member".into(),
-                "Parent kind".into(),
-                "Type / Signature".into(),
-                "Arguments / Variables".into(),
-            ],
-            entries: member_entries,
-        });
-    }
-
-    let config = RenderConfig {
-        prefix: "spec",
-        title: &title,
-        source,
-        source_lang: "graphql",
-        source_label: source_label_for_lang("graphql"),
-        include_source,
-    };
+    push_section(
+        &mut sections,
+        "Definitions",
+        &["Name", "Kind", "Details / Directives", "Members"],
+        summary_entries,
+    );
+    push_section(
+        &mut sections,
+        "Fields & members",
+        &[
+            "Member",
+            "Parent kind",
+            "Type / Signature",
+            "Arguments / Variables",
+        ],
+        member_entries,
+    );
 
     let overview = [("Definitions", def_count.as_str())];
-    Ok(render_disclosure_view(
-        layout, &config, &overview, &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "graphql", "graphql")
+        .render(&overview, &sections))
 }
 
 fn matches_kind_filter(kind: &str, filter: &str) -> bool {

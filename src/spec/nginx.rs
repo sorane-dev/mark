@@ -2,31 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::disclosure::{
-    Cell, Entry, Layout, RenderConfig, Section, parse_include_source, parse_layout,
-    source_label_for_lang,
+use crate::disclosure::{Cell, Entry, Layout, Section};
+
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
+    findings_summary_count, nonempty_attr, push_section,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, attribute, nonempty_attr, render_disclosure_view};
-
 const MAX_DEPTH: usize = 16;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Info,
-    Medium,
-    High,
-}
-
-impl Severity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Medium => "Medium",
-            Self::High => "High",
-        }
-    }
-}
 
 enum Tok {
     Word(String),
@@ -60,16 +43,8 @@ struct UpstreamSummary {
     backends: Vec<String>,
 }
 
-struct Finding {
-    title: String,
-    severity: Severity,
-    scope: String,
-    detail: String,
-}
-
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let layout = parse_layout(attrs, Layout::Table, false)?;
-    let include_source = parse_include_source(attrs)?;
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let server_filter = attribute(attrs, "server");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Nginx configuration".into());
 
@@ -114,10 +89,10 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     );
 
     if any_unprotected_scope {
-        findings.push(Finding {
+        findings.push(AuditFinding {
             title: "Consider disabling server_tokens".into(),
             severity: Severity::Info,
-            scope: "global".into(),
+            subject: "global".into(),
             detail: "Consider setting server_tokens off to avoid exposing Nginx version headers"
                 .into(),
         });
@@ -165,78 +140,40 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         })
         .collect();
 
-    let finding_entries: Vec<Entry> = findings
-        .iter()
-        .map(|f| Entry {
-            name: f.title.clone(),
-            cells: vec![
-                Cell::Text(f.severity.label().into()),
-                Cell::Text(f.scope.clone()),
-                Cell::Text(f.detail.clone()),
-            ],
-        })
-        .collect();
-
     let mut sections = Vec::new();
-    if !server_entries.is_empty() {
-        sections.push(Section {
-            title: "Servers".into(),
-            columns: vec![
-                "Server".into(),
-                "Listen".into(),
-                "TLS / Security".into(),
-                "Locations".into(),
-            ],
-            entries: server_entries,
-        });
-    }
-    if !location_entries.is_empty() {
-        sections.push(Section {
-            title: "Locations".into(),
-            columns: vec![
-                "Location".into(),
-                "Server".into(),
-                "Target / Action".into(),
-                "Notes".into(),
-            ],
-            entries: location_entries,
-        });
-    }
-    if !upstream_entries.is_empty() {
-        sections.push(Section {
-            title: "Upstreams".into(),
-            columns: vec!["Upstream".into(), "Backends".into()],
-            entries: upstream_entries,
-        });
-    }
+    push_section(
+        &mut sections,
+        "Servers",
+        &["Server", "Listen", "TLS / Security", "Locations"],
+        server_entries,
+    );
+    push_section(
+        &mut sections,
+        "Locations",
+        &["Location", "Server", "Target / Action", "Notes"],
+        location_entries,
+    );
+    push_section(
+        &mut sections,
+        "Upstreams",
+        &["Upstream", "Backends"],
+        upstream_entries,
+    );
     if sections.is_empty() && !top_directives.is_empty() {
-        sections.push(Section {
-            title: "Directives".into(),
-            columns: vec!["Directive".into(), "Arguments".into()],
-            entries: top_directives,
-        });
+        sections.push(Section::new(
+            "Directives",
+            &["Directive", "Arguments"],
+            top_directives,
+        ));
     }
-    if !finding_entries.is_empty() {
-        sections.push(Section {
-            title: "Audit findings".into(),
-            columns: vec![
-                "Finding".into(),
-                "Severity".into(),
-                "Scope".into(),
-                "Detail".into(),
-            ],
-            entries: finding_entries,
-        });
+    if let Some(section) = findings_section("Audit findings", "Scope", &findings) {
+        sections.push(section);
     }
 
     let servers_cnt = servers.len().to_string();
     let locations_cnt = locations.len().to_string();
     let upstreams_cnt = upstreams.len().to_string();
-    let findings_summary = if findings.is_empty() {
-        String::new()
-    } else {
-        format!("{} issues", findings.len())
-    };
+    let findings_summary = findings_summary_count(findings.len());
 
     let overview = [
         ("Servers", servers_cnt.as_str()),
@@ -245,19 +182,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Findings", findings_summary.as_str()),
     ];
 
-    Ok(render_disclosure_view(
-        layout,
-        &RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang: "nginx",
-            source_label: source_label_for_lang("nginx"),
-            include_source,
-        },
-        &overview,
-        &sections,
-    ))
+    Ok(spec_layout
+        .view(&title, source, "nginx", "nginx")
+        .render(&overview, &sections))
 }
 
 #[derive(Clone)]
@@ -469,7 +396,7 @@ fn walk_nodes(
     locations: &mut Vec<LocationSummary>,
     upstreams: &mut Vec<UpstreamSummary>,
     top_directives: &mut Vec<Entry>,
-    findings: &mut Vec<Finding>,
+    findings: &mut Vec<AuditFinding>,
     any_unprotected_scope: &mut bool,
 ) -> (bool, bool) {
     let scope_label = ctx.server_label.as_deref().unwrap_or("global");
@@ -497,10 +424,10 @@ fn walk_nodes(
                 {
                     local_tokens_off = false;
                     local_explicit_on = true;
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "server_tokens enabled".into(),
                         severity: Severity::Medium,
-                        scope: scope_label.to_owned(),
+                        subject: scope_label.to_owned(),
                         detail: "server_tokens on exposes Nginx version details".into(),
                     });
                 }
@@ -529,10 +456,10 @@ fn walk_nodes(
                                 })
                                 .collect();
                             if !bad.is_empty() {
-                                findings.push(Finding {
+                                findings.push(AuditFinding {
                                     title: "Legacy TLS/SSL protocol".into(),
                                     severity: Severity::High,
-                                    scope: "http".into(),
+                                    subject: "http".into(),
                                     detail: format!(
                                         "Legacy TLS/SSL protocol enabled ({})",
                                         bad.join(", ")
@@ -546,10 +473,10 @@ fn walk_nodes(
                                 .first()
                                 .is_some_and(|a| a.eq_ignore_ascii_case("on")) =>
                         {
-                            findings.push(Finding {
+                            findings.push(AuditFinding {
                                 title: "Directory listing enabled".into(),
                                 severity: Severity::Medium,
-                                scope: "http".into(),
+                                subject: "http".into(),
                                 detail: "Directory listing enabled (autoindex on)".into(),
                             });
                         }
@@ -624,10 +551,10 @@ fn walk_nodes(
                                 .collect();
                             if !bad.is_empty() {
                                 tls_notes.push(format!("legacy TLS: {}", bad.join(", ")));
-                                findings.push(Finding {
+                                findings.push(AuditFinding {
                                     title: "Legacy TLS/SSL protocol".into(),
                                     severity: Severity::High,
-                                    scope: srv_label.clone(),
+                                    subject: srv_label.clone(),
                                     detail: format!(
                                         "Legacy TLS/SSL protocol enabled ({})",
                                         bad.join(", ")
@@ -644,10 +571,10 @@ fn walk_nodes(
                                 .is_some_and(|a| a.eq_ignore_ascii_case("on")) =>
                         {
                             tls_notes.push("autoindex on".into());
-                            findings.push(Finding {
+                            findings.push(AuditFinding {
                                 title: "Directory listing enabled".into(),
                                 severity: Severity::Medium,
-                                scope: srv_label.clone(),
+                                subject: srv_label.clone(),
                                 detail: "Directory listing enabled (autoindex on)".into(),
                             });
                         }
@@ -707,10 +634,10 @@ fn walk_nodes(
                                 && is_nonlocal_plaintext_http(url, upstream_names)
                             {
                                 notes.push("plaintext HTTP proxy".into());
-                                findings.push(Finding {
+                                findings.push(AuditFinding {
                                     title: "Plaintext proxy_pass".into(),
                                     severity: Severity::Info,
-                                    scope: format!("{srv} ({loc_display})"),
+                                    subject: format!("{srv} ({loc_display})"),
                                     detail: format!(
                                         "Upstream proxy_pass uses plaintext HTTP ({url})"
                                     ),
@@ -725,10 +652,10 @@ fn walk_nodes(
                                 && child.args.first().is_some_and(|a| a.ends_with('/'))
                             {
                                 notes.push("alias path traversal risk".into());
-                                findings.push(Finding {
+                                findings.push(AuditFinding {
                                     title: "alias path traversal risk".into(),
                                     severity: Severity::High,
-                                    scope: format!("{srv} ({loc_display})"),
+                                    subject: format!("{srv} ({loc_display})"),
                                     detail: "location without trailing '/' paired with alias ending in '/' enables path traversal".into(),
                                 });
                             }
@@ -743,10 +670,10 @@ fn walk_nodes(
                                 .is_some_and(|a| a.eq_ignore_ascii_case("on")) =>
                         {
                             notes.push("autoindex on".into());
-                            findings.push(Finding {
+                            findings.push(AuditFinding {
                                 title: "Directory listing enabled".into(),
                                 severity: Severity::Medium,
-                                scope: format!("{srv} ({loc_display})"),
+                                subject: format!("{srv} ({loc_display})"),
                                 detail: "Directory listing enabled (autoindex on)".into(),
                             });
                         }
@@ -757,10 +684,10 @@ fn walk_nodes(
 
                 if ctx.parent_add_header && loc_has_add_header {
                     notes.push("overrides parent add_header".into());
-                    findings.push(Finding {
+                    findings.push(AuditFinding {
                         title: "add_header overrides parent headers".into(),
                         severity: Severity::Info,
-                        scope: format!("{srv} ({loc_display})"),
+                        subject: format!("{srv} ({loc_display})"),
                         detail: "location add_header overrides all parent add_header directives"
                             .into(),
                     });
@@ -813,10 +740,10 @@ fn walk_nodes(
                             .first()
                             .is_some_and(|a| a.eq_ignore_ascii_case("on"))
                     {
-                        findings.push(Finding {
+                        findings.push(AuditFinding {
                             title: "Directory listing enabled".into(),
                             severity: Severity::Medium,
-                            scope: scope_label.to_owned(),
+                            subject: scope_label.to_owned(),
                             detail: "Directory listing enabled (autoindex on)".into(),
                         });
                     }
