@@ -267,7 +267,7 @@ pub(crate) fn lint_with_context(
     check_empty_table_header(ctx, lint_options, &mut issues);
     check_draft_marker(ctx, lint_options, &mut issues);
     check_potential_secret(ctx, lint_options, custom_patterns, &mut issues);
-    check_gov_accessible_rules(ctx, lint_options, &mut issues);
+    check_gov_accessible_rules(source, ctx, lint_options, &mut issues);
     check_agent_skill_rules(source, ctx, lint_options, &mut issues);
     check_madr_rules(source, ctx, lint_options, &mut issues);
     check_normative_ambiguity(ctx, lint_options, &mut issues);
@@ -416,6 +416,15 @@ fn rule_description(rule: &str) -> &str {
         "normative-ambiguity" => {
             "Requirement block uses ambiguous wording or lacks a normative keyword"
         }
+        "redundant-image-alt" => {
+            "Image alt text is generic, redundant, or resembles a raw filename"
+        }
+        "non-descriptive-heading" => {
+            "Heading text is empty, punctuation-only, or a placeholder title"
+        }
+        "missing-table-caption" => {
+            "Markdown table should provide an explicit caption or {#tbl:...} label"
+        }
         _ => rule,
     }
 }
@@ -451,7 +460,9 @@ fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<Lin
             | "missing-document-lang"
             | "bare-url-link"
             | "unlabeled-code-block"
-            | "normative-ambiguity" => Some(LintSeverity::Warning),
+            | "normative-ambiguity"
+            | "redundant-image-alt"
+            | "non-descriptive-heading" => Some(LintSeverity::Warning),
             _ => None,
         },
         LintProfile::AgentSkill => match rule {
@@ -1105,6 +1116,7 @@ fn check_unresolved_includes(
 }
 
 fn check_gov_accessible_rules(
+    source: &str,
     ctx: &AnalysisContext<'_>,
     options: &LintOptions,
     issues: &mut Vec<LintIssue>,
@@ -1194,6 +1206,124 @@ fn check_gov_accessible_rules(
             }
         }
     }
+
+    if let Some(severity) = effective_optional_severity(options, "redundant-image-alt") {
+        for image in &ctx.analysis.images {
+            let alt = image.alt.trim();
+            if !alt.is_empty() && is_redundant_image_alt(alt) {
+                push_span_issue(
+                    issues,
+                    "redundant-image-alt",
+                    severity,
+                    &image.span,
+                    format!(
+                        "image alt text {alt:?} is generic, redundant, or resembles a filename"
+                    ),
+                );
+            }
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "non-descriptive-heading") {
+        for heading in &ctx.analysis.headings {
+            let trimmed = heading.text.trim();
+            if is_non_descriptive_heading(trimmed) {
+                push_span_issue(
+                    issues,
+                    "non-descriptive-heading",
+                    severity,
+                    &heading.span,
+                    format!("heading text {trimmed:?} should be descriptive"),
+                );
+            }
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "missing-table-caption") {
+        for table in &ctx.analysis.tables {
+            if !table_has_caption_or_label(source, ctx, table) {
+                push_span_issue(
+                    issues,
+                    "missing-table-caption",
+                    severity,
+                    &table.span,
+                    "Markdown table should have a preceding caption or {#tbl:...} label".to_owned(),
+                );
+            }
+        }
+    }
+}
+
+fn is_redundant_image_alt(alt: &str) -> bool {
+    let lower = alt.trim().to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "image" | "picture" | "photo" | "icon" | "img" | "graphic" | "figure" | "chart" | "diagram"
+    ) || matches!(alt.trim(), "図" | "画像" | "写真" | "アイコン")
+    {
+        return true;
+    }
+    if ["image of ", "picture of ", "photo of ", "graphic of "]
+        .iter()
+        .any(|p| lower.starts_with(p))
+    {
+        return true;
+    }
+    [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn is_non_descriptive_heading(text: &str) -> bool {
+    if text.is_empty() || !text.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "untitled" | "section" | "details" | "tbd" | "todo" | "heading"
+    ) || matches!(text, "無題" | "仮題" | "見出し")
+}
+
+fn table_has_caption_or_label(
+    source: &str,
+    ctx: &AnalysisContext<'_>,
+    table: &crate::analyze::AnalyzedTable,
+) -> bool {
+    if ctx.analysis.labels.iter().any(|lbl| {
+        lbl.kind == crate::analyze::LabelKind::Table
+            && ((lbl.span.end_line <= table.span.line
+                && table.span.line.saturating_sub(lbl.span.end_line) <= 2)
+                || (lbl.span.line >= table.span.end_line
+                    && lbl.span.line.saturating_sub(table.span.end_line) <= 2))
+    }) {
+        return true;
+    }
+    let before = source
+        .get(..table.span.start.min(source.len()))
+        .unwrap_or("");
+    let mut non_empty_checked = 0usize;
+    for raw_line in before.lines().rev() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        non_empty_checked += 1;
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("table:")
+            || trimmed.starts_with(": ")
+            || trimmed.starts_with("表:")
+            || trimmed.starts_with("表：")
+            || lower.contains("{#tbl:")
+            || lower.contains("<caption")
+        {
+            return true;
+        }
+        if non_empty_checked >= 2 {
+            break;
+        }
+    }
+    false
 }
 
 fn check_agent_skill_rules(

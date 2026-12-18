@@ -32,6 +32,7 @@ mod dns;
 mod dockerfile;
 mod feed;
 mod gherkin;
+mod gov_blocks;
 mod graphql;
 mod har;
 mod json_ld;
@@ -331,6 +332,10 @@ pub(crate) fn render(
         "sitemap" => sitemap::render(source, attrs),
         "rego" | "opa" => policy_code::render_rego(source, attrs),
         "cedar" => policy_code::render_cedar(source, attrs),
+        "form-spec" | "application-form" => gov_blocks::render_form_spec(source, attrs),
+        "dcat" | "dcat-ap" => gov_blocks::render_dcat(source, attrs),
+        "dpia" | "pia" => gov_blocks::render_dpia(source, attrs),
+        "ocds" | "open-contracting" => gov_blocks::render_ocds(source, attrs),
         _ => catalog::catalog(source, language, attrs),
     }
 }
@@ -369,6 +374,10 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "aibom" | "ml-bom" => aibom::summarize_plain_text(source),
         "rego" | "opa" => policy_code::summarize_rego_plain_text(source),
         "cedar" => policy_code::summarize_cedar_plain_text(source),
+        "form-spec" | "application-form" => gov_blocks::summarize_form_spec_plain_text(source),
+        "dcat" | "dcat-ap" => gov_blocks::summarize_dcat_plain_text(source),
+        "dpia" | "pia" => gov_blocks::summarize_dpia_plain_text(source),
+        "ocds" | "open-contracting" => gov_blocks::summarize_ocds_plain_text(source),
         _ => None,
     }
 }
@@ -461,6 +470,10 @@ pub(crate) fn extract_spec_block(
         "aibom" => aibom::extract(source),
         "rego" | "opa" => policy_code::extract_rego(source),
         "cedar" => policy_code::extract_cedar(source),
+        "form-spec" | "application-form" => gov_blocks::extract_form_spec(source),
+        "dcat" | "dcat-ap" => gov_blocks::extract_dcat(source),
+        "dpia" | "pia" => gov_blocks::extract_dpia(source),
+        "ocds" | "open-contracting" => gov_blocks::extract_ocds(source),
         "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
             if let Err(err) = asyncapi::render(source, attrs) {
                 return crate::spec_extract::SpecBlockExtraction::from_error(err);

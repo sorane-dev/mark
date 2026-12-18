@@ -303,6 +303,11 @@ series:
 - **統計 CSV メタデータ (`csvw` `(要 preview)`)**: W3C CSV on the Web (`TableGroup` / 単一 `Table`) の列定義・`datatype`・`required`・`primaryKey`・`foreignKeys` を可視化し、制約の不整合を監査します（`table=` フィルタ対応）。
 - **連動型オープンデータ (`json-ld` / 別名 `jsonld` `(要 preview)`)**: W3C JSON-LD 1.1 の `@context`・`@graph`・`@reverse`・言語マップ (`@language`) を展開し、コンテキスト未解決や循環を検査します（`type=`, `id=` フィルタ対応）。
 - **データ辞書 (`table-schema` `(要 preview)`)**: Frictionless Table Schema の列・型・欠損値・主キー/外部キー仕様表を表示します。
+- **行政手続・オープンデータ・プライバシー・調達 (`form-spec`・`dcat`・`dpia`・`ocds`)**:
+  - `form-spec`（別名 `application-form`）: 申請フォームの項目・型・必須・制約・添付書類を可視化し、重複 ID・PII 項目の保存期間/根拠法令欠落・選択肢欠落を監査します。
+  - `dcat`（別名 `dcat-ap`）: W3C DCAT / DCAT-AP データカタログと配布 URL を表・ツリー表示し、ライセンス/発行者/連絡先欠落や危険 URI を監査します。
+  - `dpia`（別名 `pia`）: データ保護影響評価（DPIA/PIA）のデータ分類・リスク・統制を整理し、法的根拠欠落・高リスク対策欠落・要配慮情報の保存期間欠落を監査します。
+  - `ocds`（別名 `open-contracting`）: Open Contracting Data Standard 1.1 のリリース・調達・落札・契約を監査し、OCID 欠落・随意契約理由欠落・未知の `awardID`・予定価格超過（>20%）を検出します。
 
 ### 7.4 セキュリティ・コンプライアンス・SBOM・サプライチェーン
 
@@ -402,7 +407,7 @@ sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dis
 
 | プロファイル名（短縮名） | 主用途 | 厳格化・有効化されるルールと既定重大度 |
 | --- | --- | --- |
-| `gov-accessible` (`gov`) | 行政文書・公開仕様のアクセシビリティ基準 (WCAG 等) | `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), さらに既存 `missing-image-alt`・`missing-diagram-alt`・`empty-link-text`・`generic-link-text`・`empty-table-header`・`heading-level-skip`・`broken-fragment-link` を `error` へ引き上げ |
+| `gov-accessible` (`gov`) | 行政文書・公開仕様のアクセシビリティ基準 (WCAG 等) | `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), `normative-ambiguity` (`warning`), `redundant-image-alt` (`warning`), `non-descriptive-heading` (`warning`), 任意設定 `missing-table-caption`（既定 `off`）、さらに既存 `missing-image-alt`・`missing-diagram-alt`・`empty-link-text`・`generic-link-text`・`empty-table-header`・`heading-level-skip`・`broken-fragment-link` を `error` へ引き上げ |
 | `agent-skill` (`skill`) | AI エージェント向けスキル指示書 (`SKILL.md`) | `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (500 行超で `warning`), `skill-missing-heading` (`warning`), `draft-marker` (`warning`), および内部版でも `potential-secret` (`error`) を常時検査 |
 | `madr` (`adr`) | アーキテクチャ決定記録 (MADR v3/v4) | `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: `proposed`/`accepted`/`rejected`/`deprecated`/`superseded` 外), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`) |
 
