@@ -36,6 +36,7 @@ mod fence;
 mod grammar;
 mod highlight;
 mod inline;
+mod ir;
 mod lint;
 mod lint_fix;
 mod lint_workspace;

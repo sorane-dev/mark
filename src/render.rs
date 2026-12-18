@@ -6,7 +6,7 @@ mod callout;
 mod fences;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -14,19 +14,20 @@ use math_core::{LatexToMathML, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::push_html};
 use regex::Regex;
 
-use crate::citations::{Citations, Plan};
+use crate::citations::Citations;
 use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
+use crate::ir::{
+    PreparedDocument, PreparedOutcome, PreparedSource, ResolvedDirective, ResolvedHeading,
+};
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::Footnotes;
 use crate::publication::Review;
 use crate::{
-    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, Metadata, MetadataError,
-    RenderOptions,
+    Diagnostic, DiagnosticKind, Document, Fence, FenceError, Heading, MetadataError, RenderOptions,
 };
 use crate::{SelectedBody, crossrefs::CrossRefs};
 
 pub(crate) use anchors::{Anchors, Term, heading_text, valid_id};
-pub(crate) use blocks::collect_policy_titles;
 use blocks::parse_toc_directive;
 use callout::{Callout, callout_title};
 pub(crate) use fences::fence_key;
@@ -82,43 +83,23 @@ pub(crate) fn document_with_keys(
     options: &RenderOptions,
     fences: &mut KeyedFenceRenderer<'_>,
 ) -> Result<Document, MetadataError> {
-    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
-    Ok(document_at_depth(
-        &body, metadata, options, fences, 0, review,
-    ))
+    let prepared_source = PreparedSource::prepare(source, options)?;
+    Ok(document_at_depth(&prepared_source, options, fences, 0))
 }
 
-fn document_at_depth<'r, 'f>(
-    body: &SelectedBody<'_>,
-    metadata: Option<Metadata>,
+pub(crate) fn document_at_depth<'r, 'f>(
+    prepared_source: &PreparedSource<'_>,
     options: &RenderOptions,
     fences: &'r mut KeyedFenceRenderer<'f>,
     table_depth: usize,
-    review: Review,
 ) -> Document {
-    let normalized = crate::myst::normalize(&body.text);
-    let source = normalized.text.as_ref();
-    let mut events = document_events(source);
-    if let Err(offset) = review.mark_events(&mut events, &normalized) {
-        return Document {
-            html: review.source_html(&body.text),
-            metadata,
-            headings: Vec::new(),
-            fences: Vec::new(),
-            diagnostics: vec![Diagnostic {
-                kind: DiagnosticKind::ReviewSource,
-                offset,
-                message: Some(
-                    "CriticMarkup change in structural position forced source review".into(),
-                ),
-            }],
-        };
-    }
-    let mut diagnostics = Vec::new();
-    let citations = Plan::new(&events, source, metadata.as_ref(), options, |offset| {
-        body.original(normalized.original(offset))
-    })
-    .load(
+    let normalized_source = prepared_source.normalize();
+    let prepared = match PreparedDocument::build(
+        &normalized_source,
+        prepared_source.metadata.as_ref(),
+        &prepared_source.review,
+        options,
+        false,
         |input| {
             fences(
                 &fence_key(table_depth, input.event_start),
@@ -127,39 +108,58 @@ fn document_at_depth<'r, 'f>(
                 &input.info,
             )
         },
-        &mut diagnostics,
-    );
-    let crossrefs = CrossRefs::collect(&mut events, source, metadata.as_ref());
-    let policy_titles = collect_policy_titles(&events);
-    let mut anchors = Anchors::new(&events, source, &normalized, options.heading_ids);
-    anchors.explicit.extend(crossrefs.ids().cloned());
-    for id in policy_titles.keys() {
-        anchors.used.insert(crate::policy::policy_anchor_id(id));
-    }
-    anchors.used.extend(
-        citations
-            .entries
-            .iter()
-            .map(|(id, _)| format!("sorane-bib-{id}")),
-    );
+    ) {
+        PreparedOutcome::Ready(doc) => *doc,
+        PreparedOutcome::ReviewSourceFallback { offset } => {
+            return Document {
+                html: prepared_source
+                    .review
+                    .source_html(&prepared_source.body.text),
+                metadata: prepared_source.metadata.clone(),
+                headings: Vec::new(),
+                fences: Vec::new(),
+                diagnostics: vec![Diagnostic {
+                    kind: DiagnosticKind::ReviewSource,
+                    offset,
+                    message: Some(
+                        "CriticMarkup change in structural position forced source review".into(),
+                    ),
+                }],
+            };
+        }
+    };
+    let PreparedDocument {
+        events,
+        diagnostics,
+        citations,
+        crossrefs,
+        policy_titles,
+        anchors,
+        footnotes,
+        headings,
+        directives,
+        auto_references_heading,
+        ..
+    } = prepared;
     let mut renderer = Renderer {
-        source,
-        body,
-        normalized: &normalized,
+        source: normalized_source.text(),
+        body: &prepared_source.body,
+        normalized: &normalized_source.normalized,
         options,
         output: Vec::new(),
         document: Document {
             html: String::new(),
-            metadata,
+            metadata: prepared_source.metadata.clone(),
             headings: Vec::new(),
             fences: Vec::new(),
             diagnostics,
         },
-        anchors,
-        review,
+        anchor_used: anchors.used,
+        headings_ir: headings,
+        directives_ir: directives,
+        review: &prepared_source.review,
         crossrefs,
         policy_titles,
-        heading_label: None,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
         local_links: Vec::new(),
@@ -167,7 +167,7 @@ fn document_at_depth<'r, 'f>(
         in_table: false,
         table_depth,
         math: None,
-        notes: Footnotes::new(&events),
+        notes: footnotes,
         links: Vec::new(),
         images: Vec::new(),
         quotes: Vec::new(),
@@ -185,23 +185,18 @@ fn document_at_depth<'r, 'f>(
         );
     }
     renderer.emit(&events);
-    if renderer.citations.auto_heading
-        && !renderer.citations.entries.is_empty()
+    if let Some(auto) = auto_references_heading
         && !crate::bibliography::has_marker(&renderer.output)
     {
-        let title = if renderer.crossrefs.japanese {
-            "参考文献"
-        } else {
-            "References"
-        };
-        let id = renderer.anchors.next(None, title);
-        renderer
-            .output
-            .push(html(format!("<h2 id=\"{}\">{title}</h2>\n", escape(&id))));
+        renderer.output.push(html(format!(
+            "<h2 id=\"{}\">{}</h2>\n",
+            escape(&auto.id),
+            auto.title
+        )));
         renderer.document.headings.push(Heading {
             level: 2,
-            id,
-            text: title.into(),
+            id: auto.id,
+            text: auto.title.into(),
         });
     }
     let unsafe_links = local_links::resolve(
@@ -244,7 +239,7 @@ fn document_at_depth<'r, 'f>(
     }
     renderer.notes.link_back(&mut renderer.output);
     crate::table_spans::apply(&mut renderer.output);
-    crate::references::resolve(&mut renderer.output, &renderer.anchors.used);
+    crate::references::resolve(&mut renderer.output, &renderer.anchor_used);
     if let Some(entries) = renderer.bibliography {
         crate::bibliography::resolve(&mut renderer.output, &entries, false);
     } else if !renderer.citations.entries.is_empty() {
@@ -272,11 +267,12 @@ struct Renderer<'a, 'r, 'f> {
     options: &'a RenderOptions,
     output: Vec<Event<'a>>,
     document: Document,
-    anchors: Anchors,
-    review: Review,
+    anchor_used: HashSet<String>,
+    headings_ir: Vec<ResolvedHeading>,
+    directives_ir: Vec<ResolvedDirective>,
+    review: &'a Review,
     crossrefs: CrossRefs,
     policy_titles: BTreeMap<String, String>,
-    heading_label: Option<&'a str>,
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
@@ -331,9 +327,8 @@ impl<'a> Renderer<'a, '_, '_> {
                     html(open)
                 }
                 Event::Start(Tag::Paragraph)
-                    if let Some(label) = local_links::heading_label(current, self.source) =>
+                    if local_links::heading_label(current, self.source).is_some() =>
                 {
-                    self.heading_label = Some(label);
                     events = &tail[2..];
                     continue;
                 }
@@ -478,30 +473,17 @@ impl<'a> Renderer<'a, '_, '_> {
                     }
                 }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
-                Event::Start(Tag::Heading { level, id, .. }) => {
-                    let mut text = heading_text(
-                        tail,
-                        self.source,
-                        self.options,
-                        &self.crossrefs,
-                        &self.citations,
-                    );
-                    let myst_label = self.heading_label.take();
-                    let requested = id.as_deref().filter(|id| valid_id(id)).or(myst_label);
-                    if let Some(label) = requested {
-                        *self.labels.entry(label.to_owned()).or_default() += 1;
+                Event::Start(Tag::Heading { level, .. }) => {
+                    let resolved = crate::ir::lookup_heading(&self.headings_ir, range.start)
+                        .expect("resolved heading in IR");
+                    if let Some(ref label) = resolved.explicit_id {
+                        *self.labels.entry(label.clone()).or_default() += 1;
                     }
-                    let prefix = requested
-                        .filter(|id| !id.starts_with("sec:"))
-                        .and_then(|id| self.crossrefs.label(id));
-                    if let Some(label) = prefix {
-                        text = format!("{label}: {text}");
-                    }
-                    let id = self.anchors.next(requested, &text);
+                    let id = resolved.id.clone();
                     self.document.headings.push(Heading {
                         level: *level as u8,
                         id: id.clone(),
-                        text,
+                        text: resolved.text.clone(),
                     });
                     let open = Event::Start(Tag::Heading {
                         level: *level,
@@ -509,7 +491,7 @@ impl<'a> Renderer<'a, '_, '_> {
                         classes: Vec::new(),
                         attrs: Vec::new(),
                     });
-                    if let Some(label) = prefix {
+                    if let Some(ref label) = resolved.crossref_prefix {
                         self.output.push(open);
                         html(format!("<strong>{label}</strong>: "))
                     } else {

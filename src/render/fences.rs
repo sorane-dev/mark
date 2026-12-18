@@ -4,7 +4,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 
 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
-use crate::{MetadataError, RenderOptions, citations::Plan};
+use crate::{MetadataError, RenderOptions, citations::Plan, ir::PreparedSource};
 
 pub(crate) fn fence_key(table_depth: usize, event_start: Option<usize>) -> String {
     match (table_depth, event_start) {
@@ -31,18 +31,17 @@ fn scan_fence_requests(
     options: &RenderOptions,
     module_only: bool,
 ) -> Result<Vec<ScannedFence>, MetadataError> {
-    let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
-    let normalized = crate::myst::normalize(&body.text);
-    let mut events = super::document_events(&normalized.text);
-    if review.mark_events(&mut events, &normalized).is_err() {
+    let prepared = PreparedSource::prepare(source, options)?;
+    let normalized = prepared.normalize();
+    let Ok(events) = normalized.parse_events(&prepared.review) else {
         return Ok(Vec::new());
-    }
+    };
     let plan = Plan::new(
         &events,
-        &normalized.text,
-        metadata.as_ref(),
+        normalized.text(),
+        prepared.metadata.as_ref(),
         options,
-        |offset| body.original(normalized.original(offset)),
+        |offset| normalized.original_offset(offset),
     );
     let mut requests: Vec<_> = plan
         .inputs
@@ -64,7 +63,7 @@ fn scan_fence_requests(
             }
         })
         .collect();
-    let norm_source = normalized.text.as_ref();
+    let norm_source = normalized.text();
     let mut events = events.into_iter();
     while let Some((event, range)) = events.next() {
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
@@ -88,7 +87,7 @@ fn scan_fence_requests(
                 continue;
             }
         } else {
-            let generated_myst = normalized.is_generated_fence(range.start);
+            let generated_myst = normalized.normalized.is_generated_fence(range.start);
             if (generated_myst && matches!(language, crate::myst::FIGURE | crate::myst::MATH))
                 || matches!(language, "math" | "latex" | "tex")
                 || crate::bibliography::is_academic_fence(language)
@@ -100,7 +99,7 @@ fn scan_fence_requests(
         }
         requests.push(ScannedFence {
             key: fence_key(0, Some(range.start)),
-            offset: body.original(normalized.original(range.start)),
+            offset: normalized.original_offset(range.start),
             module: module.map(crate::fence::FenceModule::name),
             language: language.to_owned(),
             info: info.into_string(),

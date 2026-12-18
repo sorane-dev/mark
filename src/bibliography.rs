@@ -72,6 +72,19 @@ pub(crate) fn has_marker(events: &[Event<'_>]) -> bool {
     })
 }
 
+pub(crate) fn has_spanned_marker(events: &[crate::inline::SpannedEvent<'_>]) -> bool {
+    events.windows(3).any(|window| {
+        matches!(
+            window,
+            [
+                (Event::Start(Tag::Paragraph), _),
+                (Event::Text(text), _),
+                (Event::End(TagEnd::Paragraph), _)
+            ] if is_marker(text)
+        )
+    })
+}
+
 pub(crate) fn is_marker(text: &str) -> bool {
     matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
 }

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::BTreeMap;
-
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{Event, Tag, TagEnd};
 
 use crate::{
     Diagnostic, DiagnosticKind, SelectedBody,
-    inline::{SpannedEvent, escape, html, safe_url},
+    inline::{escape, html, safe_url},
+    ir::PreparedSource,
     publication::Review,
 };
 
@@ -27,13 +26,13 @@ impl Renderer<'_, '_, '_> {
         {
             return None;
         }
+        let nested_source =
+            PreparedSource::from_body(SelectedBody::literal(source, 0), None, Review::default());
         let document = document_at_depth(
-            &SelectedBody::literal(source, 0),
-            None,
+            &nested_source,
             self.options,
             self.fences,
             self.table_depth + 1,
-            Review::default(),
         );
         for diagnostic in document.diagnostics {
             self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
@@ -44,7 +43,10 @@ impl Renderer<'_, '_, '_> {
     pub(super) fn myst(&mut self, language: &str, content: &str, offset: usize) -> Option<String> {
         let options = crate::myst::Options::read(content);
         let id = if let Some(label) = options.label {
-            let id = self.anchors.next(Some(label), label);
+            let id = crate::ir::lookup_directive(&self.directives_ir, offset)
+                .expect("resolved directive in IR")
+                .id
+                .clone();
             self.directive_labels
                 .entry(label.into())
                 .and_modify(|entry| *entry = None)
@@ -97,14 +99,13 @@ impl Renderer<'_, '_, '_> {
                 .count()
                 == 1;
             let rendered = if paragraph {
-                let document = document_at_depth(
-                    &SelectedBody::literal(options.body, 0),
+                let nested_source = PreparedSource::from_body(
+                    SelectedBody::literal(options.body, 0),
                     None,
-                    self.options,
-                    self.fences,
-                    self.table_depth,
                     Review::default(),
                 );
+                let document =
+                    document_at_depth(&nested_source, self.options, self.fences, self.table_depth);
                 for diagnostic in document.diagnostics {
                     self.diagnostic_propagated(diagnostic.kind, offset, diagnostic.message);
                 }
@@ -227,14 +228,4 @@ pub(super) fn parse_toc_directive(trimmed: &str) -> Option<u8> {
         depth = Some(d);
     }
     Some(depth.unwrap_or(6))
-}
-
-pub(crate) fn collect_policy_titles(events: &[SpannedEvent<'_>]) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    crate::policy::for_each_policy_fence(events, |items, _| {
-        for item in items {
-            map.entry(item.id).or_insert(item.title);
-        }
-    });
-    map
 }
