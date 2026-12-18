@@ -1,0 +1,159 @@
+{
+  "name": "sorane-mark",
+  "displayName": "soraneMark",
+  "description": "Language server, semantic tokens, live scroll-synced preview, edition switching, and TextMate syntax injection for soraneMark Markdown.",
+  "version": "0.6.0",
+  "publisher": "sorane-dev",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorane-dev/mark"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Languages",
+    "Linters",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onLanguage:markdown",
+    "workspaceContains:**/sorane-mark.toml"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "soraneMark.openPreviewToSide",
+        "title": "soraneMark: Open Preview to the Side",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "soraneMark.openPreview",
+        "title": "soraneMark: Open Preview",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "soraneMark.switchProfile",
+        "title": "soraneMark: Switch Edition / Profile"
+      },
+      {
+        "command": "soraneMark.fixAll",
+        "title": "soraneMark: Fix All Lint Issues"
+      },
+      {
+        "command": "soraneMark.verifyDecisions",
+        "title": "soraneMark: Verify Decision Tables"
+      },
+      {
+        "command": "soraneMark.showSpecGraph",
+        "title": "soraneMark: Show Specification Dependency Graph"
+      },
+      {
+        "command": "soraneMark.restartServer",
+        "title": "soraneMark: Restart Language Server"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "editorLangId == markdown",
+          "command": "soraneMark.openPreviewToSide",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "soraneMark",
+      "properties": {
+        "soraneMark.serverPath": {
+          "type": "string",
+          "default": "sorane-lsp",
+          "description": "Path to the sorane-lsp binary."
+        },
+        "soraneMark.configPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit path to sorane-mark.toml."
+        },
+        "soraneMark.profile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional named profile from sorane-mark.toml."
+        },
+        "soraneMark.audience": {
+          "type": ["string", "null"],
+          "enum": [null, "external", "internal"],
+          "default": null,
+          "description": "Override audience edition for diagnostics, hints, and preview."
+        },
+        "soraneMark.manualProfile": {
+          "type": ["string", "null"],
+          "enum": [null, "student", "instructor"],
+          "default": null,
+          "description": "Override manual profile edition for diagnostics, hints, and preview."
+        },
+        "soraneMark.targets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Active publication targets (e.g. doc, slides, summary, rag)."
+        },
+        "soraneMark.lint.profile": {
+          "type": ["string", "null"],
+          "enum": [null, "gov-accessible", "agent-skill", "madr"],
+          "default": null,
+          "description": "Optional domain lint profile preset."
+        },
+        "soraneMark.preview.theme": {
+          "type": "string",
+          "enum": ["auto", "light", "dark"],
+          "default": "auto",
+          "description": "Theme mode used for the live Webview preview."
+        },
+        "soraneMark.preview.highlight": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable built-in syntax highlighting in the live preview."
+        },
+        "soraneMark.preview.scrollSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "Synchronize scrolling between the Markdown editor and the preview panel."
+        }
+      }
+    },
+    "grammars": [
+      {
+        "scopeName": "markdown.sorane-mark.injection",
+        "path": "./syntaxes/sorane-mark.tmLanguage.json",
+        "injectTo": [
+          "text.html.markdown"
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "**/sorane-options.json",
+        "url": "./schemas/options.schema.json"
+      },
+      {
+        "fileMatch": "**/sorane-lint.json",
+        "url": "./schemas/lint.schema.json"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

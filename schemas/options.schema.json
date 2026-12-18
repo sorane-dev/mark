@@ -1,0 +1,164 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "heading_ids": {
+      "type": "string",
+      "enum": [
+        "sites",
+        "docs"
+      ],
+      "default": "sites",
+      "description": "Policy for automatically generated heading IDs."
+    },
+    "audience": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "external",
+        "internal",
+        null
+      ],
+      "description": "Force the audience for restricted content, overriding front matter."
+    },
+    "manual_profile": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "student",
+        "instructor",
+        null
+      ],
+      "description": "Force the training edition, overriding front matter."
+    },
+    "critic_markup": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "reject",
+        "review",
+        "preserve"
+      ],
+      "default": "accept",
+      "description": "How to handle CriticMarkup tracked changes and comments."
+    },
+    "bibliographies": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Host-supplied BibTeX or CSL-JSON contents keyed by bibliography path."
+    },
+    "glossary": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "title",
+          "href"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "description": "Site-wide glossary entries keyed by [[term:id]] identifier."
+    },
+    "note_links": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "href"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "href": {
+            "type": "string"
+          },
+          "headings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "description": "Published paths and heading anchors for Obsidian wiki note links."
+    },
+    "image_links": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Published image URLs keyed by source-relative attachment path."
+    },
+    "highlight_code": {
+      "type": "boolean",
+      "default": false,
+      "description": "Apply built-in syntax highlighting to plain fenced code blocks."
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Active publication targets (e.g. doc, slides, summary, full, rag)."
+    },
+    "preserve_speaker_notes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Preserve :::notes / :::speaker-notes containers instead of omitting them."
+    },
+    "vars": {
+      "type": "object",
+      "description": "Host-supplied template variables merged under front matter vars:."
+    },
+    "includes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Host-supplied Markdown snippets keyed by path for :::include / {{include:...}}."
+    },
+    "emit_source_lines": {
+      "type": "boolean",
+      "default": false,
+      "description": "Emit data-source-line attributes on block HTML elements mapped to 1-based source line numbers."
+    },
+    "footnotes": {
+      "type": "string",
+      "enum": [
+        "endnotes",
+        "inline-paged",
+        "paged",
+        "inline"
+      ],
+      "default": "endnotes",
+      "description": "How footnotes are emitted (endnotes by default, or inline-paged for CSS Paged Media)."
+    },
+    "sectionize": {
+      "type": "boolean",
+      "default": false,
+      "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/options.schema.json",
+  "title": "soraneMark RenderOptions",
+  "description": "Host rendering options passed to sorane-render --options, sorane-preview --options, sorane-lsp --options, or Wasm render_json."
+}
