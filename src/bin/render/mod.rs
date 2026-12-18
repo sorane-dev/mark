@@ -15,8 +15,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
     DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, analyze, chunk, fix_lint, lint, preview, render_fence,
-    render_fence_with_theme, resolve_markdown, sarif_log, select_body,
+    StandaloneOptions, analyze, chunk, export_ai_markdown, fix_lint,
+    generate_llms_full_txt_from_exported, generate_llms_txt, lint, llms_entry_from_source, preview,
+    render_fence, render_fence_with_theme, resolve_markdown, sarif_log, select_body,
 };
 
 use crate::cli_support::{
@@ -106,6 +107,7 @@ fn run() -> CliResult<ExitCode> {
         .and_then(|c| c.standalone.clone())
         .unwrap_or_default();
     let base_chunks = cfg_ref.and_then(|c| c.chunks.clone()).unwrap_or_default();
+    let base_llms = cfg_ref.and_then(|c| c.llms.clone()).unwrap_or_default();
 
     if let Some(ref targets) = args.trace_targets {
         args.validate_trace_flags()?;
@@ -115,12 +117,15 @@ fn run() -> CliResult<ExitCode> {
     args.validate_post_config()?;
 
     let chunks_any = args.chunks_any();
+    let llms_any = args.llms_any();
     let linting = args.linting();
     let allow_config_theme = !linting
         && !args.select_json
         && !args.analyze_json
         && !chunks_any
         && !args.resolved_markdown
+        && !args.ai_markdown
+        && (!llms_any || args.standalone || args.md_mirrors)
         && args.format.is_none();
     let theme = resolve_loaded_theme(
         args.theme_file.as_deref(),
@@ -158,6 +163,7 @@ fn run() -> CliResult<ExitCode> {
             lint_options: &lint_options,
             base_standalone: &base_standalone,
             base_chunks: &base_chunks,
+            base_llms: &base_llms,
             theme: &theme,
             eff_cache_dir: eff_cache_dir.as_deref(),
             eff_include_dir: eff_include_dir.as_deref(),
@@ -206,6 +212,31 @@ fn run() -> CliResult<ExitCode> {
         } else {
             println!("{}", serde_json::to_string(&doc_chunks)?);
         }
+    } else if args.ai_markdown {
+        let ai_md_options = args.ai_markdown_options(&base_llms);
+        let doc = export_ai_markdown(&source, &options, &ai_md_options)?;
+        print!("{}", doc.markdown);
+    } else if args.llms_txt {
+        let llms_options = args.llms_options(&base_llms);
+        let rel_path = single_path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document.md".to_owned());
+        let (entry, _) = llms_entry_from_source(&rel_path, &source, &options, &llms_options)?;
+        print!("{}", generate_llms_txt(&[entry], &llms_options));
+    } else if args.llms_full_txt {
+        let llms_options = args.llms_options(&base_llms);
+        let rel_path = single_path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document.md".to_owned());
+        let (entry, doc) = llms_entry_from_source(&rel_path, &source, &options, &llms_options)?;
+        print!(
+            "{}",
+            generate_llms_full_txt_from_exported(&[(entry, doc.markdown)], &llms_options)
+        );
     } else if args.resolved_markdown {
         let resolve_options = ResolveOptions {
             include_front_matter: args.keep_front_matter,

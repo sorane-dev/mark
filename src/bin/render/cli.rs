@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sorane_mark::{ChunkOptions, PreviewFormat, RenderOptions};
+use sorane_mark::{AiMarkdownOptions, ChunkOptions, LlmsOptions, PreviewFormat, RenderOptions};
 
 use crate::cli_support::{CliResult, options};
 
@@ -27,6 +27,15 @@ pub(super) struct CliArgs {
     pub(super) repeat_table_headers: bool,
     pub(super) expand_fences: bool,
     pub(super) resolved_markdown: bool,
+    pub(super) ai_markdown: bool,
+    pub(super) no_expand_fences: bool,
+    pub(super) keep_layout_containers: bool,
+    pub(super) md_mirrors: bool,
+    pub(super) llms_txt: bool,
+    pub(super) llms_full_txt: bool,
+    pub(super) site_title: Option<String>,
+    pub(super) site_summary: Option<String>,
+    pub(super) base_url: Option<String>,
     pub(super) keep_front_matter: bool,
     pub(super) standalone: bool,
     pub(super) no_print_styles: bool,
@@ -66,6 +75,14 @@ pub(super) enum ParsedCli {
 impl CliArgs {
     pub(super) fn chunks_any(&self) -> bool {
         self.chunks_json || self.chunks_jsonl
+    }
+
+    pub(super) fn ai_export_any(&self) -> bool {
+        self.ai_markdown || self.md_mirrors || self.llms_txt || self.llms_full_txt
+    }
+
+    pub(super) fn llms_any(&self) -> bool {
+        self.llms_txt || self.llms_full_txt
     }
 
     pub(super) fn linting(&self) -> bool {
@@ -109,6 +126,32 @@ impl CliArgs {
         }
     }
 
+    pub(super) fn ai_markdown_options(&self, base: &LlmsOptions) -> AiMarkdownOptions {
+        AiMarkdownOptions {
+            include_front_matter: self.keep_front_matter || base.ai_markdown.include_front_matter,
+            expand_structured_fences: !self.no_expand_fences
+                && base.ai_markdown.expand_structured_fences,
+            strip_layout_containers: !self.keep_layout_containers
+                && base.ai_markdown.strip_layout_containers,
+            normalize_blank_lines: base.ai_markdown.normalize_blank_lines,
+        }
+    }
+
+    pub(super) fn llms_options(&self, base: &LlmsOptions) -> LlmsOptions {
+        let mut opts = base.clone();
+        if let Some(ref title) = self.site_title {
+            opts.title = title.clone();
+        }
+        if let Some(ref summary) = self.site_summary {
+            opts.summary = Some(summary.clone());
+        }
+        if let Some(ref base_url) = self.base_url {
+            opts.base_url = Some(base_url.clone());
+        }
+        opts.ai_markdown = self.ai_markdown_options(base);
+        opts
+    }
+
     pub(super) fn validate_pre_config(&self) -> CliResult<()> {
         let chunks_any = self.chunks_any();
         let lint_mode_count = usize::from(self.lint_mode)
@@ -125,6 +168,12 @@ impl CliArgs {
             self.cache_dir.is_some(),
             self.no_cache,
         )?;
+        let pure_ai_or_llms = self.ai_markdown
+            || (self.llms_any()
+                && !self.standalone
+                && !self.md_mirrors
+                && !self.has_cli_theme()
+                && !self.highlight);
         if self.cache_dir.is_some()
             && (linting
                 || self.format.is_some()
@@ -133,6 +182,7 @@ impl CliArgs {
                 || self.analyze_json
                 || chunks_any
                 || self.resolved_markdown
+                || pure_ai_or_llms
                 || self.trace_targets.is_some())
         {
             return Err(
@@ -168,8 +218,49 @@ impl CliArgs {
         if self.chunks_json && self.chunks_jsonl {
             return Err("pass either --chunks-json or --chunks-jsonl".into());
         }
-        if self.keep_front_matter && !self.resolved_markdown {
-            return Err("--keep-front-matter requires --resolved-markdown".into());
+        if self.keep_front_matter
+            && !(self.resolved_markdown || self.ai_markdown || self.md_mirrors)
+        {
+            return Err(
+                "--keep-front-matter requires --resolved-markdown, --ai-markdown, or --md-mirrors"
+                    .into(),
+            );
+        }
+        if (self.no_expand_fences || self.keep_layout_containers) && !self.ai_export_any() {
+            return Err(
+                "--no-expand-fences and --keep-layout-containers require --ai-markdown, --md-mirrors, --llms-txt, or --llms-full-txt"
+                    .into(),
+            );
+        }
+        if (self.site_title.is_some() || self.site_summary.is_some() || self.base_url.is_some())
+            && !self.llms_any()
+        {
+            return Err(
+                "--site-title, --site-summary, and --base-url require --llms-txt or --llms-full-txt"
+                    .into(),
+            );
+        }
+        if self.md_mirrors && self.out_dir.is_none() {
+            return Err("--md-mirrors requires --out-dir DIR".into());
+        }
+        if self.md_mirrors
+            && (self.ai_markdown
+                || self.resolved_markdown
+                || chunks_any
+                || linting
+                || self.format.is_some()
+                || self.fences_json
+                || self.select_json
+                || self.analyze_json
+                || self.json)
+        {
+            return Err(
+                "--md-mirrors cannot be combined with --ai-markdown, --resolved-markdown, --chunks-*, --lint*, --format, --fences-json, --select-json, --analyze-json, or --json"
+                    .into(),
+            );
+        }
+        if self.llms_txt && self.llms_full_txt && self.out_dir.is_none() {
+            return Err("--llms-txt and --llms-full-txt together require --out-dir DIR".into());
         }
         if self.no_print_styles && !self.standalone {
             return Err("--no-print-styles requires --standalone".into());
@@ -185,7 +276,7 @@ impl CliArgs {
                 || self.json)
         {
             return Err(
-                "--out-dir applies to --standalone, --chunks-json, --resolved-markdown, or HTML outputs only"
+                "--out-dir applies to --standalone, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
                     .into(),
             );
         }
@@ -232,6 +323,7 @@ impl CliArgs {
             || self.analyze_json
             || self.chunks_any()
             || self.resolved_markdown
+            || self.ai_export_any()
             || self.standalone
             || self.linting()
             || self.json
@@ -246,6 +338,8 @@ impl CliArgs {
 
     pub(super) fn validate_post_config(&self) -> CliResult<()> {
         let chunks_any = self.chunks_any();
+        let ai_export_any = self.ai_export_any();
+        let llms_any = self.llms_any();
         let linting = self.linting();
         let has_theme = self.has_cli_theme();
         if self.select_json
@@ -254,6 +348,7 @@ impl CliArgs {
                 || self.analyze_json
                 || chunks_any
                 || self.resolved_markdown
+                || ai_export_any
                 || self.standalone
                 || linting
                 || self.json
@@ -266,6 +361,7 @@ impl CliArgs {
                 || self.fences_json
                 || chunks_any
                 || self.resolved_markdown
+                || ai_export_any
                 || self.standalone
                 || linting
                 || self.json
@@ -277,6 +373,7 @@ impl CliArgs {
             && (self.format.is_some()
                 || self.fences_json
                 || self.resolved_markdown
+                || ai_export_any
                 || self.standalone
                 || linting
                 || self.json
@@ -287,20 +384,68 @@ impl CliArgs {
         if self.resolved_markdown
             && (self.format.is_some()
                 || self.fences_json
+                || self.ai_markdown
+                || self.md_mirrors
                 || self.standalone
                 || linting
                 || self.json
                 || has_theme)
         {
-            return Err("--resolved-markdown takes Markdown and --options only".into());
-        }
-        if self.standalone && (self.format.is_some() || self.fences_json || linting || self.json) {
             return Err(
-                "--standalone cannot be combined with --format, --fences-json, --lint, or --json"
+                "--resolved-markdown cannot be combined with --ai-markdown, --md-mirrors, --standalone, --lint, --format, --fences-json, --json, or themes"
                     .into(),
             );
         }
-        if linting && (self.format.is_some() || self.fences_json || self.json || has_theme) {
+        if self.ai_markdown
+            && (self.format.is_some()
+                || self.fences_json
+                || self.standalone
+                || linting
+                || self.json
+                || has_theme
+                || self.highlight)
+        {
+            return Err(
+                "--ai-markdown cannot be combined with --standalone, --lint, --format, --fences-json, --json, --highlight, or themes"
+                    .into(),
+            );
+        }
+        if llms_any
+            && (self.format.is_some()
+                || self.fences_json
+                || linting
+                || self.json
+                || self.trace_targets.is_some())
+        {
+            return Err(
+                "--llms-txt and --llms-full-txt cannot be combined with --format, --fences-json, --lint, --json, or --check-traceability"
+                    .into(),
+            );
+        }
+        if llms_any
+            && (self.standalone || self.resolved_markdown || self.ai_markdown)
+            && self.out_dir.is_none()
+        {
+            return Err(
+                "combining --llms-txt or --llms-full-txt with --standalone, --resolved-markdown, or --ai-markdown requires --out-dir DIR"
+                    .into(),
+            );
+        }
+        if self.standalone
+            && (self.format.is_some()
+                || self.fences_json
+                || self.ai_markdown
+                || linting
+                || self.json)
+        {
+            return Err(
+                "--standalone cannot be combined with --format, --fences-json, --ai-markdown, --lint, or --json"
+                    .into(),
+            );
+        }
+        if linting
+            && (self.format.is_some() || self.fences_json || self.json || has_theme || llms_any)
+        {
             return Err(
                 "--lint, --lint-json, and --lint-sarif take Markdown and --options only".into(),
             );
@@ -325,7 +470,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
     );
 }
 
@@ -344,6 +489,15 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut repeat_table_headers = false;
     let mut expand_fences = false;
     let mut resolved_markdown = false;
+    let mut ai_markdown = false;
+    let mut no_expand_fences = false;
+    let mut keep_layout_containers = false;
+    let mut md_mirrors = false;
+    let mut llms_txt = false;
+    let mut llms_full_txt = false;
+    let mut site_title: Option<String> = None;
+    let mut site_summary: Option<String> = None;
+    let mut base_url: Option<String> = None;
     let mut keep_front_matter = false;
     let mut standalone = false;
     let mut no_print_styles = false;
@@ -435,6 +589,30 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
                 max_heading_level = Some(val);
             }
             Some("--resolved-markdown") => resolved_markdown = true,
+            Some("--ai-markdown") => ai_markdown = true,
+            Some("--no-expand-fences") => no_expand_fences = true,
+            Some("--keep-layout-containers") => keep_layout_containers = true,
+            Some("--md-mirrors") => md_mirrors = true,
+            Some("--llms-txt") => llms_txt = true,
+            Some("--llms-full-txt") => llms_full_txt = true,
+            Some("--site-title") => {
+                let raw = args.next().ok_or("--site-title requires a title")?;
+                let val = raw.to_str().ok_or("--site-title must be UTF-8")?.to_owned();
+                site_title = Some(val);
+            }
+            Some("--site-summary") => {
+                let raw = args.next().ok_or("--site-summary requires text")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--site-summary must be UTF-8")?
+                    .to_owned();
+                site_summary = Some(val);
+            }
+            Some("--base-url") => {
+                let raw = args.next().ok_or("--base-url requires a URL")?;
+                let val = raw.to_str().ok_or("--base-url must be UTF-8")?.to_owned();
+                base_url = Some(val);
+            }
             Some("--keep-front-matter") => keep_front_matter = true,
             Some("--standalone") => standalone = true,
             Some("--no-print-styles") => no_print_styles = true,
@@ -549,6 +727,15 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         repeat_table_headers,
         expand_fences,
         resolved_markdown,
+        ai_markdown,
+        no_expand_fences,
+        keep_layout_containers,
+        md_mirrors,
+        llms_txt,
+        llms_full_txt,
+        site_title,
+        site_summary,
+        base_url,
         keep_front_matter,
         standalone,
         no_print_styles,

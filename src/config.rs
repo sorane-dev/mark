@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, error::Error, fmt};
 use serde::Deserialize;
 
 use crate::{
-    Audience, ChunkOptions, CriticMarkup, GlossaryTerm, HeadingIds, LintOptions, ManualProfile,
-    NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
+    AiMarkdownOptions, Audience, ChunkOptions, CriticMarkup, GlossaryTerm, HeadingIds, LintOptions,
+    LlmsOptions, ManualProfile, NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
 };
 
 /// Error returned when parsing or validating a [`ProjectConfig`].
@@ -215,6 +215,74 @@ impl ChunkOptionsPatch {
     }
 }
 
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct AiMarkdownOptionsPatch {
+    include_front_matter: Option<bool>,
+    expand_structured_fences: Option<bool>,
+    strip_layout_containers: Option<bool>,
+    normalize_blank_lines: Option<bool>,
+}
+
+impl AiMarkdownOptionsPatch {
+    fn apply_onto(&self, base: &AiMarkdownOptions) -> AiMarkdownOptions {
+        let mut merged = base.clone();
+        if let Some(v) = self.include_front_matter {
+            merged.include_front_matter = v;
+        }
+        if let Some(v) = self.expand_structured_fences {
+            merged.expand_structured_fences = v;
+        }
+        if let Some(v) = self.strip_layout_containers {
+            merged.strip_layout_containers = v;
+        }
+        if let Some(v) = self.normalize_blank_lines {
+            merged.normalize_blank_lines = v;
+        }
+        merged
+    }
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct LlmsOptionsPatch {
+    title: Option<String>,
+    summary: Option<String>,
+    notes: Option<String>,
+    base_url: Option<String>,
+    default_section: Option<String>,
+    ai_markdown: Option<AiMarkdownOptionsPatch>,
+}
+
+impl LlmsOptionsPatch {
+    fn apply_onto(&self, base: &LlmsOptions) -> LlmsOptions {
+        let mut merged = base.clone();
+        if let Some(v) = &self.title {
+            merged.title = v.clone();
+        }
+        if let Some(v) = &self.summary {
+            merged.summary = Some(v.clone());
+        }
+        if let Some(v) = &self.notes {
+            merged.notes = Some(v.clone());
+        }
+        if let Some(v) = &self.base_url {
+            merged.base_url = Some(v.clone());
+        }
+        if let Some(v) = &self.default_section {
+            merged.default_section = v.clone();
+        }
+        if let Some(patch) = &self.ai_markdown {
+            merged.ai_markdown = patch.apply_onto(&merged.ai_markdown);
+        }
+        merged
+    }
+
+    fn to_options(&self) -> LlmsOptions {
+        self.apply_onto(&LlmsOptions::default())
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ProfileConfigRaw {
@@ -230,6 +298,7 @@ struct ProfileConfigRaw {
     include_dir: Option<String>,
     vars_files: Vec<String>,
     chunks: Option<ChunkOptionsPatch>,
+    llms: Option<LlmsOptionsPatch>,
 }
 
 /// Named profile overrides declared under `[profiles.<name>]` in `sorane-mark.toml`.
@@ -259,10 +328,13 @@ pub struct ProfileConfig {
     pub vars_files: Vec<String>,
     /// Overrides merged onto root `[chunks]`.
     pub chunks: Option<ChunkOptions>,
+    /// Overrides merged onto root `[llms]`.
+    pub llms: Option<LlmsOptions>,
     options_patch: Option<RenderOptionsPatch>,
     lint_patch: Option<LintOptionsPatch>,
     standalone_patch: Option<StandaloneOptionsPatch>,
     chunks_patch: Option<ChunkOptionsPatch>,
+    llms_patch: Option<LlmsOptionsPatch>,
 }
 
 impl<'de> Deserialize<'de> for ProfileConfig {
@@ -284,10 +356,12 @@ impl<'de> Deserialize<'de> for ProfileConfig {
             include_dir: raw.include_dir,
             vars_files: raw.vars_files,
             chunks: raw.chunks.as_ref().map(ChunkOptionsPatch::to_options),
+            llms: raw.llms.as_ref().map(LlmsOptionsPatch::to_options),
             options_patch: raw.options,
             lint_patch: raw.lint,
             standalone_patch: raw.standalone,
             chunks_patch: raw.chunks,
+            llms_patch: raw.llms,
         })
     }
 }
@@ -320,6 +394,8 @@ pub struct ProjectConfig {
     pub vars_files: Vec<String>,
     /// Default options for `--chunks-json` / `--chunks-jsonl`.
     pub chunks: Option<ChunkOptions>,
+    /// Default AI-ready export and `llms.txt` / `llms-full.txt` options (`[llms]`).
+    pub llms: Option<LlmsOptions>,
     /// Named edition/target profiles declared under `[profiles.<name>]`.
     pub profiles: BTreeMap<String, ProfileConfig>,
 }
@@ -544,6 +620,39 @@ fn merge_chunk_options(base: &ChunkOptions, overlay: &ChunkOptions) -> ChunkOpti
     merged
 }
 
+fn merge_llms_options(base: &LlmsOptions, overlay: &LlmsOptions) -> LlmsOptions {
+    let defaults = LlmsOptions::default();
+    let mut merged = base.clone();
+    if overlay.title != defaults.title {
+        merged.title = overlay.title.clone();
+    }
+    if overlay.summary.is_some() {
+        merged.summary = overlay.summary.clone();
+    }
+    if overlay.notes.is_some() {
+        merged.notes = overlay.notes.clone();
+    }
+    if overlay.base_url.is_some() {
+        merged.base_url = overlay.base_url.clone();
+    }
+    if overlay.default_section != defaults.default_section {
+        merged.default_section = overlay.default_section.clone();
+    }
+    if overlay.ai_markdown.include_front_matter {
+        merged.ai_markdown.include_front_matter = true;
+    }
+    if !overlay.ai_markdown.expand_structured_fences {
+        merged.ai_markdown.expand_structured_fences = false;
+    }
+    if !overlay.ai_markdown.strip_layout_containers {
+        merged.ai_markdown.strip_layout_containers = false;
+    }
+    if !overlay.ai_markdown.normalize_blank_lines {
+        merged.ai_markdown.normalize_blank_lines = false;
+    }
+    merged
+}
+
 impl ProjectConfig {
     /// Parse and validate a `sorane-mark.toml` document without reading external files.
     ///
@@ -676,7 +785,76 @@ impl ProjectConfig {
             let base = resolved.chunks.take().unwrap_or_default();
             resolved.chunks = Some(merge_chunk_options(&base, overlay));
         }
+        if let Some(patch) = &profile.llms_patch {
+            let base = resolved.llms.take().unwrap_or_default();
+            resolved.llms = Some(patch.apply_onto(&base));
+        } else if let Some(overlay) = &profile.llms {
+            let base = resolved.llms.take().unwrap_or_default();
+            resolved.llms = Some(merge_llms_options(&base, overlay));
+        }
 
         Ok(resolved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llms_config_parses_merges_profiles_and_rejects_unknown_fields() {
+        let toml = r#"
+[llms]
+title = "Agency Portal"
+summary = "Public technical standards."
+base_url = "https://standards.example.gov"
+default_section = "Core"
+
+[llms.ai_markdown]
+include_front_matter = true
+expand_structured_fences = true
+
+[profiles.partner.llms]
+title = "Partner Portal"
+notes = "Partner distribution only."
+
+[profiles.partner.llms.ai_markdown]
+strip_layout_containers = false
+"#;
+        let cfg = ProjectConfig::from_toml(toml).expect("valid llms config");
+        let root_llms = cfg.llms.as_ref().expect("root llms");
+        assert_eq!(root_llms.title, "Agency Portal");
+        assert_eq!(
+            root_llms.summary.as_deref(),
+            Some("Public technical standards.")
+        );
+        assert_eq!(
+            root_llms.base_url.as_deref(),
+            Some("https://standards.example.gov")
+        );
+        assert_eq!(root_llms.default_section, "Core");
+        assert!(root_llms.ai_markdown.include_front_matter);
+        assert!(root_llms.ai_markdown.strip_layout_containers);
+
+        let partner = cfg.resolve_profile("partner").expect("partner profile");
+        let partner_llms = partner.llms.expect("merged partner llms");
+        assert_eq!(partner_llms.title, "Partner Portal");
+        assert_eq!(
+            partner_llms.summary.as_deref(),
+            Some("Public technical standards.")
+        );
+        assert_eq!(
+            partner_llms.notes.as_deref(),
+            Some("Partner distribution only.")
+        );
+        assert!(partner_llms.ai_markdown.include_front_matter);
+        assert!(partner_llms.ai_markdown.expand_structured_fences);
+        assert!(!partner_llms.ai_markdown.strip_layout_containers);
+
+        let invalid = ProjectConfig::from_toml("[llms]\nunknown_key = 1\n");
+        assert!(invalid.is_err());
+        let invalid_profile =
+            ProjectConfig::from_toml("[profiles.bad.llms.ai_markdown]\nextra_field = true\n");
+        assert!(invalid_profile.is_err());
     }
 }

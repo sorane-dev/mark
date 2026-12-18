@@ -19,6 +19,7 @@ pub(super) struct Output {
     pub(super) layout_markers: HashMap<usize, LayoutMarker>,
     pub(super) tab_group_seq: usize,
     pub(super) has_def_marker: bool,
+    pub(super) ai_mode: bool,
     pub(super) changed: bool,
 }
 
@@ -424,6 +425,84 @@ impl Output {
                             || (kind == "math" && argument.is_empty()) =>
                     {
                         self.changed = true;
+                        if self.ai_mode {
+                            if kind == "math" {
+                                let mut body_slice = body;
+                                while let Some((first, rest_lines)) = body_slice.split_first() {
+                                    let t = first.text.trim();
+                                    if let Some(after) = t.strip_prefix(':')
+                                        && after.contains(':')
+                                    {
+                                        body_slice = rest_lines;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                while let Some((first, rest_lines)) = body_slice.split_first() {
+                                    if first.text.trim().is_empty() {
+                                        body_slice = rest_lines;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                self.push(&format!("{prefix}\n{prefix}$$\n"), line.offset, false);
+                                for math_line in body_slice {
+                                    self.push(prefix, math_line.offset, false);
+                                    self.push(math_line.text, math_line.offset, true);
+                                    if !math_line.text.ends_with('\n') {
+                                        self.push("\n", math_line.offset, false);
+                                    }
+                                }
+                                self.push(&format!("{prefix}$$\n{prefix}\n"), last, false);
+                            } else {
+                                let mut alt: Option<String> = None;
+                                let mut caption_parts: Vec<&str> = Vec::new();
+                                let mut in_options = true;
+                                for fig_line in body {
+                                    let t = fig_line.text.trim();
+                                    if in_options
+                                        && let Some(after) = t.strip_prefix(':')
+                                        && let Some((opt_key, opt_val)) = after.split_once(':')
+                                    {
+                                        if opt_key.trim().eq_ignore_ascii_case("alt") {
+                                            let v = opt_val.trim();
+                                            if !v.is_empty() {
+                                                alt = Some(v.to_owned());
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    in_options = false;
+                                    if !t.is_empty() {
+                                        caption_parts.push(t);
+                                    }
+                                }
+                                let caption = caption_parts.join(" ");
+                                let raw_alt = alt
+                                    .as_deref()
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or(caption.as_str());
+                                let safe_alt = raw_alt.replace('[', "\\[").replace(']', "\\]");
+                                self.push(
+                                    &format!("{prefix}\n{prefix}![{safe_alt}]({argument})\n"),
+                                    line.offset,
+                                    false,
+                                );
+                                if let Some(ref alt_text) = alt
+                                    && !caption.is_empty()
+                                    && caption != *alt_text
+                                {
+                                    self.push(
+                                        &format!("{prefix}\n{prefix}{caption}\n"),
+                                        line.offset,
+                                        false,
+                                    );
+                                }
+                                self.push(&format!("{prefix}\n"), last, false);
+                            }
+                            lines = &rest[block_len..];
+                            continue;
+                        }
                         let fence_size = body
                             .iter()
                             .filter_map(|line| fence(line.text))

@@ -13,9 +13,10 @@ use std::{
 
 use serde::Serialize;
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, DocumentChunks, LintOptions, LintReport, LintSummary,
-    MemoryFenceCache, RenderExtensions, RenderOptions, ResolveOptions, StandaloneOptions, chunk,
-    fix_lint, lint_workspace_with_known_paths, resolve_markdown, sarif_log,
+    ChunkOptions, DiskFenceCache, DocumentChunks, LintOptions, LintReport, LintSummary, LlmsEntry,
+    LlmsOptions, MemoryFenceCache, RenderExtensions, RenderOptions, ResolveOptions,
+    StandaloneOptions, chunk, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
+    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown, sarif_log,
 };
 
 use super::{
@@ -62,10 +63,18 @@ pub(super) struct BatchConfig<'a> {
     pub(super) lint_options: &'a LintOptions,
     pub(super) base_standalone: &'a StandaloneOptions,
     pub(super) base_chunks: &'a ChunkOptions,
+    pub(super) base_llms: &'a LlmsOptions,
     pub(super) theme: &'a LoadedTheme,
     pub(super) eff_cache_dir: Option<&'a Path>,
     pub(super) eff_include_dir: Option<&'a Path>,
     pub(super) effective_jobs: usize,
+}
+
+type LlmsExportPair = (LlmsEntry, String);
+type WorkerSlot<T> = Mutex<Option<Result<T, String>>>;
+
+fn rel_path_forward_slashes(rel: &Path) -> String {
+    rel.to_string_lossy().replace('\\', "/")
 }
 
 pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
@@ -77,7 +86,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         || args.json
     {
         return Err(
-            "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, --chunks-jsonl, or --out-dir outputs only"
+            "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, --chunks-jsonl, --llms-txt, --llms-full-txt, or --out-dir outputs only"
                 .into(),
         );
     }
@@ -238,44 +247,152 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    let llms_any = args.llms_any();
+    let llms_options = args.llms_options(cfg.base_llms);
+
+    if llms_any && args.out_dir.is_none() {
+        let export_one = |item: &BatchInput| -> Result<(LlmsEntry, String), String> {
+            let source = fs::read_to_string(&item.path)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
+            let file_options = match &local_includes {
+                Some(include_cache) => include_cache
+                    .options_for(&item.path, &source)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?,
+                None => BatchOptions::Base(cfg.options),
+            };
+            let rel_url = rel_path_forward_slashes(&item.rel_out);
+            let (entry, doc) =
+                llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+            Ok((entry, doc.markdown))
+        };
+
+        let export_results: Vec<Result<LlmsExportPair, String>> = if worker_count == 1 {
+            batch_inputs.iter().map(export_one).collect()
+        } else {
+            let next_idx = AtomicUsize::new(0);
+            let slots: Vec<WorkerSlot<LlmsExportPair>> =
+                (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if idx >= batch_inputs.len() {
+                                break;
+                            }
+                            let res = export_one(&batch_inputs[idx]);
+                            *slots[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                        }
+                    });
+                }
+            });
+            slots
+                .into_iter()
+                .map(|slot| {
+                    slot.into_inner()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .expect("all batch items processed")
+                })
+                .collect()
+        };
+
+        let mut items = Vec::with_capacity(batch_inputs.len());
+        for res in export_results {
+            items.push(res?);
+        }
+        if args.llms_txt {
+            let entries: Vec<LlmsEntry> = items.into_iter().map(|(e, _)| e).collect();
+            print!("{}", generate_llms_txt(&entries, &llms_options));
+        } else {
+            print!(
+                "{}",
+                generate_llms_full_txt_from_exported(&items, &llms_options)
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
     let Some(ref out_dir) = args.out_dir else {
         return Err(
-            "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --chunks-json / --chunks-jsonl)"
+            "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --chunks-json / --chunks-jsonl / --llms-txt / --llms-full-txt)"
                 .into(),
         );
     };
 
-    let mut destinations = Vec::with_capacity(batch_inputs.len());
+    let write_primary_files = args.chunks_json
+        || args.ai_markdown
+        || args.resolved_markdown
+        || args.standalone
+        || args.md_mirrors
+        || args.has_cli_theme()
+        || args.highlight
+        || !llms_any;
+
+    struct ItemDests {
+        primary: Option<PathBuf>,
+        mirror: Option<PathBuf>,
+    }
+
+    let mut item_dests = Vec::with_capacity(batch_inputs.len());
     let mut seen_dests = HashSet::new();
-    for item in &batch_inputs {
-        let rel = if args.chunks_json {
-            with_suffix(&item.rel_out, ".chunks.json")
-        } else if args.resolved_markdown {
-            item.rel_out.clone()
-        } else {
-            with_html_ext(&item.rel_out)
-        };
+    let mut register_dest = |rel: &Path| -> CliResult<()> {
         let dest_key = rel
             .to_string_lossy()
             .replace('\\', "/")
             .to_ascii_lowercase();
         if !seen_dests.insert(dest_key) {
             return Err(format!(
-                "multiple inputs map to the same output path {}",
+                "multiple outputs map to the same output path {}",
                 rel.display()
             )
             .into());
         }
-        destinations.push(rel);
+        Ok(())
+    };
+
+    for item in &batch_inputs {
+        let primary = if write_primary_files {
+            let rel = if args.chunks_json {
+                with_suffix(&item.rel_out, ".chunks.json")
+            } else if args.ai_markdown || args.resolved_markdown {
+                item.rel_out.clone()
+            } else {
+                with_html_ext(&item.rel_out)
+            };
+            register_dest(&rel)?;
+            Some(rel)
+        } else {
+            None
+        };
+        let mirror = if args.md_mirrors {
+            let rel = item.rel_out.clone();
+            register_dest(&rel)?;
+            Some(rel)
+        } else {
+            None
+        };
+        item_dests.push(ItemDests { primary, mirror });
+    }
+    if args.llms_txt {
+        register_dest(Path::new("llms.txt"))?;
+    }
+    if args.llms_full_txt {
+        register_dest(Path::new("llms-full.txt"))?;
     }
 
     let mut created_dirs = HashSet::new();
-    for rel_dest in &destinations {
-        let dest = out_dir.join(rel_dest);
-        if let Some(parent) = dest.parent()
-            && created_dirs.insert(parent.to_path_buf())
+    for dest_pair in &item_dests {
+        for rel_dest in [dest_pair.primary.as_deref(), dest_pair.mirror.as_deref()]
+            .into_iter()
+            .flatten()
         {
-            fs::create_dir_all(parent)?;
+            let dest = out_dir.join(rel_dest);
+            if let Some(parent) = dest.parent()
+                && created_dirs.insert(parent.to_path_buf())
+            {
+                fs::create_dir_all(parent)?;
+            }
         }
     }
 
@@ -295,7 +412,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         )),
     });
 
-    let render_one = |item: &BatchInput, rel_dest: &Path| -> Result<(), String> {
+    let render_one = |item: &BatchInput,
+                      dests: &ItemDests|
+     -> Result<Option<(LlmsEntry, String)>, String> {
         let source = fs::read_to_string(&item.path)
             .map_err(|err| format!("{}: {err}", item.display_path))?;
         let file_options = match &local_includes {
@@ -304,48 +423,83 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 .map_err(|err| format!("{}: {err}", item.display_path))?,
             None => BatchOptions::Base(cfg.options),
         };
-        let rendered = if args.chunks_json {
-            let chunk_options =
-                args.chunk_options(cfg.base_chunks, Some(item.display_path.clone()));
-            let chunks = chunk(&source, file_options.as_ref(), &chunk_options)
-                .map_err(|err| format!("{}: {err}", item.display_path))?;
-            serde_json::to_string(&chunks).map_err(|err| err.to_string())?
-        } else if args.resolved_markdown {
-            let resolve_options = ResolveOptions {
-                include_front_matter: args.keep_front_matter,
-                normalize_blank_lines: true,
+
+        let mut exported_pair: Option<(LlmsEntry, String)> = None;
+        let rel_url = rel_path_forward_slashes(&item.rel_out);
+
+        if let Some(ref primary_dest) = dests.primary {
+            let rendered = if args.chunks_json {
+                let chunk_options =
+                    args.chunk_options(cfg.base_chunks, Some(item.display_path.clone()));
+                let chunks = chunk(&source, file_options.as_ref(), &chunk_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                serde_json::to_string(&chunks).map_err(|err| err.to_string())?
+            } else if args.ai_markdown {
+                let (entry, doc) =
+                    llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
+                        .map_err(|err| format!("{}: {err}", item.display_path))?;
+                let md = doc.markdown;
+                if llms_any {
+                    exported_pair = Some((entry, md.clone()));
+                }
+                md
+            } else if args.resolved_markdown {
+                let resolve_options = ResolveOptions {
+                    include_front_matter: args.keep_front_matter,
+                    normalize_blank_lines: true,
+                };
+                resolve_markdown(&source, file_options.as_ref(), &resolve_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?
+            } else if args.standalone {
+                let mut cache_ref = &cache;
+                let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
+                cfg.theme
+                    .configure_renderer(file_options.as_ref())
+                    .render_standalone_with_extensions(
+                        &source,
+                        &standalone_options,
+                        &mut extensions,
+                    )
+                    .map_err(|err| format!("{}: {err}", item.display_path))?
+            } else {
+                let mut cache_ref = &cache;
+                let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
+                let doc = cfg
+                    .theme
+                    .configure_renderer(file_options.as_ref())
+                    .render_with_extensions(&source, &mut extensions)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                format_fragment_output(&doc)
             };
-            resolve_markdown(&source, file_options.as_ref(), &resolve_options)
-                .map_err(|err| format!("{}: {err}", item.display_path))?
-        } else if args.standalone {
-            let mut cache_ref = &cache;
-            let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
-            cfg.theme
-                .configure_renderer(file_options.as_ref())
-                .render_standalone_with_extensions(&source, &standalone_options, &mut extensions)
-                .map_err(|err| format!("{}: {err}", item.display_path))?
-        } else {
-            let mut cache_ref = &cache;
-            let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
-            let doc = cfg
-                .theme
-                .configure_renderer(file_options.as_ref())
-                .render_with_extensions(&source, &mut extensions)
+            write_batch_file(out_dir, primary_dest, &rendered)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            format_fragment_output(&doc)
-        };
-        write_batch_file(out_dir, rel_dest, &rendered)
-            .map_err(|err| format!("{}: {err}", item.display_path))?;
-        Ok(())
+        }
+
+        if dests.mirror.is_some() || (llms_any && exported_pair.is_none()) {
+            let (entry, doc) =
+                llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+            if let Some(ref mirror_dest) = dests.mirror {
+                write_batch_file(out_dir, mirror_dest, &doc.markdown)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+            }
+            if llms_any {
+                exported_pair = Some((entry, doc.markdown));
+            }
+        }
+
+        Ok(exported_pair)
     };
 
-    if worker_count == 1 {
-        for (item, rel_dest) in batch_inputs.iter().zip(destinations.iter()) {
-            render_one(item, rel_dest)?;
-        }
+    let export_results: Vec<Result<Option<LlmsExportPair>, String>> = if worker_count == 1 {
+        batch_inputs
+            .iter()
+            .zip(item_dests.iter())
+            .map(|(item, dests)| render_one(item, dests))
+            .collect()
     } else {
         let next_idx = AtomicUsize::new(0);
-        let results: Vec<Mutex<Option<Result<(), String>>>> =
+        let results: Vec<WorkerSlot<Option<LlmsExportPair>>> =
             (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
@@ -355,17 +509,43 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                         if idx >= batch_inputs.len() {
                             break;
                         }
-                        let res = render_one(&batch_inputs[idx], &destinations[idx]);
+                        let res = render_one(&batch_inputs[idx], &item_dests[idx]);
                         *results[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
                     }
                 });
             }
         });
-        for slot in results {
-            if let Some(Err(err)) = slot.into_inner().unwrap_or_else(|e| e.into_inner()) {
-                return Err(err.into());
-            }
+        results
+            .into_iter()
+            .map(|slot| {
+                slot.into_inner()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .expect("all batch items processed")
+            })
+            .collect()
+    };
+
+    let mut llms_items = Vec::with_capacity(batch_inputs.len());
+    for res in export_results {
+        if let Some(pair) = res? {
+            llms_items.push(pair);
         }
+    }
+
+    if args.llms_txt {
+        let entries: Vec<LlmsEntry> = llms_items.iter().map(|(e, _)| e.clone()).collect();
+        write_batch_file(
+            out_dir,
+            Path::new("llms.txt"),
+            &generate_llms_txt(&entries, &llms_options),
+        )?;
+    }
+    if args.llms_full_txt {
+        write_batch_file(
+            out_dir,
+            Path::new("llms-full.txt"),
+            &generate_llms_full_txt_from_exported(&llms_items, &llms_options),
+        )?;
     }
     Ok(ExitCode::SUCCESS)
 }

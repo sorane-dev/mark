@@ -398,6 +398,74 @@ fn etag_for_view_hashes_non_ascii_and_caps_view_cache() {
     assert!(snap.view_cache.len() <= 32, "len={}", snap.view_cache.len());
 }
 
+#[test]
+fn prefers_markdown_parses_rfc_9110_accept_headers() {
+    use super::prefers_markdown;
+
+    assert!(!prefers_markdown(None));
+    assert!(!prefers_markdown(Some("")));
+    assert!(!prefers_markdown(Some("*/*")));
+    assert!(!prefers_markdown(Some(
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    )));
+    assert!(prefers_markdown(Some("text/markdown")));
+    assert!(prefers_markdown(Some(
+        "TEXT/MARKDOWN; charset=utf-8; q=0.9, text/html; q=0.8"
+    )));
+    assert!(prefers_markdown(Some("text/x-markdown;q=1.0, */*;q=0.1")));
+    assert!(!prefers_markdown(Some("text/markdown;q=0, text/html;q=1")));
+    assert!(!prefers_markdown(Some(
+        "text/markdown;q=0.4, text/html;q=0.9"
+    )));
+    assert!(!prefers_markdown(Some("text/markdown;q=bad")));
+}
+
+#[test]
+fn render_markdown_for_view_handles_editions_and_data_files() {
+    let mut snap = Snapshot::new();
+    snap.revision = 5;
+    snap.cached_source =
+        Some("# Policy\n\n:::internal-only\nInternal Secret\n:::\n\nPublic Guide.\n".into());
+
+    let (ext_md, ext_tokens, ext_tag) = snap
+        .render_markdown_for_view(
+            Path::new("guide.md"),
+            &RenderOptions::default(),
+            &DocumentViewOverride::default(),
+        )
+        .unwrap();
+    assert!(!ext_md.contains("Internal Secret"));
+    assert!(ext_md.contains("Public Guide."));
+    assert!(ext_tokens > 0);
+    assert_eq!(ext_tag, "\"md-5\"");
+
+    let (int_md, _, int_tag) = snap
+        .render_markdown_for_view(
+            Path::new("guide.md"),
+            &RenderOptions::default(),
+            &DocumentViewOverride {
+                audience: Some(Audience::Internal),
+                target: None,
+            },
+        )
+        .unwrap();
+    assert!(int_md.contains("Internal Secret"));
+    assert_eq!(int_tag, "\"md-5:internal:\"");
+
+    snap.is_markdown = false;
+    snap.cached_source = Some("id,note\n1,```embedded\n".into());
+    let (csv_md, csv_tokens, _) = snap
+        .render_markdown_for_view(
+            Path::new("data.csv"),
+            &RenderOptions::default(),
+            &DocumentViewOverride::default(),
+        )
+        .unwrap();
+    assert!(csv_md.starts_with("````csv\n"));
+    assert!(csv_md.ends_with("\n````\n"));
+    assert!(csv_tokens > 0);
+}
+
 struct Cleanup<'a>(&'a Path);
 impl Drop for Cleanup<'_> {
     fn drop(&mut self) {

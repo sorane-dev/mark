@@ -38,7 +38,7 @@ async function check(name, content, watch, test, options, extraArgs = []) {
     const page = await browser.newPage();
     await page.goto(url);
     await expect(page.locator("header span")).toHaveText(name);
-    await test(page, file);
+    await test(page, file, url);
     await page.close();
   } finally {
     server.kill();
@@ -156,6 +156,36 @@ try {
       await expect(btn).toHaveAttribute("aria-pressed", "true");
     }
   }, undefined, ["--theme", "assets/themes/dark.yaml"]);
+  await check("negotiation.md", "# Public Title\n\n:::internal-only\nInternal Only Note\n:::\n\nVisible Body.\n", false, async (_page, _file, url) => {
+    const htmlRes = await fetch(url, { headers: { Accept: "text/html" } });
+    assert.equal(htmlRes.status, 200);
+    assert.match(htmlRes.headers.get("content-type") ?? "", /^text\/html/);
+    assert.match(htmlRes.headers.get("vary") ?? "", /\bAccept\b/i);
+
+    const mdRes = await fetch(url, { headers: { Accept: "text/markdown" } });
+    assert.equal(mdRes.status, 200);
+    assert.equal(mdRes.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.match(mdRes.headers.get("vary") ?? "", /\bAccept\b/i);
+    assert.ok(Number(mdRes.headers.get("x-markdown-tokens")) > 0);
+    const etag = mdRes.headers.get("etag");
+    assert.ok(etag);
+    const mdBody = await mdRes.text();
+    assert.match(mdBody, /Visible Body\./);
+    assert.doesNotMatch(mdBody, /Internal Only Note/);
+
+    const cachedRes = await fetch(url, {
+      headers: { Accept: "text/markdown", "If-None-Match": etag },
+    });
+    assert.equal(cachedRes.status, 304);
+    assert.match(cachedRes.headers.get("vary") ?? "", /\bAccept\b/i);
+
+    const internalRes = await fetch(url + "?audience=internal", {
+      headers: { Accept: "text/markdown" },
+    });
+    assert.equal(internalRes.status, 200);
+    const internalBody = await internalRes.text();
+    assert.match(internalBody, /Internal Only Note/);
+  });
   console.log("Preview watch, error recovery and snapshot passed");
 } finally {
   await browser.close();
