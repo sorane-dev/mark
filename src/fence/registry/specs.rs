@@ -479,6 +479,83 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         ),
     ),
     fence_entry!(
+        canonical: "akoma-ntoso",
+        aliases: &["akn"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "DTD-safe OASIS Akoma Ntoso 3.0 legislative XML preview with FRBR metadata and audits.",
+            ATTRS_LAW_PROVISION
+        ),
+    ),
+    fence_entry!(
+        canonical: "csvw",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "W3C CSV on the Web (CSVW) table group, schema, dialect, and foreign-key audit preview.",
+            &[
+                ("table=", "Filter tables by URL, ID, or title substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "json-ld",
+        aliases: &["jsonld"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "W3C JSON-LD 1.1 @context, @graph entity, and RDF statement preview.",
+            &[
+                ("type=", "Filter entities by @type substring"),
+                ("id=", "Filter entities by @id or label substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "arazzo",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("Arazzo API workflow diagram"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenAPI Arazzo 1.x multi-step API workflow preview, audit, and SVG flow diagram.",
+            &[
+                ("workflow=", "Filter by comma-separated workflowId list"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG workflow diagram"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+                ("alt=\"\"", "Accessible alt text for SVG diagram"),
+                ("caption=\"\"", "Figure caption for SVG diagram"),
+            ]
+        ),
+    ),
+    fence_entry!(
         canonical: "http-exchange",
         aliases: &[],
         dispatch: P_SPEC,

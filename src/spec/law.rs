@@ -13,35 +13,41 @@ use crate::{
     inline::escape,
 };
 
-use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr, value_with_lang};
+use super::{
+    AuditFinding, MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, findings_section, repr,
+    value_with_lang,
+};
 
-const MAX_XML_NODES: u32 = 8_192;
-const MAX_SUBITEM_DEPTH: usize = 16;
+pub(super) const MAX_XML_NODES: u32 = 8_192;
+pub(super) const MAX_SUBITEM_DEPTH: usize = 16;
 
-struct LawDoc {
-    title: Option<String>,
-    law_num: Option<String>,
-    articles: Vec<LawArticle>,
+pub(super) struct LawDoc {
+    pub(super) title: Option<String>,
+    pub(super) law_num: Option<String>,
+    pub(super) metadata: Vec<(&'static str, String)>,
+    pub(super) articles: Vec<LawArticle>,
+    pub(super) findings: Vec<AuditFinding>,
 }
 
-struct LawArticle {
-    section_headings: Vec<String>,
-    num: String,
-    caption: String,
-    title: String,
-    paragraphs: Vec<LawParagraph>,
+pub(super) struct LawArticle {
+    pub(super) section_headings: Vec<String>,
+    pub(super) num: String,
+    pub(super) caption: String,
+    pub(super) title: String,
+    pub(super) eid: Option<String>,
+    pub(super) paragraphs: Vec<LawParagraph>,
 }
 
-struct LawParagraph {
-    num_label: String,
-    text: String,
-    items: Vec<LawItem>,
+pub(super) struct LawParagraph {
+    pub(super) num_label: String,
+    pub(super) text: String,
+    pub(super) items: Vec<LawItem>,
 }
 
-struct LawItem {
-    title: String,
-    text: String,
-    subitems: Vec<LawItem>,
+pub(super) struct LawItem {
+    pub(super) title: String,
+    pub(super) text: String,
+    pub(super) subitems: Vec<LawItem>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,6 +59,36 @@ enum LawLayout {
 }
 
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
+    let trimmed = source.trim_start();
+    let is_xml = trimmed.starts_with('<');
+    let doc = if is_xml {
+        parse_egov_xml(source)?
+    } else {
+        parse_structured(source)?
+    };
+    let source_lang = if is_xml {
+        "xml"
+    } else {
+        detect_source_lang(source)
+    };
+    render_law_doc(
+        doc,
+        source,
+        source_lang,
+        language,
+        attrs,
+        "Legal Provisions",
+    )
+}
+
+pub(super) fn render_law_doc(
+    mut doc: LawDoc,
+    source: &str,
+    source_lang: &'static str,
+    language: &str,
+    attrs: &str,
+    default_title: &str,
+) -> Rendered {
     let layout = match attribute(attrs, "layout").as_deref() {
         None | Some("provision") => LawLayout::Provision,
         Some("table") => LawLayout::Table,
@@ -61,14 +97,6 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         Some(_) => return Err("expected layout=provision, table, tree, or source".into()),
     };
     let include_source = parse_include_source(attrs)?;
-    let trimmed = source.trim_start();
-    let is_xml = trimmed.starts_with('<');
-
-    let mut doc = if is_xml {
-        parse_egov_xml(source)?
-    } else {
-        parse_structured(source)?
-    };
 
     if let Some(filter) = attribute(attrs, "article") {
         let wanted: Vec<String> = filter
@@ -83,7 +111,14 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         doc.articles.retain(|article| {
             let num = article.num.trim().to_ascii_lowercase();
             let title = article.title.trim().to_ascii_lowercase();
-            wanted.iter().any(|w| num == *w || title == *w)
+            let eid = article
+                .eid
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            wanted
+                .iter()
+                .any(|w| num == *w || title == *w || (!eid.is_empty() && eid == *w))
         });
     }
 
@@ -92,12 +127,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
 
     let title = nonempty_attr(attrs, "title")
         .or_else(|| doc.title.clone())
-        .unwrap_or_else(|| "Legal Provisions".into());
-    let source_lang = if is_xml {
-        "xml"
-    } else {
-        detect_source_lang(source)
-    };
+        .unwrap_or_else(|| default_title.into());
     let spec_layout = SpecLayout {
         layout: match layout {
             LawLayout::Source => Layout::Source,
@@ -144,6 +174,12 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                 }
             }
             *html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
+            if let Some(sec) = findings_section("Audit Findings", "Element", &doc.findings) {
+                html.push_str(&crate::disclosure::render_section_table(
+                    "Audit Findings",
+                    &sec,
+                ));
+            }
             Ok(())
         },
         || {
@@ -151,7 +187,16 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
             if let Some(law_num) = &doc.law_num {
                 overview.push(("Law Number", law_num.as_str()));
             }
-            let sections: Vec<Section> = doc
+            for (k, v) in &doc.metadata {
+                if !v.trim().is_empty() {
+                    overview.push((*k, v.as_str()));
+                }
+            }
+            let findings_count = super::findings_summary_count(doc.findings.len());
+            if !findings_count.is_empty() {
+                overview.push(("Audit Findings", findings_count.as_str()));
+            }
+            let mut sections: Vec<Section> = doc
                 .articles
                 .iter()
                 .map(|article| {
@@ -178,9 +223,66 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
                     Section::new(heading, &["Paragraph", "Text", "Items"], entries)
                 })
                 .collect();
+            if let Some(sec) = findings_section("Audit Findings", "Element", &doc.findings) {
+                sections.push(sec);
+            }
             Ok(view.render_tree(&overview, &sections))
         },
     )
+}
+
+pub(super) fn summarize_law_plain_text(doc: &LawDoc, kind_label: &str) -> String {
+    let title = doc
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(kind_label);
+    let mut out = format!("[{kind_label}] {title}");
+    if let Some(num) = doc
+        .law_num
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = write!(out, "\nNumber: {num}");
+    }
+    for (k, v) in &doc.metadata {
+        let v = v.trim();
+        if !v.is_empty() {
+            let _ = write!(out, "\n{k}: {v}");
+        }
+    }
+    let mut count = 0usize;
+    'outer: for article in &doc.articles {
+        let heading = format_article_heading(article);
+        if article.paragraphs.is_empty() {
+            let _ = write!(out, "\n・ {heading}");
+            count += 1;
+            if count >= 40 {
+                break;
+            }
+            continue;
+        }
+        for para in &article.paragraphs {
+            let p_text = para.text.trim();
+            let line = if para.num_label.trim().is_empty() {
+                format!("{heading}: {p_text}")
+            } else {
+                format!("{heading} ({}) {p_text}", para.num_label.trim())
+            };
+            let _ = write!(
+                out,
+                "\n・ {}",
+                crate::util::truncate_single_line(&line, 180)
+            );
+            count += 1;
+            if count >= 40 {
+                break 'outer;
+            }
+        }
+    }
+    out
 }
 
 fn append_tree_items(items: &[LawItem], depth: usize, lines: &mut Vec<String>) {
@@ -216,6 +318,24 @@ fn render_provision_html(
     {
         write!(html, "<p class=\"law-num\">{}</p>", escape(law_num)).unwrap();
     }
+    let non_empty_meta: Vec<_> = doc
+        .metadata
+        .iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .collect();
+    if !non_empty_meta.is_empty() {
+        html.push_str("<dl class=\"law-meta\">");
+        for (k, v) in non_empty_meta {
+            write!(
+                html,
+                "<div><dt>{}</dt><dd>{}</dd></div>",
+                escape(k),
+                escape(v.trim())
+            )
+            .unwrap();
+        }
+        html.push_str("</dl>");
+    }
     html.push_str("</header>\n");
 
     if doc.articles.is_empty() {
@@ -236,7 +356,21 @@ fn render_provision_html(
         }
         active_headings = article.section_headings.clone();
 
-        html.push_str("<article class=\"law-article\">\n");
+        if let Some(eid) = article
+            .eid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            writeln!(
+                html,
+                "<article class=\"law-article\" data-eid=\"{}\">",
+                escape(eid)
+            )
+            .unwrap();
+        } else {
+            html.push_str("<article class=\"law-article\">\n");
+        }
         if !article.caption.trim().is_empty() {
             writeln!(
                 html,
@@ -285,6 +419,12 @@ fn render_provision_html(
         html.push_str("</div>\n</article>\n");
     }
 
+    if let Some(sec) = findings_section("Audit Findings", "Element", &doc.findings) {
+        html.push_str(&crate::disclosure::render_section_table(
+            "Audit Findings",
+            &sec,
+        ));
+    }
     if include_source {
         append_source_disclosure(&mut html, config);
     }
@@ -395,6 +535,7 @@ fn parse_egov_xml(source: &str) -> Result<LawDoc, String> {
             num: String::new(),
             caption: String::new(),
             title: String::new(),
+            eid: None,
             paragraphs: vec![parse_xml_paragraph(root)?],
         }),
         _ => collect_xml_articles(root, &mut headings, &mut articles, 0)?,
@@ -407,7 +548,9 @@ fn parse_egov_xml(source: &str) -> Result<LawDoc, String> {
     Ok(LawDoc {
         title,
         law_num,
+        metadata: Vec::new(),
         articles,
+        findings: Vec::new(),
     })
 }
 
@@ -448,6 +591,7 @@ fn collect_xml_articles(
                 num: String::new(),
                 caption: String::new(),
                 title: String::new(),
+                eid: None,
                 paragraphs: vec![parse_xml_paragraph(child)?],
             }),
             "LawBody" | "MainProvision" => {
@@ -475,6 +619,7 @@ fn parse_xml_article(node: Node<'_, '_>, headings: &[String]) -> Result<LawArtic
         num,
         caption,
         title,
+        eid: None,
         paragraphs,
     })
 }
@@ -552,7 +697,7 @@ fn child_sentence_text(parent: Node<'_, '_>, sentence_tag: &str) -> String {
     out.trim().to_owned()
 }
 
-fn collect_clean_text(node: Node<'_, '_>) -> String {
+pub(super) fn collect_clean_text(node: Node<'_, '_>) -> String {
     const MAX_XML_DEPTH: usize = 64;
     let mut out = String::new();
     let mut stack = vec![(node, 0usize)];
@@ -651,7 +796,9 @@ fn parse_structured(source: &str) -> Result<LawDoc, String> {
     Ok(LawDoc {
         title,
         law_num,
+        metadata: Vec::new(),
         articles,
+        findings: Vec::new(),
     })
 }
 
@@ -708,6 +855,7 @@ fn parse_structured_article(
         num,
         caption,
         title,
+        eid: None,
         paragraphs,
     })
 }

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<akomaNtoso xmlns="http://docs.oasis-open.org/legaldoc/ns/akn/3.0">
+  <act name="publicGeneralAct">
+    <meta>
+      <identification source="#sorane">
+        <FRBRWork>
+          <FRBRthis value="/akn/gb/act/2026/14/main"/>
+          <FRBRuri value="/akn/gb/act/2026/14"/>
+          <FRBRdate date="2026-06-01" name="Generation"/>
+          <FRBRauthor href="#parliament"/>
+          <FRBRcountry value="gb"/>
+          <FRBRnumber value="2026 c. 14"/>
+          <FRBRname value="Digital Services Interoperability Act 2026"/>
+        </FRBRWork>
+        <FRBRExpression>
+          <FRBRthis value="/akn/gb/act/2026/14/eng@2026-06-01/main"/>
+          <FRBRuri value="/akn/gb/act/2026/14/eng@2026-06-01"/>
+          <FRBRdate date="2026-06-01" name="Expression"/>
+          <FRBRauthor href="#parliament"/>
+          <FRBRlanguage language="en"/>
+        </FRBRExpression>
+      </identification>
+    </meta>
+    <preface>
+      <p><docTitle>Digital Services Interoperability Act 2026</docTitle></p>
+      <p><docNumber>2026 Chapter 14</docNumber></p>
+    </preface>
+    <body>
+      <part eId="part_1">
+        <num>PART 1</num>
+        <heading>Core Interoperability Obligations</heading>
+        <chapter eId="part_1__chp_1">
+          <num>Chapter 1</num>
+          <heading>Machine-Readable Standards</heading>
+          <article eId="art_1">
+            <num>Article 1.</num>
+            <heading>Scope and objectives</heading>
+            <paragraph eId="art_1__para_1">
+              <num>(1)</num>
+              <intro><p>Public authorities must publish technical specifications in open machine-readable formats that satisfy:</p></intro>
+              <list>
+                <point eId="art_1__para_1__point_a">
+                  <num>(a)</num>
+                  <content><p>clear schema documentation for automated validation; and</p></content>
+                </point>
+                <point eId="art_1__para_1__point_b">
+                  <num>(b)</num>
+                  <content><p>accessible human-readable renderings without proprietary viewers.</p></content>
+                </point>
+              </list>
+            </paragraph>
+            <paragraph eId="art_1__para_2">
+              <num>(2)</num>
+              <content><p>Authorities may delegate conformance testing under subsection (1).</p></content>
+            </paragraph>
+          </article>
+          <article eId="art_2">
+            <num>Article 2.</num>
+            <heading>Definitions</heading>
+            <paragraph eId="art_2__para_1">
+              <content><p>In this Act, <ref href="https://example.gov/standards/open">open format</ref> means a documented data encoding maintained by a standards body.</p></content>
+            </paragraph>
+          </article>
+        </chapter>
+      </part>
+    </body>
+  </act>
+</akomaNtoso>

@@ -154,6 +154,22 @@ const phaseBSource = [
   '{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"app","digest":{"sha256":"0123456789abcdef0123456789abcdef"}}],"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{"buildType":"https://example.org/build","resolvedDependencies":[]},"runDetails":{"builder":{"id":"https://github.com/slsa-framework/builder"}}}}',
   "```",
   "",
+  "```akoma-ntoso preview",
+  '<akomaNtoso><act name="act"><meta><identification><FRBRWork><FRBRuri value="/akn/jp/act/2026/1"/><FRBRdate date="2026-01-01" name="enacted"/></FRBRWork></identification></meta><preface><p><docTitle>Digital Act</docTitle></p></preface><body><article eId="art_1"><num>Article 1.</num><heading>Scope</heading><paragraph eId="art_1__para_1"><content><p>Applies to digital services.</p></content></paragraph></article></body></act></akomaNtoso>',
+  "```",
+  "",
+  "```csvw preview",
+  '{"@context":"http://www.w3.org/ns/csvw","url":"items.csv","tableSchema":{"columns":[{"name":"id","datatype":"string","required":true},{"name":"count","datatype":"integer"}],"primaryKey":"id"}}',
+  "```",
+  "",
+  "```json-ld preview",
+  '{"@context":{"dcat":"http://www.w3.org/ns/dcat#","dcterms":"http://purl.org/dc/terms/"},"@id":"https://example.org/cat","@type":"dcat:Catalog","dcterms:title":"Open Data"}',
+  "```",
+  "",
+  "```arazzo preview",
+  "arazzo: '1.0.1'\ninfo:\n  title: Mini Flow\n  version: '1.0'\nsourceDescriptions:\n  - name: api\n    url: https://example.org/openapi.json\nworkflows:\n  - workflowId: ping\n    steps:\n      - stepId: s1\n        operationId: api.getHealth",
+  "```",
+  "",
   "```har preview",
   '{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"https://example.org/"},"response":{"status":200,"statusText":"OK"}}]}}',
   "```",
@@ -175,6 +191,10 @@ const phaseBSource = [
   '{"nodes":[{"id":"n1","type":"text","x":0,"y":0,"width":160,"height":80,"text":"Node"}],"edges":[]}',
   "```",
   "",
+  '```arazzo preview layout=diagram caption="Checkout Flow"',
+  "arazzo: '1.0.1'\ninfo:\n  title: Diagram Flow\n  version: '1.0'\nsourceDescriptions:\n  - name: shop\n    url: https://example.org/shop.yaml\nworkflows:\n  - workflowId: order\n    steps:\n      - stepId: cart\n        operationId: shop.createCart\n      - stepId: pay\n        operationId: shop.payCart",
+  "```",
+  "",
 ].join("\n");
 assertDocument(await loader.renderJson(phaseBSource, options), nativeJson(phaseBSource), "Node Phase B blocks");
 const nativePhaseBThemed = nativeJson(phaseBSource, themeArgs);
@@ -182,11 +202,12 @@ const phaseBThemed = await loader.renderThemedJson(phaseBSource, themeYaml, them
 assertDocument(phaseBThemed, nativePhaseBThemed, "Node themed Phase B and diagrams");
 const themedSvgs = [...JSON.parse(phaseBThemed).html.matchAll(/data:image\/svg\+xml;base64,([^\"]+)/g)]
   .map((match) => Buffer.from(match[1], "base64").toString().toLowerCase());
-assert.ok(themedSvgs.length >= 6);
+assert.ok(themedSvgs.length >= 7);
 assert.ok(themedSvgs[0].includes("#135b90"), "themed waterfall should use theme chart color");
 assert.ok(themedSvgs[3].includes("#111827"), "themed mermaid should use theme text color");
 assert.ok(themedSvgs[4].includes("#135b90") || themedSvgs[4].includes("#111827"), "themed dot should use theme colors");
 assert.ok(themedSvgs[5].includes("#111827"), "themed jsoncanvas should use theme text color");
+assert.ok(themedSvgs[6].includes("#135b90") || themedSvgs[6].includes("#111827"), "themed arazzo diagram should use theme colors");
 const wave2Source = [
   "```chart",
   "type: calendar",

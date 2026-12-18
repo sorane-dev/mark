@@ -97,6 +97,7 @@ pub(super) enum VisualRule {
     ModuleDefault,
     UnlessTableAttr,
     UnlessNonSvgLayout,
+    SpecDiagramLayout,
     CoreSvg,
     CoreHtmlOnly,
 }
@@ -151,18 +152,25 @@ impl ResolvedFence {
         }
     }
 
-    pub(super) const fn is_theme_sensitive(self) -> bool {
-        matches!(
-            self.target,
+    pub(super) fn is_theme_sensitive(self, attrs: &str) -> bool {
+        match self.target {
             FenceTarget::Module(
                 FenceModule::Diagrams
-                    | FenceModule::Plantuml
-                    | FenceModule::Maps
-                    | FenceModule::BrowserMockups
-                    | FenceModule::Canvases
-                    | FenceModule::Grammars
-            )
-        )
+                | FenceModule::Plantuml
+                | FenceModule::Maps
+                | FenceModule::BrowserMockups
+                | FenceModule::Canvases
+                | FenceModule::Grammars,
+            ) => true,
+            FenceTarget::Module(FenceModule::Specifications) => {
+                self.entry.visual == VisualRule::SpecDiagramLayout
+                    && matches!(
+                        attribute(attrs, "layout").as_deref(),
+                        Some("diagram" | "svg")
+                    )
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn is_enabled(self) -> bool {
@@ -193,6 +201,13 @@ impl ResolvedFence {
                     Some("table" | "tree" | "source")
                 ),
                 FenceModule::Grammars => attribute(attrs, "layout").as_deref() != Some("source"),
+                FenceModule::Specifications => match self.entry.visual {
+                    VisualRule::SpecDiagramLayout => matches!(
+                        attribute(attrs, "layout").as_deref(),
+                        Some("diagram" | "svg")
+                    ),
+                    _ => false,
+                },
                 _ => false,
             },
             FenceTarget::Core => match self.entry.visual {
@@ -229,7 +244,7 @@ pub struct FenceSpec {
 pub fn fence_specs() -> &'static [FenceSpec] {
     static SPECS: OnceLock<Vec<FenceSpec>> = OnceLock::new();
     SPECS.get_or_init(|| {
-        let mut specs = Vec::with_capacity(172);
+        let mut specs = Vec::with_capacity(178);
         for entry in all_entries() {
             let Some(doc) = &entry.lsp else {
                 continue;
@@ -429,14 +444,14 @@ mod tests {
             }
         }
         let total: usize = REGISTRY_GROUPS.iter().map(|group| group.len()).sum();
-        assert_eq!(total, 128);
-        assert_eq!(seen.len(), 172);
+        assert_eq!(total, 132);
+        assert_eq!(seen.len(), 178);
     }
 
     #[test]
     fn lsp_specs_cover_expected_entries() {
         let specs = fence_specs();
-        assert_eq!(specs.len(), 169);
+        assert_eq!(specs.len(), 175);
         let mut seen = HashSet::new();
         for spec in specs {
             assert!(
@@ -568,7 +583,24 @@ mod tests {
         assert_eq!(default_alt_text("svg"), "svg diagram");
         assert_eq!(default_alt_text("qrcode"), "QR code");
         assert_eq!(default_alt_text("gpx-profile"), "GPX elevation profile");
-        assert!(resolve("mermaid", "").unwrap().is_theme_sensitive());
-        assert!(!resolve("sarif", "preview").unwrap().is_theme_sensitive());
+        assert!(resolve("mermaid", "").unwrap().is_theme_sensitive(""));
+        assert!(
+            !resolve("sarif", "preview")
+                .unwrap()
+                .is_theme_sensitive("preview")
+        );
+
+        let arazzo_tbl = resolve("arazzo", "preview").unwrap();
+        assert!(
+            !arazzo_tbl.is_visual("preview")
+                && !arazzo_tbl.produces_svg("preview")
+                && !arazzo_tbl.is_theme_sensitive("preview")
+        );
+        let arazzo_diag = resolve("arazzo", "preview layout=diagram").unwrap();
+        assert!(
+            arazzo_diag.is_visual("preview layout=diagram")
+                && arazzo_diag.produces_svg("preview layout=diagram")
+                && arazzo_diag.is_theme_sensitive("preview layout=diagram")
+        );
     }
 }
