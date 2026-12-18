@@ -166,6 +166,7 @@ impl FenceModule {
         Self::for_parts(language, attrs)
     }
 
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     pub(crate) fn for_parts(language: &str, attrs: &str) -> Option<Self> {
         registry::resolve(language, attrs).and_then(registry::ResolvedFence::module)
     }

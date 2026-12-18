@@ -38,11 +38,11 @@ assert.ok(
   "src/theme.rs embeds built-in YAML presets via Theme::builtin_yaml",
 );
 
-const libRsSource = readFileSync(resolve(root, "src/lib.rs"), "utf8");
+const wasmRsSource = readFileSync(resolve(root, "src/wasm.rs"), "utf8");
 assert.ok(
-  libRsSource.includes("pub fn builtin_theme_yaml(")
-    && libRsSource.includes("Theme::builtin_yaml("),
-  "src/lib.rs exports builtin_theme_yaml from Theme::builtin_yaml",
+  wasmRsSource.includes("pub fn builtin_theme_yaml(")
+    && wasmRsSource.includes("Theme::builtin_yaml("),
+  "src/wasm.rs exports builtin_theme_yaml from Theme::builtin_yaml",
 );
 
 const lightYaml = readFileSync(resolve(root, "assets/themes/light.yaml"), "utf8");
