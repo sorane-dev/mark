@@ -13,6 +13,7 @@ pub(crate) const REFERENCE_PREFIX: &str = "sorane-fnref-";
 struct Note {
     number: usize,
     emitted: usize,
+    ref_count: usize,
     defined: bool,
 }
 
@@ -38,10 +39,11 @@ impl Footnotes {
                 && images == 0
             {
                 let next = list.len() + 1;
-                list.entry(label.to_lowercase()).or_insert_with(|| Note {
+                let entry = list.entry(label.to_lowercase()).or_insert_with(|| Note {
                     number: next,
                     ..Note::default()
                 });
+                entry.ref_count += 1;
             }
         }
         for (event, _) in events {
@@ -58,6 +60,19 @@ impl Footnotes {
             definitions: Vec::new(),
             backlinks: Vec::new(),
         }
+    }
+
+    pub(crate) fn anchor_ids(&self) -> Vec<String> {
+        let mut notes: Vec<&Note> = self.list.values().collect();
+        notes.sort_unstable_by_key(|note| note.number);
+        let mut ids = Vec::new();
+        for note in notes {
+            ids.push(format!("{NOTE_PREFIX}{}", note.number));
+            for r in 1..=note.ref_count {
+                ids.push(format!("{REFERENCE_PREFIX}{}-{r}", note.number));
+            }
+        }
+        ids
     }
 
     pub(crate) fn reference(&mut self, label: &str) -> Event<'static> {
