@@ -841,14 +841,19 @@ fn resolve_actions(
 }
 
 fn render_workflow_svg(parsed: &ParsedArazzo, theme: Option<&Theme>) -> Result<String, String> {
-    let bg = theme_color(theme, "surface", "#ffffff");
-    let card_bg = theme_color(theme, "surface-subtle", "#f8fafc");
-    let ink = theme_color(theme, "text", "#0f172a");
-    let muted = theme_color(theme, "text-muted", "#475569");
-    let primary = theme_color(theme, "primary", "#2563eb");
-    let success = theme_color(theme, "success", "#16a34a");
-    let warning = theme_color(theme, "warning", "#d97706");
-    let danger = theme_color(theme, "danger", "#dc2626");
+    let dark = theme.is_some_and(Theme::is_dark);
+    let bg = theme_color(theme, "surface", if dark { "#0f172a" } else { "#ffffff" });
+    let card_bg = theme_color(
+        theme,
+        "surface_subtle",
+        if dark { "#1e293b" } else { "#f8fafc" },
+    );
+    let ink = theme_color(theme, "text", if dark { "#f1f5f9" } else { "#0f172a" });
+    let muted = if dark { "#94a3b8" } else { "#475569" };
+    let primary = theme_color(theme, "primary", if dark { "#38bdf8" } else { "#2563eb" });
+    let success = if dark { "#4ade80" } else { "#16a34a" };
+    let warning = if dark { "#fbbf24" } else { "#d97706" };
+    let danger = if dark { "#f87171" } else { "#dc2626" };
 
     let cols = 4usize;
     let card_w = 212.0_f64;

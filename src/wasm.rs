@@ -476,6 +476,7 @@ mod bindings {
         feature = "diagrams",
         feature = "plantuml",
         feature = "maps",
+        feature = "specifications",
         feature = "grammars",
         feature = "canvases",
         feature = "browser-mockups"
