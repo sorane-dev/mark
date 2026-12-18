@@ -29,13 +29,13 @@ pub(crate) use attrs::table;
 pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
 use link::render_link;
 use qr::qr;
-#[cfg(feature = "specifications")]
-pub(crate) use registry::catalog_title;
 #[cfg(not(feature = "lsp"))]
 pub(crate) use registry::default_alt_text;
 #[cfg(feature = "lsp")]
 pub use registry::{FenceSpec, default_alt_text, fence_specs, lookup_fence_spec};
 use registry::{FenceTarget, InputLimit};
+#[cfg(feature = "specifications")]
+pub(crate) use registry::{catalog_title, is_registered as is_registered_fence};
 #[cfg(feature = "browser-mockups")]
 pub(crate) use svg::has_external_css_url;
 pub(crate) use svg::{parse_xml, validate_svg};

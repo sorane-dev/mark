@@ -1,0 +1,33 @@
+assessment-results:
+  uuid: "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+  metadata:
+    title: Annual 3PAO Security Assessment Results
+    version: "1.0"
+    oscal-version: "1.1.2"
+    last-modified: "2026-12-05T15:30:00Z"
+  results:
+    - uuid: "88888888-1111-4222-8333-444444444444"
+      title: Q4 Penetration & Control Assessment
+      findings:
+        - uuid: "99990001"
+          title: SCIM Provisioning Verified
+          description: Verified automatic deprovisioning within 15 minutes.
+          target:
+            type: statement-id
+            target-id: ac-2
+            status:
+              state: satisfied
+        - uuid: "99990002"
+          title: Incomplete WORM Log Forwarder Coverage
+          description: Staging worker node logs were missing WORM forwarding.
+          target:
+            type: statement-id
+            target-id: au-2
+            status:
+              state: not-satisfied
+      risks:
+        - uuid: "risk-001"
+          title: Missing Staging Audit Retention
+          statement: Transient logs on staging node risk evidentiary loss.
+          status: open
+          deadline: "2027-01-15"

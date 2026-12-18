@@ -367,7 +367,7 @@ fn expand_structured_fences_in_markdown(
                 open_line.clear();
                 open_line.push_str(line);
                 fence_body.clear();
-                open_lang = fence_lang_from_opening_line(stripped);
+                open_lang = fence_info_from_opening_line(stripped);
             }
             FenceState::Inside => {
                 fence_body.push_str(line);
@@ -375,7 +375,7 @@ fn expand_structured_fences_in_markdown(
             FenceState::Closed => {
                 let expanded = open_lang
                     .as_deref()
-                    .and_then(|lang| expand_fence_text(lang, &fence_body, policy_titles))
+                    .and_then(|info| expand_fence_text(info, &fence_body, policy_titles))
                     .map(|text| text.trim().to_owned())
                     .filter(|text| !text.is_empty());
                 if let Some(text) = expanded {
@@ -410,14 +410,10 @@ fn expand_structured_fences_in_markdown(
     out
 }
 
-fn fence_lang_from_opening_line(stripped_line: &str) -> Option<String> {
+fn fence_info_from_opening_line(stripped_line: &str) -> Option<String> {
     let trimmed = stripped_line.trim_start_matches(' ');
-    let after_fence = trimmed.trim_start_matches(['`', '~']).trim_start();
-    after_fence
-        .split_whitespace()
-        .next()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_ascii_lowercase())
+    let after_fence = trimmed.trim_start_matches(['`', '~']).trim();
+    (!after_fence.is_empty()).then(|| after_fence.to_owned())
 }
 
 fn meta_str(metadata: Option<&Metadata>, key: &str) -> Option<String> {

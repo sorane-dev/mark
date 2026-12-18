@@ -409,6 +409,76 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         ),
     ),
     fence_entry!(
+        canonical: "oscal",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "NIST OSCAL Catalog, Profile, SSP, Component Definition, and Assessment Results preview.",
+            &[
+                (
+                    "control=",
+                    "Filter by control ID or prefix (e.g. ac or ac-2)",
+                ),
+                (
+                    "status=",
+                    "Filter by implementation or finding status (e.g. implemented, partial, not-satisfied)",
+                ),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "csaf",
+        aliases: &["csaf-vex"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OASIS CSAF 2.0 security advisory and VEX statement preview.",
+            &[
+                ("cve=", "Filter by CVE ID, advisory ID, or title"),
+                (
+                    "status=",
+                    "Filter by CSAF product status bucket (e.g. known_affected, fixed, known_not_affected)",
+                ),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "slsa",
+        aliases: &["in-toto", "intoto"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "SLSA Provenance, in-toto Statement, VSA, and DSSE Envelope preview.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
         canonical: "http-exchange",
         aliases: &[],
         dispatch: P_SPEC,
