@@ -113,7 +113,15 @@ document, while page chrome and webfont delivery belong to the host.
 - **Core Wasm AI, chunking, and lint exports**: the core Wasm module exposes
   `export_ai_markdown_json`, `generate_llms_txt`, `chunks_json` / `chunksJson`,
   `resolve_markdown` / `resolveMarkdown`, and `lint_json` / `lintJson`
-  (accepting `LintProfile` names via `"profile"`).
+  (accepting `LintProfile` names via `"profile"`). Standalone HTML rendering enables
+  Schema.org JSON-LD auto-embedding (`StandaloneOptions.embed_json_ld`, disabled via
+  `--no-json-ld`), Dublin Core metadata (`dcterms.language`, `dcterms.issued`,
+  `dcterms.modified`), localized skip-link, and `@page` print/PDF-UA pagination CSS
+  by default (`--no-print-styles` to omit print styles).
+- **Specification Wasm exports**: when the `specifications` module is enabled, it
+  additionally exposes `extract_specs_json`, `build_spec_graph_json`,
+  `verify_decision_tables_json`, `diff_specs_json`, `export_law_xml`, and
+  `diff_laws_to_amendment_yaml`.
 - **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
   complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`, `./themes/*`).
   `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, and `fenceHtml`
@@ -171,7 +179,7 @@ on error. `previewJson(source, format)` uses the core module.
 | `references` | BibTeX and CSL-JSON bibliographies |
 | `grammars` | ABNF and regular expression (`regex preview`) railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, AsyncAPI, Arazzo (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSCAL, CSAF, SLSA/in-toto, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables, DMN, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
+| `specifications` | OpenAPI, AsyncAPI, Arazzo (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSCAL, CSAF, SLSA/in-toto, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables (with FEEL verification), DMN, Rego/OPA, Cedar, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for

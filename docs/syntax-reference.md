@@ -48,6 +48,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
 | Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:` |
 | Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
+| Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement` and spec fences |
 | Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
 | Citations | `[@knuth1984, p. 99; @guide]`, `{{cite:Tanaka:1041#12–15}}` | Resolves from inline `bib`/`bibtex`/`csl-json` or host `bibliographies` |
 | Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
@@ -65,6 +66,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::only doc,slides` / `:::exclude rag` / `:::slide-only` / `:::summary-only` / `:::rag-only` … `:::` | Conditional target filtering controlled by `RenderOptions.targets` or front matter `targets:` |
 | `:::include snippets/common.md` | Expands Markdown snippet (stripping front matter) before parsing |
 | `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` unless `preserve_speaker_notes` is set |
+| `:::requirement{id=REQ-01 level=MUST basis=law:art-1}` … `:::` | Normative requirement card with deterministic anchor, graph edges, and `normative-ambiguity` linting |
 | `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
 | `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
 | `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |
@@ -87,7 +89,7 @@ Most specification, config, legal, infrastructure, and structured-data renderers
 
 ### Shared attributes
 
-- `layout=table | tree | source | json | diagram | svg | provision` (supported values vary by fence)
+- `layout=table | tree | source | json | diagram | svg | provision | parallel` (supported values vary by fence)
 - `source=full` (append collapsible original source disclosure) or `source=none` (grammars)
 - `title="..."` (custom table/figure title), `alt="..."` (accessible SVG/PNG text), `caption="..."` (visual figure caption)
 - `mask=false` (reveal automatically masked secrets/sensitive values where supported)
@@ -99,8 +101,8 @@ Most specification, config, legal, infrastructure, and structured-data renderers
 | **Diagrams & Charts** | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4`, `bpmn`, `bpmn-yaml`, `structurizr`, `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql`, `cargo-metadata`, `go-mod-graph`, `package-lock`, `markdown-outline`, `json-mindmap`, `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `trace-waterfall`, `packet`, `bitfield` | `otel-trace preview`; `sql-ddl diagram`, `openapi diagram`, `json-schema diagram`, `json diagram`, `markdown diagram` / `md diagram` |
 | **Maps, Time & Graph** | `geojson`, `topojson`, `jsoncanvas` | `gpx preview`, `icalendar preview`, `turtle preview` / `ttl preview`, `ntriples preview` (`view=skos \| shacl`), `csvw preview`, `json-ld preview` / `jsonld preview` |
 | **Terminals & Text** | `prompt` | `ansi preview`, `asciicast preview`, `diff preview` / `patch preview`, `vtt preview` / `webvtt preview`, `srt preview`, `bibtex preview`, `csl-json preview`, `typst preview` |
-| **Legal & Grammars** | `amendment`, `law-diff` | `egov-law preview`, `law-provision preview`, `akoma-ntoso preview` / `akn preview`, `abnf preview`, `regex preview` |
-| **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview`, `oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview` |
+| **Legal, Bilingual & Grammars** | `amendment`, `law-diff`, `bilingual`, `parallel-text`, `form-spec`, `application-form`, `dcat`, `dcat-ap`, `dpia`, `pia`, `ocds`, `open-contracting` | `egov-law preview`, `law-provision preview`, `akoma-ntoso preview` / `akn preview`, `abnf preview`, `regex preview` |
+| **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview`, `oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview`, `rego preview` / `opa preview`, `cedar preview` |
 | **Server, Containers & Web Crawl** | — | `dockerfile preview` / `containerfile preview`, `systemd preview` / `systemd-unit preview`, `nginx preview`, `robots preview` / `robots-txt preview`, `sitemap preview` |
 | **APIs, SBOM, Config, Telemetry & AI** | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` | `asyncapi preview`, `arazzo preview`, `table-schema preview`, `cyclonedx preview`, `sarif preview`, `spdx preview`, `vex preview`, `har preview`, `http-exchange preview`, `jwt preview`, `jwks preview`, `cron preview` / `crontab preview`, `dotenv preview` / `env preview`, `ini preview`, `properties preview`, `prometheus preview` / `openmetrics preview`, `json-patch preview`, `json-merge-patch preview`, `github-actions preview`, `docker-compose preview`, `graphql preview`, `rss preview`, `atom preview`, `openslo preview`, `cloudevents preview` / `cloudevent preview`, `a2a-card preview` / `agent-card preview`, `mcp-tools preview` / `mcp preview`, `aibom preview` / `ml-bom preview` |
 | **Single-Source Catalogs & Visual Sheets** | `policy`, `policy-list`, `policy-refs`, `sheet`, `overview-sheet`, `policy-sheet`, `era-timeline`, `policy-timeline`, `annotated-image`, `callout-image` | — |

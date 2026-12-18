@@ -15,6 +15,7 @@ grammar and fence catalog.
 | [diagrams-and-charts.md](diagrams-and-charts.md) | Mermaid, PlantUML, charts (`bar`, `timeline`), OTel trace waterfall, GeoJSON map, JSON Canvas, packet bitfields, QR transparency, link card, ABNF, OpenAPI, SQL DDL, SARIF, and structured data |
 | [domain-fences.md](domain-fences.md) | Domain fences: `amendment`, `egov-law`, `regex`, `tfplan`, `k8s`, `csp`, `dns`, `dockerfile`, `systemd`, `nginx`, `robots`, and `sitemap` |
 | [v05-machine-readable.md](v05-machine-readable.md) | v0.5 compliance, legislation, API workflow, reliability, and AI specs (`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`) |
+| [v06-semantic-specs.md](v06-semantic-specs.md) | v0.6 end-to-end semantic specification showcase (JSON-LD, `:::requirement`, typed cross-refs, `egov-law`, `decision-table` with FEEL tests, `rego`, `cedar`, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`) |
 
 ## Commands
 
@@ -26,8 +27,14 @@ cargo run --locked --features preview-server --bin sorane-preview -- --theme ass
 cargo run --locked --bin sorane-render -- --standalone --theme assets/themes/light.yaml examples/publication-markup.md > publication.html
 cargo run --locked --bin sorane-render -- --ai-markdown examples/v05-machine-readable.md
 
+# Extract semantic IR, build dependency graph, verify decision tables, and diff revisions
+cargo run --locked --bin sorane-render -- --extract-specs-json examples/v06-semantic-specs.md
+cargo run --locked --bin sorane-render -- --spec-graph-mermaid examples/v06-semantic-specs.md
+cargo run --locked --bin sorane-render -- --verify-decisions-json examples/v06-semantic-specs.md
+cargo run --locked --bin sorane-render -- --diff --fail-on-breaking examples/v05-machine-readable.md examples/v06-semantic-specs.md
+
 # Lint with domain profiles, check links/headings, and emit SARIF 2.1.0 across all examples
 cargo run --locked --bin sorane-render -- --lint --deny-warnings examples/
-cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/
+cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/ examples/v06-semantic-specs.md
 cargo run --locked --bin sorane-render -- --lint-sarif examples/ > examples.sarif
 ```
