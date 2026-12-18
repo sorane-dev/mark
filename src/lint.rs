@@ -1214,11 +1214,11 @@ fn check_agent_skill_rules(
         }
         Some(meta) => {
             if let Some(severity) = effective_optional_severity(options, "skill-missing-name")
-                && !meta
+                && meta
                     .values
                     .get("name")
                     .and_then(serde_json::Value::as_str)
-                    .is_some_and(|value| !value.trim().is_empty())
+                    .is_none_or(|value| value.trim().is_empty())
             {
                 push_span_issue(
                     issues,
@@ -1231,11 +1231,11 @@ fn check_agent_skill_rules(
 
             if let Some(severity) =
                 effective_optional_severity(options, "skill-missing-description")
-                && !meta
+                && meta
                     .values
                     .get("description")
                     .and_then(serde_json::Value::as_str)
-                    .is_some_and(|value| !value.trim().is_empty())
+                    .is_none_or(|value| value.trim().is_empty())
             {
                 push_span_issue(
                     issues,
