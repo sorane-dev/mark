@@ -81,7 +81,6 @@ pub(crate) fn parse_yaml<T: DeserializeOwned>(source: &str) -> Result<T, serde_s
     serde_saphyr::from_str_with_options(source, options)
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
 pub(crate) fn parse_json_or_yaml_value(
     source: &str,
     allow_json_array: bool,

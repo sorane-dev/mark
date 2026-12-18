@@ -246,6 +246,7 @@ fn render_standalone_builds_complete_html_with_print_styles_and_theme() {
             title: None,
             lang: None,
             print_styles: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -263,6 +264,7 @@ fn render_standalone_builds_complete_html_with_print_styles_and_theme() {
             title: Some("Custom".into()),
             lang: Some("en-US".into()),
             print_styles: true,
+            ..Default::default()
         },
     )
     .unwrap();

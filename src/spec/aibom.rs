@@ -216,6 +216,68 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_aibom(&root, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let mut entities = Vec::with_capacity(parsed.models.len() + parsed.datasets.len());
+    for m in &parsed.models {
+        entities.push(crate::spec_extract::ExtractedEntity {
+            kind: "model".into(),
+            id: m.name.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("model", &m.name)),
+            label: (!m.arch_task.trim().is_empty()).then(|| m.arch_task.clone()),
+            references: Vec::new(),
+        });
+    }
+    for d in &parsed.datasets {
+        entities.push(crate::spec_extract::ExtractedEntity {
+            kind: "dataset".into(),
+            id: d.name.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("dataset", &d.name)),
+            label: (!d.classification.trim().is_empty()).then(|| d.classification.clone()),
+            references: if d.source_url.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![d.source_url.clone()]
+            },
+        });
+    }
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "format": parsed.format_label,
+        "spec_version": parsed.spec_version,
+        "models": parsed.models.iter().map(|m| serde_json::json!({
+            "name": m.name,
+            "version": m.version,
+            "architecture_task": m.arch_task,
+            "license": m.license,
+            "supplier": m.supplier,
+            "governance": m.governance,
+        })).collect::<Vec<_>>(),
+        "datasets": parsed.datasets.iter().map(|d| serde_json::json!({
+            "name": d.name,
+            "type": d.kind,
+            "classification": d.classification,
+            "governance": d.governance,
+            "source_url": d.source_url,
+        })).collect::<Vec<_>>(),
+        "metrics": parsed.metrics.iter().map(|m| serde_json::json!({
+            "model": m.model,
+            "metric": m.metric_type,
+            "value": m.value,
+            "slice_ci": m.slice_ci,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_aibom(
     root: &Value,
     _kind_filter: Option<&str>,

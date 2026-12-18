@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::fmt::Write as _;
+
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, nonempty_attr, parse_xml, table};
@@ -11,6 +13,8 @@ use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr};
 
 #[derive(Deserialize)]
 struct Decisions {
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -24,60 +28,137 @@ struct Decisions {
 
 #[derive(Deserialize)]
 struct DecisionRule {
+    #[serde(default)]
+    id: Option<String>,
     when: Vec<Value>,
     then: Vec<Value>,
     #[serde(default, alias = "note", alias = "description")]
     annotation: String,
 }
 
-pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
-    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
-    let title_attr = nonempty_attr(attrs, "title");
-    let decision: Decisions = parse_yaml(source).map_err(|error| error.to_string())?;
-    let has_annotations = decision
-        .rules
-        .iter()
-        .any(|rule| !rule.annotation.trim().is_empty());
-    let mut headers = decision
-        .inputs
-        .iter()
-        .chain(&decision.outputs)
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    if has_annotations {
-        headers.push("Annotation");
+#[derive(Clone)]
+pub(super) struct ParsedDecisionRule {
+    pub(super) id: Option<String>,
+    pub(super) when: Vec<String>,
+    pub(super) then: Vec<String>,
+    pub(super) annotation: String,
+}
+
+#[derive(Clone)]
+pub(super) struct ParsedDecisionTable {
+    pub(super) id: Option<String>,
+    pub(super) title: String,
+    pub(super) hit_policy: String,
+    pub(super) description: String,
+    pub(super) inputs: Vec<String>,
+    pub(super) outputs: Vec<String>,
+    pub(super) rules: Vec<ParsedDecisionRule>,
+}
+
+impl ParsedDecisionTable {
+    fn headers(&self, include_annotations: bool) -> Vec<&str> {
+        let mut headers = self
+            .inputs
+            .iter()
+            .chain(&self.outputs)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if include_annotations {
+            headers.push("Annotation");
+        }
+        headers
     }
+
+    fn rows(&self, include_annotations: bool) -> Vec<Vec<String>> {
+        self.rules
+            .iter()
+            .map(|rule| {
+                let mut row = Vec::with_capacity(
+                    rule.when.len() + rule.then.len() + usize::from(include_annotations),
+                );
+                row.extend(rule.when.iter().cloned());
+                row.extend(rule.then.iter().cloned());
+                if include_annotations {
+                    row.push(rule.annotation.clone());
+                }
+                row
+            })
+            .collect()
+    }
+}
+
+pub(super) fn parse_decision_table(
+    source: &str,
+    title_override: Option<&str>,
+) -> Result<ParsedDecisionTable, String> {
+    let decision: Decisions = parse_yaml(source).map_err(|error| error.to_string())?;
+    let col_count = decision.inputs.len()
+        + decision.outputs.len()
+        + usize::from(
+            decision
+                .rules
+                .iter()
+                .any(|rule| !rule.annotation.trim().is_empty()),
+        );
     if decision.rules.len() > MAX_SPEC_ROWS
-        || headers.len().saturating_mul(decision.rules.len()) > 4_096
+        || col_count.saturating_mul(decision.rules.len()) > 4_096
     {
         return Err("decision table exceeds size limits".into());
     }
-    let rows = decision
+    let rules = decision
         .rules
-        .iter()
+        .into_iter()
         .map(|rule| {
             if rule.when.len() != decision.inputs.len() || rule.then.len() != decision.outputs.len()
             {
                 return Err("a rule width does not match its input and output columns");
             }
-            let mut row: Vec<String> = rule.when.iter().chain(&rule.then).map(repr).collect();
-            if has_annotations {
-                row.push(rule.annotation.clone());
-            }
-            Ok(row)
+            Ok(ParsedDecisionRule {
+                id: rule
+                    .id
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty()),
+                when: rule.when.iter().map(repr).collect(),
+                then: rule.then.iter().map(repr).collect(),
+                annotation: rule.annotation,
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if decision.inputs.is_empty() || decision.outputs.is_empty() || rows.is_empty() {
+    if decision.inputs.is_empty() || decision.outputs.is_empty() || rules.is_empty() {
         return Err("expected inputs, outputs and at least one rule".into());
     }
-    let base_title = title_attr.as_deref().unwrap_or_else(|| {
+    let base_title = title_override.unwrap_or_else(|| {
         if decision.title.is_empty() {
             "Decision table"
         } else {
             &decision.title
         }
     });
-    let full_title = caption(base_title, &decision.hit_policy);
+    Ok(ParsedDecisionTable {
+        id: decision
+            .id
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
+        title: base_title.to_owned(),
+        hit_policy: decision.hit_policy,
+        description: decision.description,
+        inputs: decision.inputs,
+        outputs: decision.outputs,
+        rules,
+    })
+}
+
+pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let title_attr = nonempty_attr(attrs, "title");
+    let decision = parse_decision_table(source, title_attr.as_deref())?;
+    let has_annotations = decision
+        .rules
+        .iter()
+        .any(|rule| !rule.annotation.trim().is_empty());
+    let headers = decision.headers(has_annotations);
+    let rows = decision.rows(has_annotations);
+    let full_title = caption(&decision.title, &decision.hit_policy);
     let src_lang = detect_source_lang(source);
     let view = spec_layout.view(&full_title, source, src_lang, src_lang);
     view.render_with_table(
@@ -121,9 +202,10 @@ fn caption(title: &str, policy: &str) -> String {
     }
 }
 
-pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
-    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
-    let selected = attribute(attrs, "decision");
+pub(super) fn parse_dmn_tables(
+    source: &str,
+    selected: Option<&str>,
+) -> Result<Vec<ParsedDecisionTable>, String> {
     let xml = parse_xml(source, 8_192).map_err(|error| error.to_string())?;
     let root = xml.root_element();
     let ns = root
@@ -133,21 +215,14 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
     if root.tag_name().name() != "definitions" || !ns.contains("/DMN/") {
         return Err("expected DMN definitions".into());
     }
-    struct DecisionData {
-        caption: String,
-        headers: Vec<String>,
-        rows: Vec<Vec<String>>,
-    }
     let mut decisions = Vec::new();
     let mut total_rows = 0usize;
     for decision in root
         .children()
         .filter(|node| node.has_tag_name((ns, "decision")))
     {
-        if selected
-            .as_deref()
-            .is_some_and(|id| decision.attribute("id") != Some(id))
-        {
+        let decision_id = decision.attribute("id").map(str::to_owned);
+        if selected.is_some_and(|id| decision_id.as_deref() != Some(id)) {
             continue;
         }
         let Some(body) = decision
@@ -156,67 +231,111 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
         else {
             continue;
         };
-        let headers = body
-            .children()
-            .filter_map(|column| match column.tag_name().name() {
-                "input" | "output" if column.tag_name().namespace() == Some(ns) => Some(
-                    column
-                        .attribute("label")
-                        .or_else(|| column.attribute("name"))
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            column
-                                .descendants()
-                                .find(|node| node.has_tag_name((ns, "text")))
-                                .map(element_text)
-                                .filter(|s| !s.is_empty())
-                        })
-                        .unwrap_or_else(|| column.tag_name().name().to_owned()),
-                ),
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        for column in body.children() {
+            if column.tag_name().namespace() != Some(ns) {
+                continue;
+            }
+            let name_opt = match column.tag_name().name() {
+                "input" => Some(&mut inputs),
+                "output" => Some(&mut outputs),
                 _ => None,
-            })
-            .collect::<Vec<_>>();
-        let rows = body
-            .children()
-            .filter(|node| node.has_tag_name((ns, "rule")))
-            .map(|rule| {
-                rule.children()
-                    .filter(|entry| {
-                        entry.has_tag_name((ns, "inputEntry"))
-                            || entry.has_tag_name((ns, "outputEntry"))
-                    })
-                    .map(|entry| {
-                        entry
-                            .children()
+            };
+            if let Some(target_vec) = name_opt {
+                let col_label = column
+                    .attribute("label")
+                    .or_else(|| column.attribute("name"))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        column
+                            .descendants()
                             .find(|node| node.has_tag_name((ns, "text")))
                             .map(element_text)
-                            .unwrap_or_default()
+                            .filter(|s| !s.is_empty())
                     })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        total_rows += rows.len();
+                    .unwrap_or_else(|| column.tag_name().name().to_owned());
+                target_vec.push(col_label);
+            }
+        }
+        let col_count = inputs.len() + outputs.len();
+        let mut rules = Vec::new();
+        for rule in body
+            .children()
+            .filter(|node| node.has_tag_name((ns, "rule")))
+        {
+            let when = rule
+                .children()
+                .filter(|entry| entry.has_tag_name((ns, "inputEntry")))
+                .map(|entry| {
+                    entry
+                        .children()
+                        .find(|node| node.has_tag_name((ns, "text")))
+                        .map(element_text)
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            let then = rule
+                .children()
+                .filter(|entry| entry.has_tag_name((ns, "outputEntry")))
+                .map(|entry| {
+                    entry
+                        .children()
+                        .find(|node| node.has_tag_name((ns, "text")))
+                        .map(element_text)
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            if when.len() + then.len() != col_count {
+                return Err("DMN rule width does not match the columns".into());
+            }
+            let annotation = rule
+                .children()
+                .find(|entry| entry.has_tag_name((ns, "description")))
+                .map(element_text)
+                .unwrap_or_default();
+            rules.push(ParsedDecisionRule {
+                id: rule.attribute("id").map(str::to_owned),
+                when,
+                then,
+                annotation,
+            });
+        }
+        total_rows += rules.len();
         if total_rows > MAX_SPEC_ROWS {
             return Err("DMN preview exceeds 1024 rules".into());
         }
-        if headers.is_empty() || rows.iter().any(|row| row.len() != headers.len()) {
+        if col_count == 0 {
             return Err("DMN rule width does not match the columns".into());
         }
         let label = decision
             .attribute("name")
-            .or_else(|| decision.attribute("id"))
-            .unwrap_or("DMN");
-        decisions.push(DecisionData {
-            caption: caption(label, body.attribute("hitPolicy").unwrap_or("UNIQUE")),
-            headers,
-            rows,
+            .or(decision_id.as_deref())
+            .unwrap_or("DMN")
+            .to_owned();
+        decisions.push(ParsedDecisionTable {
+            id: decision_id,
+            title: label,
+            hit_policy: body.attribute("hitPolicy").unwrap_or("UNIQUE").to_owned(),
+            description: String::new(),
+            inputs,
+            outputs,
+            rules,
         });
     }
     if decisions.is_empty() {
         return Err("decision table was not found".into());
     }
+    Ok(decisions)
+}
+
+pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let selected = attribute(attrs, "decision");
+    let decisions = parse_dmn_tables(source, selected.as_deref())?;
+    let total_rows: usize = decisions.iter().map(|d| d.rules.len()).sum();
     let title = if decisions.len() == 1 {
-        decisions[0].caption.clone()
+        caption(&decisions[0].title, &decisions[0].hit_policy)
     } else {
         "DMN".into()
     };
@@ -224,12 +343,10 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
     view.render_with_table(
         |html| {
             for item in &decisions {
-                let header_refs = item.headers.iter().map(String::as_str).collect::<Vec<_>>();
-                html.push_str(&table(
-                    &item.caption,
-                    &header_refs,
-                    item.rows.iter().cloned(),
-                ));
+                let item_caption = caption(&item.title, &item.hit_policy);
+                let headers = item.headers(false);
+                let rows = item.rows(false);
+                html.push_str(&table(&item_caption, &headers, rows));
             }
             Ok(())
         },
@@ -243,24 +360,162 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
             let sections = decisions
                 .iter()
                 .map(|item| {
-                    let mut columns = Vec::with_capacity(item.headers.len() + 1);
+                    let item_caption = caption(&item.title, &item.hit_policy);
+                    let headers = item.headers(false);
+                    let rows = item.rows(false);
+                    let mut columns = Vec::with_capacity(headers.len() + 1);
                     columns.push("Rule");
-                    columns.extend(item.headers.iter().map(String::as_str));
-                    let entries = item
-                        .rows
-                        .iter()
+                    columns.extend(headers);
+                    let entries = rows
+                        .into_iter()
                         .enumerate()
                         .map(|(index, row)| Entry {
                             name: format!("Rule {}", index + 1),
-                            cells: row.iter().cloned().map(Cell::Text).collect(),
+                            cells: row.into_iter().map(Cell::Text).collect(),
                         })
                         .collect();
-                    Section::new(item.caption.as_str(), &columns, entries)
+                    Section::new(item_caption, &columns, entries)
                 })
                 .collect::<Vec<_>>();
             Ok(view.render_tree(&overview, &sections))
         },
     )
+}
+
+fn summarize_table_plain_text(prefix: &str, tables: &[ParsedDecisionTable]) -> String {
+    let first = &tables[0];
+    let total_rules: usize = tables.iter().map(|t| t.rules.len()).sum();
+    let mut out = if first.hit_policy.trim().is_empty() {
+        format!("[{prefix}] {} ({total_rules} rules)", first.title)
+    } else {
+        format!(
+            "[{prefix}] {} ({}, {total_rules} rules)",
+            first.title, first.hit_policy
+        )
+    };
+    let mut emitted = 0usize;
+    for tbl in tables {
+        let _ = write!(
+            out,
+            "\nInputs: {} | Outputs: {}",
+            tbl.inputs.join(", "),
+            tbl.outputs.join(", ")
+        );
+        for (idx, rule) in tbl.rules.iter().enumerate() {
+            if emitted >= 40 {
+                break;
+            }
+            let rid = rule
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("Rule {}", idx + 1));
+            let line = format!(
+                "{rid}: when [{}] => then [{}]",
+                rule.when.join(", "),
+                rule.then.join(", ")
+            );
+            let _ = write!(
+                out,
+                "\n・ {}",
+                crate::util::truncate_single_line(&line, 180)
+            );
+            emitted += 1;
+        }
+    }
+    out
+}
+
+pub(super) fn summarize_decision_table_plain_text(source: &str) -> Option<String> {
+    let parsed = parse_decision_table(source, None).ok()?;
+    Some(summarize_table_plain_text("Decision Table", &[parsed]))
+}
+
+pub(super) fn summarize_dmn_plain_text(source: &str) -> Option<String> {
+    let parsed = parse_dmn_tables(source, None).ok()?;
+    Some(summarize_table_plain_text("DMN", &parsed))
+}
+
+fn table_to_json_and_entities(
+    tbl: &ParsedDecisionTable,
+    entities: &mut Vec<crate::spec_extract::ExtractedEntity>,
+) -> Value {
+    if let Some(ref did) = tbl.id {
+        entities.push(crate::spec_extract::ExtractedEntity {
+            kind: "decision".into(),
+            id: did.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("decision", did)),
+            label: Some(tbl.title.clone()),
+            references: Vec::new(),
+        });
+    }
+    let rules_json: Vec<Value> = tbl
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(idx, rule)| {
+            let rid = rule
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("rule-{}", idx + 1));
+            entities.push(crate::spec_extract::ExtractedEntity {
+                kind: "rule".into(),
+                id: rid.clone(),
+                anchor: Some(crate::spec_extract::entity_anchor_id("rule", &rid)),
+                label: (!rule.annotation.trim().is_empty()).then(|| rule.annotation.clone()),
+                references: Vec::new(),
+            });
+            json!({
+                "id": rule.id,
+                "when": rule.when,
+                "then": rule.then,
+                "annotation": rule.annotation,
+            })
+        })
+        .collect();
+    json!({
+        "id": tbl.id,
+        "title": tbl.title,
+        "hit_policy": tbl.hit_policy,
+        "description": tbl.description,
+        "inputs": tbl.inputs,
+        "outputs": tbl.outputs,
+        "rules": rules_json,
+    })
+}
+
+pub(super) fn extract_decision_table(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    match parse_decision_table(source, None) {
+        Ok(tbl) => {
+            let title = Some(tbl.title.clone());
+            let mut entities = Vec::with_capacity(tbl.rules.len() + 1);
+            let data = table_to_json_and_entities(&tbl, &mut entities);
+            crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+        }
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
+}
+
+pub(super) fn extract_dmn(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let selected = attribute(attrs, "decision");
+    match parse_dmn_tables(source, selected.as_deref()) {
+        Ok(tables) => {
+            let title = (tables.len() == 1)
+                .then(|| tables[0].title.clone())
+                .or_else(|| Some("DMN".into()));
+            let mut entities = Vec::new();
+            let list: Vec<Value> = tables
+                .iter()
+                .map(|tbl| table_to_json_and_entities(tbl, &mut entities))
+                .collect();
+            crate::spec_extract::SpecBlockExtraction::ok(
+                title,
+                entities,
+                Vec::new(),
+                json!({ "decisions": list }),
+            )
+        }
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
 }
 
 fn element_text(node: roxmltree::Node<'_, '_>) -> String {

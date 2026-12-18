@@ -161,6 +161,8 @@ pub struct StandaloneOptions {
     pub lang: Option<String>,
     /// Include `@media print` pagination rules in the embedded stylesheet.
     pub print_styles: bool,
+    /// Embed Schema.org and active `json-ld` `<script type="application/ld+json">` metadata in `<head>`.
+    pub embed_json_ld: bool,
 }
 
 impl Default for StandaloneOptions {
@@ -169,6 +171,7 @@ impl Default for StandaloneOptions {
             title: None,
             lang: None,
             print_styles: true,
+            embed_json_ld: true,
         }
     }
 }
@@ -211,6 +214,7 @@ pub fn standalone_html_from_document(
         &document.html,
         document.metadata.as_ref(),
         &document.headings,
+        &document.fences,
         stylesheet.map(|s| s.css.as_str()),
         standalone,
     )
@@ -220,10 +224,11 @@ pub(crate) fn standalone_html_parts(
     html: &str,
     metadata: Option<&Metadata>,
     headings: &[Heading],
+    fences: &[crate::Fence],
     theme_css: Option<&str>,
     standalone: &StandaloneOptions,
 ) -> String {
-    let title = standalone
+    let explicit_title = standalone
         .title
         .as_deref()
         .filter(|s| !s.trim().is_empty())
@@ -232,7 +237,9 @@ pub(crate) fn standalone_html_parts(
                 .and_then(|m| m.values.get("title"))
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
-        })
+        });
+    let has_explicit_title = explicit_title.is_some();
+    let title = explicit_title
         .or_else(|| {
             headings
                 .first()
@@ -330,10 +337,24 @@ pub(crate) fn standalone_html_parts(
         css.push_str(STANDALONE_PRINT_CSS);
     }
 
+    let json_ld_scripts = if standalone.embed_json_ld {
+        crate::json_ld_embed::build_standalone_json_ld_scripts(
+            title,
+            lang,
+            metadata,
+            headings,
+            fences,
+            has_explicit_title,
+        )
+    } else {
+        String::new()
+    };
+
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{}</style>\n</head>\n<body>\n<main class=\"sorane-document\">\n{}</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n{}<style>\n{}</style>\n</head>\n<body>\n<main class=\"sorane-document\">\n{}</main>\n</body>\n</html>\n",
         escape(lang),
         escape(title),
+        json_ld_scripts,
         css,
         html
     )
@@ -374,6 +395,7 @@ mod tests {
         let html = standalone_html_parts(
             "<p>ok</p>",
             None,
+            &[],
             &[],
             Some("body{color:red}</style><script>alert(1)</script></STYLE >"),
             &StandaloneOptions::default(),

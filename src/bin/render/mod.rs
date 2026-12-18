@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
     DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, analyze, chunk, export_ai_markdown, fix_lint,
+    StandaloneOptions, analyze, chunk, export_ai_markdown, extract_specs, fix_lint,
     generate_llms_full_txt_from_exported, generate_llms_txt, lint, llms_entry_from_source, preview,
     render_fence, render_fence_with_theme, resolve_markdown, sarif_log, select_body,
 };
@@ -122,6 +122,7 @@ fn run() -> CliResult<ExitCode> {
     let allow_config_theme = !linting
         && !args.select_json
         && !args.analyze_json
+        && !args.extract_specs_json
         && !chunks_any
         && !args.resolved_markdown
         && !args.ai_markdown
@@ -201,6 +202,11 @@ fn run() -> CliResult<ExitCode> {
         );
     } else if args.analyze_json {
         println!("{}", serde_json::to_string(&analyze(&source, &options)?)?);
+    } else if args.extract_specs_json {
+        println!(
+            "{}",
+            serde_json::to_string(&extract_specs(&source, &options)?)?
+        );
     } else if chunks_any {
         let doc_id = base_chunks
             .doc_id
@@ -252,6 +258,11 @@ fn run() -> CliResult<ExitCode> {
                 false
             } else {
                 base_standalone.print_styles
+            },
+            embed_json_ld: if args.no_json_ld {
+                false
+            } else {
+                base_standalone.embed_json_ld
             },
             ..base_standalone
         };

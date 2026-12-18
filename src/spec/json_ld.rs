@@ -214,6 +214,43 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_json_ld(&root, None, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .nodes
+        .iter()
+        .map(|node| crate::spec_extract::ExtractedEntity {
+            kind: "json-ld-node".into(),
+            id: node.id.clone(),
+            anchor: None,
+            label: (!node.label.trim().is_empty()).then(|| node.label.clone()),
+            references: Vec::new(),
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "vocab": parsed.context.vocab,
+        "base": parsed.context.base,
+        "language": parsed.context.language,
+        "nodes": parsed.nodes.iter().map(|n| serde_json::json!({
+            "id": n.id,
+            "types": n.types,
+            "label": n.label,
+            "properties": n.props.iter().map(|(k, v)| serde_json::json!([k, v])).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "statements_count": parsed.statements.len(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_json_ld(
     root: &Value,
     type_filter: Option<&str>,

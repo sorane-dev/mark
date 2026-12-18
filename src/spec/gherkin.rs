@@ -5,6 +5,55 @@ use crate::fence::{attribute, nonempty_attr, table};
 
 use super::{MAX_SPEC_ROWS, Rendered, SpecLayout};
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    if let Err(err) = gherkin(source, "") {
+        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+    }
+    let feature = match gherkin::Feature::parse(source, Default::default()) {
+        Ok(f) => f,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err.to_string()),
+    };
+    let mut entities = Vec::new();
+    let mut scenarios_json = Vec::new();
+    for (rule, scenarios) in std::iter::once((None, &feature.scenarios)).chain(
+        feature
+            .rules
+            .iter()
+            .map(|rule| (Some(rule), &rule.scenarios)),
+    ) {
+        for scenario in scenarios {
+            let tag_refs: Vec<String> = feature
+                .tags
+                .iter()
+                .chain(rule.iter().flat_map(|r| r.tags.iter()))
+                .chain(scenario.tags.iter())
+                .cloned()
+                .collect();
+            let id = scenario.name.clone();
+            entities.push(crate::spec_extract::ExtractedEntity {
+                kind: "scenario".into(),
+                anchor: Some(crate::spec_extract::entity_anchor_id("scenario", &id)),
+                id,
+                label: rule.map(|r| r.name.clone()),
+                references: tag_refs.clone(),
+            });
+            scenarios_json.push(serde_json::json!({
+                "name": scenario.name,
+                "rule": rule.map(|r| r.name.as_str()),
+                "tags": tag_refs,
+                "steps_count": scenario.steps.len(),
+            }));
+        }
+    }
+    let title = (!feature.name.trim().is_empty()).then(|| feature.name.clone());
+    let data = serde_json::json!({
+        "feature": feature.name,
+        "tags": feature.tags,
+        "scenarios": scenarios_json,
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+}
+
 pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let tag = attribute(attrs, "tag");

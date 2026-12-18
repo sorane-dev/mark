@@ -228,6 +228,62 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_csvw(&root, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .tables
+        .iter()
+        .map(|t| crate::spec_extract::ExtractedEntity {
+            kind: "dataset-table".into(),
+            id: t.url.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id(
+                "dataset-table",
+                &t.url,
+            )),
+            label: (!t.title.trim().is_empty()).then(|| t.title.clone()),
+            references: Vec::new(),
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "kind": parsed.kind_label,
+        "context": parsed.context_label,
+        "tables": parsed.tables.iter().map(|t| serde_json::json!({
+            "url": t.url,
+            "title": t.title,
+            "columns": t.col_count,
+            "keys": t.key_count,
+            "dialect": t.dialect,
+        })).collect::<Vec<_>>(),
+        "columns": parsed.columns.iter().map(|c| serde_json::json!({
+            "table": c.table,
+            "name": c.name,
+            "titles": c.titles,
+            "datatype": c.datatype,
+            "required": c.required,
+            "virtual": c.is_virtual,
+            "mapping_uri": c.mapping_uri,
+            "description": c.description,
+        })).collect::<Vec<_>>(),
+        "keys": parsed.keys.iter().map(|k| serde_json::json!({
+            "table": k.table,
+            "kind": k.kind,
+            "columns": k.columns,
+            "referenced_resource": k.ref_resource,
+            "referenced_columns": k.ref_columns,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_csvw(
     root: &Value,
     table_filter: Option<&str>,

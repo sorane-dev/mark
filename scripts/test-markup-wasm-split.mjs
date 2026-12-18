@@ -365,7 +365,58 @@ assert.match(resolved, /prod の確認/);
 assert.ok(!resolved.includes("SECRET"));
 const standalone = await loader.renderStandaloneHtml(multiDoc, undefined, undefined, themeYaml, themeTokens);
 assert.match(standalone, /^<!DOCTYPE html>/);
+assert.match(standalone, /<script type="application\/ld\+json">/);
+assert.match(standalone, /"@context":"https:\/\/schema\.org"/);
 assert.match(standalone, /@media print/);
+const extractDoc = [
+  "---",
+  "title: Split Spec Parity",
+  "---",
+  "",
+  "```policy",
+  "id: POL-01",
+  "title: Digital Intake",
+  "```",
+  "",
+  "```egov-law preview",
+  "title: Example Act",
+  "articles:",
+  "  - num: '1'",
+  "    title: Article 1",
+  "    text: Scope of digital filing.",
+  "```",
+  "",
+  "```traceability",
+  "requirements:",
+  "  - id: REQ-01",
+  "    title: Acceptance check",
+  "```",
+  "",
+  "```openapi",
+  "openapi: '3.0.3'",
+  "info:",
+  "  title: Intake API",
+  "  version: '1.0'",
+  "paths:",
+  "  /apply:",
+  "    post:",
+  "      operationId: submitApp",
+  "      summary: Submit application",
+  "      responses:",
+  "        '200': { description: OK }",
+  "```",
+].join("\n");
+const nativeSpecs = spawnSync(binary, ["--extract-specs-json", "-"], {
+  input: extractDoc,
+  encoding: "utf8",
+});
+assert.equal(nativeSpecs.status, 0, nativeSpecs.stderr);
+const wasmSpecs = await loader.extractSpecsJson(extractDoc);
+assert.equal(wasmSpecs, nativeSpecs.stdout.trimEnd());
+const parsedSpecs = JSON.parse(wasmSpecs);
+assert.equal(parsedSpecs.schema_version, "sorane-mark/specs/v1");
+assert.equal(parsedSpecs.summary.total_specs, 4);
+assert.equal(parsedSpecs.summary.parsed_specs, 4);
 
 const cache = new Map();
 let customCalls = 0;

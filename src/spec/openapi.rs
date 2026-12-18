@@ -13,6 +13,177 @@ use super::{
     schema_type, text, value_with_lang,
 };
 
+#[derive(serde::Serialize)]
+pub(super) struct OpenApiOperation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) operation_id: Option<String>,
+    pub(super) method: String,
+    pub(super) path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct ExtractedOpenApi {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) version: Option<String>,
+    pub(super) openapi: String,
+    pub(super) operations: Vec<OpenApiOperation>,
+    pub(super) schemas: Vec<String>,
+}
+
+pub(super) fn extract_openapi(source: &str) -> Result<ExtractedOpenApi, String> {
+    let (root, _) = value_with_lang(source)?;
+    let spec_version = text(&root["openapi"]).trim().to_owned();
+    if !spec_version.starts_with("3.") || !root["paths"].is_object() {
+        return Err("expected an OpenAPI 3 document with paths".into());
+    }
+    let title = text(&root["info"]["title"]).trim();
+    let title = (!title.is_empty()).then(|| title.to_owned());
+    let version = text(&root["info"]["version"]).trim();
+    let version = (!version.is_empty()).then(|| version.to_owned());
+    let mut operations = Vec::new();
+    for (path, methods) in entries(&root["paths"]) {
+        let methods = local_target(methods, &root).unwrap_or(methods);
+        for (method, operation) in entries(methods) {
+            if !matches!(
+                method,
+                "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace"
+            ) {
+                continue;
+            }
+            if operations.len() >= MAX_SPEC_ROWS {
+                return Err("OpenAPI preview exceeds 1024 operations".into());
+            }
+            let op_id = text(&operation["operationId"]).trim();
+            let op_summary = repr(&operation["summary"]);
+            let tags = items(&operation["tags"])
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            operations.push(OpenApiOperation {
+                operation_id: (!op_id.is_empty()).then(|| op_id.to_owned()),
+                method: method.to_ascii_uppercase(),
+                path: path.to_owned(),
+                summary: (!op_summary.trim().is_empty()).then_some(op_summary),
+                tags,
+            });
+        }
+    }
+    let schemas = root["components"]["schemas"]
+        .as_object()
+        .map(|map| map.keys().take(MAX_SPEC_ROWS).cloned().collect())
+        .unwrap_or_default();
+    Ok(ExtractedOpenApi {
+        title,
+        version,
+        openapi: spec_version,
+        operations,
+        schemas,
+    })
+}
+
+pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
+    let parsed = extract_openapi(source).ok()?;
+    let title = parsed.title.as_deref().unwrap_or("OpenAPI");
+    let ver = parsed
+        .version
+        .as_deref()
+        .map(|v| format!(" v{v}"))
+        .unwrap_or_default();
+    let mut out = format!(
+        "[OpenAPI {}] {title}{ver} (operations: {}, schemas: {})",
+        parsed.openapi,
+        parsed.operations.len(),
+        parsed.schemas.len()
+    );
+    for op in parsed.operations.iter().take(40) {
+        let id_part = op
+            .operation_id
+            .as_deref()
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        let sum_part = op
+            .summary
+            .as_deref()
+            .map(|s| format!(": {}", crate::util::truncate_single_line(s, 90)))
+            .unwrap_or_default();
+        let _ = write!(out, "\n・ {} {}{id_part}{sum_part}", op.method, op.path);
+    }
+    Some(out)
+}
+
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    match extract_openapi(source) {
+        Ok(parsed) => {
+            let title = parsed.title.clone().or_else(|| Some("OpenAPI".into()));
+            let mut entities = Vec::with_capacity(parsed.operations.len() + parsed.schemas.len());
+            for op in &parsed.operations {
+                let id = op
+                    .operation_id
+                    .clone()
+                    .unwrap_or_else(|| format!("{}-{}", op.method, op.path));
+                entities.push(crate::spec_extract::ExtractedEntity {
+                    kind: "operation".into(),
+                    id: id.clone(),
+                    anchor: Some(crate::spec_extract::entity_anchor_id("operation", &id)),
+                    label: op
+                        .summary
+                        .clone()
+                        .or_else(|| Some(format!("{} {}", op.method, op.path))),
+                    references: Vec::new(),
+                });
+            }
+            for schema_name in &parsed.schemas {
+                entities.push(crate::spec_extract::ExtractedEntity {
+                    kind: "schema".into(),
+                    id: schema_name.clone(),
+                    anchor: Some(crate::spec_extract::entity_anchor_id("schema", schema_name)),
+                    label: Some(schema_name.clone()),
+                    references: Vec::new(),
+                });
+            }
+            let data = serde_json::to_value(&parsed).unwrap_or(Value::Null);
+            crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+        }
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
+}
+
+pub(super) fn extract_json_schema(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    if let Err(err) = json_schema(source, "") {
+        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+    }
+    let Ok((root, _)) = value_with_lang(source) else {
+        return crate::spec_extract::SpecBlockExtraction::from_error("invalid JSON Schema");
+    };
+    let schema = local_target(&root, &root).unwrap_or(&root);
+    let title_str = text(
+        root.get("title")
+            .filter(|v| !v.is_null())
+            .unwrap_or(&schema["title"]),
+    )
+    .trim();
+    let title = (!title_str.is_empty()).then(|| title_str.to_owned());
+    let props = collect_schema_properties(&root, &root, MAX_SPEC_ROWS).unwrap_or_default();
+    let entities = props
+        .iter()
+        .map(|prop| crate::spec_extract::ExtractedEntity {
+            kind: "schema-property".into(),
+            id: prop.name.clone(),
+            anchor: None,
+            label: Some(prop.schema_type.clone()),
+            references: Vec::new(),
+        })
+        .collect();
+    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), root)
+}
+
 pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let selected = attribute(attrs, "operation");

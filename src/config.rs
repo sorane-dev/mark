@@ -149,6 +149,7 @@ struct StandaloneOptionsPatch {
     title: Option<String>,
     lang: Option<String>,
     print_styles: Option<bool>,
+    embed_json_ld: Option<bool>,
 }
 
 impl StandaloneOptionsPatch {
@@ -162,6 +163,9 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = self.print_styles {
             merged.print_styles = v;
+        }
+        if let Some(v) = self.embed_json_ld {
+            merged.embed_json_ld = v;
         }
         merged
     }
@@ -599,6 +603,9 @@ fn merge_standalone_options(
     }
     if !overlay.print_styles {
         merged.print_styles = false;
+    }
+    if !overlay.embed_json_ld {
+        merged.embed_json_ld = false;
     }
     merged
 }

@@ -362,6 +362,83 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_arazzo(
+        &root,
+        attribute(attrs, "workflow").as_deref(),
+        nonempty_attr(attrs, "title").as_deref(),
+    ) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .workflows
+        .iter()
+        .map(|wf| {
+            let mut refs = wf.depends_on.clone();
+            for step in &wf.steps {
+                if !step.target.trim().is_empty() && !refs.contains(&step.target) {
+                    refs.push(step.target.clone());
+                }
+            }
+            crate::spec_extract::ExtractedEntity {
+                kind: "workflow".into(),
+                id: wf.workflow_id.clone(),
+                anchor: Some(crate::spec_extract::entity_anchor_id(
+                    "workflow",
+                    &wf.workflow_id,
+                )),
+                label: (!wf.summary.trim().is_empty()).then(|| wf.summary.clone()),
+                references: refs,
+            }
+        })
+        .collect();
+    let workflows_json: Vec<Value> = parsed
+        .workflows
+        .iter()
+        .map(|wf| {
+            let steps: Vec<Value> = wf
+                .steps
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "step_id": s.step_id,
+                        "description": s.description,
+                        "target_kind": s.target_kind.label(),
+                        "target": s.target,
+                        "on_success": s.on_success.iter().map(ActionRef::summary).collect::<Vec<_>>(),
+                        "on_failure": s.on_failure.iter().map(ActionRef::summary).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "workflow_id": wf.workflow_id,
+                "summary": wf.summary,
+                "depends_on": wf.depends_on,
+                "steps": steps,
+            })
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "spec_version": parsed.spec_version,
+        "title": parsed.title,
+        "info_title": parsed.info_title,
+        "info_version": parsed.info_version,
+        "sources": parsed.sources.iter().map(|s| serde_json::json!({
+            "name": s.name,
+            "type": s.kind,
+            "url": s.url,
+        })).collect::<Vec<_>>(),
+        "workflows": workflows_json,
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_arazzo(
     root: &Value,
     workflow_filter: Option<&str>,
