@@ -556,6 +556,108 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         ),
     ),
     fence_entry!(
+        canonical: "openslo",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenSLO v1 multi-document Service, SLI, SLO, and AlertPolicy specification preview and audit.",
+            &[
+                ("kind=", "Filter by comma-separated OpenSLO resource kind list"),
+                ("service=", "Filter by comma-separated service name list"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "cloudevents",
+        aliases: &["cloudevent"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "CNCF CloudEvents 1.0 structured event and batch envelope preview and audit.",
+            &[
+                ("type=", "Filter by comma-separated CloudEvent type list"),
+                ("subject=", "Filter by comma-separated subject substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "a2a-card",
+        aliases: &["agent-card"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "A2A (Agent-to-Agent) Agent Card capabilities, security schemes, and skills preview and audit.",
+            &[
+                ("skill=", "Filter by comma-separated skill id/name/tag list"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "mcp-tools",
+        aliases: &["mcp"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Model Context Protocol (MCP) server tools, resources, prompts, and schema preview and audit.",
+            &[
+                ("tool=", "Filter by comma-separated tool name list"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "aibom",
+        aliases: &["ml-bom"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "AI Bill of Materials (CycloneDX ML-BOM, SPDX 3.0 AI, or Model Card) preview and governance audit.",
+            &[
+                ("kind=", "Filter by comma-separated component type or card section"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
         canonical: "http-exchange",
         aliases: &[],
         dispatch: P_SPEC,

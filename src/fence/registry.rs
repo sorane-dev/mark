@@ -244,7 +244,7 @@ pub struct FenceSpec {
 pub fn fence_specs() -> &'static [FenceSpec] {
     static SPECS: OnceLock<Vec<FenceSpec>> = OnceLock::new();
     SPECS.get_or_init(|| {
-        let mut specs = Vec::with_capacity(178);
+        let mut specs = Vec::with_capacity(187);
         for entry in all_entries() {
             let Some(doc) = &entry.lsp else {
                 continue;
@@ -444,14 +444,14 @@ mod tests {
             }
         }
         let total: usize = REGISTRY_GROUPS.iter().map(|group| group.len()).sum();
-        assert_eq!(total, 132);
-        assert_eq!(seen.len(), 178);
+        assert_eq!(total, 137);
+        assert_eq!(seen.len(), 187);
     }
 
     #[test]
     fn lsp_specs_cover_expected_entries() {
         let specs = fence_specs();
-        assert_eq!(specs.len(), 175);
+        assert_eq!(specs.len(), 184);
         let mut seen = HashSet::new();
         for spec in specs {
             assert!(

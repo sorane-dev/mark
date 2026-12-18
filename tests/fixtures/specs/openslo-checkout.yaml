@@ -1,0 +1,60 @@
+apiVersion: openslo/v1
+kind: Service
+metadata:
+  name: checkout-api
+  displayName: Checkout API Service
+spec:
+  description: Core payment and order confirmation microservice.
+---
+apiVersion: openslo/v1
+kind: SLI
+metadata:
+  name: checkout-success-ratio
+  displayName: Checkout Success Ratio
+spec:
+  description: Ratio of HTTP 2xx/3xx checkout responses to total requests.
+  ratioMetric:
+    counter: true
+    good:
+      metricSource:
+        type: Prometheus
+        spec:
+          query: sum(rate(http_requests_total{service="checkout",code=~"2..|3.."}[5m]))
+    total:
+      metricSource:
+        type: Prometheus
+        spec:
+          query: sum(rate(http_requests_total{service="checkout"}[5m]))
+---
+apiVersion: openslo/v1
+kind: SLO
+metadata:
+  name: checkout-availability
+  displayName: Checkout Availability
+spec:
+  service: checkout-api
+  indicatorRef: checkout-success-ratio
+  budgetingMethod: Occurrences
+  timeWindow:
+    - duration: 28d
+      isRolling: true
+  objectives:
+    - displayName: Availability 99.9%
+      target: 0.999
+      value: 1
+    - displayName: Latency p95 <= 300ms
+      target: 0.99
+      value: 300
+  alertPolicies:
+    - checkout-burn-alert
+---
+apiVersion: openslo/v1
+kind: AlertPolicy
+metadata:
+  name: checkout-burn-alert
+  displayName: Fast Burn Alert
+spec:
+  description: Page on-call SRE when 1h error budget burn exceeds 14x.
+  alertWhenBreaching: true
+  notificationTargets:
+    - targetRef: pagerduty-checkout-primary

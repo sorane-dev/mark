@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     AiMarkdownOptions, Audience, ChunkOptions, CriticMarkup, GlossaryTerm, HeadingIds, LintOptions,
-    LlmsOptions, ManualProfile, NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
+    LintProfile, LlmsOptions, ManualProfile, NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
 };
 
 /// Error returned when parsing or validating a [`ProjectConfig`].
@@ -106,6 +106,7 @@ impl RenderOptionsPatch {
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct LintOptionsPatch {
+    profile: Option<LintProfile>,
     rules: Option<BTreeMap<String, RuleLevel>>,
     include_render_diagnostics: Option<bool>,
     check_fences: Option<bool>,
@@ -115,6 +116,9 @@ struct LintOptionsPatch {
 impl LintOptionsPatch {
     fn apply_onto(&self, base: &LintOptions) -> LintOptions {
         let mut merged = base.clone();
+        if self.profile.is_some() {
+            merged.profile = self.profile;
+        }
         if let Some(rules) = &self.rules {
             merged
                 .rules
@@ -564,6 +568,9 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
 
 fn merge_lint_options(base: &LintOptions, overlay: &LintOptions) -> LintOptions {
     let mut merged = base.clone();
+    if overlay.profile.is_some() {
+        merged.profile = overlay.profile;
+    }
     merged
         .rules
         .extend(overlay.rules.iter().map(|(k, v)| (k.clone(), *v)));

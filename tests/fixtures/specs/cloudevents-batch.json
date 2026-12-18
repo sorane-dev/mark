@@ -1,0 +1,33 @@
+[
+  {
+    "specversion": "1.0",
+    "id": "evt-2026-0001",
+    "source": "https://checkout.example.org/orders",
+    "type": "org.example.order.created",
+    "subject": "order/ord-98412",
+    "time": "2026-12-01T09:15:30Z",
+    "datacontenttype": "application/json",
+    "dataschema": "https://schemas.example.org/events/order-created-v1.json",
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    "partitionkey": "ord-98412",
+    "data": {
+      "orderId": "ord-98412",
+      "currency": "JPY",
+      "totalAmount": 12800
+    }
+  },
+  {
+    "specversion": "1.0",
+    "id": "evt-2026-0002",
+    "source": "https://billing.example.org/invoices",
+    "type": "org.example.payment.settled",
+    "subject": "invoice/inv-5510",
+    "time": "2026-12-01T09:16:02Z",
+    "datacontenttype": "application/json",
+    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01",
+    "data": {
+      "invoiceId": "inv-5510",
+      "status": "settled"
+    }
+  }
+]

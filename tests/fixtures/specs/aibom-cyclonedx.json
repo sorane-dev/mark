@@ -1,0 +1,95 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:8e4f7a12-4c91-4d30-9f1a-0123456789ab",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-01T00:00:00Z",
+    "component": {
+      "type": "application",
+      "name": "sorane-classifier-service",
+      "version": "2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "machine-learning-model",
+      "name": "sorane-doc-classifier",
+      "version": "2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/sorane-dev/mark"
+        }
+      ],
+      "modelCard": {
+        "modelParameters": {
+          "task": "Document Classification",
+          "architectureFamily": "Transformer",
+          "modelArchitecture": "DeBERTa-v3-small"
+        },
+        "quantitativeAnalysis": {
+          "performanceMetrics": [
+            {
+              "type": "macro-f1",
+              "value": "0.94"
+            }
+          ]
+        },
+        "considerations": {
+          "technicalLimitations": [
+            "Evaluated primarily on English and Japanese technical specifications."
+          ],
+          "ethicalConsiderations": [
+            {
+              "name": "Automated Routing Bias",
+              "mitigationStrategy": "Human reviewer sign-off required before policy enforcement."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "data",
+      "name": "sorane-gov-markdown-corpus",
+      "version": "2026.11",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-4.0"
+          }
+        }
+      ],
+      "data": [
+        {
+          "type": "dataset",
+          "name": "gov-spec-samples",
+          "classification": "public",
+          "governance": {
+            "owners": [
+              {
+                "organization": {
+                  "name": "Sorane Open Documentation Lab"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -104,8 +104,8 @@ pub use fence::{
 #[cfg(feature = "lsp")]
 pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
 pub use lint::{
-    LintError, LintIssue, LintOptions, LintReport, LintSeverity, LintSummary, RuleLevel, lint,
-    sarif_log,
+    LintError, LintIssue, LintOptions, LintProfile, LintReport, LintSeverity, LintSummary,
+    RuleLevel, lint, sarif_log,
 };
 pub use lint_fix::{AppliedFix, FixReport, fix_lint};
 #[cfg(feature = "lsp")]
