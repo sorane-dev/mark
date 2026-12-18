@@ -1,0 +1,81 @@
+{
+  "system-security-plan": {
+    "uuid": "22222222-3333-4444-8555-666666666666",
+    "metadata": {
+      "title": "National Cloud Portal SSP",
+      "version": "1.4.0",
+      "oscal-version": "1.1.2",
+      "last-modified": "2026-12-01T12:00:00Z"
+    },
+    "system-characteristics": {
+      "system-name": "Civic Portal Platform",
+      "security-sensitivity-level": "moderate",
+      "status": {
+        "state": "operational"
+      },
+      "authorization-boundary": {
+        "description": "Production Kubernetes cluster, API gateway, and identity broker."
+      },
+      "security-impact-level": {
+        "security-objective-confidentiality": "fips-199-moderate",
+        "security-objective-integrity": "fips-199-moderate",
+        "security-objective-availability": "fips-199-moderate"
+      }
+    },
+    "system-implementation": {
+      "components": [
+        {
+          "uuid": "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0001",
+          "type": "software",
+          "title": "OIDC Gateway",
+          "status": {
+            "state": "operational"
+          },
+          "description": "Handles citizen and operator federated sign-in."
+        },
+        {
+          "uuid": "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0002",
+          "type": "service",
+          "title": "Central Audit Store",
+          "status": {
+            "state": "operational"
+          },
+          "description": "Append-only WORM storage for security event logs."
+        }
+      ]
+    },
+    "control-implementation": {
+      "description": "Control coverage across core platform components.",
+      "implemented-requirements": [
+        {
+          "uuid": "bbbb1111-2222-4333-8444-555555550001",
+          "control-id": "ac-2",
+          "by-components": [
+            {
+              "component-uuid": "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0001",
+              "uuid": "cccc1111-2222-4333-8444-555555550001",
+              "description": "Automated lifecycle provisioning via SCIM.",
+              "implementation-status": {
+                "state": "implemented"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "bbbb1111-2222-4333-8444-555555550002",
+          "control-id": "au-2",
+          "by-components": [
+            {
+              "component-uuid": "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0002",
+              "uuid": "cccc1111-2222-4333-8444-555555550002",
+              "description": "Structured JSON event export rollout in progress.",
+              "implementation-status": {
+                "state": "partial"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

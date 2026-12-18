@@ -57,10 +57,9 @@ pub(super) fn plain_text_from_events(
                 code_block = true;
                 code_buf.clear();
                 code_lang = match kind {
-                    CodeBlockKind::Fenced(info) => info
-                        .split_whitespace()
-                        .next()
-                        .map(|s| s.to_ascii_lowercase()),
+                    CodeBlockKind::Fenced(info) => {
+                        Some(info.trim().to_owned()).filter(|s| !s.is_empty())
+                    }
                     CodeBlockKind::Indented => None,
                 };
                 index += 1;
@@ -69,7 +68,7 @@ pub(super) fn plain_text_from_events(
                 let expanded = if expand_fences {
                     code_lang
                         .as_deref()
-                        .and_then(|lang| expand_fence_text(lang, &code_buf, policy_titles))
+                        .and_then(|info| expand_fence_text(info, &code_buf, policy_titles))
                 } else {
                     None
                 };
@@ -187,11 +186,13 @@ pub(super) fn plain_text_from_events(
 }
 
 pub(crate) fn expand_fence_text(
-    lang: &str,
+    info: &str,
     source: &str,
     policy_titles: &BTreeMap<String, String>,
 ) -> Option<String> {
-    match lang {
+    let (lang, _attrs) = crate::fence::fence_info(info)?;
+    let lang_lower = lang.to_ascii_lowercase();
+    match lang_lower.as_str() {
         "policy" | "policy-list" => {
             let items = parse_policy_fence(source).ok()?;
             Some(format_policies_plain_text(&items))
@@ -229,6 +230,11 @@ pub(crate) fn expand_fence_text(
             let spec = crate::visuals::parse_annotated_image_fence(source).ok()?;
             Some(crate::visuals::format_annotated_image_plain_text(&spec))
         }
+        #[cfg(feature = "specifications")]
+        _ => crate::fence::is_registered_fence(&lang_lower, _attrs)
+            .then(|| crate::spec::expand_plain_text(&lang_lower, source))
+            .flatten(),
+        #[cfg(not(feature = "specifications"))]
         _ => None,
     }
 }

@@ -229,7 +229,7 @@ pub struct FenceSpec {
 pub fn fence_specs() -> &'static [FenceSpec] {
     static SPECS: OnceLock<Vec<FenceSpec>> = OnceLock::new();
     SPECS.get_or_init(|| {
-        let mut specs = Vec::with_capacity(166);
+        let mut specs = Vec::with_capacity(172);
         for entry in all_entries() {
             let Some(doc) = &entry.lsp else {
                 continue;
@@ -302,6 +302,11 @@ pub(super) fn resolve(language: &str, attrs: &str) -> Option<ResolvedFence> {
 #[cfg(any(test, feature = "specifications"))]
 pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
     lookup(language).and_then(|entry| entry.catalog_title)
+}
+
+#[cfg(feature = "specifications")]
+pub(crate) fn is_registered(language: &str, attrs: &str) -> bool {
+    resolve(language, attrs).is_some()
 }
 
 /// Return the default accessible alt text for a built-in diagram or SVG fence language.
@@ -424,14 +429,14 @@ mod tests {
             }
         }
         let total: usize = REGISTRY_GROUPS.iter().map(|group| group.len()).sum();
-        assert_eq!(total, 125);
-        assert_eq!(seen.len(), 166);
+        assert_eq!(total, 128);
+        assert_eq!(seen.len(), 172);
     }
 
     #[test]
     fn lsp_specs_cover_expected_entries() {
         let specs = fence_specs();
-        assert_eq!(specs.len(), 163);
+        assert_eq!(specs.len(), 169);
         let mut seen = HashSet::new();
         for spec in specs {
             assert!(

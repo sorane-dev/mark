@@ -1,0 +1,53 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "pkg:oci/civic-gateway@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "digest": {
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "annotations": {
+        "org": "sorane-dev"
+      }
+    }
+  ],
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "predicate": {
+    "buildDefinition": {
+      "buildType": "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1",
+      "externalParameters": {
+        "workflow": {
+          "ref": "refs/heads/main",
+          "path": ".github/workflows/release.yml"
+        }
+      },
+      "resolvedDependencies": [
+        {
+          "uri": "git+https://github.com/sorane-dev/mark@refs/tags/v0.4.1",
+          "digest": {
+            "gitCommit": "fe817226d35e630c0b88f1312807a8e0e64e2a00"
+          },
+          "mediaType": "application/vnd.git+commit"
+        }
+      ]
+    },
+    "runDetails": {
+      "builder": {
+        "id": "https://github.com/actions/runner/github-hosted"
+      },
+      "metadata": {
+        "invocationId": "https://github.com/sorane-dev/mark/actions/runs/50224935278",
+        "startedOn": "2026-12-18T04:28:39Z",
+        "finishedOn": "2026-12-18T04:33:12Z"
+      },
+      "byproducts": [
+        {
+          "name": "sbom.cdx.json",
+          "digest": {
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,44 @@
+catalog:
+  uuid: "9d5b1024-3e7b-4f88-9000-111111111111"
+  metadata:
+    title: Government Security Baseline Catalog
+    version: "2.1.0"
+    oscal-version: "1.1.2"
+    last-modified: "2026-11-15T09:00:00Z"
+  groups:
+    - id: ac
+      title: Access Control
+      controls:
+        - id: ac-1
+          title: Policy and Procedures
+          class: SP800-53
+          params:
+            - id: ac-1_prm_1
+              label: organization-defined personnel or roles
+          parts:
+            - id: ac-1_smt
+              name: statement
+              prose: Develop, document, and disseminate an access control policy and procedures.
+        - id: ac-2
+          title: Account Management
+          class: SP800-53
+          parts:
+            - id: ac-2_smt
+              name: statement
+              prose: Manage system accounts including creation, enabling, modification, and removal.
+          controls:
+            - id: ac-2.1
+              title: Automated System Account Management
+              parts:
+                - id: ac-2.1_smt
+                  name: statement
+                  prose: Support the management of system accounts using automated mechanisms.
+    - id: au
+      title: Audit and Accountability
+      controls:
+        - id: au-2
+          title: Event Logging
+          parts:
+            - id: au-2_smt
+              name: statement
+              prose: Identify the types of events that the system is capable of logging.

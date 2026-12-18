@@ -17,6 +17,7 @@ mod asyncapi;
 mod catalog;
 mod config;
 mod cron;
+mod csaf;
 mod csp;
 mod cyclonedx;
 mod decision;
@@ -34,9 +35,11 @@ mod law;
 mod metrics;
 mod nginx;
 mod openapi;
+mod oscal;
 mod robots;
 mod sarif;
 mod sitemap;
+mod slsa;
 mod spdx;
 mod systemd;
 mod table_schema;
@@ -261,6 +264,9 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "sarif" => sarif::render(source, attrs),
         "spdx" => spdx::render(source, attrs),
         "vex" => vex::render(source, attrs),
+        "oscal" => oscal::render(source, attrs),
+        "csaf" | "csaf-vex" => csaf::render(source, attrs),
+        "slsa" | "in-toto" | "intoto" => slsa::render(source, attrs),
         "har" => har::render(source, attrs, false),
         "http-exchange" => har::render(source, attrs, true),
         "jwt" => jwt::render_jwt(source, attrs),
@@ -288,6 +294,15 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "robots" | "robots-txt" => robots::render(source, attrs),
         "sitemap" => sitemap::render(source, attrs),
         _ => catalog::catalog(source, language, attrs),
+    }
+}
+
+pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
+    match lang {
+        "oscal" => oscal::summarize_plain_text(source),
+        "csaf" | "csaf-vex" => csaf::summarize_plain_text(source),
+        "slsa" | "in-toto" | "intoto" => slsa::summarize_plain_text(source),
+        _ => None,
     }
 }
 
@@ -782,4 +797,84 @@ pub(super) fn format_utc_epoch(secs: i64) -> String {
     let sec = rem % 60;
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{min:02}:{sec:02} UTC")
+}
+
+pub(super) fn str_at<'a>(mut val: &'a Value, path: &[&str]) -> &'a str {
+    for &key in path {
+        let Some(next) = val.get(key) else {
+            return "";
+        };
+        val = next;
+    }
+    val.as_str().map(str::trim).unwrap_or("")
+}
+
+pub(super) fn array_at<'a>(mut val: &'a Value, path: &[&str]) -> &'a [Value] {
+    for &key in path {
+        let Some(next) = val.get(key) else {
+            return &[];
+        };
+        val = next;
+    }
+    val.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+pub(super) fn first_nonempty<'a>(candidates: &[&'a str]) -> &'a str {
+    candidates
+        .iter()
+        .copied()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
+pub(super) fn format_digest_map(val: &Value) -> String {
+    let mut pairs: Vec<(&str, String)> = entries(val)
+        .filter_map(|(alg, digest)| {
+            let alg = alg.trim();
+            let raw = digest.as_str()?.trim();
+            if alg.is_empty() || raw.is_empty() {
+                return None;
+            }
+            let shown = if raw.chars().count() > 16 {
+                let mut prefix: String = raw.chars().take(12).collect();
+                prefix.push('…');
+                prefix
+            } else {
+                raw.to_owned()
+            };
+            Some((alg, shown))
+        })
+        .collect();
+    pairs.sort_unstable_by_key(|(alg, _)| *alg);
+    pairs
+        .into_iter()
+        .map(|(alg, d)| format!("{alg}:{d}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn push_finding(
+    findings: &mut Vec<AuditFinding>,
+    severity: Severity,
+    title: impl Into<String>,
+    subject: impl Into<String>,
+    detail: impl Into<String>,
+) {
+    findings.push(AuditFinding {
+        title: title.into(),
+        severity,
+        subject: subject.into(),
+        detail: detail.into(),
+    });
+}
+
+pub(super) fn text_entry(
+    name: impl Into<String>,
+    cells: impl IntoIterator<Item = String>,
+) -> Entry {
+    Entry {
+        name: name.into(),
+        cells: cells.into_iter().map(Cell::Text).collect(),
+    }
 }
