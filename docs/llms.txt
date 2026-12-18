@@ -12,4 +12,4 @@
 
 ## Guides
 
-- [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全137種のフェンスブロック、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
+- [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。

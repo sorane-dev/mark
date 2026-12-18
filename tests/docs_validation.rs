@@ -197,3 +197,98 @@ fn notation_guide_documents_every_registered_fence_language() {
         );
     }
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn v06_semantic_specs_showcase_validates_end_to_end() {
+    let root = repo_root();
+    let rel = "examples/v06-semantic-specs.md";
+    let src = fs::read_to_string(root.join(rel)).unwrap();
+    let opts = RenderOptions::default();
+
+    let doc = render(&src, &opts).unwrap();
+    assert!(
+        doc.diagnostics.is_empty(),
+        "unexpected render diagnostics in {rel}: {:?}",
+        doc.diagnostics
+    );
+    for expected in [
+        "デジタル申請手続モデル法",
+        "REQ-AUTH-01",
+        "申請手数料区分",
+        "authz.portal",
+        "POL-PORTAL-SUBMIT",
+        "住民登録オンライン申請フォーム",
+        "自治体オープンデータカタログ",
+        "オンライン申請ポータル DPIA",
+        "ocds-portal-001",
+        "モデル法 目的条項（日英対訳）",
+        "href=\"#law-art-1\"",
+        "href=\"#req-REQ-AUTH-01\"",
+        "href=\"#screen-FORM-RESIDENT\"",
+        "href=\"#dataset-DS-PERMITS\"",
+        "href=\"#ctrl-CTRL-KMS\"",
+        "href=\"#threat-THREAT-LEAK\"",
+        "href=\"#ref-ocds-portal-001\"",
+        "href=\"#ref-seg-purpose\"",
+    ] {
+        assert!(
+            doc.html.contains(expected),
+            "{rel} HTML missing {expected:?}"
+        );
+    }
+
+    let standalone = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args(["--no-config", "--standalone", rel])
+        .output()
+        .unwrap();
+    assert!(
+        standalone.status.success(),
+        "standalone failed on {rel}: {}",
+        String::from_utf8_lossy(&standalone.stderr)
+    );
+    let standalone_html = String::from_utf8(standalone.stdout).unwrap();
+    for expected in ["application/ld+json", "sorane-skip-link", "@page"] {
+        assert!(
+            standalone_html.contains(expected),
+            "{rel} standalone HTML missing {expected:?}"
+        );
+    }
+
+    let extracted = sorane_mark::extract_specs(&src, &opts).unwrap();
+    assert_eq!(
+        extracted.summary.error_specs, 0,
+        "extract_specs errors in {rel}: {:#?}",
+        extracted.specs
+    );
+    assert!(extracted.summary.parsed_specs >= 8);
+
+    let graph = sorane_mark::build_spec_graph(&[(rel, &src)], &opts).unwrap();
+    assert!(graph.nodes.iter().any(|n| n.defined));
+    assert!(!graph.edges.is_empty());
+
+    let verify = sorane_mark::verify_decision_tables(&src, &opts).unwrap();
+    assert!(verify.ok, "decision verification failed: {verify:#?}");
+    assert_eq!(verify.total_tests, 3);
+    assert_eq!(verify.tests_passed, 3);
+
+    let lint = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--no-config",
+            "--lint",
+            "--lint-profile",
+            "gov-accessible",
+            "--deny-warnings",
+            rel,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        lint.status.success(),
+        "{rel} failed gov-accessible lint:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lint.stdout),
+        String::from_utf8_lossy(&lint.stderr)
+    );
+}

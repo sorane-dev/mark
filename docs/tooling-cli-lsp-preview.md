@@ -184,7 +184,7 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
 
 | Profile (aliases) | Target domain | Rules added or escalated |
 | --- | --- | --- |
-| `gov-accessible` (`gov`) | Accessible government & technical docs | Escalates `missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `generic-link-text`, `empty-table-header`, `heading-level-skip`, `broken-fragment-link` to `error`; activates `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`). |
+| `gov-accessible` (`gov`) | Accessible government & technical docs | Escalates `missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `generic-link-text`, `empty-table-header`, `heading-level-skip`, `broken-fragment-link` to `error`; activates `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), `normative-ambiguity` (`warning`), `redundant-image-alt` (`warning`), `non-descriptive-heading` (`warning`). Opt-in `missing-table-caption` defaults to `off`. |
 | `agent-skill` (`skill`) | `SKILL.md` agent instruction files | Activates `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (`warning`, >500 lines), `skill-missing-heading` (`warning`); escalates `draft-marker` (`warning`) and runs `potential-secret` (`error`) regardless of `audience`. |
 | `madr` (`adr`) | Architecture Decision Records | Activates `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: expects `proposed`, `accepted`, `rejected`, `deprecated`, or `superseded`), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`). |
 
@@ -203,12 +203,42 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
 | `empty-link-text` | `error` | Markdown links with empty accessible text |
 | `generic-link-text` | `info` | Generic link text such as `here` or `こちら` |
 | `empty-table-header` | `warning` | Empty table header cells not covered by `colspan` / `vmerge` |
+| `redundant-image-alt` | `off` (`warning` in `gov-accessible`) | Placeholder or filename-only image `alt` text such as `image` or `chart.png` |
+| `non-descriptive-heading` | `off` (`warning` in `gov-accessible`) | Placeholder headings such as `Untitled`, `TBD`, or `...` |
+| `missing-table-caption` | `off` (opt-in) | Markdown tables missing a preceding `Table:` caption line |
+| `normative-ambiguity` | `off` (`warning` in `gov-accessible`) | Vague terms inside `:::requirement` blocks (Japanese/English) |
 | `draft-marker` | `warning` | Prose `TODO` / `FIXME` / `TBD` / `WIP` / `XXX` / `社内限` etc. in `external` editions |
 | `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions (all editions under `agent-skill`) |
 | `duplicate-policy-id` | `error` | Policy IDs defined more than once across the document or workspace |
 | `unresolved-policy-ref` | `error` | `@policy:ID` links and `policy-refs` entries with no matching policy definition |
 | `unresolved-include` | `warning` | `:::include` / `{{include:...}}` paths missing from host includes and workspace files |
 | `circular-include` | `error` | Cyclic include chains across workspace Markdown files |
+
+
+## Semantic specification tooling (IR, graph, FEEL, diff, law XML)
+
+```sh
+# Extract typed specification IR (sorane-mark/specs/v1) and omit JSON-LD in standalone HTML
+sorane-render --extract-specs-json docs/spec.md
+sorane-render --standalone --no-json-ld docs/spec.md > spec.html
+
+# Build a cross-document dependency graph (JSON, Mermaid, or SVG)
+sorane-render --spec-graph-json docs/
+sorane-render --spec-graph-mermaid docs/ > graph.mmd
+sorane-render --spec-graph-svg docs/ > graph.svg
+
+# Verify decision tables against FEEL static checks and linked test vectors
+sorane-render --verify-decisions-json docs/rules.md
+
+# Semantic diff between two revisions (JSON or Markdown; fail CI on breaking changes)
+sorane-render --diff --fail-on-breaking before.md after.md
+sorane-render --diff-markdown before.md after.md > diff.md
+
+# Convert legal provisions (YAML/JSON/XML or Markdown fence) and auto-generate amendment YAML
+sorane-render --export-law-xml egov law.md > law-egov.xml
+sorane-render --export-law-xml akoma-ntoso law.yaml > law-akn.xml
+sorane-render --law-amendment old-law.md new-law.yaml > amendment.yaml
+```
 
 
 ## Language server (`sorane-lsp`)
@@ -226,21 +256,23 @@ cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/d
 `initialize` / `workspace/didChangeConfiguration` (`settings.lint.profile`) /
 `workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
 roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
-(and policy catalog definitions) with live overlays for unsaved editor buffers and supports
+(including policy catalog definitions, `:::requirement` directives, and typed
+specification entities) with live overlays for unsaved editor buffers and supports
 incremental `textDocument/didChange` (UTF-16 range splicing). It provides
 workspace-aware `publishDiagnostics`, nested `documentSymbol` outlines, workspace-wide
 `workspace/symbol` search, same-file and cross-file `completion` (`#` headings/labels,
-`@` / `@policy:` cross-references, `policy-refs` fence bodies, `:::include` / `{{include:...}}`
+`@` / `@policy:` cross-references, `[[prefix:id]]` typed specification entity references,
+`policy-refs` fence bodies, `:::include` / `{{include:...}}`
 paths, `:::only` / `:::exclude` target directives, `:::` layout/edition directive names,
 `[[term:` glossary entries, `[[` / `[[note#` workspace notes, `](` / `](path#` relative links,
 `[@` citations, `{{` front-matter variables, ```` ``` ```` fence languages including
 `policy`/`sheet` variants and code/spec fence attributes), `definition`, `references`
-(policy IDs, explicit headings/cross-refs, variables, and includes), `prepareRename` / `rename`
-across workspace files (policy IDs, explicit heading/label IDs, and front-matter variable keys),
+(policy IDs, typed specification entities, explicit headings/cross-refs, variables, and includes), `prepareRename` / `rename`
+across workspace files (policy IDs, typed specification entity IDs, explicit heading/label IDs, and front-matter variable keys),
 `inlayHint` (resolved `{{vars}}` values, `@policy:ID` titles, include titles, and inactive profile
 indicators), `documentLink` (clickable includes, relative links, and wiki links), `foldingRange`
 (front matter, fenced blocks, containers, and heading sections), `hover` across workspace files,
-policy cards, includes, publication/layout directives, and fence headers, and
+policy cards, typed specification entities, includes, publication/layout directives, and fence headers, and
 `textDocument/codeAction` (`quickfix`) edits for lint issues (`heading-level-skip`,
 `duplicate-heading`, `broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
 `missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).

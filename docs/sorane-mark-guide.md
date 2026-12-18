@@ -1,6 +1,6 @@
 ---
 title: soraneMark 記法完全ガイド
-description: CommonMark/GFM 基盤から日本語組版、エディション制御、全137種のフェンスブロック、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
+description: CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
 lang: ja
 section: Guides
 ---
@@ -170,6 +170,7 @@ AI 検索インデックスには含めない補足装飾です。
 - **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`、およびフェンス `math` / `latex` / `tex`（MyST の `:::{math}` 含む）を `math-core` によりネイティブ MathML へ変換します。不正な数式はソースを安全に表示し `invalid_math` 診断を出します。
 - **相互参照と自動採番**: 段落末尾または見出しに `{#fig:arch}`・`{#tbl:rates}`・`{#eq:mass}`・`{#sec:intro}` のプレフィックス付きラベルを付与すると、種別ごとの連番が付与され、本文中の `@fig:arch`・`@tbl:rates`・`@eq:mass`・`@sec:intro` から前方参照も含めて自動リンクされます。出力ラベル言語はフロントマター `lang: ja` / `lang: en` で明示するか、省略時は選択本文中の仮名・漢字有無から自動判定します。
 - **ポリシー ID 参照**: 後述の `policy` / `policy-list` フェンスで定義したポリシーは `@policy:POL-01` 構文で同一ファイルおよびワークスペース横断で参照できます。
+- **型付きエンティティ相互参照 (`[[prefix:id]]`)**: `[[law:art-1]]`・`[[req:REQ-01]]`・`[[ctrl:CTRL-01]]`・`[[op:createOrder]]`・`[[wf:checkout]]`・`[[rule:authz.allow]]`・`[[decision:fee-table]]`・`[[screen:FORM-01]]`・`[[dataset:DS-01]]`・`[[threat:THREAT-01]]`・`[[ref:ocds-001]]` 形式で、`:::requirement` や各種仕様ブロックの決定論的アンカーへリンクし、ワークスペース Lint・依存グラフ・LSP 補完/定義ジャンプ/リネームと連動します。
 
 ### 4.3 用語リンク・Obsidian Wiki リンク・学術引用
 
@@ -267,7 +268,7 @@ soraneMark はドキュメント内の既存コードサンプルを不用意に
 
 ## 7. フェンスブロック完全カタログ
 
-soraneMark がレジストリに登録する全 137 種の正規フェンスエントリ（および主要別名・サブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
+soraneMark がレジストリに登録する全 144 種の正規フェンスエントリ（および主要別名・サブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
 
 ### 7.1 図表・チャート・アーキテクチャ・トレース
 
@@ -461,7 +462,7 @@ preserve_speaker_notes = true
 
 | ツール / 利用形態 | 代表的な起動・呼び出し例 | 主な機能 |
 | --- | --- | --- |
-| `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
+| `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML（JSON-LD・`@page`・スキップリンク）、`--extract-specs-json`、`--spec-graph-*`、`--verify-decisions-json`、`--diff` / `--diff-markdown` / `--fail-on-breaking`、`--export-law-xml` / `--law-amendment`、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
 | `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch docs/sorane-mark-guide.md` | ライブリロード、Audience/Target 切替、`Accept: text/markdown` 応答 |
-| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 184 種フェンス補完・ホバー、`@policy:` / 変数定義ジャンプとリネーム、QuickFix |
-| WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `generate_llms_txt`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |
+| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 197 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、QuickFix |
+| WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `extract_specs_json`, `build_spec_graph_json`, `verify_decision_tables_json`, `diff_specs_json`, `export_law_xml`, `diff_laws_to_amendment_yaml`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |
