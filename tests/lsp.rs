@@ -500,7 +500,7 @@ fn lsp_workspace_cross_file_navigation_symbols_and_code_actions() {
     );
     assert_eq!(
         init_resp["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
-        json!(["quickfix"])
+        json!(["quickfix", "source.fixAll", "source.fixAll.soraneMark"])
     );
     send_msg(
         &mut writer,

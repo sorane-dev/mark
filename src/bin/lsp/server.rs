@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod commands;
 mod completions;
 mod diagnostics;
 mod hover_def;
@@ -12,12 +13,12 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sorane_mark::{Audience, LintOptions, RenderOptions};
+use sorane_mark::{Audience, LintOptions, MemoryFenceCache, RenderOptions};
 
 use super::{
-    actions,
+    actions, codelens,
     helpers::*,
-    navigation, symbols,
+    navigation, semantic_tokens, symbols,
     utf16::{Range, Utf16Index},
     workspace::{WorkspaceDoc, WorkspaceIndex},
 };
@@ -40,6 +41,12 @@ pub(crate) struct Server {
     startup: StartupConfig,
     documents: HashMap<String, String>,
     workspace: WorkspaceIndex,
+    active_profile: Option<String>,
+    config_root: Option<PathBuf>,
+    available_profiles: Vec<String>,
+    configured_vars_paths: Vec<PathBuf>,
+    configured_include_dir: Option<PathBuf>,
+    preview_cache: MemoryFenceCache,
     shutting_down: bool,
     pub(crate) exit_code: Option<ExitCode>,
 }
@@ -55,24 +62,33 @@ impl Server {
         lint_options: LintOptions,
         startup: StartupConfig,
     ) -> Self {
+        let active_profile = startup.profile.clone();
         Self {
             render_options,
             lint_options,
             startup,
             documents: HashMap::new(),
             workspace: WorkspaceIndex::new(),
+            active_profile,
+            config_root: None,
+            available_profiles: Vec::new(),
+            configured_vars_paths: Vec::new(),
+            configured_include_dir: None,
+            preview_cache: MemoryFenceCache::with_max_entries(256),
             shutting_down: false,
             exit_code: None,
         }
     }
 
-    fn load_workspace_config(&mut self, root: &std::path::Path) {
+    fn load_workspace_config(&mut self, root: &std::path::Path, profile_override: Option<&str>) {
+        self.config_root = Some(root.to_path_buf());
         let base_cfg = match crate::cli_support::project_config::load_project_config(
             None, false, root,
         ) {
             Ok(Some(cfg)) => cfg,
             Ok(None) => {
-                if let Some(ref profile) = self.startup.profile {
+                self.available_profiles.clear();
+                if let Some(profile) = profile_override {
                     eprintln!(
                         "sorane-lsp: warning: --profile '{profile}' requires a sorane-mark.toml configuration file"
                     );
@@ -84,13 +100,28 @@ impl Server {
                 return;
             }
         };
-        let loaded = match base_cfg.apply_profile(self.startup.profile.as_deref()) {
+        let mut profiles: Vec<String> = base_cfg.config.profiles.keys().cloned().collect();
+        profiles.sort();
+        self.available_profiles = profiles;
+        let loaded = match base_cfg.apply_profile(profile_override) {
             Ok(cfg) => cfg,
             Err(err) => {
                 eprintln!("sorane-lsp: warning: failed to resolve profile: {err}");
                 return;
             }
         };
+        self.active_profile = profile_override.map(str::to_owned);
+        self.configured_vars_paths = loaded
+            .config
+            .vars_files
+            .iter()
+            .filter_map(|raw| loaded.resolve_confined_path(raw).ok())
+            .collect();
+        self.configured_include_dir = loaded
+            .config
+            .include_dir
+            .as_deref()
+            .and_then(|raw| loaded.resolve_confined_path(raw).ok());
         let mut options = crate::cli_support::options::assemble_render_options_with_warnings(
             self.startup.cli_options.clone(),
             Some(&loaded),
@@ -155,7 +186,10 @@ impl Server {
             "initialize" => {
                 let roots = extract_initialize_roots(&params);
                 if self.startup.allow_workspace_config && !roots.is_empty() {
-                    self.load_workspace_config(&roots[0]);
+                    let profile = self.active_profile.clone();
+                    self.load_workspace_config(&roots[0], profile.as_deref());
+                } else if !roots.is_empty() {
+                    self.config_root = Some(roots[0].clone());
                 }
                 if let Some(init_opts) = params.get("initializationOptions") {
                     self.apply_settings(init_opts);
@@ -185,8 +219,24 @@ impl Server {
                         "foldingRangeProvider": true,
                         "inlayHintProvider": true,
                         "hoverProvider": true,
+                        "semanticTokensProvider": {
+                            "legend": semantic_tokens::legend(),
+                            "full": true,
+                            "range": false
+                        },
+                        "codeLensProvider": {
+                            "resolveProvider": false
+                        },
                         "codeActionProvider": {
-                            "codeActionKinds": ["quickfix"]
+                            "codeActionKinds": ["quickfix", "source.fixAll", "source.fixAll.soraneMark"]
+                        },
+                        "executeCommandProvider": {
+                            "commands": [
+                                "sorane.fixAll",
+                                "sorane.setProfile",
+                                "sorane.verifyDecisions",
+                                "sorane.specGraph"
+                            ]
                         }
                     },
                     "serverInfo": {
@@ -535,6 +585,90 @@ impl Server {
                 let ranges = navigation::folding_ranges(&self.documents, uri);
                 respond(id, json!(ranges))
             }
+            "textDocument/semanticTokens/full" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let tokens = semantic_tokens::semantic_tokens_full(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    &self.render_options,
+                );
+                respond(id, tokens)
+            }
+            "textDocument/codeLens" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let lenses = codelens::code_lenses(
+                    &self.documents,
+                    &self.workspace,
+                    uri,
+                    &self.render_options,
+                );
+                respond(id, json!(lenses))
+            }
+            "workspace/didChangeWatchedFiles" => {
+                let mut reload_config = false;
+                let mut changed = false;
+                if let Some(changes) = params.get("changes").and_then(Value::as_array) {
+                    for entry in changes {
+                        let Some(uri) = entry.get("uri").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let change_type = entry.get("type").and_then(Value::as_u64).unwrap_or(2);
+                        if is_config_or_data_uri(
+                            uri,
+                            &self.configured_vars_paths,
+                            self.configured_include_dir.as_deref(),
+                        ) {
+                            reload_config = true;
+                            continue;
+                        }
+                        if self.workspace.handle_watched_file_change(
+                            uri,
+                            change_type,
+                            &self.documents,
+                            &self.render_options,
+                        ) {
+                            changed = true;
+                        }
+                    }
+                }
+                if reload_config
+                    && let Some(root) = self
+                        .config_root
+                        .clone()
+                        .or_else(|| self.workspace.roots().first().cloned())
+                {
+                    let active = self.active_profile.clone();
+                    self.load_workspace_config(&root, active.as_deref());
+                    self.workspace.reanalyze_all(&self.render_options);
+                    changed = true;
+                }
+                if changed {
+                    self.documents
+                        .iter()
+                        .map(|(uri, text)| self.publish_diagnostics(uri, text))
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            "workspace/executeCommand" => self.execute_command(id, &params),
+            "sorane/renderPreview" => self.handle_render_preview(id, &params),
+            "sorane/setProfile" => self.handle_set_profile(id, &params),
+            "sorane/listProfiles" => self.handle_list_profiles(id),
+            "sorane/specGraph" => self.handle_spec_graph(id, &params),
             _ => {
                 if let Some(id) = id {
                     vec![json!({
@@ -580,6 +714,9 @@ impl Server {
             preserve_speaker_notes: Option<bool>,
             vars: Option<BTreeMap<String, Value>>,
             includes: Option<BTreeMap<String, String>>,
+            emit_source_lines: Option<bool>,
+            footnotes: Option<sorane_mark::FootnoteMode>,
+            sectionize: Option<bool>,
         }
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
@@ -643,6 +780,15 @@ impl Server {
                     if let Some(includes) = patch.includes {
                         self.render_options.includes.extend(includes);
                     }
+                    if let Some(emit_source_lines) = patch.emit_source_lines {
+                        self.render_options.emit_source_lines = emit_source_lines;
+                    }
+                    if let Some(footnotes) = patch.footnotes {
+                        self.render_options.footnotes = footnotes;
+                    }
+                    if let Some(sectionize) = patch.sectionize {
+                        self.render_options.sectionize = sectionize;
+                    }
                 }
                 if let Some(lint_patch) = settings.lint {
                     if let Some(profile) = lint_patch.profile {
@@ -667,4 +813,31 @@ impl Server {
             }
         }
     }
+}
+
+fn is_config_or_data_uri(
+    uri: &str,
+    vars_paths: &[PathBuf],
+    include_dir: Option<&std::path::Path>,
+) -> bool {
+    if uri.ends_with("/sorane-mark.toml")
+        || uri.ends_with("/.sorane-mark.toml")
+        || uri.ends_with("\\sorane-mark.toml")
+        || uri.ends_with("\\.sorane-mark.toml")
+    {
+        return true;
+    }
+    let Some(path) = super::workspace::uri_to_path(uri) else {
+        return false;
+    };
+    let norm = super::workspace::normalize_lexical(&path);
+    if vars_paths.iter().any(|vp| vp == &norm) {
+        return true;
+    }
+    if let Some(inc_dir) = include_dir
+        && norm.starts_with(inc_dir)
+    {
+        return true;
+    }
+    false
 }

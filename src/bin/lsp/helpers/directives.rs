@@ -356,6 +356,12 @@ pub(in crate::lsp) fn directive_hover_at(
         "align" => {
             "**Alignment container (`:::align`)**\n\nSets block alignment (`left`, `center`, or `right`)."
         }
+        "pagebreak" => {
+            "**Page break (`:::pagebreak`)**\n\nEmits an explicit page break for CSS Paged Media / Vivliostyle (optional: `right` / `recto` or `left` / `verso`)."
+        }
+        "page" => {
+            "**Named page container (`:::page <name>`)**\n\nAssigns a CSS named `page` (such as `landscape`, `portrait`, `wide`, `cover`, or `colophon`) for paged typesetting."
+        }
         "details" => {
             "**Collapsible disclosure (`:::details`)**\n\nRenders a `<details><summary>` disclosure block (content remains in HTML/searchable)."
         }

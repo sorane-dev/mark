@@ -39,6 +39,8 @@ fn parse_args_supports_theme_and_tokens() {
         parsed,
         ParsedArgs::Run(CliArgs {
             watch: true,
+            editor_sync: false,
+            workspace_dir: None,
             launch: false,
             highlight: true,
             input: PathBuf::from("doc.md"),
@@ -71,6 +73,8 @@ fn parse_args_supports_theme_and_tokens() {
         dtcg,
         ParsedArgs::Run(CliArgs {
             watch: false,
+            editor_sync: false,
+            workspace_dir: None,
             launch: true,
             highlight: false,
             input: PathBuf::from("note.md"),
@@ -114,6 +118,8 @@ fn parse_args_supports_single_source_flags_and_validation() {
         parsed,
         ParsedArgs::Run(CliArgs {
             watch: false,
+            editor_sync: false,
+            workspace_dir: None,
             launch: true,
             highlight: false,
             input: PathBuf::from("guide.md"),
@@ -138,6 +144,86 @@ fn parse_args_supports_single_source_flags_and_validation() {
         .is_err()
     );
     assert!(parse_args(os_args(&["--profile", "   ", "doc.md"]), None).is_err());
+}
+
+#[test]
+fn parse_args_and_sync_confinement_and_overlay() {
+    let parsed = parse_args(
+        os_args(&["--workspace", "docs", "--no-open", "docs/index.md"]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        parsed,
+        ParsedArgs::Run(CliArgs {
+            watch: false,
+            editor_sync: true,
+            workspace_dir: Some(PathBuf::from("docs")),
+            launch: false,
+            highlight: false,
+            input: PathBuf::from("docs/index.md"),
+            config_file: None,
+            no_config: false,
+            profile: None,
+            targets: Vec::new(),
+            vars_files: Vec::new(),
+            include_dir: None,
+            cache_dir: None,
+            no_cache: false,
+            options_file: None,
+            theme_file: None,
+            token_file: None,
+        })
+    );
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir().join(format!("sorane-preview-sync-{stamp}"));
+    let outside = env::temp_dir().join(format!("sorane-preview-outside-{stamp}.md"));
+    fs::create_dir_all(&root).unwrap();
+    let inside = root.join("doc.md");
+    fs::write(&inside, "# Inside\n").unwrap();
+    fs::write(&outside, "# Outside\n").unwrap();
+    let root_canon = fs::canonicalize(&root).unwrap();
+
+    assert!(super::resolve_sync_path_for_test(&root_canon, "doc.md").is_ok());
+    assert!(super::resolve_sync_path_for_test(&root_canon, outside.to_str().unwrap()).is_err());
+    let rel_escape = format!("../sorane-preview-outside-{stamp}.md");
+    assert!(super::resolve_sync_path_for_test(&root_canon, &rel_escape).is_err());
+
+    let mut snap = Snapshot::new();
+    snap.update_from_overlay(
+        &inside,
+        "# Unsaved\n\nBody text.\n",
+        None,
+        &RenderOptions::default(),
+        &LoadedTheme::None,
+    );
+    assert!(
+        snap.json.contains("data-source-line=\\\"1\\\""),
+        "{}",
+        snap.json
+    );
+    assert!(
+        snap.json.contains("data-source-line=\\\"3\\\""),
+        "{}",
+        snap.json
+    );
+    assert!(snap.json.contains("Unsaved"), "{}", snap.json);
+
+    let page = build_page_html_mode(
+        false,
+        true,
+        "nonce123",
+        crate::cli_support::theme::LoadedThemeRef::None,
+    );
+    assert!(page.contains("const editorSync = true;"));
+    assert!(page.contains("new EventSource(\"events\")"));
+
+    let _ = fs::remove_file(&outside);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

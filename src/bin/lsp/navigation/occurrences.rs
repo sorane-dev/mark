@@ -12,7 +12,9 @@ use super::{
     scan::{CROSSREF_TOKEN, VAR_TOKEN, in_ranges, inline_code_ranges},
 };
 
-pub(super) fn collect_policy_occurrences(text: &str) -> Vec<(String, usize, usize, bool)> {
+pub(in super::super) fn collect_policy_occurrences(
+    text: &str,
+) -> Vec<(String, usize, usize, bool)> {
     let mut out = Vec::new();
     let mut fence: Option<(u8, usize, &str)> = None;
     let mut offset = 0usize;

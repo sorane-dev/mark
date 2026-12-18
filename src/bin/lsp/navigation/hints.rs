@@ -73,47 +73,9 @@ pub(in super::super) fn inlay_hints(
             .or_else(|| local_policies.get(id).map(|t| (*t).to_owned()))
     };
 
-    let active_targets: Vec<String> = if !render_options.targets.is_empty() {
-        render_options
-            .targets
-            .iter()
-            .map(|t| t.trim().to_ascii_lowercase())
-            .collect()
-    } else if let Some(val) = analysis
-        .as_ref()
-        .and_then(|a| a.metadata.as_ref())
-        .and_then(|m| m.values.get("targets").or_else(|| m.values.get("target")))
-    {
-        match val {
-            Value::Array(arr) => arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|s| s.trim().to_ascii_lowercase())
-                .collect(),
-            Value::String(s) => s
-                .split(',')
-                .map(|p| p.trim().to_ascii_lowercase())
-                .filter(|p| !p.is_empty())
-                .collect(),
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
-    let active_audience = render_options.audience.or_else(|| {
-        analysis
-            .as_ref()
-            .and_then(|a| a.metadata.as_ref())
-            .and_then(|m| m.values.get("audience"))
-            .and_then(Value::as_str)
-            .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
-                "internal" | "社内" => Some(Audience::Internal),
-                "external" | "public" | "client" | "customer" | "社外" | "公開" => {
-                    Some(Audience::External)
-                }
-                _ => None,
-            })
-    });
+    let edition = resolve_active_edition(analysis, render_options);
+    let active_targets = edition.targets;
+    let active_audience = edition.audience;
 
     let mut hints = Vec::new();
     let mut fence: Option<(u8, usize, &str)> = None;
@@ -251,7 +213,58 @@ fn truncate_hint(value: &str, max_chars: usize) -> String {
     format!("{prefix}…")
 }
 
-fn is_omitted_directive(
+pub(in super::super) struct ActiveEdition {
+    pub(in super::super) targets: Vec<String>,
+    pub(in super::super) audience: Option<Audience>,
+}
+
+pub(in super::super) fn resolve_active_edition(
+    analysis: Option<&sorane_mark::DocumentAnalysis>,
+    render_options: &RenderOptions,
+) -> ActiveEdition {
+    let targets = if !render_options.targets.is_empty() {
+        render_options
+            .targets
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .collect()
+    } else if let Some(val) = analysis
+        .and_then(|a| a.metadata.as_ref())
+        .and_then(|m| m.values.get("targets").or_else(|| m.values.get("target")))
+    {
+        match val {
+            Value::Array(arr) => arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect(),
+            Value::String(s) => s
+                .split(',')
+                .map(|p| p.trim().to_ascii_lowercase())
+                .filter(|p| !p.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    let audience = render_options.audience.or_else(|| {
+        analysis
+            .and_then(|a| a.metadata.as_ref())
+            .and_then(|m| m.values.get("audience"))
+            .and_then(Value::as_str)
+            .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
+                "internal" | "社内" => Some(Audience::Internal),
+                "external" | "public" | "client" | "customer" | "社外" | "公開" => {
+                    Some(Audience::External)
+                }
+                _ => None,
+            })
+    });
+    ActiveEdition { targets, audience }
+}
+
+pub(in super::super) fn is_omitted_directive(
     info: &str,
     active_targets: &[String],
     active_audience: Option<Audience>,

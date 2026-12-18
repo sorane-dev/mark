@@ -20,24 +20,21 @@ pub(crate) fn code_actions(
     cached_analysis: Option<&DocumentAnalysis>,
     cached_index: Option<&Utf16Index<'_>>,
 ) -> Vec<Value> {
-    if let Some(kinds) = only
-        && !kinds
+    let wants_quickfix = match only {
+        None => true,
+        Some(kinds) => kinds
             .iter()
-            .any(|k| k == "quickfix" || k.starts_with("quickfix.") || k.is_empty())
-    {
+            .any(|k| k == "quickfix" || k.starts_with("quickfix.") || k.is_empty()),
+    };
+    let wants_fix_all = match only {
+        None => false,
+        Some(kinds) => kinds.iter().any(|k| {
+            k == "source" || k == "source.fixAll" || k == "source.fixAll.soraneMark" || k.is_empty()
+        }),
+    };
+    if !wants_quickfix && !wants_fix_all {
         return Vec::new();
     }
-    let Ok(report) = lint(text, render_options, lint_options) else {
-        return Vec::new();
-    };
-    let owned_analysis;
-    let analysis = match cached_analysis {
-        Some(a) => Some(a),
-        None => {
-            owned_analysis = analyze(text, render_options).ok();
-            owned_analysis.as_ref()
-        }
-    };
     let owned_index;
     let index = match cached_index {
         Some(idx) => idx,
@@ -48,13 +45,48 @@ pub(crate) fn code_actions(
     };
     let mut actions = Vec::new();
 
-    for issue in &report.issues {
-        let diag_range = index.diagnostic_range(issue.start, issue.end);
-        if !ranges_overlap(diag_range, requested_range) {
-            continue;
+    if wants_quickfix && let Ok(report) = lint(text, render_options, lint_options) {
+        let owned_analysis;
+        let analysis = match cached_analysis {
+            Some(a) => Some(a),
+            None => {
+                owned_analysis = analyze(text, render_options).ok();
+                owned_analysis.as_ref()
+            }
+        };
+        for issue in &report.issues {
+            let diag_range = index.diagnostic_range(issue.start, issue.end);
+            if !ranges_overlap(diag_range, requested_range) {
+                continue;
+            }
+            let diag = issue_to_diagnostic(issue, diag_range);
+            collect_issue_actions(uri, text, analysis, issue, &diag, index, &mut actions);
         }
-        let diag = issue_to_diagnostic(issue, diag_range);
-        collect_issue_actions(uri, text, analysis, issue, &diag, index, &mut actions);
+    }
+
+    if wants_fix_all
+        && let Ok(fixed) = sorane_mark::fix_lint(text, render_options, lint_options)
+        && !fixed.applied.is_empty()
+        && fixed.source != text
+    {
+        let n = fixed.applied.len();
+        let plural = if n == 1 { "" } else { "es" };
+        let end = index.byte_to_position(text.len());
+        actions.push(json!({
+            "title": format!("Fix all soraneMark lint issues ({n} fix{plural})"),
+            "kind": "source.fixAll.soraneMark",
+            "edit": {
+                "changes": {
+                    uri: [{
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": end
+                        },
+                        "newText": fixed.source
+                    }]
+                }
+            }
+        }));
     }
 
     actions

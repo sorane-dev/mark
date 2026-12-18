@@ -7,11 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sorane_mark::{AiMarkdownOptions, ChunkOptions, LlmsOptions, PreviewFormat, RenderOptions};
+use sorane_mark::{
+    AiMarkdownOptions, ChunkOptions, LlmsOptions, PreviewFormat, RenderOptions, StandaloneOptions,
+    TypstExportOptions, WritingMode,
+};
 
 use crate::cli_support::{CliResult, options};
 
-pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 pub(super) struct CliArgs {
     pub(super) json: bool,
@@ -50,6 +53,23 @@ pub(super) struct CliArgs {
     pub(super) standalone: bool,
     pub(super) no_print_styles: bool,
     pub(super) no_json_ld: bool,
+    pub(super) page_size: Option<String>,
+    pub(super) page_margin: Option<String>,
+    pub(super) writing_mode: Option<WritingMode>,
+    pub(super) spread: bool,
+    pub(super) no_print_link_urls: bool,
+    pub(super) target_counter_pages: bool,
+    pub(super) no_layout_styles: bool,
+    pub(super) no_embed_base_css: bool,
+    pub(super) css_layer: bool,
+    pub(super) stylesheets: Vec<String>,
+    pub(super) title_page: bool,
+    pub(super) inline_footnotes: bool,
+    pub(super) sectionize: bool,
+    pub(super) vivliostyle: bool,
+    pub(super) typst: bool,
+    pub(super) typst_paper: Option<String>,
+    pub(super) no_preamble: bool,
     pub(super) config_file: Option<PathBuf>,
     pub(super) no_config: bool,
     pub(super) profile: Option<String>,
@@ -67,6 +87,7 @@ pub(super) struct CliArgs {
     pub(super) cli_options: Option<RenderOptions>,
     pub(super) has_options: bool,
     pub(super) highlight: bool,
+    pub(super) source_lines: bool,
     pub(super) cli_targets: Vec<String>,
     pub(super) vars_files: Vec<PathBuf>,
     pub(super) include_dir: Option<PathBuf>,
@@ -76,6 +97,7 @@ pub(super) struct CliArgs {
     pub(super) token_file: Option<(bool, PathBuf)>,
     pub(super) out_dir: Option<PathBuf>,
     pub(super) jobs: Option<usize>,
+    pub(super) schema: Option<sorane_mark::SchemaTarget>,
     pub(super) inputs: Vec<OsString>,
 }
 
@@ -172,6 +194,75 @@ impl CliArgs {
         opts
     }
 
+    pub(super) fn has_paged_media_flag(&self) -> bool {
+        self.page_size.is_some()
+            || self.page_margin.is_some()
+            || self.writing_mode.is_some()
+            || self.spread
+            || self.no_print_link_urls
+            || self.target_counter_pages
+            || self.no_layout_styles
+            || self.no_embed_base_css
+            || self.css_layer
+            || !self.stylesheets.is_empty()
+            || self.title_page
+    }
+
+    pub(super) fn standalone_options(&self, base: &StandaloneOptions) -> StandaloneOptions {
+        let mut opts = base.clone();
+        if self.no_print_styles {
+            opts.print_styles = false;
+        }
+        if self.no_json_ld {
+            opts.embed_json_ld = false;
+        }
+        if let Some(ref size) = self.page_size {
+            opts.page_size = Some(size.clone());
+        }
+        if let Some(ref margin) = self.page_margin {
+            opts.page_margin = Some(margin.clone());
+        }
+        if let Some(mode) = self.writing_mode {
+            opts.writing_mode = mode;
+        }
+        if self.spread {
+            opts.spread = true;
+        }
+        if self.no_print_link_urls {
+            opts.print_link_urls = false;
+        }
+        if self.target_counter_pages {
+            opts.target_counter_pages = true;
+        }
+        if self.no_layout_styles {
+            opts.layout_styles = false;
+        }
+        if self.no_embed_base_css {
+            opts.embed_base_css = false;
+        }
+        if self.css_layer {
+            opts.css_layer = true;
+        }
+        if !self.stylesheets.is_empty() {
+            opts.stylesheets.extend(self.stylesheets.iter().cloned());
+        }
+        if self.title_page {
+            opts.include_title_page = true;
+        }
+        if self.inline_footnotes {
+            opts.paged_footnotes_css = true;
+        }
+        opts
+    }
+
+    pub(super) fn typst_options(&self) -> TypstExportOptions {
+        TypstExportOptions {
+            include_preamble: !self.no_preamble,
+            paper: self.typst_paper.clone(),
+            ..TypstExportOptions::default()
+        }
+    }
+
     pub(super) fn validate_pre_config(&self) -> CliResult<()> {
         if self.diff_json && self.diff_markdown {
             return Err("pass either --diff or --diff-markdown".into());
@@ -254,6 +345,7 @@ impl CliArgs {
                 || spec_graph_any
                 || chunks_any
                 || self.resolved_markdown
+                || self.typst
                 || pure_ai_or_llms
                 || self.trace_targets.is_some())
         {
@@ -339,11 +431,23 @@ impl CliArgs {
         if self.llms_txt && self.llms_full_txt && self.out_dir.is_none() {
             return Err("--llms-txt and --llms-full-txt together require --out-dir DIR".into());
         }
-        if self.no_print_styles && !self.standalone {
-            return Err("--no-print-styles requires --standalone".into());
+        if self.no_print_styles && !self.standalone && !self.vivliostyle {
+            return Err("--no-print-styles requires --standalone or --vivliostyle".into());
         }
-        if self.no_json_ld && !self.standalone {
-            return Err("--no-json-ld requires --standalone".into());
+        if self.no_json_ld && !self.standalone && !self.vivliostyle {
+            return Err("--no-json-ld requires --standalone or --vivliostyle".into());
+        }
+        if self.has_paged_media_flag() && !self.standalone && !self.vivliostyle {
+            return Err(
+                "paged-media flags (--page-size, --page-margin, --writing-mode, --spread, --no-print-link-urls, --target-counter-pages, --no-layout-styles, --no-embed-base-css, --css-layer, --stylesheet, --title-page) require --standalone or --vivliostyle"
+                    .into(),
+            );
+        }
+        if self.vivliostyle && self.out_dir.is_none() {
+            return Err("--vivliostyle / --webpub requires --out-dir DIR".into());
+        }
+        if (self.typst_paper.is_some() || self.no_preamble) && !self.typst {
+            return Err("--typst-paper and --no-preamble require --typst".into());
         }
         if self.out_dir.is_some()
             && (linting
@@ -358,7 +462,7 @@ impl CliArgs {
                 || self.json)
         {
             return Err(
-                "--out-dir applies to --standalone, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
+                "--out-dir applies to --standalone, --vivliostyle, --typst, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
                     .into(),
             );
         }
@@ -410,6 +514,8 @@ impl CliArgs {
             || self.resolved_markdown
             || self.ai_export_any()
             || self.standalone
+            || self.vivliostyle
+            || self.typst
             || self.linting()
             || self.json
             || self.has_cli_theme()
@@ -612,6 +718,55 @@ impl CliArgs {
                     .into(),
             );
         }
+        if self.vivliostyle
+            && (self.typst
+                || linting
+                || chunks_any
+                || self.ai_markdown
+                || self.resolved_markdown
+                || self.extract_specs_json
+                || spec_graph_any
+                || self.json
+                || self.format.is_some()
+                || self.fences_json
+                || self.select_json
+                || self.analyze_json
+                || self.verify_decisions_json
+                || self.diff_any()
+                || self.law_amendment
+                || self.export_law_xml.is_some())
+        {
+            return Err(
+                "--vivliostyle / --webpub cannot be combined with --typst, --lint*, --chunks-*, --ai-markdown, --resolved-markdown, --extract-specs-json, --spec-graph-*, --json, --format, --fences-json, --select-json, --analyze-json, --verify-decisions-json, --diff*, --law-amendment, or --export-law-xml"
+                    .into(),
+            );
+        }
+        if self.typst
+            && (self.standalone
+                || self.vivliostyle
+                || linting
+                || chunks_any
+                || self.ai_markdown
+                || self.resolved_markdown
+                || llms_any
+                || self.md_mirrors
+                || self.extract_specs_json
+                || spec_graph_any
+                || self.json
+                || self.format.is_some()
+                || self.fences_json
+                || self.select_json
+                || self.analyze_json
+                || self.verify_decisions_json
+                || self.diff_any()
+                || self.law_amendment
+                || self.export_law_xml.is_some())
+        {
+            return Err(
+                "--typst cannot be combined with --standalone, --vivliostyle, --lint*, --chunks-*, --ai-markdown, --resolved-markdown, --llms-*, --md-mirrors, --extract-specs-json, --spec-graph-*, --json, --format, --fences-json, --select-json, --analyze-json, --verify-decisions-json, --diff*, --law-amendment, or --export-law-xml"
+                    .into(),
+            );
+        }
         if linting
             && (self.format.is_some() || self.fences_json || self.json || has_theme || llms_any)
         {
@@ -639,7 +794,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --diff|--diff-markdown [--fail-on-breaking] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] BEFORE.md AFTER.md\n       sorane-render --law-amendment [--config FILE | --no-config] [--profile NAME] [--options FILE] BEFORE AFTER\n       sorane-render --export-law-xml egov|akoma-ntoso [--config FILE | --no-config] [--profile NAME] [--options FILE] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--spread] [--no-print-link-urls] [--target-counter-pages] [--no-layout-styles] [--no-embed-base-css] [--css-layer] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--highlight] [--source-lines] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --vivliostyle|--webpub --out-dir DIR [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--spread] [--no-print-link-urls] [--target-counter-pages] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--config FILE | --no-config] [--profile NAME] [--theme auto|light|dark|FILE] [--jobs N] [FILE|DIR ...]\n       sorane-render --typst [--typst-paper PAPER] [--no-preamble] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --schema config|options|lint\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --diff|--diff-markdown [--fail-on-breaking] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] BEFORE.md AFTER.md\n       sorane-render --law-amendment [--config FILE | --no-config] [--profile NAME] [--options FILE] BEFORE AFTER\n       sorane-render --export-law-xml egov|akoma-ntoso [--config FILE | --no-config] [--profile NAME] [--options FILE] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
     );
 }
 
@@ -681,6 +836,23 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut standalone = false;
     let mut no_print_styles = false;
     let mut no_json_ld = false;
+    let mut page_size: Option<String> = None;
+    let mut page_margin: Option<String> = None;
+    let mut writing_mode: Option<WritingMode> = None;
+    let mut spread = false;
+    let mut no_print_link_urls = false;
+    let mut target_counter_pages = false;
+    let mut no_layout_styles = false;
+    let mut no_embed_base_css = false;
+    let mut css_layer = false;
+    let mut stylesheets: Vec<String> = Vec::new();
+    let mut title_page = false;
+    let mut inline_footnotes = false;
+    let mut sectionize = false;
+    let mut vivliostyle = false;
+    let mut typst = false;
+    let mut typst_paper: Option<String> = None;
+    let mut no_preamble = false;
     let mut config_file: Option<PathBuf> = None;
     let mut no_config = false;
     let mut profile: Option<String> = None;
@@ -698,6 +870,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut cli_options: Option<RenderOptions> = None;
     let mut has_options = false;
     let mut highlight = false;
+    let mut source_lines = false;
     let mut cli_targets: Vec<String> = Vec::new();
     let mut vars_files: Vec<PathBuf> = Vec::new();
     let mut include_dir: Option<PathBuf> = None;
@@ -707,6 +880,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut token_file = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut jobs: Option<usize> = None;
+    let mut schema: Option<sorane_mark::SchemaTarget> = None;
     let mut inputs: Vec<OsString> = Vec::new();
     let mut flags = true;
 
@@ -817,7 +991,95 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--standalone") => standalone = true,
             Some("--no-print-styles") => no_print_styles = true,
             Some("--no-json-ld") => no_json_ld = true,
+            Some("--page-size") => {
+                let raw = args.next().ok_or("--page-size requires a CSS page size")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--page-size must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                if val.is_empty() {
+                    return Err("--page-size requires a non-empty value".into());
+                }
+                page_size = Some(val);
+            }
+            Some("--page-margin") => {
+                let raw = args
+                    .next()
+                    .ok_or("--page-margin requires a CSS margin value")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--page-margin must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                if val.is_empty() {
+                    return Err("--page-margin requires a non-empty value".into());
+                }
+                page_margin = Some(val);
+            }
+            Some("--writing-mode") => {
+                let raw = args
+                    .next()
+                    .ok_or("--writing-mode requires horizontal or vertical")?;
+                let val = raw.to_str().ok_or("--writing-mode must be UTF-8")?;
+                writing_mode = Some(match val.trim().to_ascii_lowercase().as_str() {
+                    "horizontal" => WritingMode::Horizontal,
+                    "vertical" => WritingMode::Vertical,
+                    other => {
+                        return Err(format!(
+                            "unknown --writing-mode {other:?} (expected horizontal or vertical)"
+                        )
+                        .into());
+                    }
+                });
+            }
+            Some("--spread") => spread = true,
+            Some("--no-print-link-urls") => no_print_link_urls = true,
+            Some("--target-counter-pages") => target_counter_pages = true,
+            Some("--no-layout-styles") => no_layout_styles = true,
+            Some("--no-embed-base-css") => no_embed_base_css = true,
+            Some("--css-layer") => css_layer = true,
+            Some("--stylesheet") => {
+                let raw = args.next().ok_or("--stylesheet requires an HREF")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--stylesheet must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                if val.is_empty() {
+                    return Err("--stylesheet requires a non-empty HREF".into());
+                }
+                stylesheets.push(val);
+            }
+            Some("--title-page") => title_page = true,
+            Some("--inline-footnotes") => inline_footnotes = true,
+            Some("--sectionize") => sectionize = true,
+            Some("--vivliostyle" | "--webpub") => vivliostyle = true,
+            Some("--typst") => typst = true,
+            Some("--typst-paper") => {
+                let raw = args.next().ok_or("--typst-paper requires a paper name")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--typst-paper must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                if val.is_empty() {
+                    return Err("--typst-paper requires a non-empty paper name".into());
+                }
+                typst_paper = Some(val);
+            }
+            Some("--no-preamble") => no_preamble = true,
             Some("--highlight") => highlight = true,
+            Some("--source-lines") => source_lines = true,
+            Some("--schema") => {
+                let raw = args
+                    .next()
+                    .ok_or("--schema requires config, options, or lint")?;
+                let name = raw.to_str().ok_or("--schema target must be UTF-8")?;
+                schema = Some(sorane_mark::SchemaTarget::from_name(name).ok_or_else(|| {
+                    format!("unknown --schema target {name:?} (expected config, options, or lint)")
+                })?);
+            }
             Some("--config") => {
                 config_file = Some(PathBuf::from(
                     args.next().ok_or("--config requires a file")?,
@@ -963,6 +1225,23 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         standalone,
         no_print_styles,
         no_json_ld,
+        page_size,
+        page_margin,
+        writing_mode,
+        spread,
+        no_print_link_urls,
+        target_counter_pages,
+        no_layout_styles,
+        no_embed_base_css,
+        css_layer,
+        stylesheets,
+        title_page,
+        inline_footnotes,
+        sectionize,
+        vivliostyle,
+        typst,
+        typst_paper,
+        no_preamble,
         config_file,
         no_config,
         profile,
@@ -980,6 +1259,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         cli_options,
         has_options,
         highlight,
+        source_lines,
         cli_targets,
         vars_files,
         include_dir,
@@ -989,6 +1269,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         token_file,
         out_dir,
         jobs,
+        schema,
         inputs,
     })))
 }

@@ -13,11 +13,14 @@ use std::{
 
 use serde::Serialize;
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, DocumentChunks, ExtractedSpecsDocument, LintOptions, LintReport,
-    LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache, RenderExtensions, RenderOptions,
-    ResolveOptions, StandaloneOptions, build_spec_graph, chunk, extract_specs, fix_lint,
-    generate_llms_full_txt_from_exported, generate_llms_txt, lint_workspace_with_known_paths,
-    llms_entry_from_source, resolve_markdown, sarif_log, spec_graph_to_mermaid, spec_graph_to_svg,
+    ChunkOptions, DiskFenceCache, DocumentChunks, ExtractedSpecsDocument, FootnoteMode,
+    LintOptions, LintReport, LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache,
+    PublicationConfig, PublicationEntry, RenderExtensions, RenderOptions, ResolveOptions,
+    StandaloneOptions, build_shared_publication_css, build_spec_graph, chunk, export_typst,
+    extract_specs, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
+    generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
+    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown, sarif_log,
+    spec_graph_to_mermaid, spec_graph_to_svg, standalone_html_from_document,
 };
 
 use super::{
@@ -72,6 +75,7 @@ pub(super) struct BatchConfig<'a> {
     pub(super) base_standalone: &'a StandaloneOptions,
     pub(super) base_chunks: &'a ChunkOptions,
     pub(super) base_llms: &'a LlmsOptions,
+    pub(super) base_publication: Option<&'a PublicationConfig>,
     pub(super) theme: &'a LoadedTheme,
     pub(super) eff_cache_dir: Option<&'a Path>,
     pub(super) eff_include_dir: Option<&'a Path>,
@@ -81,8 +85,53 @@ pub(super) struct BatchConfig<'a> {
 type LlmsExportPair = (LlmsEntry, String);
 type WorkerSlot<T> = Mutex<Option<Result<T, String>>>;
 
+struct ItemExport {
+    llms: Option<LlmsExportPair>,
+    pub_entry: Option<(PublicationEntry, Option<String>)>,
+}
+
 fn rel_path_forward_slashes(rel: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
+}
+
+fn reorder_by_publication_entries(inputs: &mut Vec<BatchInput>, declared: &[String]) {
+    if declared.is_empty() || inputs.len() <= 1 {
+        return;
+    }
+    let mut used = vec![false; inputs.len()];
+    let mut ordered = Vec::with_capacity(inputs.len());
+    for raw in declared {
+        let needle = raw.trim().replace('\\', "/");
+        let needle = needle.strip_prefix("./").unwrap_or(&needle);
+        if needle.is_empty() {
+            continue;
+        }
+        let suffix = format!("/{needle}");
+        if let Some(pos) = inputs.iter().enumerate().position(|(idx, item)| {
+            if used[idx] {
+                return false;
+            }
+            let rel = rel_path_forward_slashes(&item.rel_out);
+            let rel = rel.strip_prefix("./").unwrap_or(&rel);
+            let disp = item.display_path.replace('\\', "/");
+            rel == needle || disp == needle || disp.ends_with(&suffix)
+        }) {
+            used[pos] = true;
+            ordered.push(pos);
+        }
+    }
+    for (idx, &taken) in used.iter().enumerate() {
+        if !taken {
+            ordered.push(idx);
+        }
+    }
+    let old = std::mem::take(inputs);
+    let mut slots: Vec<Option<BatchInput>> = old.into_iter().map(Some).collect();
+    for idx in ordered {
+        if let Some(item) = slots[idx].take() {
+            inputs.push(item);
+        }
+    }
 }
 
 pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
@@ -94,11 +143,11 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         || args.json
     {
         return Err(
-            "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, --chunks-jsonl, --llms-txt, --llms-full-txt, or --out-dir outputs only"
+            "multi-file/directory inputs support --lint, --lint-json, --lint-sarif, --chunks-json, --chunks-jsonl, --llms-txt, --llms-full-txt, --vivliostyle, --typst, or --out-dir outputs only"
                 .into(),
         );
     }
-    let batch_inputs = collect_inputs(&args.inputs)?;
+    let mut batch_inputs = collect_inputs(&args.inputs)?;
     if args.linting() {
         let mut file_entries: Vec<(String, PathBuf, String)> =
             Vec::with_capacity(batch_inputs.len());
@@ -408,11 +457,42 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         );
     };
 
+    let pub_cfg = if args.vivliostyle {
+        let mut p = cfg.base_publication.cloned().unwrap_or_default();
+        if let Some(ref size) = args.page_size {
+            p.size = Some(size.clone());
+        }
+        if let Some(ref margin) = args.page_margin {
+            p.margin = Some(margin.clone());
+        }
+        if let Some(mode) = args.writing_mode {
+            p.writing_mode = mode;
+        }
+        if args.spread {
+            p.spread = true;
+        }
+        if args.inline_footnotes {
+            p.inline_footnotes = true;
+        }
+        if args.sectionize {
+            p.sectionize = true;
+        }
+        if args.target_counter_pages {
+            p.target_counter_pages = true;
+        }
+        reorder_by_publication_entries(&mut batch_inputs, &p.entries);
+        Some(p)
+    } else {
+        None
+    };
+
     let write_primary_files = args.extract_specs_json
         || args.chunks_json
         || args.ai_markdown
         || args.resolved_markdown
         || args.standalone
+        || args.vivliostyle
+        || args.typst
         || args.md_mirrors
         || args.has_cli_theme()
         || args.highlight
@@ -446,6 +526,8 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 with_suffix(&item.rel_out, ".specs.json")
             } else if args.chunks_json {
                 with_suffix(&item.rel_out, ".chunks.json")
+            } else if args.typst {
+                with_suffix(&item.rel_out, ".typ")
             } else if args.ai_markdown || args.resolved_markdown {
                 item.rel_out.clone()
             } else {
@@ -471,6 +553,17 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
     if args.llms_full_txt {
         register_dest(Path::new("llms-full.txt"))?;
     }
+    let write_pub_toc = pub_cfg
+        .as_ref()
+        .is_some_and(|p| batch_inputs.len() > 1 && p.toc);
+    if pub_cfg.is_some() {
+        register_dest(Path::new("sorane-mark.css"))?;
+        register_dest(Path::new("publication.json"))?;
+        register_dest(Path::new("vivliostyle.config.js"))?;
+        if write_pub_toc {
+            register_dest(Path::new("toc.html"))?;
+        }
+    }
 
     let mut created_dirs = HashSet::new();
     for dest_pair in &item_dests {
@@ -487,19 +580,8 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         }
     }
 
-    let standalone_options = StandaloneOptions {
-        print_styles: if args.no_print_styles {
-            false
-        } else {
-            cfg.base_standalone.print_styles
-        },
-        embed_json_ld: if args.no_json_ld {
-            false
-        } else {
-            cfg.base_standalone.embed_json_ld
-        },
-        ..cfg.base_standalone.clone()
-    };
+    let standalone_options = args.standalone_options(cfg.base_standalone);
+    let typst_options = args.typst_options();
     const BATCH_MEMORY_CACHE_MAX_ENTRIES: usize = 2048;
     let cache = Mutex::new(match cfg.eff_cache_dir {
         Some(dir) => CliCache::Disk(DiskFenceCache::open(dir)?),
@@ -508,9 +590,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         )),
     });
 
-    let render_one = |item: &BatchInput,
-                      dests: &ItemDests|
-     -> Result<Option<(LlmsEntry, String)>, String> {
+    let render_one = |item: &BatchInput, dests: &ItemDests| -> Result<ItemExport, String> {
         let source = fs::read_to_string(&item.path)
             .map_err(|err| format!("{}: {err}", item.display_path))?;
         let file_options = match &local_includes {
@@ -520,7 +600,8 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             None => BatchOptions::Base(cfg.options),
         };
 
-        let mut exported_pair: Option<(LlmsEntry, String)> = None;
+        let mut exported_pair: Option<LlmsExportPair> = None;
+        let mut pub_entry: Option<(PublicationEntry, Option<String>)> = None;
         let rel_url = rel_path_forward_slashes(&item.rel_out);
 
         if let Some(ref primary_dest) = dests.primary {
@@ -534,6 +615,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 let chunks = chunk(&source, file_options.as_ref(), &chunk_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
                 serde_json::to_string(&chunks).map_err(|err| err.to_string())?
+            } else if args.typst {
+                export_typst(&source, file_options.as_ref(), &typst_options)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?
             } else if args.ai_markdown {
                 let (entry, doc) =
                     llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
@@ -550,6 +634,79 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 };
                 resolve_markdown(&source, file_options.as_ref(), &resolve_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?
+            } else if let Some(ref pcfg) = pub_cfg {
+                let mut chapter_opts = file_options.as_ref().clone();
+                if pcfg.inline_footnotes {
+                    chapter_opts.footnotes = FootnoteMode::InlinePaged;
+                }
+                if pcfg.sectionize {
+                    chapter_opts.sectionize = true;
+                }
+                let depth = primary_dest.parent().map_or(0, |p| {
+                    p.components()
+                        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                        .count()
+                });
+                let rel_css = format!("{}sorane-mark.css", "../".repeat(depth));
+                let mut sheets = Vec::with_capacity(1 + standalone_options.stylesheets.len());
+                sheets.push(rel_css);
+                sheets.extend(standalone_options.stylesheets.iter().cloned());
+                let chapter_standalone = StandaloneOptions {
+                    writing_mode: pcfg.writing_mode,
+                    embed_base_css: false,
+                    layout_styles: false,
+                    print_styles: false,
+                    print_link_urls: false,
+                    stylesheets: sheets,
+                    ..standalone_options.clone()
+                };
+                let mut cache_ref = &cache;
+                let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
+                let rendered = cfg
+                    .theme
+                    .configure_renderer(&chapter_opts)
+                    .render_with_extensions(&source, &mut extensions)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                let doc = &rendered.document;
+                let title = doc
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.values.get("title"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        doc.headings
+                            .iter()
+                            .find(|h| h.level == 1)
+                            .map(|h| h.text.trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                    })
+                    .unwrap_or_else(|| {
+                        item.rel_out
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "Chapter".to_owned())
+                    });
+                let doc_lang = doc
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.values.get("lang"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let html_url = rel_path_forward_slashes(primary_dest);
+                pub_entry = Some((
+                    PublicationEntry {
+                        url: html_url,
+                        title,
+                        rel: None,
+                    },
+                    doc_lang,
+                ));
+                standalone_html_from_document(doc, None, &chapter_standalone)
             } else if args.standalone {
                 let mut cache_ref = &cache;
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
@@ -588,10 +745,13 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             }
         }
 
-        Ok(exported_pair)
+        Ok(ItemExport {
+            llms: exported_pair,
+            pub_entry,
+        })
     };
 
-    let export_results: Vec<Result<Option<LlmsExportPair>, String>> = if worker_count == 1 {
+    let export_results: Vec<Result<ItemExport, String>> = if worker_count == 1 {
         batch_inputs
             .iter()
             .zip(item_dests.iter())
@@ -599,7 +759,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             .collect()
     } else {
         let next_idx = AtomicUsize::new(0);
-        let results: Vec<WorkerSlot<Option<LlmsExportPair>>> =
+        let results: Vec<WorkerSlot<ItemExport>> =
             (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
@@ -626,10 +786,80 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
     };
 
     let mut llms_items = Vec::with_capacity(batch_inputs.len());
+    let mut pub_entries: Vec<PublicationEntry> = Vec::new();
+    let mut first_chapter_lang: Option<String> = None;
     for res in export_results {
-        if let Some(pair) = res? {
+        let exported = res?;
+        if let Some(pair) = exported.llms {
             llms_items.push(pair);
         }
+        if let Some((entry, lang)) = exported.pub_entry {
+            if first_chapter_lang.is_none() {
+                first_chapter_lang = lang;
+            }
+            pub_entries.push(entry);
+        }
+    }
+
+    if let Some(ref pcfg) = pub_cfg {
+        let pub_lang = pcfg
+            .lang
+            .clone()
+            .or(first_chapter_lang)
+            .unwrap_or_else(|| "en".to_owned());
+        let shared_standalone = StandaloneOptions {
+            page_size: pcfg.size.clone(),
+            page_margin: pcfg.margin.clone(),
+            writing_mode: pcfg.writing_mode,
+            spread: pcfg.spread,
+            print_link_urls: if args.no_print_link_urls {
+                false
+            } else {
+                cfg.base_standalone.print_link_urls
+            },
+            target_counter_pages: pcfg.target_counter_pages || args.target_counter_pages,
+            paged_footnotes_css: pcfg.inline_footnotes,
+            ..standalone_options.clone()
+        };
+        let theme_css = cfg.theme.stylesheet_css();
+        let shared_css =
+            build_shared_publication_css(theme_css.as_deref(), &shared_standalone, &pub_lang);
+        write_batch_file(out_dir, Path::new("sorane-mark.css"), &shared_css)?;
+
+        let mut manifest_entries = pub_entries;
+        if write_pub_toc {
+            let toc_title = pcfg.toc_title.clone().unwrap_or_else(|| {
+                if pub_lang.to_ascii_lowercase().starts_with("ja") {
+                    "目次".to_owned()
+                } else {
+                    "Contents".to_owned()
+                }
+            });
+            let toc_html = generate_toc_html(
+                &toc_title,
+                &pub_lang,
+                &manifest_entries,
+                &["sorane-mark.css".to_owned()],
+                pcfg.writing_mode,
+            );
+            write_batch_file(out_dir, Path::new("toc.html"), &toc_html)?;
+            manifest_entries.insert(
+                0,
+                PublicationEntry {
+                    url: "toc.html".to_owned(),
+                    title: toc_title,
+                    rel: Some("contents".to_owned()),
+                },
+            );
+        }
+
+        let resources = vec!["sorane-mark.css".to_owned()];
+        let manifest = generate_webpub_manifest(pcfg, &manifest_entries, &resources);
+        let manifest_json = format!("{}\n", serde_json::to_string_pretty(&manifest)?);
+        write_batch_file(out_dir, Path::new("publication.json"), &manifest_json)?;
+
+        let viv_cfg = generate_vivliostyle_config(pcfg, &manifest_entries, Some("sorane-mark.css"));
+        write_batch_file(out_dir, Path::new("vivliostyle.config.js"), &viv_cfg)?;
     }
 
     if args.llms_txt {
