@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-18
 
 - **Added:** Typed specification IR extraction (`extract_specs`, `sorane-mark/specs/v1`, `--extract-specs-json`, Wasm `extract_specs_json`) sharing the document parser, edition selector, and variable expansion pipeline, plus automatic Schema.org JSON-LD embedding in standalone HTML (`StandaloneOptions.embed_json_ld`, `--no-json-ld`).
 - **Added:** Typed entity cross-references (`[[law:...]]`, `[[req:...]]`, `[[ctrl:...]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[ref:...]]`, etc.), deterministic HTML anchors, unified cross-document specification dependency graph (`build_spec_graph`, `spec_graph_to_mermaid`, `spec_graph_to_svg`, `--spec-graph-json`/`mermaid`/`svg`, Wasm `build_spec_graph_json`), workspace cross-ref diagnostics, and `sorane-lsp` completion/hover/goto/references/rename for typed entities.
