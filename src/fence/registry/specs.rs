@@ -1081,4 +1081,24 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
             ]
         ),
     ),
+    fence_entry!(
+        canonical: "bilingual",
+        aliases: &["parallel-text"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Side-by-side bilingual/multilingual parallel text for legislation, treaties, and administrative documents.",
+            &[
+                ("layout=parallel", "Render side-by-side parallel table (default)"),
+                ("layout=table", "Render summary table view"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
 ];

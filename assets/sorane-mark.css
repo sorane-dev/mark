@@ -940,3 +940,52 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
 }
 .sorane-req-body > :first-child { margin-block-start: 0; }
 .sorane-req-body > :last-child { margin-block-end: 0; }
+
+.sorane-bilingual {
+  margin-block: 1rem;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.sorane-bilingual-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.sorane-bilingual-table th,
+.sorane-bilingual-table td {
+  padding: .5rem .65rem;
+  border: 1px solid var(--sorane-rule);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.sorane-bilingual-table thead th {
+  background: var(--sorane-wash);
+  font-weight: 700;
+  text-align: start;
+}
+.sorane-bilingual-id {
+  display: block;
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  font-size: .78em;
+  color: var(--sorane-muted);
+}
+.sorane-bilingual-meta {
+  font-size: .88em;
+  color: var(--sorane-muted);
+}
+.sorane-bilingual-status {
+  display: inline-block;
+  padding: .05rem .4rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: 999px;
+  font-size: .8em;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .sorane-bilingual-table {
+    display: block;
+    overflow-x: auto;
+    table-layout: auto;
+  }
+}
+

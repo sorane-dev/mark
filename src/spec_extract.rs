@@ -778,6 +778,33 @@ pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<Ext
                 }
             }
         }
+        "bilingual" | "parallel-text" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let rows: &[Value] = match &val {
+                    Value::Array(arr) => arr.as_slice(),
+                    Value::Object(_) => ["segments", "clauses", "rows", "items", "pairs"]
+                        .into_iter()
+                        .find_map(|k| val.get(k).and_then(Value::as_array).map(Vec::as_slice))
+                        .unwrap_or(&[]),
+                    _ => &[],
+                };
+                let mut seen = std::collections::BTreeSet::new();
+                for seg in rows {
+                    if let Some(id) = str_field(seg, &["id"])
+                        && seen.insert(id.clone())
+                    {
+                        let label = str_field(seg, &["heading", "label", "article", "section"]);
+                        entities.push(ExtractedEntity {
+                            kind: "segment".into(),
+                            anchor: Some(entity_anchor_id("segment", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
         _ => {}
     }
     entities

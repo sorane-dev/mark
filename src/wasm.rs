@@ -141,6 +141,34 @@ mod bindings {
         serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
     }
 
+    /// Compare two Markdown documents semantically and return the JSON diff report.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn diff_specs_json(
+        before: &str,
+        after: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let report = crate::diff_specs(before, after, &options(options_json)?)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Export a legal document (e-Gov XML, Akoma Ntoso XML, or YAML/JSON) as `egov` or `akoma-ntoso` XML.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn export_law_xml(source: &str, format: &str) -> Result<String, JsError> {
+        let fmt: crate::LawXmlFormat = format.parse().map_err(|e: String| JsError::new(&e))?;
+        crate::export_law_xml(source, fmt).map_err(|e| JsError::new(&e))
+    }
+
+    /// Diff two legal documents and emit YAML compatible with the `amendment` fence.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn diff_laws_to_amendment_yaml(before: &str, after: &str) -> Result<String, JsError> {
+        crate::diff_laws_to_amendment(before, after).map_err(|e| JsError::new(&e))
+    }
+
     #[cfg(feature = "wasm")]
     mod document {
         use super::options;

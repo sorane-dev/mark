@@ -308,6 +308,7 @@ series:
   - `dcat`（別名 `dcat-ap`）: W3C DCAT / DCAT-AP データカタログと配布 URL を表・ツリー表示し、ライセンス/発行者/連絡先欠落や危険 URI を監査します。
   - `dpia`（別名 `pia`）: データ保護影響評価（DPIA/PIA）のデータ分類・リスク・統制を整理し、法的根拠欠落・高リスク対策欠落・要配慮情報の保存期間欠落を監査します。
   - `ocds`（別名 `open-contracting`）: Open Contracting Data Standard 1.1 のリリース・調達・落札・契約を監査し、OCID 欠落・随意契約理由欠落・未知の `awardID`・予定価格超過（>20%）を検出します。
+- **多言語対訳テキスト (`bilingual` / 別名 `parallel-text`)**: 法令・条約・行政文書の左右対訳（既定 `layout=parallel`、`lang` 属性付き）および表・ツリー表示を提供し、訳文欠落・重複 ID・`untranslated`/`diverged`/`needs-review` 状態を監査します。
 
 ### 7.4 セキュリティ・コンプライアンス・SBOM・サプライチェーン
 

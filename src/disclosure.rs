@@ -186,6 +186,7 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "dcat" | "dcat-ap" => "Original DCAT metadata",
         "dpia" | "pia" => "Original DPIA record",
         "ocds" | "open-contracting" => "Original OCDS data",
+        "bilingual" | "parallel-text" => "Original bilingual text",
         "http" => "Original HTTP",
         "mermaid" => "Original Mermaid",
         "plantuml" | "puml" => "Original PlantUML",

@@ -20,6 +20,11 @@ pub(super) struct CliArgs {
     pub(super) analyze_json: bool,
     pub(super) extract_specs_json: bool,
     pub(super) verify_decisions_json: bool,
+    pub(super) diff_json: bool,
+    pub(super) diff_markdown: bool,
+    pub(super) fail_on_breaking: bool,
+    pub(super) export_law_xml: Option<String>,
+    pub(super) law_amendment: bool,
     pub(super) spec_graph_json: bool,
     pub(super) spec_graph_mermaid: bool,
     pub(super) spec_graph_svg: bool,
@@ -80,6 +85,10 @@ pub(super) enum ParsedCli {
 }
 
 impl CliArgs {
+    pub(super) fn diff_any(&self) -> bool {
+        self.diff_json || self.diff_markdown
+    }
+
     pub(super) fn spec_graph_any(&self) -> bool {
         self.spec_graph_json || self.spec_graph_mermaid || self.spec_graph_svg
     }
@@ -164,6 +173,42 @@ impl CliArgs {
     }
 
     pub(super) fn validate_pre_config(&self) -> CliResult<()> {
+        if self.diff_json && self.diff_markdown {
+            return Err("pass either --diff or --diff-markdown".into());
+        }
+        if self.fail_on_breaking && !self.diff_any() {
+            return Err("--fail-on-breaking requires --diff or --diff-markdown".into());
+        }
+        let special_mode_count = usize::from(self.diff_any())
+            + usize::from(self.law_amendment)
+            + usize::from(self.export_law_xml.is_some());
+        if special_mode_count > 1 {
+            return Err(
+                "pass at most one of --diff/--diff-markdown, --law-amendment, or --export-law-xml"
+                    .into(),
+            );
+        }
+        if (self.diff_any() || self.law_amendment)
+            && (self.inputs.len() != 2
+                || self
+                    .inputs
+                    .iter()
+                    .any(|p| p == "-" || Path::new(p).is_dir()))
+        {
+            return Err(
+                "--diff, --diff-markdown, and --law-amendment require exactly two file paths"
+                    .into(),
+            );
+        }
+        if self.export_law_xml.is_some()
+            && (self.inputs.len() > 1
+                || self
+                    .inputs
+                    .first()
+                    .is_some_and(|p| p != "-" && Path::new(p).is_dir()))
+        {
+            return Err("--export-law-xml takes a single input file or stdin".into());
+        }
         let spec_graph_count = usize::from(self.spec_graph_json)
             + usize::from(self.spec_graph_mermaid)
             + usize::from(self.spec_graph_svg);
@@ -203,6 +248,9 @@ impl CliArgs {
                 || self.analyze_json
                 || self.extract_specs_json
                 || self.verify_decisions_json
+                || self.diff_any()
+                || self.law_amendment
+                || self.export_law_xml.is_some()
                 || spec_graph_any
                 || chunks_any
                 || self.resolved_markdown
@@ -380,6 +428,29 @@ impl CliArgs {
         let linting = self.linting();
         let has_theme = self.has_cli_theme();
         let spec_graph_any = self.spec_graph_any();
+        if (self.diff_any() || self.law_amendment || self.export_law_xml.is_some())
+            && (self.out_dir.is_some()
+                || self.format.is_some()
+                || self.fences_json
+                || self.select_json
+                || self.analyze_json
+                || self.extract_specs_json
+                || self.verify_decisions_json
+                || spec_graph_any
+                || chunks_any
+                || self.resolved_markdown
+                || ai_export_any
+                || self.standalone
+                || linting
+                || self.json
+                || has_theme
+                || self.trace_targets.is_some())
+        {
+            return Err(
+                "--diff, --diff-markdown, --law-amendment, and --export-law-xml cannot be combined with other output modes"
+                    .into(),
+            );
+        }
         if self.verify_decisions_json
             && (self.inputs.len() > 1
                 || self
@@ -568,7 +639,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --diff|--diff-markdown [--fail-on-breaking] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] BEFORE.md AFTER.md\n       sorane-render --law-amendment [--config FILE | --no-config] [--profile NAME] [--options FILE] BEFORE AFTER\n       sorane-render --export-law-xml egov|akoma-ntoso [--config FILE | --no-config] [--profile NAME] [--options FILE] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
     );
 }
 
@@ -580,6 +651,11 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut analyze_json = false;
     let mut extract_specs_json = false;
     let mut verify_decisions_json = false;
+    let mut diff_json = false;
+    let mut diff_markdown = false;
+    let mut fail_on_breaking = false;
+    let mut export_law_xml: Option<String> = None;
+    let mut law_amendment = false;
     let mut spec_graph_json = false;
     let mut spec_graph_mermaid = false;
     let mut spec_graph_svg = false;
@@ -643,6 +719,20 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--analyze-json") => analyze_json = true,
             Some("--extract-specs-json") => extract_specs_json = true,
             Some("--verify-decisions-json") => verify_decisions_json = true,
+            Some("--diff") => diff_json = true,
+            Some("--diff-markdown") => diff_markdown = true,
+            Some("--fail-on-breaking") => fail_on_breaking = true,
+            Some("--law-amendment") => law_amendment = true,
+            Some("--export-law-xml") => {
+                let raw = args
+                    .next()
+                    .ok_or("--export-law-xml requires egov or akoma-ntoso")?;
+                let val = raw
+                    .to_str()
+                    .ok_or("--export-law-xml format must be UTF-8")?
+                    .to_owned();
+                export_law_xml = Some(val);
+            }
             Some("--spec-graph-json") => spec_graph_json = true,
             Some("--spec-graph-mermaid") => spec_graph_mermaid = true,
             Some("--spec-graph-svg") => spec_graph_svg = true,
@@ -843,6 +933,11 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         analyze_json,
         extract_specs_json,
         verify_decisions_json,
+        diff_json,
+        diff_markdown,
+        fail_on_breaking,
+        export_law_xml,
+        law_amendment,
         spec_graph_json,
         spec_graph_mermaid,
         spec_graph_svg,
