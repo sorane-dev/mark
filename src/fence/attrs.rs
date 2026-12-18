@@ -212,6 +212,7 @@ pub(crate) fn uint_attr(
     feature = "rdf",
     feature = "canvases"
 ))]
+#[allow(dead_code)]
 pub(crate) fn table(
     caption: &str,
     headers: &[&str],

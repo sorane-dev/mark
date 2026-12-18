@@ -26,6 +26,7 @@ pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
     feature = "rdf",
     feature = "canvases"
 ))]
+#[allow(unused_imports)]
 pub(crate) use attrs::{table, table_with_ids};
 use link::render_link;
 use qr::qr;
