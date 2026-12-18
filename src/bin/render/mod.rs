@@ -15,10 +15,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
     DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, analyze, build_spec_graph, chunk, export_ai_markdown, extract_specs,
-    fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt, lint,
-    llms_entry_from_source, preview, render_fence, render_fence_with_theme, resolve_markdown,
-    sarif_log, select_body, spec_graph_to_mermaid, spec_graph_to_svg,
+    StandaloneOptions, analyze, build_spec_graph, chunk, diff_specs, diff_specs_to_markdown,
+    export_ai_markdown, extract_specs, fix_lint, generate_llms_full_txt_from_exported,
+    generate_llms_txt, lint, llms_entry_from_source, preview, render_fence,
+    render_fence_with_theme, resolve_markdown, sarif_log, select_body, spec_graph_to_mermaid,
+    spec_graph_to_svg,
 };
 
 use crate::cli_support::{
@@ -65,6 +66,27 @@ fn traceability(
         let _ = (input, targets, options);
         Err("--check-traceability requires the specifications feature".into())
     }
+}
+
+#[cfg(feature = "specifications")]
+fn extract_law_source(raw: &str, options: &RenderOptions) -> String {
+    if let Ok(analysis) = analyze(raw, options) {
+        for fence in analysis.fences {
+            let lang = fence
+                .info
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                lang.as_str(),
+                "law" | "egov-law" | "law-provision" | "akoma-ntoso" | "akn"
+            ) {
+                return fence.source;
+            }
+        }
+    }
+    raw.to_owned()
 }
 
 fn run() -> CliResult<ExitCode> {
@@ -117,6 +139,58 @@ fn run() -> CliResult<ExitCode> {
     }
     args.validate_post_config()?;
 
+    if args.diff_any() {
+        let before_src = fs::read_to_string(&args.inputs[0])?;
+        let after_src = fs::read_to_string(&args.inputs[1])?;
+        let report = diff_specs(&before_src, &after_src, &options)?;
+        if args.diff_markdown {
+            print!("{}", diff_specs_to_markdown(&report));
+        } else {
+            println!("{}", serde_json::to_string(&report)?);
+        }
+        if args.fail_on_breaking && report.has_breaking_changes {
+            return Ok(ExitCode::FAILURE);
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    if args.law_amendment {
+        #[cfg(feature = "specifications")]
+        {
+            let before_raw = fs::read_to_string(&args.inputs[0])?;
+            let after_raw = fs::read_to_string(&args.inputs[1])?;
+            let before_law = extract_law_source(&before_raw, &options);
+            let after_law = extract_law_source(&after_raw, &options);
+            let yaml = sorane_mark::diff_laws_to_amendment(&before_law, &after_law)?;
+            print!("{yaml}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[cfg(not(feature = "specifications"))]
+        {
+            return Err("--law-amendment requires the specifications feature".into());
+        }
+    }
+
+    if let Some(ref format_name) = args.export_law_xml {
+        #[cfg(feature = "specifications")]
+        {
+            let fmt: sorane_mark::LawXmlFormat = format_name.parse()?;
+            let raw = match args.inputs.first().map(OsString::as_os_str) {
+                Some(file) if file != "-" => fs::read_to_string(file)?,
+                _ => std_io::read_to_string(std_io::stdin().lock())?,
+            };
+            let law_src = extract_law_source(&raw, &options);
+            let xml = sorane_mark::export_law_xml(&law_src, fmt)?;
+            print!("{xml}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[cfg(not(feature = "specifications"))]
+        {
+            let _ = format_name;
+            return Err("--export-law-xml requires the specifications feature".into());
+        }
+    }
+
     let chunks_any = args.chunks_any();
     let llms_any = args.llms_any();
     let linting = args.linting();
@@ -125,6 +199,9 @@ fn run() -> CliResult<ExitCode> {
         && !args.analyze_json
         && !args.extract_specs_json
         && !args.verify_decisions_json
+        && !args.diff_any()
+        && !args.law_amendment
+        && args.export_law_xml.is_none()
         && !args.spec_graph_any()
         && !chunks_any
         && !args.resolved_markdown

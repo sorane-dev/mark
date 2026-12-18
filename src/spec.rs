@@ -18,6 +18,7 @@ mod akoma_ntoso;
 mod amendment;
 mod arazzo;
 mod asyncapi;
+mod bilingual;
 mod catalog;
 mod cloudevents;
 mod config;
@@ -39,7 +40,7 @@ mod json_ld;
 mod json_patch;
 mod jwt;
 mod k8s;
-mod law;
+pub(crate) mod law;
 mod mcp_tools;
 mod metrics;
 mod nginx;
@@ -336,6 +337,7 @@ pub(crate) fn render(
         "dcat" | "dcat-ap" => gov_blocks::render_dcat(source, attrs),
         "dpia" | "pia" => gov_blocks::render_dpia(source, attrs),
         "ocds" | "open-contracting" => gov_blocks::render_ocds(source, attrs),
+        "bilingual" | "parallel-text" => bilingual::render(source, attrs),
         _ => catalog::catalog(source, language, attrs),
     }
 }
@@ -378,6 +380,7 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "dcat" | "dcat-ap" => gov_blocks::summarize_dcat_plain_text(source),
         "dpia" | "pia" => gov_blocks::summarize_dpia_plain_text(source),
         "ocds" | "open-contracting" => gov_blocks::summarize_ocds_plain_text(source),
+        "bilingual" | "parallel-text" => bilingual::summarize_plain_text(source),
         _ => None,
     }
 }
@@ -474,6 +477,7 @@ pub(crate) fn extract_spec_block(
         "dcat" | "dcat-ap" => gov_blocks::extract_dcat(source),
         "dpia" | "pia" => gov_blocks::extract_dpia(source),
         "ocds" | "open-contracting" => gov_blocks::extract_ocds(source),
+        "bilingual" | "parallel-text" => bilingual::extract(source),
         "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
             if let Err(err) = asyncapi::render(source, attrs) {
                 return crate::spec_extract::SpecBlockExtraction::from_error(err);

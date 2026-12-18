@@ -61,6 +61,7 @@ mod render;
 mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
+mod spec_diff;
 mod spec_extract;
 mod spec_graph;
 #[cfg(feature = "diagrams")]
@@ -132,6 +133,10 @@ pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
 };
+pub use spec_diff::{
+    ChangeKind, DiffSeverity, SPEC_DIFF_SCHEMA_VERSION, SpecBlockDiff, SpecDiffReport,
+    SpecDiffSummary, SpecEntityDiff, diff_specs, diff_specs_to_markdown,
+};
 #[cfg(feature = "lsp")]
 #[doc(hidden)]
 pub use spec_extract::{
@@ -164,6 +169,11 @@ pub use publication::{
 pub use spec::decision::{
     DECISION_VERIFY_SCHEMA_VERSION, DecisionTableVerification, DecisionTestResult,
     DecisionVerificationReport, verify_decision_tables,
+};
+#[cfg(feature = "specifications")]
+pub use spec::law::{
+    LawXmlFormat, diff_laws_to_amendment, export_law_akoma_ntoso_xml, export_law_egov_xml,
+    export_law_xml,
 };
 #[cfg(feature = "specifications")]
 pub use spec::traceability::{
