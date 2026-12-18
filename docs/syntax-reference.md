@@ -1,6 +1,13 @@
+---
+title: Syntax Quick Reference
+description: One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
+lang: en
+section: Reference
+---
+
 # Syntax Quick Reference
 
-Back to [README](../README.md).
+Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 This cheatsheet summarizes all Markdown extensions, inline/block annotations,
 and fenced renderers supported by `sorane-mark`. See [Editions, Publication Markup, and References](editions-and-publication.md)
@@ -14,12 +21,17 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 
 | Key | Purpose | Example |
 | --- | --- | --- |
+| `title` | Standalone HTML title and `llms.txt` entry title | `title: Developer Guide` |
+| `description` | Summary text for `AiMarkdownDocument` and `llms.txt` | `description: Public API reference` |
 | `audience` | Visibility edition (`external` default, or `internal`) | `audience: internal` |
 | `manual_profile` | Manual target (`student` default, or `instructor`) | `manual_profile: instructor` |
-| `vars` | Reusable single-line values expanded as `{{vars.k}}` or `{{k}}` | `vars: { release: "0.3.0" }` |
-| `lang` | Explicit cross-reference language (`ja` / `en`) | `lang: ja` |
+| `vars` | Reusable single-line values expanded as `{{vars.k}}` or `{{k}}` | `vars: { release: "0.5.0" }` |
+| `lang` | Explicit cross-reference language (`ja` / `en`) and standalone `<html lang>` | `lang: ja` |
 | `citation_style` | Inline citation format (`ieee` default, `apa`, `sist02`) | `citation_style: apa` |
 | `bibliography` | External host bibliography key (`.bib`, `.bibtex`, `.json`) | `bibliography: refs.bib` |
+| `section` | Explicit `llms.txt` section heading override | `section: Reference` |
+| `llms_optional` | Place entry under `## Optional` in `llms.txt` (`optional` alias) | `llms_optional: true` |
+| `status` | MADR decision status (`proposed`, `accepted`, etc.) | `status: accepted` |
 | `x-ibis-blocks` | Tone/title overrides for GitHub-style callouts | `x-ibis-blocks: ...` |
 
 ## Inline markup
@@ -85,11 +97,11 @@ Most specification, config, legal, infrastructure, and structured-data renderers
 | Category | Bare fence (renders directly) | Opt-in fence (`preview` / `diagram` required) |
 | --- | --- | --- |
 | **Diagrams & Charts** | `mermaid`, `plantuml` / `puml`, `dot` / `graphviz`, `d2`, `c4`, `bpmn`, `bpmn-yaml`, `structurizr`, `chart`, `wavedrom`, `dbml`, `protobuf` / `proto`, `graphql`, `cargo-metadata`, `go-mod-graph`, `package-lock`, `markdown-outline`, `json-mindmap`, `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `trace-waterfall`, `packet`, `bitfield` | `otel-trace preview`; `sql-ddl diagram`, `openapi diagram`, `json-schema diagram`, `json diagram`, `markdown diagram` / `md diagram` |
-| **Maps, Time & Graph** | `geojson`, `topojson`, `jsoncanvas` | `gpx preview`, `icalendar preview`, `turtle preview` / `ttl preview`, `ntriples preview` (`view=skos \| shacl`) |
+| **Maps, Time & Graph** | `geojson`, `topojson`, `jsoncanvas` | `gpx preview`, `icalendar preview`, `turtle preview` / `ttl preview`, `ntriples preview` (`view=skos \| shacl`), `csvw preview`, `json-ld preview` / `jsonld preview` |
 | **Terminals & Text** | `prompt` | `ansi preview`, `asciicast preview`, `diff preview` / `patch preview`, `vtt preview` / `webvtt preview`, `srt preview`, `bibtex preview`, `csl-json preview`, `typst preview` |
-| **Legal & Grammars** | `amendment`, `law-diff` | `egov-law preview`, `law-provision preview`, `abnf preview`, `regex preview` |
-| **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview` |
+| **Legal & Grammars** | `amendment`, `law-diff` | `egov-law preview`, `law-provision preview`, `akoma-ntoso preview` / `akn preview`, `abnf preview`, `regex preview` |
+| **Infrastructure & Security** | — | `tfplan preview` / `terraform-plan preview`, `k8s preview` / `kubernetes preview`, `csp preview`, `dns preview` / `zonefile preview`, `oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview` |
 | **Server, Containers & Web Crawl** | — | `dockerfile preview` / `containerfile preview`, `systemd preview` / `systemd-unit preview`, `nginx preview`, `robots preview` / `robots-txt preview`, `sitemap preview` |
-| **APIs, SBOM, Config & Telemetry** | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` | `asyncapi preview`, `table-schema preview`, `cyclonedx preview`, `sarif preview`, `spdx preview`, `vex preview`, `har preview`, `http-exchange preview`, `jwt preview`, `jwks preview`, `cron preview` / `crontab preview`, `dotenv preview` / `env preview`, `ini preview`, `properties preview`, `prometheus preview` / `openmetrics preview`, `json-patch preview`, `json-merge-patch preview`, `github-actions preview`, `docker-compose preview`, `graphql preview`, `rss preview`, `atom preview` |
-| **Single-Source Catalogs & Sheets** | `policy`, `policy-list`, `policy-refs`, `sheet`, `overview-sheet`, `policy-sheet` | — |
+| **APIs, SBOM, Config, Telemetry & AI** | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` | `asyncapi preview`, `arazzo preview`, `table-schema preview`, `cyclonedx preview`, `sarif preview`, `spdx preview`, `vex preview`, `har preview`, `http-exchange preview`, `jwt preview`, `jwks preview`, `cron preview` / `crontab preview`, `dotenv preview` / `env preview`, `ini preview`, `properties preview`, `prometheus preview` / `openmetrics preview`, `json-patch preview`, `json-merge-patch preview`, `github-actions preview`, `docker-compose preview`, `graphql preview`, `rss preview`, `atom preview`, `openslo preview`, `cloudevents preview` / `cloudevent preview`, `a2a-card preview` / `agent-card preview`, `mcp-tools preview` / `mcp preview`, `aibom preview` / `ml-bom preview` |
+| **Single-Source Catalogs & Visual Sheets** | `policy`, `policy-list`, `policy-refs`, `sheet`, `overview-sheet`, `policy-sheet`, `era-timeline`, `policy-timeline`, `annotated-image`, `callout-image` | — |
 | **Structured Data & Core Media** | `browser`, `window` (`browser html`), `svg`, `qr` / `qrcode`, `link` / `url`, `csv`, `tsv` | `json preview`, `jsonl preview` / `ndjson preview`, `yaml preview` / `yml preview`, `toml preview`, `csv preview`, `tsv preview` / `tab preview`, `xml preview` |

@@ -1,6 +1,13 @@
+---
+title: CLI, Language Server, Live Preview, and Testing
+description: Command-line flags, AI Markdown and llms.txt exports, sorane-mark.toml configuration, lint profiles, SARIF, sorane-lsp features, live preview server, and testing corpora.
+lang: en
+section: Reference
+---
+
 # CLI, Language Server, Live Preview, and Testing
 
-Back to [README](../README.md).
+Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 ## Use from the command line
 
@@ -27,8 +34,17 @@ For standalone HTML pages, include [sorane-mark.css](../assets/sorane-mark.css)
 for Japanese composition and fence styles.
 
 
-## Multi-output exports (chunks, resolved Markdown, standalone HTML)
+## Multi-output exports (AI Markdown, `llms.txt`, chunks, resolved Markdown, HTML)
 
+- **AI-ready Markdown & `llms.txt` (`export_ai_markdown`, `generate_llms_txt`, `generate_llms_full_txt`)**:
+  `export_ai_markdown` (`--ai-markdown`) applies edition/target filtering and variables, strips
+  front matter (`--keep-front-matter` to retain), normalizes Sorane/MyST layout containers into
+  portable Markdown (`--keep-layout-containers` to retain), and expands structured specification,
+  policy, and diagram blocks into compact plain-text summaries (`--no-expand-fences` to keep raw fences),
+  returning an `estimated_tokens` count. `llms_entry_from_source`, `generate_llms_txt` (`--llms-txt`),
+  and `generate_llms_full_txt` (`--llms-full-txt`) build directory-level `llms.txt` / `llms-full.txt`
+  files (`--site-title`, `--site-summary`, `--base-url`), and `--standalone --md-mirrors` writes
+  `.md` mirror files alongside every exported `.html` page.
 - **Edition-safe chunking**: `chunk(source, &options, &chunk_options)` (Wasm
   `chunks_json` / `chunksJson`) splits the selected edition into section-aware
   chunks with `heading_path` breadcrumbs, clean plain text, `TextSpan` source
@@ -43,7 +59,8 @@ for Japanese composition and fence styles.
   `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
 - **Batch export (`--out-dir DIR`, `--jobs N`)**: `sorane-render` can export whole directories
   or file lists to `--out-dir` with `--standalone`, `--chunks-json`,
-  `--resolved-markdown`, or default/themed HTML, reusing rendered fences via an
+  `--resolved-markdown`, `--ai-markdown`, `--llms-txt`, `--llms-full-txt`, `--md-mirrors`,
+  or default/themed HTML, reusing rendered fences via an
   in-memory cache or persistent `--cache-dir DIR` (`DiskFenceCache`). Batch
   rendering and batch chunking execute across worker threads (defaulting to
   available CPU parallelism, override with `--jobs N`), preloading local
@@ -51,6 +68,9 @@ for Japanese composition and fence styles.
   output file's bytes are unchanged.
 
 ```sh
+sorane-render --ai-markdown --options public.json page.md
+sorane-render --llms-txt --site-title "Docs" --site-summary "Spec guide" docs/ > docs/llms.txt
+sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dist/ docs/
 sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
 sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
 sorane-render --standalone --theme assets/themes/dads.yaml \
@@ -89,9 +109,17 @@ highlight_code = true
 [chunks]
 max_chars = 1200
 overlap_chars = 120
+expand_structured_fences = true
+
+[llms]
+title = "Documentation"
+summary = "Machine-readable guides and specifications."
 
 [lint]
-broken_relative_link = "error"
+profile = "gov-accessible"
+
+[lint.rules]
+"broken-relative-link" = "error"
 
 [profiles.slides.options]
 targets = ["slides"]
@@ -129,6 +157,7 @@ check publication quality without altering CommonMark rendering.
 ```sh
 sorane-render --analyze-json --options tests/fixtures/docs-options.json page.md
 sorane-render --lint --deny-warnings --options tests/fixtures/docs-options.json docs/
+sorane-render --lint --lint-profile gov-accessible --deny-warnings docs/
 sorane-render --lint --fix docs/
 sorane-render --lint-json --lint-config lint.json page.md
 sorane-render --lint-sarif --deny-warnings docs/ > results.sarif
@@ -146,9 +175,20 @@ checking relative `.md` targets and cross-file `#heading` fragments
 non-destructive edits (`heading-level-skip`, `duplicate-heading`,
 `broken-fragment-link`, `missing-image-alt`, `missing-diagram-alt`). Linting exits
 non-zero on remaining error-level issues (and on warnings when `--deny-warnings` is set).
-`--lint-config FILE` accepts JSON `LintOptions` to override rule severities
+`--lint-config FILE` accepts JSON `LintOptions` to set `profile`, override rule severities
 (`"off"`, `"info"`, `"warning"`, `"error"`), toggle `include_render_diagnostics` /
-`check_fences`, or add `custom_secret_patterns`.
+`check_fences`, or add `custom_secret_patterns`. Passing `--lint-profile NAME`
+activates a built-in domain preset; explicit `[lint.rules]` entries always override preset defaults.
+
+### Preset domain lint profiles (`LintProfile`)
+
+| Profile (aliases) | Target domain | Rules added or escalated |
+| --- | --- | --- |
+| `gov-accessible` (`gov`) | Accessible government & technical docs | Escalates `missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `generic-link-text`, `empty-table-header`, `heading-level-skip`, `broken-fragment-link` to `error`; activates `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`). |
+| `agent-skill` (`skill`) | `SKILL.md` agent instruction files | Activates `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (`warning`, >500 lines), `skill-missing-heading` (`warning`); escalates `draft-marker` (`warning`) and runs `potential-secret` (`error`) regardless of `audience`. |
+| `madr` (`adr`) | Architecture Decision Records | Activates `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: expects `proposed`, `accepted`, `rejected`, `deprecated`, or `superseded`), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`). |
+
+### Core lint rules
 
 | Rule | Default | Checks |
 | --- | --- | --- |
@@ -164,7 +204,7 @@ non-zero on remaining error-level issues (and on warnings when `--deny-warnings`
 | `generic-link-text` | `info` | Generic link text such as `here` or `こちら` |
 | `empty-table-header` | `warning` | Empty table header cells not covered by `colspan` / `vmerge` |
 | `draft-marker` | `warning` | Prose `TODO` / `FIXME` / `TBD` / `WIP` / `XXX` / `社内限` etc. in `external` editions |
-| `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions |
+| `potential-secret` | `error` | Exposed private key headers, tokens, or `custom_secret_patterns` in `external` editions (all editions under `agent-skill`) |
 | `duplicate-policy-id` | `error` | Policy IDs defined more than once across the document or workspace |
 | `unresolved-policy-ref` | `error` | `@policy:ID` links and `policy-refs` entries with no matching policy definition |
 | `unresolved-include` | `warning` | `:::include` / `{{include:...}}` paths missing from host includes and workspace files |
@@ -182,7 +222,8 @@ cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/d
 
 `sorane-lsp` accepts `--config FILE | --no-config`, `--profile NAME`, `--target T`,
 `--vars FILE`, `--include-dir DIR`, `--options FILE` (`RenderOptions`),
-`--lint-config FILE` (`LintOptions`), and `initialize` / `workspace/didChangeConfiguration` /
+`--lint-config FILE` (`LintOptions`), `--lint-profile NAME` (`LintProfile`), and
+`initialize` / `workspace/didChangeConfiguration` (`settings.lint.profile`) /
 `workspace/didChangeWorkspaceFolders` settings. When initialized with workspace
 roots (`workspaceFolders` / `rootUri` / `rootPath`), it indexes Markdown files
 (and policy catalog definitions) with live overlays for unsaved editor buffers and supports
@@ -248,8 +289,10 @@ and `--cache-dir DIR | --no-cache`. Under `--watch`,
 unchanged diagram and fence blocks are reused via `MemoryFenceCache` backed optionally by `DiskFenceCache`.
 The preview header includes Audience (`Default` / `External` / `Internal`) and Target selectors
 for Markdown documents alongside the `Auto` / `Light` / `Dark` / `Grid` background switcher to
-inspect editions, targets, and transparent SVG/PNG assets across surfaces. It serves no
-neighboring files over HTTP and only loads embedded data images.
+inspect editions, targets, and transparent SVG/PNG assets across surfaces. Requests carrying
+`Accept: text/markdown` receive the edition-filtered AI-ready Markdown representation
+(`Content-Type: text/markdown; charset=utf-8`, `X-Markdown-Tokens`, `Vary: Accept`). The server
+exposes no neighboring files over HTTP and only loads embedded data images.
 
 To run the browser regression after building the binary, use `npm ci`,
 `npx playwright install chromium` and `node scripts/test-preview.mjs`.

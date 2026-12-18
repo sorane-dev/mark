@@ -1,6 +1,13 @@
+---
+title: Diagrams, Charts, and Specification Fences
+description: Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
+lang: en
+section: Reference
+---
+
 # Diagrams, Charts, and Specification Fences
 
-Back to [README](../README.md).
+Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 ## Diagrams and specification fences
 
@@ -38,12 +45,12 @@ Desk --> Applicant: 受付番号
 | `abnf preview`, `regex preview` | Theme-styled railroad SVGs (`rule=RuleA,RuleB` for ABNF; `/pattern/flags`, named groups, and character classes for `regex preview`), with `layout=diagram \| source` and `source=full \| none`. |
 | `amendment`, `law-diff` | New/old comparison tables (新旧対照表) with grapheme-level `<ins>` / `<del>` diffs (`order=after-first \| before-first`, `diff=false`, `layout=table \| tree \| source`, `source=full`). |
 | `egov-law preview`, `law-provision preview` | DTD-safe e-Gov Law XML and structured YAML/JSON legal provisions with hanging-indent typography (`article=`, `layout=provision \| table \| tree \| source`, `source=full`). |
-| `asyncapi preview` | AsyncAPI operations, channels, and message schemas and examples. |
+| `akoma-ntoso preview` / `akn preview`, `csvw preview`, `json-ld preview` / `jsonld preview` | DTD-safe OASIS Akoma Ntoso 3.0 legislative trees (including FRBR metadata and UK `section`/`subsection` hierarchies; `article=`), W3C CSVW `TableGroup`/`Table` column/key schemas (`table=`), and W3C JSON-LD 1.1 `@context`/`@graph`/`@reverse` tables (`type=`, `id=`) with static structural audits. |
+| `asyncapi preview`, `arazzo preview` | AsyncAPI 3.x operations/channels/payloads (`operation=`, `channel=`) and OpenAPI Arazzo 1.x multi-step API workflows (`workflow=`) supporting tables, disclosure trees, and themed SVG workflow diagrams via `layout=diagram` (`alt=`, `caption=`). |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
-| `cyclonedx preview` | Software and cryptographic inventories and their dependency relationships. |
-| `sarif preview` | SARIF 2.1.0 security findings and rule definitions (`view=findings \| rules \| all`, `level=`, `rule=`, `layout=tree \| table \| source \| json`, `source=full`). |
-| `spdx preview` | SPDX 2.x SBOM packages, files, PURLs, and resolved relationships (`view=all \| packages \| files \| relationships`, `layout=tree \| table \| source \| json`, `source=full`). |
-| `vex preview` | OpenVEX vulnerability exploitability statements (`status=`, `layout=tree \| table \| source \| json`, `source=full`). |
+| `cyclonedx preview`, `spdx preview`, `vex preview`, `sarif preview` | Software/cryptographic SBOMs (`cyclonedx`, `spdx`), OpenVEX advisories (`vex`), and SARIF 2.1.0 static findings (`sarif`) with filtering, disclosure trees, and JSON/table views. |
+| `oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview` | NIST OSCAL 1.x (Catalog, Profile, Component Definition, SSP, Assessment Results, POA&M; `kind=`, `status=`), OASIS CSAF 2.0 VEX with recursive `product_tree` and CVSS (`status=`, `product=`), and in-toto/DSSE/SLSA Provenance & VSA (`subject=`) with compliance and provenance audits. |
+| `openslo preview`, `cloudevents preview` / `cloudevent preview`, `a2a-card preview` / `agent-card preview`, `mcp-tools preview` / `mcp preview`, `aibom preview` / `ml-bom preview` | Cloud-native OpenSLO v1 multi-doc SLO bundles (`kind=`, `service=`), CNCF CloudEvents 1.0 envelopes (`type=`, `subject=`), A2A Agent Cards (`skill=`), MCP server tools/resources/prompts (`tool=`), and CycloneDX ML-BOM / SPDX 3.0 AI / Model Cards (`kind=`) with static governance and safety audits. |
 | `har preview`, `http-exchange preview` | HAR 1.2 recordings, structured YAML/JSON HTTP exchanges, and raw HTTP/1.1 transcripts with automatic secret masking (`method=`, `status=200 \| 2xx`, `headers=false`, `mask=false` to unmask, `layout=tree \| table \| source`, `source=full`). |
 | `ansi preview`, `asciicast preview` | A selectable, styled terminal snapshot (including dim text), optional `meta=true` summary, and `source=full`. |
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
@@ -68,6 +75,7 @@ Desk --> Applicant: 受付番号
 | `rss preview`, `atom preview` | DTD-safe RSS 2.0 / 1.0 and Atom 1.0 feed tables with stripped HTML summaries (`limit=1..200`, `category=`). |
 | `browser html` / `window html`, `browser` / `window` | An HTML/CSS or text mockup rasterized as PNG with a transparent default canvas (`width` and `height` control the viewport, plus `caption=`). |
 | `svg`, `qr` / `qrcode`, `link` / `url` | SVG image (`caption=`, `source=full`), QR code image (`size=64..1024`, `ec=L\|M\|Q\|H`, `transparent=none\|light\|white\|dark\|black`, `caption=`, `source=full`), a plain link, or a link card. |
+| `policy`, `policy-list`, `policy-refs`, `sheet` / `overview-sheet` / `policy-sheet`, `era-timeline` / `policy-timeline`, `annotated-image` / `callout-image` | Single-source requirement/policy catalogs cross-referenced via `@policy:ID`, 2D executive sheets with embedded comparisons/charts, milestone timelines, and pinned callout images. |
 | `openapi`, `json-schema`, `gherkin`, `decision-table`, `dmn`, `traceability`, `sql-ddl`, `csv`, `tsv` | HTML previews. Select operations, scenarios, decisions, requirements and SQL tables with `operation=`, `tag=`, `decision=`, `status=` and `table=`. Use `layout=tree`, `layout=table` (default) or `layout=source`, plus `source=full` and `title=`. |
 | `ui-spec`, `raci`, `slo`, `adr`, `network-matrix`, `iam-matrix`, `terms`, `conformance` and related aliases | HTML rows, tables, and disclosure views for structured YAML or JSON, supporting `title=`, `layout=tree \| table \| source`, and `source=full`. |
 
@@ -317,6 +325,16 @@ Domain-specific specification and diagram previews render deterministically in p
   - `sitemap preview` validate DTD-safe XML `<urlset>` / `<sitemapindex>` documents and audit plaintext `http://` URLs, duplicate `<loc>`, multiple hosts, invalid `<priority>`, and invalid `<changefreq>` (`limit=1..500`, `host=`).
 
 See [examples/domain-fences.md](../examples/domain-fences.md) and the [domain compatibility fixture](../tests/fixtures/compatibility/domain-fences.md).
+
+### Compliance, open data, reliability, and AI agent fences
+
+Machine-readable compliance, legislative, workflow, observability, and AI ecosystem previews follow the same opt-in `preview` convention, `layout=table | tree | source`, and `source=full` disclosure model:
+
+- **Compliance & supply chain (`oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview`)**: Inspect NIST OSCAL catalogs/SSPs/POAMs (`kind=`, `status=`), OASIS CSAF 2.0 VEX product trees and CVSS scores (`status=`, `product=`), and in-toto/DSSE/SLSA provenance attestations (`subject=`).
+- **Legislation, open data & API workflows (`akoma-ntoso preview` / `akn preview`, `csvw preview`, `json-ld preview` / `jsonld preview`, `arazzo preview`)**: Render DTD-safe Akoma Ntoso legislative hierarchies (`article=`), W3C CSVW schemas (`table=`), JSON-LD 1.1 entities (`type=`, `id=`), and Arazzo 1.x API workflows (`workflow=`). `arazzo preview layout=diagram` emits a themed pure-Rust SVG flow diagram (`alt=`, `caption=`) across both native builds and split-Wasm `themed_fence_html`.
+- **Reliability & AI agents (`openslo preview`, `cloudevents preview` / `cloudevent preview`, `a2a-card preview` / `agent-card preview`, `mcp-tools preview` / `mcp preview`, `aibom preview` / `ml-bom preview`)**: Visualize multi-document OpenSLO bundles (`kind=`, `service=`), CloudEvents 1.0 envelopes (`type=`, `subject=`), A2A Agent Cards (`skill=`), MCP tool/resource/prompt catalogs (`tool=`), and CycloneDX ML-BOM / SPDX 3.0 AI / Model Cards (`kind=`) with static governance and credential audits.
+
+See [examples/v05-machine-readable.md](../examples/v05-machine-readable.md) and the complete catalog in [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 ### Native Typst
 

@@ -1,0 +1,459 @@
+---
+title: soraneMark 記法完全ガイド
+description: CommonMark/GFM 基盤から日本語組版、エディション制御、全137種のフェンスブロック、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
+lang: ja
+section: Guides
+---
+
+# soraneMark 記法完全ガイド
+
+[README](../README.md) に戻る / 英語版リファレンス: [Syntax Quick Reference](syntax-reference.md) ・ [Editions and Publication](editions-and-publication.md) ・ [Diagrams and Fences](diagrams-and-fences.md) ・ [Themes and WebAssembly](themes-and-wasm.md) ・ [CLI, LSP, Preview, and Testing](tooling-cli-lsp-preview.md)
+
+`soraneMark`（クレート名 `sorane-mark` / ライブラリ名 `sorane_mark`）は、CommonMark 0.31.2 および GFM を土台に、日本語組版・単一ソース出版制御・相互参照と学術引用・純粋 Rust 製の図表および機械可読仕様プレビュー・AI 向け構造化出力・品質 Lint を統合した Markdown 処理系です。ネイティブ Rust / CLI / LSP / ライブプレビュー / WebAssembly の全ターゲットで同一のパース規約と出力契約を共有します。
+
+[TOC]
+
+## 1. 基本設計と CommonMark / GFM 基盤
+
+### 1.1 オフライン決定論と安全性モデル
+
+- **ネットワーク・外部プロセス非依存**: Markdown の変換、図表描画、リンクカード生成、標準 Lint はすべてメモリ内の文字列に対して純粋 Rust で実行され、外部コマンド起動や HTTP 取得を行いません（任意の `typst preview` 機能のみホスト明示設定のフォントディレクトリ参照を許可します）。
+- **XSS・生 HTML サニタイズ**: 許可された 1 行インライン `<kbd>Key</kbd>` およびテーブル結合用の特定コメントを除き、生 HTML タグは原則エスケープされたテキストとして安全に表示されます。
+- **危険 URI スキーム除去**: リンクや画像、`akoma-ntoso`・`a2a-card`・`mcp-tools`・`aibom` 等の仕様参照に含まれる `javascript:`・`vbscript:`・`data:` スキームはレンダリング時に除去または高重大度の監査指摘として報告されます。
+- **入力エンコーディングと改行**: UTF-8（先頭 BOM 許容）および LF / CRLF の両方を正規に扱い、すべての診断・Lint スパンは元の入力ファイルに対する正確な 1 始まりの行番号・列番号・UTF-8 バイトオフセットへ逆写像されます。
+
+### 1.2 見出し ID 生成規則と明示ラベル
+
+見出し ID は既定の `sites` プロファイルと、技術文書向けの `docs` プロファイルの 2 種類を `RenderOptions.heading_ids`（設定ファイル `[options] heading_ids` / テスト設定）で切り替えられます。
+
+| 見出し列 | `sites`（既定） | `docs` | 補足 |
+| --- | --- | --- | --- |
+| 同一見出し `受付` の 3 回出現 | `受付`, `受付-2`, `受付-3` | `受付`, `受付-1`, `受付-2` | 重複サフィックス規則が異なる |
+| `A - B` | `a-b` | `a---b` | スペースのハイフン変換の違い |
+| `Über Cafe` | `ber-cafe` | `über-cafe` | `docs` は Unicode 文字を保持 |
+
+いずれのプロファイルでも、以下の明示的ラベルが自動生成 ID より優先されます。
+
+```markdown
+## 申請手続の流れ {#apply-flow}
+
+(review-gate)=
+### 審査基準の確認
+```
+
+### 1.3 目次 `[TOC]`・GFM テーブル拡張・定義リスト
+
+- **目次埋め込み**: 段落単独行として `[TOC]` または `::: toc` を記述すると、文書内の見出し ID へリンクする目次を生成します（マーカーより後に出現する見出しも含まれます）。
+- **水平結合・垂直結合・セル内ネストテーブル**: GFM パイプテーブルのヘッダ・データセル末尾に HTML コメントマーカーを記述することで、列結合・行結合・セル内入れ子テーブル（最大 8 階層）を表現できます。被結合セルは空にしておきます。
+
+```markdown
+| 項目 <!-- colspan:2 --> | | 備考 <!-- vmerge:start --> |
+| --- | --- | --- |
+| 区分 A | 区分 B | 共通注記 |
+| 値 1 | 値 2 <!-- nested-table: 内訳 \| 件数<br>新規 \| 12<br>更新 \| 4 --> | <!-- vmerge:continue --> |
+```
+
+- **定義リスト (`<dl>`)**: 用語行の直後に `:   定義`（コロン直後に 1〜4 個の空白またはタブ）を続けると `<dl class="sorane-dl">` として出力されます。複数用語・複数定義・インデントされた継続段落やコードブロックにも対応し、`:::` コンテナ開始行と誤認識しない設計です。
+- **GFM 基本拡張**: パイプテーブル（列揃え指定含む）、タスクリスト (`- [x]`)、打ち消し線 (`~~text~~`)、名前付き脚注 (`[^id]` / `[^id]: 説明`) と戻りリンクをサポートします。
+
+## 2. フロントマター・メタデータ・変数展開
+
+### 2.1 YAML と TOML の厳格ルール
+
+ドキュメント先頭に `---` … `---`（または `...` 終端）を置くと YAML マッピング、`+++` … `+++` を置くと TOML テーブルとして解釈されます。単独の `parse_metadata` API も同一規則を適用します。
+
+- **YAML 規約**: 厳格なインデントと YAML 1.2 Core ブーリアン規約を採用します（`yes` / `no` / `on` / `off` は真偽値ではなく文字列として保持）。単一ドキュメントかつ単一マッピングのみ許可され、重複キー、エイリアス (`*ref`)、マージキー (`<<`)、カスタムタグはセキュリティおよび決定論のため拒否されます。
+- **TOML 規約**: TOML 日時型は JSON 互換の文字列表現に正規化され、非有限浮動小数点（`NaN` / `inf`）はエラーとなります。
+- **文字列値の扱い**: TOML の複数行文字列リテラル内に出現する見かけの区切り文字はその文字列値の一部として扱われます。
+
+### 2.2 主要メタデータキー一覧
+
+| キー名 | 用途 | 例 |
+| --- | --- | --- |
+| `title` | スタンドアロン HTML タイトルおよび `llms.txt` エントリ題名 | `title: システム設計仕様書` |
+| `description` | `llms.txt` / `AiMarkdownDocument` 用の短い説明文 | `description: 公開 API とデータ連携規約` |
+| `lang` | 相互参照ラベル言語 (`ja` / `en`)・スタンドアロン `<html lang>`・`gov-accessible` 検査対象 | `lang: ja` |
+| `audience` | 公開エディション選択 (`external` 既定 / `internal` / `社外` / `公開` / `社内`) | `audience: internal` |
+| `manual_profile` | マニュアル対象選択 (`student` 既定 / `instructor`) | `manual_profile: instructor` |
+| `targets` | 単一ソース配信ターゲット配列（例: `["doc", "rag"]`） | `targets: ["doc", "slides"]` |
+| `vars` | 本文やフェンス内で展開される 1 行変数マップ | `vars: { release: "0.5" }` |
+| `citation_style` | インライン学術引用の書式 (`ieee` 既定 / `apa` / `sist02`) | `citation_style: apa` |
+| `bibliography` | ホスト供給の外部参考文献キー (`.bib` / `.bibtex` / `.json`) | `bibliography: library.bib` |
+| `section` | `llms.txt` インデックス出力時の明示セクション分類 | `section: API Reference` |
+| `llms_optional` | `llms.txt` で `## Optional` セクションへ分類するか (`optional` 別名可) | `llms_optional: true` |
+| `status` | MADR 設計決定レコードの状態宣言（`madr` Lint プロファイル） | `status: accepted` |
+| `x-ibis-blocks` | GitHub/Obsidian コールアウト既定タイトル・トーンの上書き | `x-ibis-blocks: ...` |
+
+### 2.3 フロントマター変数展開 (`vars`)
+
+`vars` に定義した単一行の文字列・数値・真偽値は、本文だけでなくフェンスコードブロック内部でも `{{vars.キー}}` または短縮形 `{{キー}}` として展開されます。
+
+```markdown
+---
+vars:
+  product: soraneMark
+  api:
+    version: "v2"
+---
+
+`{{vars.product}}` は API `{{api.version}}` に準拠します。エスケープ表記 `\{{vars.product}}` は展開されません。
+```
+
+未知のキーおよび先頭に `\` を付けた表記はリテラルのまま残ります。変数は 1 パスのみ展開され、展開後のテキストに対して改めて公開範囲制限 (`audience`) が再検査されます。展開増分が 1 MiB を超える場合は安全性のためエラーになります。
+
+## 3. エディション制御・単一ソース出版・校閲
+
+### 3.1 公開範囲 (`audience`) とマニュアル種別 (`manual_profile`)
+
+公開用ビルドではフロントマター改ざんを防ぐため、ホスト側の `RenderOptions`（または `--options public.json`）で `audience: "external"` と `manual_profile: "student"` を明示固定することを推奨します。ホスト未指定時のみフロントマター値を参照し、双方省略時は `external` / `student` となります。
+
+| 記法 | `external` / `student`（公開版） | `internal` / `instructor`（内部版） |
+| --- | --- | --- |
+| `:::internal-only` … `:::` | セクションごと除外 | 本文を含める |
+| `:::redacted` … `:::` / `[redacted: 秘匿語]` | `[REDACTED]` に置換 | 本文または語句を表示 |
+| `:::answer` … `:::` | `[ 解答欄 ]` に置換 | 解答内容を表示 |
+| `:::instructor-only` … `:::` | セクションごと除外 | 本文を含める |
+
+コードブロックを秘密にしたい場合は `:::internal-only` コンテナでフェンス全体を抱えてください。エディション選別は目次抽出・見出し収集・フェンス一覧抽出・分割 Wasm モジュール要求よりも前に実行されるため、非公開見出しや非公開ブロックが目次や RAG チャンクへ漏洩しません。
+
+### 3.2 ターゲット選別・プレゼン資料フィルタ・インクルード
+
+単一ソース原稿を複数の出力形態へ出し分けるため、以下のブロックコンテナとインクルード構文を利用できます。
+
+- **汎用ターゲット選別**: `:::only TARGET1,TARGET2`（指定ターゲットのいずれかが有効なときのみ出力）および `:::exclude TARGET1,TARGET2`（該当ターゲット有効時は除外）。`RenderOptions.targets`・CLI `--target`・Web コンポーネント `targets` 属性・フロントマター `targets:` で有効ターゲットを渡します。
+- **用途別ショートハンド**: `:::slide-only`（`slides` ターゲット時のみ）、`:::summary-only`（`summary` 時のみ）、`:::rag-only`（`rag` 時のみ）。
+- **配布資料・講演メモ分離**: `:::handout` / `:::doc-only` は通常レンダリングで残し、`:::notes` / `:::speaker-notes` は標準出力から除外します（`RenderOptions.preserve_speaker_notes = true` 時のみ保持）。
+- **スニペット読み込み (`include`)**: ブロック形式 `:::include snippets/common.md` およびインライン形式 `{{include:snippets/common.md}}` は、解析前にホストの `RenderOptions.includes`（CLI `--include-dir DIR` または `sorane-mark.toml` の `include_dir`）からスニペットを展開します。インクルード側のフロントマターは自動除去され、再帰深度・循環・バイト数が安全に上限管理されます。
+
+```markdown
+:::only doc,web
+この段落は Web ドキュメントおよび通常文書に含まれます。
+:::
+
+:::exclude rag
+AI 検索インデックスには含めない補足装飾です。
+:::
+
+:::include snippets/notice.md
+```
+
+### 3.3 校閲マークアップ (CriticMarkup)
+
+挿入・削除・置換・コメント・強調の 5 種類の CriticMarkup を、ホスト専用の `RenderOptions.critic_markup` オプション（`accept` 既定 / `reject` / `review` / `preserve`）で一括反映できます。セキュリティ上、フロントマターから `review` モードを有効にすることはできません。
+
+| 記法 | `accept`（既定） | `reject` | `review` |
+| --- | --- | --- | --- |
+| `{++担当: 追記内容++}` | 追記内容 | 削除（非表示） | 著者注釈付き挿入表示 |
+| `{--削除された文--}` | 削除（非表示） | 削除された文 | 削除取り消し表示 |
+| `{~~旧表記~>新表記~~}` | 新表記 | 旧表記 | 旧表記と新表記の両方を校閲表示 |
+| `{>>レビュアー: 要確認<<}` | 削除（非表示） | 削除（非表示） | 著者名付きコメント表示 |
+| `{==強調対象==}` | 強調対象 | 強調対象 | ハイライト表示 |
+
+コードスパン・コードブロック・数式内は変更されず、時刻の `10:30` 等が著者区切りと誤認されることもありません。見出しやリンク先などの構造位置に CriticMarkup があり `review` モードで構造を維持できない場合は、`review_source` 診断を伴い安全なソースレビュー表示へフォールバックします。
+
+## 4. 日本語組版・インライン記法・数式・相互参照・学術引用
+
+### 4.1 日本語組版拡張（ルビ・傍点・縦中横・装飾・キーボード）
+
+| 機能 | 記法例 | HTML 出力・クラス仕様 |
+| --- | --- | --- |
+| ルビ（パイプ記法） | `{申請\|しんせい}` | `<ruby>申請<rt>しんせい</rt></ruby>`（表セル内は `\{申請\|しんせい}` でなく `{申請\|しんせい}` とエスケープ） |
+| ルビ（二重山括弧） | `漢字《かんじ》` / `｜親文字《よみ》` | `<ruby>漢字<rt>かんじ</rt></ruby>`（親文字範囲明示に全角 `｜` 使用可） |
+| 傍点（圏点） | `《《重要語》》` または `[重要語]{.em}` | `<span class="sorane-emphasis">重要語</span>` (`text-emphasis: filled dot`) |
+| 縦中横 | `[25]{.tcy}` | `<span class="sorane-tcy">25</span>` (`text-combine-upright: all`) |
+| ハイライト・下線 | `==注目語==` ・ `++追記線++` | `<mark>` / `<ins>` または専用インライン装飾 |
+| 上付き・下付き | `m^2^` ・ `H~2~O` | `<sup>2</sup>` / `<sub>2</sub>`（`~~打消~~` は打消線として維持） |
+| キーボード表記 | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | 安全にエスケープされた `[Ctrl]+[S]` キーキャップ表現 |
+
+### 4.2 数式 (MathML) と図表ラベル・相互参照
+
+- **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`、およびフェンス `math` / `latex` / `tex`（MyST の `:::{math}` 含む）を `math-core` によりネイティブ MathML へ変換します。不正な数式はソースを安全に表示し `invalid_math` 診断を出します。
+- **相互参照と自動採番**: 段落末尾または見出しに `{#fig:arch}`・`{#tbl:rates}`・`{#eq:mass}`・`{#sec:intro}` のプレフィックス付きラベルを付与すると、種別ごとの連番が付与され、本文中の `@fig:arch`・`@tbl:rates`・`@eq:mass`・`@sec:intro` から前方参照も含めて自動リンクされます。出力ラベル言語はフロントマター `lang: ja` / `lang: en` で明示するか、省略時は選択本文中の仮名・漢字有無から自動判定します。
+- **ポリシー ID 参照**: 後述の `policy` / `policy-list` フェンスで定義したポリシーは `@policy:POL-01` 構文で同一ファイルおよびワークスペース横断で参照できます。
+
+### 4.3 用語リンク・Obsidian Wiki リンク・学術引用
+
+- **用語集リンク**: `[[term:receipt]]` や表示名上書き付きの `[[term:receipt|受付確認票]]` は `RenderOptions.glossary` と照合され、未登録用語には `unknown_term` 診断が出ます。
+- **Obsidian Wiki リンク・埋め込み**: `[[#見出し|リンク文]]`（同一文書内）、`[[別ノート#見出し|リンク文]]`（ホストの `note_links` マップ経由）、`![[assets/chart.png|120x80]]`（`image_links` マップ経由）に対応します。
+- **学術引用と参考文献**: `[@knuth1984, p. 99; @guide]` や `{{cite:Tanaka:1041#12–15}}` を本文に書くと、文書内の `bib` / `bibtex` / `csl-json` フェンスまたはホスト供給の `RenderOptions.bibliographies`（フロントマター `bibliography: refs.bib` 指定）から解決し、初出順で番号付き参考文献リストを生成します。リスト配置は末尾自動挿入のほか `::: bibliography` で任意位置へ配置可能です。引用スタイルは `citation_style: ieee`（既定）・`apa`・`sist02` を選択できます。
+
+## 5. コールアウト・レイアウトコンテナ・コードブロック拡張
+
+### 5.1 GitHub/Obsidian・Docusaurus/Zenn・MyST コールアウト
+
+```markdown
+> [!WARNING]+ メンテナンス窓口の注意
+> 先頭の `+` で初期展開、`-` で初期折りたたみ状態を指定できます。
+
+::::details 折りたたみ解説（ネスト時はコロン数を増やす）
+:::tip[構成のヒント]
+`:::info` / `:::note` / `:::message` は NOTE、`:::warning` / `:::caution` は WARNING、`:::danger` / `:::message alert` は CAUTION ラベルを付与します。
+:::
+::::
+```
+
+MyST 互換として、コードフェンス ```` ```{figure} ```` やコロンブロック `:::{math}` / `:::{note}` / `:::{caution}`、ロール `` {ref}`表示名 <label>` ``、先頭行見出しラベル `(label)=` もサポートします。
+
+### 5.2 レイアウトコンテナ (`tabs`, `steps`, `columns`, `cards`, `lead`, `center`, `align`)
+
+JavaScript なしで動作し、印刷用 CSS（`@media print`）にも最適化されたレイアウトコンテナを利用できます。
+
+```markdown
+::::columns cols=2 ratio=2:1 align=start
+:::column
+### 手順解説
+:::steps 導入手順
+1. 設定ファイルを作成する
+2. `sorane-render --lint` を実行する
+:::
+:::
+:::columnbreak
+:::cards 1
+:::card[要点]
+`:::tabs` と `:::tab[タブ名] active` を使うとラジオボタン式のゼロ JS タブ UI を構築できます。
+:::
+:::
+::::
+
+:::lead
+リード段落コンテナは導入文のタイポグラフィを強調します。
+:::
+
+:::align center
+中央寄せ（`left` / `center` / `right`、`:::center` 短縮あり）はインライン `style` 属性を出さず CSP 安全に配置します。
+:::
+```
+
+### 5.3 コードフェンス拡張属性とシンタックスハイライト
+
+通常の言語コードブロックにはヘッダファイル名・行ハイライト・コピー安全な行番号ガターを指定でき、`RenderOptions.highlight_code = true` または CLI `--highlight` でゼロ依存シンタックスハイライトが有効になります。
+
+````markdown
+```rust{2,4-6} title="src/main.rs" linenos start=10
+fn main() {
+    let highlight_line_11 = true;
+    // line 12
+    let start_highlight = 13;
+    let end_highlight = 15;
+}
+```
+````
+
+- **利用可能属性**: `title="..."` / `filename="..."`（ヘッダ表示）、`hl="2,4-6"` または言語名直後の `{2,4-6}`、行番号表示 `linenos` / `showLineNumbers` / `linenos=10` / `start=10`。
+
+## 6. フェンスブロックの設計規約と共通属性
+
+### 6.1 直接描画 vs オプトイン (`preview` / `diagram`) ポリシー
+
+soraneMark はドキュメント内の既存コードサンプルを不用意に破壊しないため、フェンス言語を以下の 2 ポリシーに分けています。
+
+- **直接描画（Bare Fence）**: `mermaid`・`chart`・`geojson`・`openapi`・`policy`・`sheet` などの専用 DSL や設計カタログブロックは言語名のみで変換されます。
+- **オプトイン必須 (`preview` / `diagram`)**: `yaml`・`json`・`xml`・`regex`・`dockerfile`・`nginx`・`k8s`・`oscal`・`akoma-ntoso`・`openslo`・`cloudevents`・`a2a-card`・`mcp-tools`・`aibom` 等、通常のソースコード提示と区別したい言語は、インフォ文字列の最初の属性として `preview`（例: ```` ```oscal preview ````）または図化用の `diagram`（例: ```` ```openapi diagram ````）を付けたときだけ構造化レンダリングされます。未付与時は通常のコードブロックのまま維持されます。
+
+### 6.2 共通制御属性一覧
+
+| 属性 | 値と効果 | 主な対象 |
+| --- | --- | --- |
+| `layout=` | `table`（既定）/ `tree` / `source` / `json` / `diagram` / `svg` / `provision` | 各仕様・データプレビュー・可視化フェンス |
+| `source=` | `full`（折りたたみ元ソースを末尾に追加）/ `none`（文法図の既定ソース開示を抑制） | ほとんどのフェンス・構造化プレビュー・ABNF/Regex |
+| `title=` | `"任意のタイトル"`（自動生成タイトルの上書き） | 仕様プレビュー・構造化データ・カード |
+| `alt=` | `"代替テキスト"`（生成 SVG / PNG のアクセシブル名・`gov-accessible` 検査対象） | 図表・地図・チャート・ビジュアルフェンス・`arazzo layout=diagram` |
+| `caption=` | `"図キャプション"`（`<figcaption>` の表示） | 図表・マップ・タイムライン・モックアップ |
+| `mask=` | `false`（自動マスクされた秘密値・環境変数・Secret 値を開発時に明示展開） | `tfplan`, `k8s`, `dockerfile`, `systemd`, `dotenv`, `har`, `http-exchange` 等 |
+
+### 6.3 透明背景規約とライト・ダーク自動切替
+
+生成される図表・チャート・地図・キャンバスおよび背景色未指定モックアップは既定で透過背景を持ち、`<theme auto>` / `render_with_theme_pair` 使用時はライト版・ダーク版画像が 1 枚ずつ異なる場合のみ自動的に `<picture><source media="(prefers-color-scheme: dark)" srcset="..."><img ...></picture>` へ統合されます。
+
+## 7. フェンスブロック完全カタログ
+
+soraneMark がレジストリに登録する全 137 種の正規フェンスエントリ（および主要別名・サブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
+
+### 7.1 図表・チャート・アーキテクチャ・トレース
+
+- **汎用ダイアグラム・アーキテクチャ**: `mermaid`（フローチャート・シーケンス・XY チャート・要件図・Sankey 等）、`plantuml`（別名 `puml`、テーマ色追従・外部 `src=` と前処理はセキュリティ上拒否）、`dot`（別名 `graphviz`）、`d2`、`c4`、`bpmn`（別名 `bpmn-yaml`）、`structurizr`、`wavedrom`（タイミングチャート）、`dbml`、`protobuf`（別名 `proto`）、`graphql`（無印でクラス図、`graphql preview` で SDL/クエリ表）、`sql-ddl`（無印でテーブル仕様、`sql-ddl diagram` で ER 図）、`openapi`（`openapi diagram`）、`json-schema`（`json-schema diagram`）、`json`（`json diagram` は JSON マインドマップ/構造図）、`markdown`（別名 `md`、`markdown diagram` でアウトライン図）。
+- **依存関係・テキスト構造図・バイナリ/ビット設計**: `cargo-metadata`、`go-mod-graph`、`package-lock`、`markdown-outline`、`json-mindmap`、`ascii-art`（別名 `aasvg`）、`ditaa`、`rfc-diagram`、`svgbob`、`tree`、`filetree`、`packet`（パケットフォーマット図、`bits=`/`msb=` 対応）、`bitfield`（レジスタ/ビットフィールド図）。
+- **統計・計測・ビジネスチャート (`chart`)**: YAML または CSV 入力で `type:` により 20 種以上を描画します（`column`, `bar`, `line`, `area`, `pie`, `doughnut`, `radar`, `scatter`, `histogram`, `heatmap`, `boxplot`, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, `timeline`, `calendar`, `stat` / `kpi`, `chord`, `tree`, `graph`, `polar` / `radial-bar`, `parallel`, `theme-river` / `streamgraph`, `wordcloud`）。
+- **分散トレース**: `otel-trace` `(要 preview)`（OTLP `resourceSpans` JSON または簡易スパン YAML/JSON、`service=`・`width=`・`layout=svg|tree|table|source`）、`trace-waterfall`（直接 SVG ウォーターフォール描画）。
+
+````markdown
+```chart alt="処理レイテンシ分布"
+type: boxplot
+title: 月次応答時間分布 (ms)
+categories: ["1月", "2月", "3月"]
+series:
+  - API: [[12, 18, 24, 35, 62], [11, 16, 22, 31, 55], [10, 15, 20, 29, 48]]
+```
+````
+
+### 7.2 地図・スケジュール・キャンバス・知識グラフ・文法・端末・テキスト
+
+- **地図・ジオメトリ**: `geojson`、`topojson`（Web メルカトル静的地図、`role: "basemap"` 背景、`simplestyle-spec` 属性、`labels=false`, `legend=true`, `scale=true`, `north=true`, `attribution=` 対応）、`gpx` `(要 preview)`（ルート図および標高プロファイル `view=both|map|profile`）。
+- **スケジュール・キャンバス・RDF/意味ウェブ**: `icalendar` `(要 preview)`（`from=YYYY-MM-DD to=YYYY-MM-DD`・`timezone=`・最大 512 反復展開・`PRIVATE`/`CONFIDENTIAL`/`CANCELLED` 除外）、`jsoncanvas`（`layout=svg|tree|table|source`、最大 256 ノード/512 エッジ）、`turtle`（別名 `ttl`、`(要 preview)`）、`ntriples` `(要 preview)`（RDF トリプル表のほか `view=skos lang=ja` で SKOS 語彙階層表、`view=shacl` で SHACL Core 制約表）。
+- **正規表現・ABNF 文法鉄道図**: `abnf` `(要 preview)`（RFC 5234 / 7405、`rule=A,B` 選択、`layout=diagram|source`）、`regex` `(要 preview)`（名前付きグループ・先読み・後方参照・文字クラス対応）。
+- **プロンプト・端末・差分・字幕・文献・組版**: `prompt`（コピー用定型プロンプト箱）、`ansi` `(要 preview)`（16/256/RGB エスケープ画面スナップショット、`cols=`/`rows=`/`meta=true`）、`asciicast` `(要 preview)`（v2/v3、`at=秒数`）、`diff`（別名 `patch`、`(要 preview)`、変更統計付き差分ビュー）、`vtt`（別名 `webvtt`、`(要 preview)`、`speaker=`・`ids=true`・`chapters=true`）、`srt` `(要 preview)`、`bibtex` `(要 preview)`、`csl-json` `(要 preview)`、`word-bibliography`（レガシー互換、通常は `--features legacy-word-bibliography` のみ）、`typst` `(要 preview)`（`--features typst-preview` 時のみ、純粋自己完結フラグメント描画）。
+
+### 7.3 法令・行政データ・セマンティック Web
+
+デジタル庁・米国・英国・EU などの機械可読な行政文書・法制データ標準に対応するブロック群です。
+
+- **新旧対照表 (`amendment` / 別名 `law-diff`)**: YAML/JSON の改正前後条文から書記素単位の `<ins>` / `<del>` 差分を生成します。日本語本文は既定で改正案先頭 (`order=after-first`)、英語は現行規定先頭 (`order=before-first`) を選びます（`diff=false`, `layout=table|tree|source`）。
+- **e-Gov 法令・構造化条文 (`egov-law` `(要 preview)` / `law-provision` `(要 preview)`)**: DTD 無効化 XML（e-Gov XML 標準）および YAML/JSON の編・章・条・項・号をぶら下げインデント組版（`layout=provision` 既定）および表・ツリーで表示します。`article=1,3-5` による範囲抽出が可能です。
+- **国際標準立法 XML (`akoma-ntoso` / 別名 `akn` `(要 preview)`)**: OASIS Akoma Ntoso 3.0 XML の FRBRWork / FRBRExpression 書誌、`part` / `chapter` / `article`（英国法系の `section` / `subsection` も含む）・`paragraph` を構造化し、eId 重複・FRBR 欠落・危険 `<ref href>` を静的監査します（`article=` フィルタ対応）。
+- **統計 CSV メタデータ (`csvw` `(要 preview)`)**: W3C CSV on the Web (`TableGroup` / 単一 `Table`) の列定義・`datatype`・`required`・`primaryKey`・`foreignKeys` を可視化し、制約の不整合を監査します（`table=` フィルタ対応）。
+- **連動型オープンデータ (`json-ld` / 別名 `jsonld` `(要 preview)`)**: W3C JSON-LD 1.1 の `@context`・`@graph`・`@reverse`・言語マップ (`@language`) を展開し、コンテキスト未解決や循環を検査します（`type=`, `id=` フィルタ対応）。
+- **データ辞書 (`table-schema` `(要 preview)`)**: Frictionless Table Schema の列・型・欠損値・主キー/外部キー仕様表を表示します。
+
+### 7.4 セキュリティ・コンプライアンス・SBOM・サプライチェーン
+
+- **米国 NIST 準拠セキュリティ評価 (`oscal` `(要 preview)`)**: OSCAL 1.x JSON (`catalog`, `profile`, `component-definition`, `system-security-plan`, `assessment-results`, `plan-of-action-and-milestones`) 全 6 モデルを自動判別し、コントロール・実装ステータス・UUID 整合・POAM 期限を監査します（`kind=`, `status=` フィルタ）。
+- **脆弱性情報交換・VEX (`csaf` / 別名 `csaf-vex` `(要 preview)` ・ `vex` `(要 preview)`)**: OASIS CSAF 2.0 における `product_tree` 再帰解決・製品ステータス・CVSS v3/v2 スコア・正当化理由欠落監査を提供し、`vex preview` は OpenVEX JSON を表示します（`status=`, `product=`）。
+- **SBOM (`cyclonedx` `(要 preview)` ・ `spdx` `(要 preview)`)**: CycloneDX 1.6/1.7 のソフトウェア・暗号資産 (CBOM)・依存関係グラフおよび SPDX 2.x の PURL・ファイル・関係性（`view=all|packages|files|relationships`）を表示します。
+- **ビルド来歴・署名証明 (`slsa` / 別名 `in-toto` / `intoto` `(要 preview)`)**: in-toto Statement v1 / v0.1・DSSE エンベロープ（ペイロードを基底 Base64 デコードして検査、署名検証自体は行いません）・SLSA Provenance v1 / v0.2・SLSA VSA を解析し、ダイジェストやビルド主体・素材の一致と未保護秘密値を監査します（`subject=`）。
+- **コード解析結果 (`sarif` `(要 preview)`)**: SARIF 2.1.0 のツールドライバ・重大度集計・指摘・ルール一覧を表示します（`view=findings|rules|all`, `level=`, `rule=`）。
+- **Web トークン・セキュリティポリシー (`jwt` `(要 preview)` ・ `jwks` `(要 preview)` ・ `csp` `(要 preview)`)**: コンパクト JWT（署名検証なし、UTC 時刻変換、`alg=none`/期限切れ警告、秘密情報自動赤字マスク `redact=`）、JWKS（秘密鍵パラメータ `d`/`p`/`q`/`k` 自動マスク）、Content Security Policy（`Report-Only`、`unsafe-inline`、欠落ディレクティブ監査 `directive=`）を提供します。
+
+### 7.5 API・ワークフロー・イベント・信頼性・AI エージェント
+
+- **OpenAPI / AsyncAPI / JSON Schema / GraphQL / Arazzo**:
+  - `openapi`: 直接表/ツリー描画、または `openapi diagram` でスキーマクラス図。`operation=` / `tag=` で絞り込み、`$ref`（最大 16 ホップ）・`oneOf`/`anyOf`/`allOf` を展開します。
+  - `asyncapi`: カタログ形式、および `asyncapi preview` で AsyncAPI 3.0/3.1 のチャネル・操作・メッセージ詳細を表示します（`operation=`, `channel=`）。
+  - `json-schema`: 直接プレビューまたは `json-schema diagram`。
+  - `graphql` `(要 preview)`: SDL 型定義・実行オペレーションの一覧表（無印 `graphql` は図描画）。
+  - `arazzo` `(要 preview)`: OpenAPI Arazzo 1.x の複数ステップ API ワークフロー（`sourceDescriptions`・入出力パラメータ・成功条件・未解決参照監査）を表示し、`layout=diagram` 指定時はテーマ色に追従した純粋 Rust SVG フロー図を生成します（`workflow=`, `alt=`, `caption=`）。
+- **HTTP トレース (`har` `(要 preview)` ・ `http-exchange` `(要 preview)`)**: 通信ログ内の Authorization / Cookie / API キーを自動マスク（`mask=false` で解除、``source=full``、`method=`, `status=2xx`）。
+- **SLO・分散イベント・AI エージェント相互運用**:
+  - `openslo` `(要 preview)`: OpenSLO v1 マルチドキュメント YAML/JSON の `Service`・`SLI`・`SLO`・`AlertPolicy` を横断解析し、`indicatorRef`/`alertPolicies` の未解決参照と目標値 `(0.0, 1.0]` を監査します（`kind=`, `service=`）。
+  - `cloudevents`（別名 `cloudevent`、`(要 preview)`）: CNCF CloudEvents 1.0 の単一オブジェクトおよびバッチ配列を解析し、`specversion`・属性・拡張属性命名規則・ID 重複・危険 URI を監査します（`type=`, `subject=` ※`source=` は元ソース表示 `source=full` と衝突するためフィルタ名には使われません）。
+  - `a2a-card`（別名 `agent-card`、`(要 preview)`）: A2A エージェントカードのエンドポイント・`capabilities`・`securitySchemes`・`skills` を構造化し、カード内の生クレデンシャル埋め込みや安全でない URI を高重大度で指摘します（`skill=`）。
+  - `mcp-tools`（別名 `mcp`、`(要 preview)`）: MCP サーバの `tools`（JSON Schema パラメータ・`readOnlyHint`/`destructiveHint` 等アノテーション抽出）・`resources`・`prompts` を可視化し、説明文欠落や危険リソース URI を監査します（`tool=`）。
+  - `aibom`（別名 `ml-bom`、`(要 preview)`）: CycloneDX 1.6+ ML-BOM・SPDX 3.0 AI プロファイル・スタンドアロン Model Card を自動判別し、モデル・データセット・評価指標・技術的制約・倫理配慮を可視化し、PII 含むデータセットのガバナンス情報欠落や重複参照を監査します（`kind=all|model|dataset|metric`）。
+
+````markdown
+```arazzo preview layout=diagram alt="注文決済フロー" caption="Arazzo ワークフロー図"
+arazzo: "1.0.1"
+info:
+  title: 注文決済ワークフロー
+  version: "1.0.0"
+sourceDescriptions:
+  - name: shop
+    url: https://example.org/openapi.yaml
+workflows:
+  - workflowId: checkout
+    summary: カート確定から決済完了まで
+    steps:
+      - stepId: createOrder
+        operationId: shop.createOrder
+      - stepId: confirmPay
+        operationId: shop.confirmPayment
+```
+````
+
+### 7.6 インフラ・サーバ・運用・クロール・設定
+
+- **IaC と Kubernetes**: `tfplan`（別名 `terraform-plan`、`(要 preview)`、変更アクション別集計・属性差分・`replace_paths`・機密値自動マスク `action=`, `noop=true`, `mask=`）、`k8s`（別名 `kubernetes`、`(要 preview)`、マルチドキュメント YAML/JSON/`List`、`Secret` マスク、`latest`/タグ未固定・`privileged`・`runAsUser=0`・制限欠落・ワイルドカード RBAC 監査 `kind=`, `namespace=`）。
+- **ネットワーク・コンテナ・Linux・Web サーバ**: `dns`（別名 `zonefile`、`(要 preview)`、RFC 1035 / `$ORIGIN` / `$TTL` / `$INCLUDE` 拒否 / SPF ルックアップ上限・DMARC/DKIM/CNAME 競合監査）、`dockerfile`（別名 `containerfile`、`(要 preview)`、ヒアドキュメント対応・秘密環境変数マスク・`latest`/root/リモート `ADD`/`HEALTHCHECK` 監査 `stage=`）、`systemd`（別名 `systemd-unit`、`(要 preview)`、`Environment=` マスクおよびセキュリティ強化診断 `section=`）、`nginx` `(要 preview)`（`autoindex`・旧 `ssl_protocols`・`alias` トラバーサル・`add_header` 上書き監査 `server=`）。
+- **Web クロール・CI/Compose・運用設定・計測**: `robots`（別名 `robots-txt`、`(要 preview)`、RFC 9309 `agent=`）、`sitemap` `(要 preview)`（`limit=1..500`, `host=`）、`github-actions` `(要 preview)`（`job=`, SHA 固定検査）、`docker-compose` `(要 preview)`（`service=`, 環境変数マスク）、`cron`（別名 `crontab`、`(要 preview)`、`from=`, `count=1..10`, `seconds=true`）、`dotenv`（別名 `env`、`(要 preview)`、`prefix=`）、`ini` `(要 preview)`、`properties` `(要 preview)`、`prometheus` `(要 preview)`、`openmetrics` `(要 preview)`、`json-patch` `(要 preview)`（RFC 6902、`op=`）、`json-merge-patch` `(要 preview)`（RFC 7396）、`rss` `(要 preview)`（`limit=`, `category=`）、`atom` `(要 preview)`。
+
+### 7.7 単一ソース設計書・ビジュアルシート・カタログ・構造化データ
+
+- **ポリシーカタログとビジュアルシート**:
+  - `policy`・`policy-list`: ポリシー項目リストを定義し、`@policy:ID` および `policy-refs` で参照整合性を検査します。
+  - `sheet`（別名 `overview-sheet`, `policy-sheet`）: 概要や比較表をカード・グリッド・対比 (`SheetCompare`)・組み込みチャート・画像付きで組む複合ダッシュボード DSL です。
+  - `era-timeline`（別名 `policy-timeline`）: 時代区分とマイルストーンを描く横軸タイムライン SVG。
+  - `annotated-image`（別名 `callout-image`）: 画像上に番号付きコールアウトピンと注釈リストを重ねる注釈図。
+- **要求仕様・設計・テーブル系**: `gherkin`、`decision-table`（注釈 `annotation`/`note` 対応）、`dmn`、`traceability`（`status=` フィルタ、CLI `--check-traceability` 連携）、`sql-ddl`（`table=` / `sql-ddl diagram`）。
+- **構造化標準カタログ 21 種（YAML/JSON 直接描画、`title=`, `layout=table|tree|source`, `source=full` 対応）**:
+  `ui-spec`（別名 `screen-spec`）、`rev-history`（別名 `revision-history`）、`raci`、`slo`（別名 `sla`）、`stride`（別名 `threat-model`）、`adr`、`roadmap`（別名 `gantt`）、`incident`（別名 `postmortem`）、`api`（別名 `http`）、`arch`、`state-table`、`asyncapi`（汎用カタログ表、詳細メッセージ検査は `asyncapi preview` を使用）、`test-vectors`、`finding`（別名 `vuln`）、`fw-rule`（別名 `network-matrix`）、`iam-matrix`、`terms`（別名 `glossary`）、`references`（別名 `normative-refs`）、`itu-header`、`iana`、`conformance`（別名 `ics`, `pics`）。
+- **コアメディア・ブラウザモック・構造化データ**:
+  - 直接描画: `browser`（別名 `window`、HTML/CSS またはテキストの静的 PNG モックアップ、`browser html` 可）、`svg`（サニタイズ済み生 SVG）、`qr`（別名 `qrcode`、`size=64..1024`, `ec=L|M|Q|H`, `transparent=none|light|white|dark|black`）、`link`（別名 `url`、ローカル QR 付きリンクカード）、`csv`、`tsv`（別名 `tab`）。
+  - 構造化データプレビュー `(要 preview)`: `json`（`json preview` で表/ツリー、`json diagram` で構造図）、`jsonl`（別名 `ndjson`）、`yaml`（別名 `yml`）、`toml`、`csv preview`、`tsv preview`、`xml`。1 MiB 入力上限・1,000 フィールド上限・32 階層上限・DTD 無効化の下で安全にプレビューします。
+
+## 8. AI-Ready Markdown・`llms.txt`・RAG チャンキング
+
+公開用エディション選別・変数展開・スニペット結合を経たうえで、人間向け HTML だけでなく大規模言語モデルおよび検索拡張生成 (RAG) 向けのクリーンな Markdown とインデックスを直接出力できます。
+
+- **AI-Ready Markdown (`export_ai_markdown` / `--ai-markdown`)**:
+  - 非公開ブロック（`:::internal-only` / `[redacted: ...]`）を確実に除外した後、本文先頭のフロントマターを除去し、`:::tabs` / `:::columns` / `:::cards` / `:::{figure}` / `:::{math}` などのレイアウト独自構文を標準的な見出し・段落・リストへ正規化します（`--keep-layout-containers` で維持可）。
+  - 図表や各種仕様プレビューフェンス（`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`, `policy`, `sheet` 等）を LLM がトークン効率よく読める構造化プレーンテキストサマリーへ自動展開します（`--no-expand-fences` で無効化可）。
+  - おおよそのトークン見積り `estimated_tokens`（ASCII/日本語混在対応）とタイトル・概要を算出します。
+- **サイトディレクトリ (`--llms-txt` / `--llms-full-txt` / `--md-mirrors`)**:
+  - `llmstxt.org` 規約に準拠した目次 `llms.txt` および全文結合ファイル `llms-full.txt` をディレクトリ単位で自動生成します。
+  - `--standalone --md-mirrors` を `--out-dir` と組み合わせると、各 `.html` と同じパス構造で `.md` ミラーファイルを併設生成します。
+- **HTTP コンテンツネゴシエーション (`sorane-preview`)**:
+  - プレビューサーバへ `Accept: text/markdown` を送ると `Content-Type: text/markdown; charset=utf-8`、`X-Markdown-Tokens`、`Vary: Accept` ヘッダ付きで AI-Ready Markdown を返却します。
+- **RAG チャンキング (`--chunks-json` / `--chunks-jsonl`)**:
+  - 見出し階層 `heading_path` を維持しつつ、`--max-chunk-chars`, `--chunk-overlap`（文境界オーバーラップ）, `--max-heading-level`, `--attach-footnotes`, `--repeat-table-headers`, `--expand-fences` を指定してベクトル DB 向け JSON/JSONL チャンクを抽出できます。
+
+```sh
+# AI 向け正規化 Markdown と llms.txt をディレクトリ出力
+sorane-render --no-config --ai-markdown examples/v05-machine-readable.md
+sorane-render --no-config --llms-txt --site-title "Docs" --site-summary "Guide" docs/ > docs/llms.txt
+sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dist/ docs/
+```
+
+## 9. 品質 Lint・ドメインプロファイル・`sorane-mark.toml`・ツール連携
+
+### 9.1 組み込み Lint ルールと 3 つのドメインプロファイル (`LintProfile`)
+
+標準 Lint に加え、`--lint-profile <NAME>`・`sorane-mark.toml` の `[lint] profile = "..."`・LSP 設定 `settings.lint.profile`・Wasm `lint_json` の `"profile"` で、文書目的に応じた厳格チェックを有効化できます。プロファイル未指定時の挙動は従来と 100% 同一であり、個別の `[lint.rules]`（例: `"rule-id" = "off"`）は常にプロファイル既定値より優先されます。
+
+| プロファイル名（短縮名） | 主用途 | 厳格化・有効化されるルールと既定重大度 |
+| --- | --- | --- |
+| `gov-accessible` (`gov`) | 行政文書・公開仕様のアクセシビリティ基準 (WCAG 等) | `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), さらに既存 `missing-image-alt`・`missing-diagram-alt`・`empty-link-text`・`generic-link-text`・`empty-table-header`・`heading-level-skip`・`broken-fragment-link` を `error` へ引き上げ |
+| `agent-skill` (`skill`) | AI エージェント向けスキル指示書 (`SKILL.md`) | `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (500 行超で `warning`), `skill-missing-heading` (`warning`), `draft-marker` (`warning`), および内部版でも `potential-secret` (`error`) を常時検査 |
+| `madr` (`adr`) | アーキテクチャ決定記録 (MADR v3/v4) | `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: `proposed`/`accepted`/`rejected`/`deprecated`/`superseded` 外), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`) |
+
+```sh
+# 行政文書アクセシビリティプロファイルで警告もエラー扱いとして検査
+sorane-render --lint --lint-profile gov-accessible --deny-warnings docs/
+
+# SARIF 2.1.0 出力や安全自動修正 (--fix) との併用
+sorane-render --lint-sarif --lint-profile madr docs/adr/ > adr.sarif
+sorane-render --lint --fix docs/
+```
+
+### 9.2 プロジェクト設定ファイル (`sorane-mark.toml`) の完全例
+
+CLI・ライブプレビュー・LSP は親ディレクトリを `.git`・ホーム・一時ディレクトリ境界まで遡って `sorane-mark.toml`（または `.sorane-mark.toml`）を自動検出し、`--profile NAME` でエディション別の設定上書きを適用します。
+
+```toml
+theme = "auto"
+cache_dir = ".sorane-cache"
+include_dir = "includes"
+vars_files = ["vars/common.yaml"]
+
+[options]
+heading_ids = "docs"
+highlight_code = true
+
+[lint]
+profile = "gov-accessible"
+
+[lint.rules]
+"broken-relative-link" = "error"
+"missing-document-lang" = "warning"
+
+[chunks]
+max_chars = 1200
+overlap_chars = 120
+expand_structured_fences = true
+
+[llms]
+title = "技術仕様ドキュメント"
+summary = "soraneMark で管理された機械可読設計書・仕様一覧。"
+default_section = "Guides"
+
+[profiles.slides.options]
+targets = ["slides"]
+preserve_speaker_notes = true
+```
+
+### 9.3 CLI・LSP・ライブプレビュー・Wasm コマンド早見表
+
+| ツール / 利用形態 | 代表的な起動・呼び出し例 | 主な機能 |
+| --- | --- | --- |
+| `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
+| `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch docs/sorane-mark-guide.md` | ライブリロード、Audience/Target 切替、`Accept: text/markdown` 応答 |
+| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 184 種フェンス補完・ホバー、`@policy:` / 変数定義ジャンプとリネーム、QuickFix |
+| WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `generate_llms_txt`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |

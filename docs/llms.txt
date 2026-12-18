@@ -1,0 +1,15 @@
+# soraneMark Documentation
+
+> Complete notation guide, specification fence catalog, theming, AI export, and tooling reference for soraneMark.
+
+## Reference
+
+- [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md): Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
+- [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
+- [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
+- [Themes, Design Tokens, and WebAssembly](themes-and-wasm.md): Light/dark presets, DADS/Carbon/DTCG design token integration, dual-theme output, opt-in syntax highlighting, caching hooks, and split WebAssembly loading.
+- [CLI, Language Server, Live Preview, and Testing](tooling-cli-lsp-preview.md): Command-line flags, AI Markdown and llms.txt exports, sorane-mark.toml configuration, lint profiles, SARIF, sorane-lsp features, live preview server, and testing corpora.
+
+## Guides
+
+- [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全137種のフェンスブロック、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
