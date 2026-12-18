@@ -12,6 +12,8 @@ mod metadata;
 mod split;
 mod text;
 
+pub(crate) use text::expand_fence_text;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

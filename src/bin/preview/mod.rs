@@ -23,6 +23,44 @@ fn secret() -> CliResult<String> {
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
 
+pub(super) fn prefers_markdown(accept: Option<&str>) -> bool {
+    let Some(header) = accept else {
+        return false;
+    };
+    let mut md_q = 0.0_f32;
+    let mut html_q = 0.0_f32;
+    for raw_item in header.split(',') {
+        let mut parts = raw_item.split(';');
+        let Some(media_type) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mut q = 1.0_f32;
+        for param in parts {
+            let trimmed = param.trim();
+            if let Some((k, v)) = trimmed.split_once('=')
+                && k.trim().eq_ignore_ascii_case("q")
+            {
+                let parsed = v.trim().parse::<f32>();
+                q = match parsed {
+                    Ok(val) if val.is_finite() && (0.0..=1.0).contains(&val) => val,
+                    _ => 0.0,
+                };
+                break;
+            }
+        }
+        if media_type.eq_ignore_ascii_case("text/markdown")
+            || media_type.eq_ignore_ascii_case("text/x-markdown")
+        {
+            md_q = md_q.max(q);
+        } else if media_type.eq_ignore_ascii_case("text/html")
+            || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+        {
+            html_q = html_q.max(q);
+        }
+    }
+    md_q > 0.0 && md_q >= html_q
+}
+
 pub(crate) fn run() -> CliResult<()> {
     let parsed = match parse_args(env::args_os().skip(1), env::var_os("ZED_FILE"))? {
         ParsedArgs::Help => {
@@ -120,9 +158,55 @@ pub(crate) fn run() -> CliResult<()> {
         let mut response = if req.method() != &Method::Get || !host_ok {
             Response::from_string("").with_status_code(403)
         } else if req_path == root {
-            Response::from_string(page.clone()).with_header(
-                Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
-            )
+            if prefers_markdown(header("Accept")) {
+                let view = parse_document_query(req_query);
+                if parsed.watch {
+                    snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
+                }
+                match snapshot.render_markdown_for_view(&parsed.input, &options, &view) {
+                    Ok((md, tokens, tag)) => {
+                        if header("If-None-Match") == Some(&tag) {
+                            let mut res = Response::from_string("").with_status_code(304);
+                            res.add_header(Header::from_bytes("Vary", "Accept").unwrap());
+                            if let Ok(etag) = Header::from_bytes("ETag", tag) {
+                                res.add_header(etag);
+                            }
+                            res
+                        } else {
+                            let mut res = Response::from_string(md)
+                                .with_header(
+                                    Header::from_bytes(
+                                        "Content-Type",
+                                        "text/markdown; charset=utf-8",
+                                    )
+                                    .unwrap(),
+                                )
+                                .with_header(Header::from_bytes("Vary", "Accept").unwrap())
+                                .with_header(
+                                    Header::from_bytes("X-Markdown-Tokens", tokens.to_string())
+                                        .unwrap(),
+                                );
+                            if let Ok(etag) = Header::from_bytes("ETag", tag) {
+                                res.add_header(etag);
+                            }
+                            res
+                        }
+                    }
+                    Err(err) => Response::from_string(err)
+                        .with_status_code(500)
+                        .with_header(
+                            Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
+                                .unwrap(),
+                        )
+                        .with_header(Header::from_bytes("Vary", "Accept").unwrap()),
+                }
+            } else {
+                Response::from_string(page.clone())
+                    .with_header(
+                        Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
+                    )
+                    .with_header(Header::from_bytes("Vary", "Accept").unwrap())
+            }
         } else if req_path == data {
             let view = parse_document_query(req_query);
             if parsed.watch {

@@ -80,6 +80,10 @@ pub fn resolve_markdown(
         return Ok(body);
     }
 
+    prepend_front_matter(source, body)
+}
+
+pub(crate) fn prepend_front_matter(source: &str, body: String) -> Result<String, MetadataError> {
     let fm_end = publication::front_matter_end(source)?;
     if fm_end == 0 {
         return Ok(body);
@@ -102,7 +106,7 @@ pub fn resolve_markdown(
     Ok(out)
 }
 
-fn normalize_blank_lines(input: &str) -> String {
+pub(crate) fn normalize_blank_lines(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut fence = crate::util::MarkdownFenceScanner::default();
     let mut pending_blank = false;

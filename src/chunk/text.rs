@@ -186,7 +186,7 @@ pub(super) fn plain_text_from_events(
     normalize_plain_text(&out)
 }
 
-fn expand_fence_text(
+pub(crate) fn expand_fence_text(
     lang: &str,
     source: &str,
     policy_titles: &BTreeMap<String, String>,

@@ -8,8 +8,8 @@ use std::{
 };
 
 use sorane_mark::{
-    Audience, DiskFenceCache, FenceCache, MemoryFenceCache, Metadata, PreviewFormat,
-    RenderExtensions, RenderOptions, Theme, preview,
+    AiMarkdownOptions, Audience, DiskFenceCache, FenceCache, MemoryFenceCache, Metadata,
+    PreviewFormat, RenderExtensions, RenderOptions, Theme, preview,
 };
 
 use crate::cli_support::{CliResult, paths, theme::LoadedTheme};
@@ -319,7 +319,7 @@ pub(super) struct Snapshot {
     pub(super) cached_source: Option<String>,
     cached_includes: BTreeMap<String, String>,
     pub(super) available_targets: Vec<String>,
-    is_markdown: bool,
+    pub(super) is_markdown: bool,
     pub(super) view_cache: HashMap<(Option<u8>, Option<String>), String>,
 }
 
@@ -503,5 +503,56 @@ impl Snapshot {
         }
         self.view_cache.insert(view.cache_key(), json.clone());
         (json, tag)
+    }
+
+    pub(super) fn render_markdown_for_view(
+        &self,
+        path: &Path,
+        base_options: &RenderOptions,
+        view: &DocumentViewOverride,
+    ) -> Result<(String, usize, String), String> {
+        let raw_tag = self.etag_for_view(view);
+        let tag = format!("\"md-{}\"", raw_tag.trim_matches('"'));
+        let Some(ref source) = self.cached_source else {
+            return Err("source unavailable".into());
+        };
+        if self.is_markdown {
+            let mut eff_options = base_options.clone();
+            eff_options.includes = self.cached_includes.clone();
+            if let Some(aud) = view.audience {
+                eff_options.audience = Some(aud);
+            }
+            if let Some(ref target) = view.target {
+                eff_options.targets = vec![target.clone()];
+            }
+            let doc = sorane_mark::export_ai_markdown(
+                source,
+                &eff_options,
+                &AiMarkdownOptions::default(),
+            )
+            .map_err(|err| err.to_string())?;
+            return Ok((doc.markdown, doc.estimated_tokens, tag));
+        }
+
+        let mut max_backticks = 0usize;
+        let mut run = 0usize;
+        for &b in source.as_bytes() {
+            if b == b'`' {
+                run += 1;
+                max_backticks = max_backticks.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        let fence = "`".repeat(max_backticks.max(2) + 1);
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let newline = if source.ends_with('\n') { "" } else { "\n" };
+        let markdown = format!("{fence}{ext}\n{source}{newline}{fence}\n");
+        let tokens = sorane_mark::estimate_tokens(&markdown);
+        Ok((markdown, tokens, tag))
     }
 }

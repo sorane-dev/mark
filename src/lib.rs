@@ -11,6 +11,7 @@
 
 #[cfg(feature = "references")]
 mod academic;
+mod ai_export;
 mod analyze;
 #[cfg(feature = "diagrams")]
 mod ascii;
@@ -79,6 +80,11 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 
+pub use ai_export::{
+    AiMarkdownDocument, AiMarkdownOptions, LlmsEntry, LlmsOptions, estimate_tokens,
+    export_ai_markdown, generate_llms_full_txt, generate_llms_full_txt_from_exported,
+    generate_llms_txt, llms_entry_from_source,
+};
 pub use analyze::{
     AnalyzedFence, AnalyzedFootnote, AnalyzedHeading, AnalyzedImage, AnalyzedLabel, AnalyzedLink,
     AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, LabelKind, LinkKind, TextSpan,

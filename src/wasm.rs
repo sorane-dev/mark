@@ -181,6 +181,41 @@ mod bindings {
                 .map_err(|error| JsError::new(&error.to_string()))
         }
 
+        /// Export AI-ready normalized Markdown, title, description, and token count as JSON.
+        #[wasm_bindgen]
+        pub fn export_ai_markdown_json(
+            source: &str,
+            options_json: Option<String>,
+            ai_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let ai_options = match ai_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::AiMarkdownOptions::default(),
+            };
+            let exported = crate::export_ai_markdown(source, &options(options_json)?, &ai_options)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&exported).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Format a `llms.txt` index from JSON-encoded `LlmsEntry` items.
+        #[wasm_bindgen]
+        pub fn generate_llms_txt(
+            entries_json: &str,
+            llms_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let entries: Vec<crate::LlmsEntry> = serde_json::from_str(entries_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let llms_options = match llms_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::LlmsOptions::default(),
+            };
+            Ok(crate::generate_llms_txt(&entries, &llms_options))
+        }
+
         /// Render a complete standalone HTML5 document with embedded CSS.
         #[wasm_bindgen]
         pub fn render_standalone_html(

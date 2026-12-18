@@ -133,6 +133,72 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
     }
 }
 
+pub(crate) fn normalize_for_ai(source: &str) -> String {
+    let myst_fence = source.contains('{') && (source.contains("```") || source.contains("~~~"));
+    if !myst_fence && !source.contains(":::") {
+        return source.to_owned();
+    }
+    let code = if source.contains(['`', '~']) {
+        code_ranges(source)
+    } else {
+        Vec::new()
+    };
+    let mut offset = 0;
+    let lines = source
+        .split_inclusive('\n')
+        .map(|text| {
+            let at = offset + text.len() - text.trim_start_matches(' ').len();
+            let line = Line {
+                offset,
+                text,
+                in_code: literal(&code, at),
+            };
+            offset += text.len();
+            line
+        })
+        .collect::<Vec<_>>();
+    let mut output = Output {
+        has_def_marker: false,
+        ai_mode: true,
+        ..Default::default()
+    };
+    output.lines(&lines, "", 0);
+    if !output.changed {
+        return source.to_owned();
+    }
+    if output.layout_markers.is_empty() {
+        return output.text;
+    }
+
+    const LAYOUT_TOKEN: &str = "<!--sorane-layout-->\n";
+    let mut markers: Vec<(usize, LayoutMarker)> = output.layout_markers.into_iter().collect();
+    markers.sort_unstable_by_key(|(pos, _)| *pos);
+
+    let mut resolved = String::with_capacity(output.text.len());
+    let mut cursor = 0usize;
+    for (pos, marker) in markers {
+        if pos < cursor || pos > output.text.len() {
+            continue;
+        }
+        if !output.text[pos..].starts_with(LAYOUT_TOKEN) {
+            continue;
+        }
+        resolved.push_str(&output.text[cursor..pos]);
+        if let Some(label) = marker.plain_label
+            && !label.trim().is_empty()
+        {
+            resolved.push_str("**");
+            resolved.push_str(label.trim());
+            resolved.push_str("**\n");
+        } else if !resolved.is_empty() && !resolved.ends_with('\n') {
+            resolved.push('\n');
+        }
+        cursor = pos + LAYOUT_TOKEN.len();
+    }
+    resolved.push_str(&output.text[cursor..]);
+    resolved
+}
+
 fn image_url(url: &str) -> bool {
     !url.is_empty()
         && safe_url(url, true)
