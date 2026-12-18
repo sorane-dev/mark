@@ -967,4 +967,42 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
             ]
         ),
     ),
+    fence_entry!(
+        canonical: "rego",
+        aliases: &["opa"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OPA Rego policy rule summary, default-deny check, and unconditional allow audit.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "cedar",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "AWS Cedar authorization policy scope/condition summary and broad-permit audit.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
 ];

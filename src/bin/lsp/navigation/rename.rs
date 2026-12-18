@@ -3,9 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Value, json};
-use sorane_mark::{
-    LinkKind, RenderOptions, analyze, lsp_entity_prefix, lsp_scan_document_entities,
-};
+use sorane_mark::{LinkKind, RenderOptions, analyze, lsp_entity_prefix, lsp_scan_source_entities};
 
 use super::{
     super::{
@@ -127,7 +125,8 @@ pub(in super::super) fn references(
                         let entities = match cached_entities {
                             Some(e) => e,
                             None => {
-                                owned_entities = lsp_scan_document_entities(&analysis.fences);
+                                owned_entities =
+                                    lsp_scan_source_entities(doc.text, &analysis.fences);
                                 &owned_entities
                             }
                         };

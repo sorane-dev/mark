@@ -27,7 +27,8 @@
   .sorane-cards,
   .sorane-lead,
   .sorane-code-block,
-  pre.sorane-code
+  pre.sorane-code,
+  .sorane-requirement
 ) {
   --sorane-rule: color-mix(in srgb, var(--sm-text, currentColor) 22%, transparent);
   --sorane-wash: var(--sm-surface-subtle, color-mix(in srgb, currentColor 5%, transparent));
@@ -882,3 +883,60 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.sorane-requirement {
+  margin-block: 1rem;
+  border: 1px solid var(--sorane-rule);
+  border-inline-start: 4px solid var(--sm-accent, #2563eb);
+  border-radius: var(--sorane-radius);
+  background: var(--sorane-wash);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.sorane-requirement.sorane-req-must-not,
+.sorane-requirement.sorane-req-shall-not {
+  border-inline-start-color: var(--sorane-removed, #df5252);
+}
+.sorane-requirement.sorane-req-should,
+.sorane-requirement.sorane-req-should-not,
+.sorane-requirement.sorane-req-recommended {
+  border-inline-start-color: #d97706;
+}
+.sorane-requirement.sorane-req-may,
+.sorane-requirement.sorane-req-optional {
+  border-inline-start-color: var(--sorane-added, #2ca64c);
+}
+.sorane-req-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .65rem;
+  padding: .5rem .85rem;
+  border-block-end: 1px solid var(--sorane-rule);
+  font-size: .88em;
+}
+.sorane-req-id {
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  font-weight: 700;
+}
+.sorane-req-level {
+  padding: .1rem .45rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: 999px;
+  font-size: .78em;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.sorane-req-title {
+  font-weight: 600;
+}
+.sorane-req-basis,
+.sorane-req-meta {
+  font-size: .85em;
+  color: var(--sorane-muted);
+}
+.sorane-req-body {
+  padding: .65rem .85rem;
+}
+.sorane-req-body > :first-child { margin-block-start: 0; }
+.sorane-req-body > :last-child { margin-block-end: 0; }

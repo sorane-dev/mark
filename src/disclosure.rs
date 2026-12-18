@@ -180,6 +180,8 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
         "nginx" => "Original Nginx configuration",
         "robots" | "robots-txt" => "Original robots.txt",
         "sitemap" => "Original XML sitemap",
+        "rego" | "opa" => "Original Rego policy",
+        "cedar" => "Original Cedar policy",
         "http" => "Original HTTP",
         "mermaid" => "Original Mermaid",
         "plantuml" | "puml" => "Original PlantUML",

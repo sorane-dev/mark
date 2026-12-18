@@ -26,7 +26,7 @@ mod csaf;
 mod csp;
 mod csvw;
 mod cyclonedx;
-mod decision;
+pub(crate) mod decision;
 mod devops;
 mod dns;
 mod dockerfile;
@@ -45,6 +45,7 @@ mod nginx;
 mod openapi;
 mod openslo;
 mod oscal;
+mod policy_code;
 mod robots;
 mod sarif;
 mod sitemap;
@@ -328,6 +329,8 @@ pub(crate) fn render(
         "nginx" => nginx::render(source, attrs),
         "robots" | "robots-txt" => robots::render(source, attrs),
         "sitemap" => sitemap::render(source, attrs),
+        "rego" | "opa" => policy_code::render_rego(source, attrs),
+        "cedar" => policy_code::render_cedar(source, attrs),
         _ => catalog::catalog(source, language, attrs),
     }
 }
@@ -364,6 +367,8 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "a2a-card" | "agent-card" => a2a_card::summarize_plain_text(source),
         "mcp-tools" | "mcp" => mcp_tools::summarize_plain_text(source),
         "aibom" | "ml-bom" => aibom::summarize_plain_text(source),
+        "rego" | "opa" => policy_code::summarize_rego_plain_text(source),
+        "cedar" => policy_code::summarize_cedar_plain_text(source),
         _ => None,
     }
 }
@@ -454,6 +459,8 @@ pub(crate) fn extract_spec_block(
         "a2a-card" => a2a_card::extract(source),
         "mcp-tools" => mcp_tools::extract(source),
         "aibom" => aibom::extract(source),
+        "rego" | "opa" => policy_code::extract_rego(source),
+        "cedar" => policy_code::extract_cedar(source),
         "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
             if let Err(err) = asyncapi::render(source, attrs) {
                 return crate::spec_extract::SpecBlockExtraction::from_error(err);

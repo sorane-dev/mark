@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sorane_mark::{
     DocumentAnalysis, LinkKind, analyze, extract_policies_from_fences, lsp_entity_prefix,
-    lsp_scan_document_entities,
+    lsp_scan_source_entities,
 };
 
 use super::{
@@ -131,7 +131,7 @@ impl Server {
                     let entities = if let Some(doc) = cached {
                         &doc.entities
                     } else {
-                        local_entities = lsp_scan_document_entities(&analysis.fences);
+                        local_entities = lsp_scan_source_entities(text, &analysis.fences);
                         &local_entities
                     };
                     if let Some((_, span)) = entities
@@ -332,7 +332,7 @@ impl Server {
                         let entities = if let Some(doc) = cached {
                             &doc.entities
                         } else {
-                            local_entities = lsp_scan_document_entities(&analysis.fences);
+                            local_entities = lsp_scan_source_entities(text, &analysis.fences);
                             &local_entities
                         };
                         let (entity, span) = entities

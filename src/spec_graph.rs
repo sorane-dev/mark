@@ -14,9 +14,7 @@ use crate::{
     MetadataError, RenderOptions,
     analyze::LinkKind,
     inline::escape,
-    spec_extract::{
-        entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_document_entities,
-    },
+    spec_extract::{entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_source_entities},
 };
 
 /// Schema identifier emitted by [`build_spec_graph`].
@@ -171,7 +169,7 @@ pub fn build_spec_graph(
         }
 
         // Core fallback ensures consistent graph nodes when `feature = "specifications"` is off.
-        for (entity, span) in scan_document_entities(&analyzed.fences) {
+        for (entity, span) in scan_source_entities(source, &analyzed.fences) {
             let prefix = entity_prefix_for_kind(&entity.kind);
             let key = format!("{prefix}:{}", entity.id);
             let anchor = entity
@@ -682,6 +680,7 @@ fn infer_edge_relation(from_kind: &str, to_node: Option<&SpecNode>, raw_ref: &st
     }
     if let Some(target) = to_node {
         match target.prefix.as_str() {
+            "law" | "policy" | "ctrl" if from_kind == "requirement" => return "derived_from",
             "decision" | "rule" => return "decision",
             "test" => return "test",
             "law" => return "basis",

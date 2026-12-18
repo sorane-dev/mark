@@ -11,7 +11,7 @@ use std::{
 
 use sorane_mark::{
     DocumentAnalysis, ExtractedEntity, PolicyItem, RenderOptions, TextSpan, analyze,
-    extract_policies_from_fences, lsp_entity_prefix, lsp_scan_document_entities,
+    extract_policies_from_fences, lsp_entity_prefix, lsp_scan_source_entities,
 };
 
 use super::{
@@ -64,7 +64,7 @@ fn analyze_doc_parts(text: &str, render_options: &RenderOptions) -> AnalyzedDocP
         .unwrap_or_default();
     let entities = analysis
         .as_ref()
-        .map(|a| lsp_scan_document_entities(&a.fences))
+        .map(|a| lsp_scan_source_entities(text, &a.fences))
         .unwrap_or_default();
     (analysis, policies, entities)
 }

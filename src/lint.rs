@@ -270,6 +270,7 @@ pub(crate) fn lint_with_context(
     check_gov_accessible_rules(ctx, lint_options, &mut issues);
     check_agent_skill_rules(source, ctx, lint_options, &mut issues);
     check_madr_rules(source, ctx, lint_options, &mut issues);
+    check_normative_ambiguity(ctx, lint_options, &mut issues);
     if run_single_file_policy_and_includes {
         check_policy_catalog(ctx, lint_options, &mut issues);
         check_unresolved_includes(ctx, lint_options, &mut issues);
@@ -412,6 +413,9 @@ fn rule_description(rule: &str) -> &str {
         }
         "madr-missing-decision" => "MADR decision record must include a Decision (Outcome) section",
         "madr-missing-consequences" => "MADR decision record should include a Consequences section",
+        "normative-ambiguity" => {
+            "Requirement block uses ambiguous wording or lacks a normative keyword"
+        }
         _ => rule,
     }
 }
@@ -443,9 +447,11 @@ fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<Lin
             | "heading-level-skip"
             | "broken-fragment-link"
             | "missing-h1" => Some(LintSeverity::Error),
-            "multiple-h1" | "missing-document-lang" | "bare-url-link" | "unlabeled-code-block" => {
-                Some(LintSeverity::Warning)
-            }
+            "multiple-h1"
+            | "missing-document-lang"
+            | "bare-url-link"
+            | "unlabeled-code-block"
+            | "normative-ambiguity" => Some(LintSeverity::Warning),
             _ => None,
         },
         LintProfile::AgentSkill => match rule {
@@ -1480,4 +1486,144 @@ fn is_valid_madr_status(raw: &str) -> bool {
         first,
         "proposed" | "accepted" | "rejected" | "deprecated" | "superseded"
     )
+}
+
+fn check_normative_ambiguity(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let Some(severity) = effective_optional_severity(options, "normative-ambiguity") else {
+        return;
+    };
+
+    for req in crate::myst::scan_requirement_directives(&ctx.body.text) {
+        let body = req.body.trim();
+        let start = ctx.body.original(req.start);
+        let end = ctx.body.original_end(req.start, req.end);
+        let span = ctx.line_index.span_of(start, end);
+        if let Some(ambiguous) = find_ambiguous_normative_phrase(body) {
+            push_span_issue(
+                issues,
+                "normative-ambiguity",
+                severity,
+                &span,
+                format!(
+                    "requirement `{}` uses ambiguous wording (`{ambiguous}`); use concrete normative obligations",
+                    req.id
+                ),
+            );
+        } else if !body.is_empty() && !has_normative_keyword(body) {
+            push_span_issue(
+                issues,
+                "normative-ambiguity",
+                severity,
+                &span,
+                format!(
+                    "requirement `{}` lacks an explicit normative keyword (MUST/SHALL/SHOULD/MAY or 〜しなければならない/〜すること)",
+                    req.id
+                ),
+            );
+        }
+    }
+}
+
+fn contains_ascii_term(haystack_lower: &str, term: &str) -> bool {
+    let check_left = term
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric);
+    let check_right = term
+        .as_bytes()
+        .last()
+        .is_some_and(u8::is_ascii_alphanumeric);
+    let mut offset = 0usize;
+    while let Some(pos) = haystack_lower[offset..].find(term) {
+        let start = offset + pos;
+        let end = start + term.len();
+        let left_ok = !check_left
+            || haystack_lower[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric());
+        let right_ok = !check_right
+            || haystack_lower[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = end;
+    }
+    false
+}
+
+fn find_ambiguous_normative_phrase(body: &str) -> Option<&'static str> {
+    const EN_AMBIGUOUS: &[&str] = &[
+        "as appropriate",
+        "as needed",
+        "when necessary",
+        "if necessary",
+        "if possible",
+        "where practicable",
+        "and/or",
+        "etc.",
+        "reasonably",
+        "reasonable",
+        "todo",
+        "tbd",
+    ];
+    const JA_AMBIGUOUS: &[&str] = &[
+        "適切に",
+        "適切な措置",
+        "必要に応じて",
+        "原則として",
+        "なるべく",
+        "できるだけ",
+        "すみやかに",
+        "速やかに",
+        "適宜",
+    ];
+    let lower = body.to_ascii_lowercase();
+    EN_AMBIGUOUS
+        .iter()
+        .copied()
+        .find(|phrase| contains_ascii_term(&lower, phrase))
+        .or_else(|| {
+            JA_AMBIGUOUS
+                .iter()
+                .copied()
+                .find(|phrase| body.contains(phrase))
+        })
+}
+
+fn has_normative_keyword(body: &str) -> bool {
+    const EN_NORMATIVE: &[&str] = &[
+        "must",
+        "shall",
+        "should",
+        "may",
+        "required",
+        "recommended",
+        "optional",
+        "prohibited",
+    ];
+    const JA_NORMATIVE: &[&str] = &[
+        "しなければならない",
+        "してはならない",
+        "するものとする",
+        "しないものとする",
+        "すること",
+        "しないこと",
+        "推奨",
+        "任意",
+        "必須",
+        "禁止",
+    ];
+    let lower = body.to_ascii_lowercase();
+    EN_NORMATIVE
+        .iter()
+        .any(|kw| contains_ascii_term(&lower, kw))
+        || JA_NORMATIVE.iter().any(|kw| body.contains(kw))
 }
