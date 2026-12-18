@@ -168,6 +168,58 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_mcp(&root, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .tools
+        .iter()
+        .map(|t| crate::spec_extract::ExtractedEntity {
+            kind: "tool".into(),
+            id: t.name.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("tool", &t.name)),
+            label: if t.title.trim().is_empty() {
+                (!t.description.trim().is_empty()).then(|| t.description.clone())
+            } else {
+                Some(t.title.clone())
+            },
+            references: Vec::new(),
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "server": parsed.server,
+        "protocol_version": parsed.protocol_version,
+        "tools": parsed.tools.iter().map(|t| serde_json::json!({
+            "name": t.name,
+            "title": t.title,
+            "description": t.description,
+            "params": t.params,
+            "annotations": t.annotations,
+            "output": t.output,
+        })).collect::<Vec<_>>(),
+        "resources": parsed.resources.iter().map(|r| serde_json::json!({
+            "name": r.name,
+            "uri": r.uri,
+            "mime_type": r.mime_type,
+            "description": r.description,
+        })).collect::<Vec<_>>(),
+        "prompts": parsed.prompts.iter().map(|p| serde_json::json!({
+            "name": p.name,
+            "args": p.args,
+            "description": p.description,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_mcp(
     root: &Value,
     tool_filter: Option<&str>,

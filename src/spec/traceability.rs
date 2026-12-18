@@ -11,27 +11,88 @@ use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, join_nonemp
 mod check;
 pub use check::{ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability};
 
-#[derive(Deserialize)]
-struct Traceability {
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Traceability {
     #[serde(default)]
-    title: String,
-    requirements: Vec<Requirement>,
+    pub(super) title: String,
+    pub(super) requirements: Vec<Requirement>,
 }
 
-#[derive(Deserialize)]
-struct Requirement {
-    id: String,
-    title: String,
+#[derive(Deserialize, serde::Serialize)]
+pub(super) struct Requirement {
+    pub(super) id: String,
+    pub(super) title: String,
     #[serde(default)]
-    decisions: Vec<String>,
+    pub(super) decisions: Vec<String>,
     #[serde(default)]
-    tests: Vec<String>,
+    pub(super) tests: Vec<String>,
     #[serde(default)]
-    status: String,
+    pub(super) status: String,
     #[serde(default)]
-    owner: String,
+    pub(super) owner: String,
     #[serde(default)]
-    notes: String,
+    pub(super) notes: String,
+}
+
+pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let trace = read_requirements(source).ok()?;
+    let title = if trace.title.trim().is_empty() {
+        "Traceability"
+    } else {
+        trace.title.trim()
+    };
+    let mut out = format!(
+        "[Traceability] {title} ({} requirements)",
+        trace.requirements.len()
+    );
+    for req in trace.requirements.iter().take(40) {
+        let _ = write!(
+            out,
+            "\n・ {} ({}): {} [decisions: {}, tests: {}]",
+            req.id,
+            if req.status.trim().is_empty() {
+                "unspecified"
+            } else {
+                req.status.trim()
+            },
+            crate::util::truncate_single_line(&req.title, 100),
+            req.decisions.len(),
+            req.tests.len()
+        );
+    }
+    Some(out)
+}
+
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    match read_requirements(source) {
+        Ok(trace) => {
+            let title = (!trace.title.trim().is_empty()).then(|| trace.title.clone());
+            let entities = trace
+                .requirements
+                .iter()
+                .map(|req| {
+                    let mut references = Vec::with_capacity(req.decisions.len() + req.tests.len());
+                    references.extend(req.decisions.iter().cloned());
+                    references.extend(req.tests.iter().cloned());
+                    crate::spec_extract::ExtractedEntity {
+                        kind: "requirement".into(),
+                        id: req.id.clone(),
+                        anchor: Some(crate::spec_extract::entity_anchor_id(
+                            "requirement",
+                            &req.id,
+                        )),
+                        label: (!req.title.trim().is_empty()).then(|| req.title.clone()),
+                        references,
+                    }
+                })
+                .collect();
+            let data = serde_json::to_value(&trace).unwrap_or(serde_json::Value::Null);
+            crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+        }
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
 }
 
 pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
@@ -168,7 +229,7 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
     )
 }
 
-fn read_requirements(source: &str) -> Result<Traceability, String> {
+pub(super) fn read_requirements(source: &str) -> Result<Traceability, String> {
     let trace: Traceability = parse_yaml(source).map_err(|error| error.to_string())?;
     if trace.requirements.is_empty() {
         return Err("expected at least one requirement".into());

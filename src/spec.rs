@@ -338,6 +338,12 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "csaf" | "csaf-vex" => csaf::summarize_plain_text(source),
         "slsa" | "in-toto" | "intoto" => slsa::summarize_plain_text(source),
         "akoma-ntoso" | "akn" => akoma_ntoso::summarize_plain_text(source),
+        "egov-law" | "law-provision" => law::summarize_plain_text(source),
+        "amendment" | "law-diff" => amendment::summarize_plain_text(source),
+        "decision-table" => decision::summarize_decision_table_plain_text(source),
+        "dmn" => decision::summarize_dmn_plain_text(source),
+        "traceability" => traceability::summarize_plain_text(source),
+        "openapi" => openapi::summarize_plain_text(source),
         "csvw" => csvw::summarize_plain_text(source),
         "json-ld" | "jsonld" => json_ld::summarize_plain_text(source),
         "arazzo" => arazzo::summarize_plain_text(source),
@@ -347,6 +353,149 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "mcp-tools" | "mcp" => mcp_tools::summarize_plain_text(source),
         "aibom" | "ml-bom" => aibom::summarize_plain_text(source),
         _ => None,
+    }
+}
+
+pub(super) fn findings_to_extract(
+    findings: &[AuditFinding],
+) -> Vec<crate::spec_extract::ExtractedFinding> {
+    findings
+        .iter()
+        .map(|f| crate::spec_extract::ExtractedFinding {
+            severity: f.severity.label().to_ascii_lowercase(),
+            title: f.title.clone(),
+            subject: f.subject.clone(),
+            detail: f.detail.clone(),
+        })
+        .collect()
+}
+
+pub(super) fn sections_to_json(overview: &[(&str, String)], sections: &[Section]) -> Value {
+    use serde_json::Map;
+
+    let mut ov = Map::new();
+    for (k, v) in overview {
+        if !v.trim().is_empty() {
+            ov.insert((*k).to_owned(), Value::String(v.clone()));
+        }
+    }
+
+    let mut sec_map = Map::new();
+    for sec in sections {
+        let mut items = Vec::with_capacity(sec.entries.len());
+        for entry in &sec.entries {
+            let mut row = Map::new();
+            let first_col = sec.columns.first().map(String::as_str).unwrap_or("Name");
+            row.insert(first_col.to_owned(), Value::String(entry.name.clone()));
+            for (idx, cell) in entry.cells.iter().enumerate() {
+                let col_name = sec
+                    .columns
+                    .get(idx + 1)
+                    .map(String::as_str)
+                    .unwrap_or("Value");
+                let cell_val = match cell {
+                    Cell::Text(t) => Value::String(t.clone()),
+                    Cell::Fields { values, .. } => {
+                        let mut fields = Map::new();
+                        for (fk, fv) in values {
+                            fields.insert(fk.clone(), Value::String(fv.clone()));
+                        }
+                        Value::Object(fields)
+                    }
+                };
+                row.insert(col_name.to_owned(), cell_val);
+            }
+            items.push(Value::Object(row));
+        }
+        sec_map.insert(sec.title.clone(), Value::Array(items));
+    }
+
+    serde_json::json!({
+        "overview": Value::Object(ov),
+        "sections": Value::Object(sec_map),
+    })
+}
+
+pub(crate) fn extract_spec_block(
+    canonical: &str,
+    attrs: &str,
+    source: &str,
+) -> crate::spec_extract::SpecBlockExtraction {
+    match canonical {
+        "egov-law" | "law-provision" => law::extract(source),
+        "akoma-ntoso" => akoma_ntoso::extract(source),
+        "amendment" => amendment::extract(source, attrs),
+        "decision-table" => decision::extract_decision_table(source),
+        "dmn" => decision::extract_dmn(source, attrs),
+        "traceability" => traceability::extract(source),
+        "openapi" => openapi::extract(source),
+        "json-schema" => openapi::extract_json_schema(source),
+        "gherkin" => gherkin::extract(source),
+        "oscal" => oscal::extract(source),
+        "csaf" => csaf::extract(source),
+        "slsa" => slsa::extract(source),
+        "csvw" => csvw::extract(source),
+        "json-ld" => json_ld::extract(source),
+        "arazzo" => arazzo::extract(source, attrs),
+        "openslo" => openslo::extract(source),
+        "cloudevents" => cloudevents::extract(source),
+        "a2a-card" => a2a_card::extract(source),
+        "mcp-tools" => mcp_tools::extract(source),
+        "aibom" => aibom::extract(source),
+        "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
+            if let Err(err) = asyncapi::render(source, attrs) {
+                return crate::spec_extract::SpecBlockExtraction::from_error(err);
+            }
+            match value_with_lang(source) {
+                Ok((val, _)) => {
+                    let title = val
+                        .get("info")
+                        .and_then(|i| i.get("title"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    crate::spec_extract::SpecBlockExtraction::ok(title, Vec::new(), Vec::new(), val)
+                }
+                Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+            }
+        }
+        "cyclonedx" | "table-schema" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
+        | "json-patch" | "json-merge-patch" | "github-actions" | "docker-compose" | "tfplan"
+        | "k8s" => {
+            if let Err(err) = render(canonical, source, attrs, None) {
+                return crate::spec_extract::SpecBlockExtraction::from_error(err);
+            }
+            match value_with_lang(source) {
+                Ok((val, _)) => {
+                    let title = val
+                        .get("title")
+                        .or_else(|| val.get("name"))
+                        .or_else(|| val.get("metadata").and_then(|m| m.get("name")))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    crate::spec_extract::SpecBlockExtraction::ok(title, Vec::new(), Vec::new(), val)
+                }
+                Err(_) => crate::spec_extract::SpecBlockExtraction::ok(
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    serde_json::json!({ "source": source, "valid": true }),
+                ),
+            }
+        }
+        "sql-ddl" | "jwt" | "jwks" | "cron" | "dotenv" | "ini" | "properties" | "prometheus"
+        | "openmetrics" | "graphql" | "rss" | "atom" | "csp" | "dns" | "dockerfile" | "systemd"
+        | "nginx" | "robots" | "sitemap" => match render(canonical, source, attrs, None) {
+            Ok(_) => crate::spec_extract::SpecBlockExtraction::ok(
+                None,
+                Vec::new(),
+                Vec::new(),
+                serde_json::json!({ "source": source, "valid": true }),
+            ),
+            Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        },
+        _ => catalog::extract(source, canonical),
     }
 }
 

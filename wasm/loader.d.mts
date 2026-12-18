@@ -35,6 +35,7 @@ export function resolveMarkdown(
 export function checkTraceabilityJson(
   source: string, targetsJson: string, optionsJson?: string,
 ): Promise<string>;
+export function extractSpecsJson(source: string, optionsJson?: string): Promise<string>;
 export function fenceCacheKey(
   source: string, info: string, themeTokensJson?: string,
 ): Promise<string>;

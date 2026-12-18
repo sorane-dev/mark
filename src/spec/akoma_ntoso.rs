@@ -50,7 +50,14 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(summarize_law_plain_text(&doc, "Akoma Ntoso"))
 }
 
-fn parse_akoma_ntoso(source: &str) -> Result<LawDoc, String> {
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    match parse_akoma_ntoso(source) {
+        Ok(doc) => super::law::extract_law_doc(doc),
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
+}
+
+pub(super) fn parse_akoma_ntoso(source: &str) -> Result<LawDoc, String> {
     let xml = parse_xml(source, MAX_XML_NODES)
         .map_err(|error| format!("invalid Akoma Ntoso XML: {error}"))?;
     let root = xml.root_element();

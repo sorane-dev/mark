@@ -162,6 +162,46 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_agent_card(&root, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .skills
+        .iter()
+        .map(|s| crate::spec_extract::ExtractedEntity {
+            kind: "skill".into(),
+            id: s.id.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("skill", &s.id)),
+            label: (!s.name.trim().is_empty()).then(|| s.name.clone()),
+            references: Vec::new(),
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "name": parsed.name,
+        "version": parsed.version,
+        "protocol": parsed.protocol,
+        "url": parsed.url,
+        "provider": parsed.provider,
+        "capabilities": parsed.capabilities,
+        "skills": parsed.skills.iter().map(|s| serde_json::json!({
+            "id": s.id,
+            "name": s.name,
+            "description": s.description,
+            "tags": s.tags,
+            "modes": s.modes,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_agent_card(
     root: &Value,
     skill_filter: Option<&str>,

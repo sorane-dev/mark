@@ -137,7 +137,10 @@ fn adversarial_xss_payloads_never_leak_executable_markup() {
             &hl_opts,
             &light,
             &dark,
-            &StandaloneOptions::default(),
+            &StandaloneOptions {
+                embed_json_ld: false,
+                ..StandaloneOptions::default()
+            },
         )
         .unwrap(),
     ] {
@@ -163,6 +166,45 @@ fn adversarial_xss_payloads_never_leak_executable_markup() {
             "unexpected data:text/html href in:\n{html}"
         );
     }
+
+    let standalone_with_json_ld = render_standalone_with_theme_pair(
+        &format!("---\ntitle: \"Adv </script><script>alert(11)</script>\"\n---\n\n{payload_doc}"),
+        &hl_opts,
+        &light,
+        &dark,
+        &StandaloneOptions::default(),
+    )
+    .unwrap();
+    let lower_json_ld = standalone_with_json_ld.to_ascii_lowercase();
+    let mut rest = lower_json_ld.as_str();
+    let mut json_ld_count = 0usize;
+    while let Some(start) = rest.find("<script type=\"application/ld+json\">") {
+        let prefix = &rest[..start];
+        assert!(
+            !prefix.contains("<script"),
+            "unexpected non-JSON-LD <script> in:\n{standalone_with_json_ld}"
+        );
+        let after_open = &rest[start + "<script type=\"application/ld+json\">".len()..];
+        let close = after_open
+            .find("</script>")
+            .expect("unclosed JSON-LD script block");
+        let payload = &after_open[..close];
+        assert!(
+            !payload.contains("<script"),
+            "unescaped <script in JSON-LD payload: {payload}"
+        );
+        json_ld_count += 1;
+        rest = &after_open[close + "</script>".len()..];
+    }
+    assert_eq!(json_ld_count, 1);
+    assert!(
+        !rest.contains("<script"),
+        "unexpected trailing <script> in:\n{standalone_with_json_ld}"
+    );
+    assert!(
+        standalone_with_json_ld.contains("\\u003c/script\\u003e\\u003cscript\\u003e"),
+        "expected escaped </script><script> inside JSON-LD:\n{standalone_with_json_ld}"
+    );
 
     assert!(
         Theme::from_yaml("colors:\n  primary: 'red; } </style><script>alert(1)</script>'\n")

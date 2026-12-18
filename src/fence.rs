@@ -363,6 +363,31 @@ pub(crate) fn fence_info(info: &str) -> Option<(&str, &str)> {
     Some((language, info[language.len()..].trim()))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedSpecFence {
+    pub(crate) canonical: &'static str,
+    pub(crate) is_core: bool,
+    pub(crate) is_specifications: bool,
+}
+
+pub(crate) fn resolve_spec_fence(info: &str) -> Option<(ResolvedSpecFence, &str)> {
+    let (language, attrs) = fence_info(info)?;
+    let resolved = registry::resolve(language, attrs)?;
+    let (is_core, is_specifications) = match resolved.target {
+        FenceTarget::Core => (true, false),
+        FenceTarget::Module(FenceModule::Specifications) => (false, true),
+        FenceTarget::Module(_) | FenceTarget::StructuredPreview(_) => (false, false),
+    };
+    Some((
+        ResolvedSpecFence {
+            canonical: resolved.entry.canonical,
+            is_core,
+            is_specifications,
+        },
+        attrs,
+    ))
+}
+
 fn render_module(
     module: FenceModule,
     limit: InputLimit,

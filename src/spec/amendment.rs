@@ -30,9 +30,17 @@ enum ColumnOrder {
     BeforeFirst,
 }
 
-pub(super) fn render(source: &str, attrs: &str) -> Rendered {
-    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
-    let diff_enabled = bool_attr(attrs, "diff", true)?;
+pub(super) struct ParsedAmendment {
+    title: String,
+    before_label: String,
+    after_label: String,
+    order: ColumnOrder,
+    japanese: bool,
+    items: Vec<AmendmentItem>,
+    source_lang: &'static str,
+}
+
+pub(super) fn parse_amendment(source: &str, attrs: &str) -> Result<ParsedAmendment, String> {
     let attr_order = match attribute(attrs, "order").as_deref() {
         None => None,
         Some("after-first") => Some(ColumnOrder::AfterFirst),
@@ -185,14 +193,102 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             "Revised".into()
         }
     });
-
-    let has_article = items.iter().any(|item| !item.article.trim().is_empty());
-    let has_note = items.iter().any(|item| !item.note.trim().is_empty());
     let source_lang = if parsed_lang == "json" && parsed.is_object() {
         "json"
     } else {
         "yaml"
     };
+
+    Ok(ParsedAmendment {
+        title,
+        before_label,
+        after_label,
+        order,
+        japanese,
+        items,
+        source_lang,
+    })
+}
+
+pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
+    let parsed = parse_amendment(source, "").ok()?;
+    let mut out = format!(
+        "[Amendment] {} ({} items)",
+        parsed.title,
+        parsed.items.len()
+    );
+    for item in parsed.items.iter().take(40) {
+        let label = if item.article.trim().is_empty() {
+            "(provision)"
+        } else {
+            item.article.trim()
+        };
+        let after = crate::util::truncate_single_line(&item.after, 90);
+        let before = crate::util::truncate_single_line(&item.before, 90);
+        let _ = write!(out, "\n・ {label}: {before} -> {after}");
+    }
+    Some(out)
+}
+
+pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+    use serde_json::json;
+
+    let parsed = match parse_amendment(source, attrs) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let mut entities = Vec::with_capacity(parsed.items.len());
+    let mut items_json = Vec::with_capacity(parsed.items.len());
+    for (idx, item) in parsed.items.iter().enumerate() {
+        let id = if item.article.trim().is_empty() {
+            format!("item-{}", idx + 1)
+        } else {
+            item.article.trim().to_owned()
+        };
+        entities.push(crate::spec_extract::ExtractedEntity {
+            kind: "amendment-item".into(),
+            id: id.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("amendment", &id)),
+            label: (!item.article.trim().is_empty()).then(|| item.article.clone()),
+            references: Vec::new(),
+        });
+        items_json.push(json!({
+            "article": item.article,
+            "before": item.before,
+            "after": item.after,
+            "note": item.note,
+        }));
+    }
+    let order = match parsed.order {
+        ColumnOrder::AfterFirst => "after-first",
+        ColumnOrder::BeforeFirst => "before-first",
+    };
+    let data = json!({
+        "title": parsed.title,
+        "before_label": parsed.before_label,
+        "after_label": parsed.after_label,
+        "order": order,
+        "items": items_json,
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, Vec::new(), data)
+}
+
+pub(super) fn render(source: &str, attrs: &str) -> Rendered {
+    let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
+    let diff_enabled = bool_attr(attrs, "diff", true)?;
+    let parsed = parse_amendment(source, attrs)?;
+    let ParsedAmendment {
+        title,
+        before_label,
+        after_label,
+        order,
+        japanese,
+        items,
+        source_lang,
+    } = parsed;
+
+    let has_article = items.iter().any(|item| !item.article.trim().is_empty());
+    let has_note = items.iter().any(|item| !item.note.trim().is_empty());
     let view = spec_layout.view(&title, source, source_lang, "amendment");
     if view.is_source() {
         return Ok(view.render_source());

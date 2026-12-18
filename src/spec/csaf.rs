@@ -42,6 +42,7 @@ struct ParsedCsaf {
     overview_owned: Vec<(&'static str, String)>,
     sections: Vec<Section>,
     plain_lines: Vec<String>,
+    findings: Vec<super::AuditFinding>,
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {
@@ -95,6 +96,41 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
         let _ = write!(out, "\n・ {line}");
     }
     Some(out)
+}
+
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_csaf(&root, None, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let mut entities = Vec::new();
+    for sec in &parsed.sections {
+        let kind = match sec.title.as_str() {
+            "Vulnerabilities" => Some("vulnerability"),
+            "Products" => Some("product"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            for entry in &sec.entries {
+                if !entry.name.trim().is_empty() {
+                    entities.push(crate::spec_extract::ExtractedEntity {
+                        kind: kind.into(),
+                        id: entry.name.clone(),
+                        anchor: Some(crate::spec_extract::entity_anchor_id(kind, &entry.name)),
+                        label: entry.cells.first().map(crate::disclosure::Cell::table_text),
+                        references: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = super::sections_to_json(&parsed.overview_owned, &parsed.sections);
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
 }
 
 fn parse_csaf(
@@ -407,6 +443,7 @@ fn parse_csaf(
         overview_owned,
         sections,
         plain_lines,
+        findings,
     })
 }
 

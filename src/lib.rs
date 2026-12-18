@@ -39,6 +39,7 @@ mod grammar;
 mod highlight;
 mod inline;
 mod ir;
+mod json_ld_embed;
 mod lint;
 mod lint_fix;
 mod lint_workspace;
@@ -60,6 +61,7 @@ mod render;
 mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
+mod spec_extract;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
@@ -128,6 +130,10 @@ pub use policy::{
 pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
+};
+pub use spec_extract::{
+    ExtractedEntity, ExtractedFinding, ExtractedSpec, ExtractedSpecsDocument,
+    ExtractedSpecsSummary, SPECS_SCHEMA_VERSION, extract_specs,
 };
 pub use visuals::{
     AnnotatedImageSpec, EraMilestone, EraPhase, EraTimelineSpec, ImageCallout,

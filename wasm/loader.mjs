@@ -75,6 +75,12 @@ export async function checkTraceabilityJson(source, targetsJson, optionsJson) {
   return specifications.check_traceability_json(source, targetsJson, optionsJson);
 }
 
+/** Extract typed structured specifications from a Markdown document. */
+export async function extractSpecsJson(source, optionsJson) {
+  const specifications = await load("specifications");
+  return specifications.extract_specs_json(source, optionsJson);
+}
+
 /** Compute a deterministic cache key for a fence and optional theme tokens JSON. */
 export async function fenceCacheKey(source, info, themeTokensJson) {
   const core = await load("core");

@@ -275,3 +275,131 @@ fn is_primitive(value: &Value) -> bool {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)
     )
 }
+
+pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::SpecBlockExtraction {
+    if catalog_title(language).is_none() {
+        return crate::spec_extract::SpecBlockExtraction::from_error(format!(
+            "unsupported catalog specification language: {language}"
+        ));
+    }
+    if let Err(err) = catalog(source, language, "") {
+        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+    }
+    let Ok((data, _)) = value_with_lang(source) else {
+        return crate::spec_extract::SpecBlockExtraction::from_error("invalid specification");
+    };
+    let title = data
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| catalog_title(language).map(str::to_owned));
+
+    let entity_kind = match language {
+        "terms" | "glossary" => Some("term"),
+        "references" | "normative-refs" => Some("reference"),
+        "conformance" | "ics" | "pics" => Some("conformance"),
+        "test-vectors" => Some("test-vector"),
+        "adr" => Some("adr"),
+        "ui-spec" | "screen-spec" => Some("screen"),
+        "stride" | "threat-model" => Some("threat"),
+        "iam-matrix" => Some("access-rule"),
+        "finding" | "vuln" => Some("finding"),
+        "slo" | "sla" => Some("slo"),
+        "api" | "http" => Some("endpoint"),
+        "arch" => Some("component"),
+        "roadmap" | "gantt" => Some("milestone"),
+        "state-table" => Some("state"),
+        _ => None,
+    };
+
+    let mut entities = Vec::new();
+    if let Some(kind) = entity_kind {
+        let mut collect_row = |obj: &serde_json::Map<String, Value>| {
+            let id = [
+                "id", "term", "name", "key", "endpoint", "path", "control", "rule", "state",
+                "title",
+            ]
+            .iter()
+            .find_map(|k| {
+                obj.get(*k)
+                    .map(catalog_cell)
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            });
+            if let Some(id) = id {
+                let label = ["title", "name", "summary", "description", "definition"]
+                    .iter()
+                    .find_map(|k| {
+                        obj.get(*k)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    });
+                let mut references = Vec::new();
+                for ref_key in [
+                    "target",
+                    "basis",
+                    "refs",
+                    "references",
+                    "req",
+                    "requirement",
+                ] {
+                    if let Some(val) = obj.get(ref_key) {
+                        match val {
+                            Value::String(s) if !s.trim().is_empty() => {
+                                references.push(s.trim().to_owned());
+                            }
+                            Value::Array(arr) => {
+                                for item in arr {
+                                    if let Some(s) =
+                                        item.as_str().map(str::trim).filter(|s| !s.is_empty())
+                                    {
+                                        references.push(s.to_owned());
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                entities.push(crate::spec_extract::ExtractedEntity {
+                    kind: kind.into(),
+                    anchor: Some(crate::spec_extract::entity_anchor_id(kind, &id)),
+                    id,
+                    label,
+                    references,
+                });
+            }
+        };
+
+        match &data {
+            Value::Array(rows) => {
+                for row in rows {
+                    if let Some(obj) = row.as_object() {
+                        collect_row(obj);
+                    }
+                }
+            }
+            Value::Object(map) => {
+                if kind == "adr" {
+                    collect_row(map);
+                }
+                for val in map.values() {
+                    if let Some(rows) = val.as_array() {
+                        for row in rows {
+                            if let Some(obj) = row.as_object() {
+                                collect_row(obj);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+}

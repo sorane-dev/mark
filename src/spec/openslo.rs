@@ -164,6 +164,48 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (docs, _) = match parse_yaml_or_json_docs(source, 256) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_openslo(&docs, None, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .slos
+        .iter()
+        .map(|s| crate::spec_extract::ExtractedEntity {
+            kind: "slo".into(),
+            id: s.name.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("slo", &s.name)),
+            label: Some(format!("{} ({})", s.name, s.service)),
+            references: if s.service.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![s.service.clone()]
+            },
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "total_resources": parsed.total_resources,
+        "services_count": parsed.services_count,
+        "slos": parsed.slos.iter().map(|s| serde_json::json!({
+            "name": s.name,
+            "service": s.service,
+            "budgeting_method": s.budgeting_method,
+            "time_window": s.time_window,
+            "objectives": s.objectives,
+            "indicator": s.indicator,
+            "alert_policies": s.alert_policies,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_openslo(
     raw_docs: &[Value],
     kind_filter: Option<&str>,

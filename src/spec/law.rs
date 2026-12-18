@@ -58,14 +58,34 @@ enum LawLayout {
     Source,
 }
 
+pub(crate) fn parse_law(source: &str) -> Result<LawDoc, String> {
+    if source.trim_start().starts_with('<') {
+        parse_egov_xml(source)
+    } else {
+        parse_structured(source)
+    }
+}
+
+pub(crate) fn stable_article_id(article: &LawArticle, index: usize) -> String {
+    if let Some(eid) = article
+        .eid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return eid.to_owned();
+    }
+    let num = article.num.trim();
+    if !num.is_empty() {
+        return format!("art-{}", crate::spec_extract::sanitize_anchor_token(num));
+    }
+    format!("art-{}", index + 1)
+}
+
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     let trimmed = source.trim_start();
     let is_xml = trimmed.starts_with('<');
-    let doc = if is_xml {
-        parse_egov_xml(source)?
-    } else {
-        parse_structured(source)?
-    };
+    let doc = parse_law(source)?;
     let source_lang = if is_xml {
         "xml"
     } else {
@@ -79,6 +99,86 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         attrs,
         "Legal Provisions",
     )
+}
+
+pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
+    let doc = parse_law(source).ok()?;
+    Some(summarize_law_plain_text(&doc, "Legal Provisions"))
+}
+
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    match parse_law(source) {
+        Ok(doc) => extract_law_doc(doc),
+        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+    }
+}
+
+pub(super) fn extract_law_doc(doc: LawDoc) -> crate::spec_extract::SpecBlockExtraction {
+    use serde_json::{Value, json};
+
+    fn item_to_json(item: &LawItem) -> Value {
+        json!({
+            "title": item.title,
+            "text": item.text,
+            "subitems": item.subitems.iter().map(item_to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    let mut entities = Vec::with_capacity(doc.articles.len());
+    let mut articles_json = Vec::with_capacity(doc.articles.len());
+    for (idx, article) in doc.articles.iter().enumerate() {
+        let id = stable_article_id(article, idx);
+        let heading = format_article_heading(article);
+        entities.push(crate::spec_extract::ExtractedEntity {
+            kind: "article".into(),
+            id: id.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("article", &id)),
+            label: (!heading.is_empty()).then_some(heading),
+            references: Vec::new(),
+        });
+        let paragraphs: Vec<Value> = article
+            .paragraphs
+            .iter()
+            .map(|p| {
+                json!({
+                    "num": p.num_label,
+                    "text": p.text,
+                    "items": p.items.iter().map(item_to_json).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        articles_json.push(json!({
+            "id": id,
+            "eid": article.eid,
+            "num": article.num,
+            "caption": article.caption,
+            "title": article.title,
+            "section_headings": article.section_headings,
+            "paragraphs": paragraphs,
+        }));
+    }
+    let findings = doc
+        .findings
+        .iter()
+        .map(|f| crate::spec_extract::ExtractedFinding {
+            severity: f.severity.label().to_ascii_lowercase(),
+            title: f.title.clone(),
+            subject: f.subject.clone(),
+            detail: f.detail.clone(),
+        })
+        .collect();
+    let meta: serde_json::Map<String, Value> = doc
+        .metadata
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), Value::String(v.clone())))
+        .collect();
+    let data = json!({
+        "title": doc.title,
+        "law_num": doc.law_num,
+        "metadata": meta,
+        "articles": articles_json,
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(doc.title, entities, findings, data)
 }
 
 pub(super) fn render_law_doc(

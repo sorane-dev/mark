@@ -94,6 +94,18 @@ mod bindings {
         serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
     }
 
+    /// Extract typed structured specifications from Markdown using the specifications module.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn extract_specs_json(
+        source: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let report = crate::extract_specs(source, &options(options_json)?)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+    }
+
     #[cfg(feature = "wasm")]
     mod document {
         use super::options;
@@ -242,6 +254,8 @@ mod bindings {
                 metadata: Option<MetaView>,
                 #[serde(default)]
                 headings: Vec<HeadingView>,
+                #[serde(default)]
+                fences: Vec<FenceView>,
             }
             #[derive(serde::Deserialize)]
             struct MetaView {
@@ -256,6 +270,15 @@ mod bindings {
                 id: String,
                 #[serde(default)]
                 text: String,
+            }
+            #[derive(serde::Deserialize)]
+            struct FenceView {
+                #[serde(default)]
+                language: String,
+                #[serde(default)]
+                info: String,
+                #[serde(default)]
+                source: String,
             }
 
             let doc: DocView = serde_json::from_str(document_json)
@@ -274,10 +297,20 @@ mod bindings {
                     text: h.text,
                 })
                 .collect();
+            let fences: Vec<crate::Fence> = doc
+                .fences
+                .into_iter()
+                .map(|f| crate::Fence {
+                    language: f.language,
+                    info: f.info,
+                    source: f.source,
+                })
+                .collect();
             Ok(crate::output::standalone_html_parts(
                 &doc.html,
                 metadata.as_ref(),
                 &headings,
+                &fences,
                 theme_css.as_deref(),
                 &standalone,
             ))

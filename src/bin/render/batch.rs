@@ -13,10 +13,11 @@ use std::{
 
 use serde::Serialize;
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, DocumentChunks, LintOptions, LintReport, LintSummary, LlmsEntry,
-    LlmsOptions, MemoryFenceCache, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, chunk, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
-    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown, sarif_log,
+    ChunkOptions, DiskFenceCache, DocumentChunks, ExtractedSpecsDocument, LintOptions, LintReport,
+    LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache, RenderExtensions, RenderOptions,
+    ResolveOptions, StandaloneOptions, chunk, extract_specs, fix_lint,
+    generate_llms_full_txt_from_exported, generate_llms_txt, lint_workspace_with_known_paths,
+    llms_entry_from_source, resolve_markdown, sarif_log,
 };
 
 use super::{
@@ -55,6 +56,13 @@ struct BatchChunkFile<'a> {
     path: &'a str,
     #[serde(flatten)]
     chunks: DocumentChunks,
+}
+
+#[derive(Serialize)]
+struct BatchSpecsFile<'a> {
+    path: &'a str,
+    #[serde(flatten)]
+    specs: ExtractedSpecsDocument,
 }
 
 pub(super) struct BatchConfig<'a> {
@@ -177,6 +185,64 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         .is_none()
         .then(|| LocalIncludeCache::new(cfg.options));
     let worker_count = cfg.effective_jobs.min(batch_inputs.len()).max(1);
+
+    if args.extract_specs_json && args.out_dir.is_none() {
+        let extract_one = |item: &BatchInput| -> Result<ExtractedSpecsDocument, String> {
+            let source = fs::read_to_string(&item.path)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
+            let file_options = match &local_includes {
+                Some(include_cache) => include_cache
+                    .options_for(&item.path, &source)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?,
+                None => BatchOptions::Base(cfg.options),
+            };
+            extract_specs(&source, file_options.as_ref())
+                .map_err(|err| format!("{}: {err}", item.display_path))
+        };
+
+        let extract_results: Vec<Result<ExtractedSpecsDocument, String>> = if worker_count == 1 {
+            batch_inputs.iter().map(extract_one).collect()
+        } else {
+            let next_idx = AtomicUsize::new(0);
+            let slots: Vec<WorkerSlot<ExtractedSpecsDocument>> =
+                (0..batch_inputs.len()).map(|_| Mutex::new(None)).collect();
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if idx >= batch_inputs.len() {
+                                break;
+                            }
+                            let res = extract_one(&batch_inputs[idx]);
+                            *slots[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                        }
+                    });
+                }
+            });
+            slots
+                .into_iter()
+                .map(|slot| {
+                    slot.into_inner()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .expect("all batch items processed")
+                })
+                .collect()
+        };
+
+        let mut files = Vec::with_capacity(batch_inputs.len());
+        for (item, spec_res) in batch_inputs.iter().zip(extract_results) {
+            files.push(BatchSpecsFile {
+                path: item.display_path.as_str(),
+                specs: spec_res?,
+            });
+        }
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({ "files": files }))?
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
 
     if args.chunks_any() && args.out_dir.is_none() {
         let chunk_one = |item: &BatchInput| -> Result<DocumentChunks, String> {
@@ -315,12 +381,13 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
 
     let Some(ref out_dir) = args.out_dir else {
         return Err(
-            "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --chunks-json / --chunks-jsonl / --llms-txt / --llms-full-txt)"
+            "multi-file/directory export requires --out-dir DIR (or --lint / --lint-json / --lint-sarif / --extract-specs-json / --chunks-json / --chunks-jsonl / --llms-txt / --llms-full-txt)"
                 .into(),
         );
     };
 
-    let write_primary_files = args.chunks_json
+    let write_primary_files = args.extract_specs_json
+        || args.chunks_json
         || args.ai_markdown
         || args.resolved_markdown
         || args.standalone
@@ -353,7 +420,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
 
     for item in &batch_inputs {
         let primary = if write_primary_files {
-            let rel = if args.chunks_json {
+            let rel = if args.extract_specs_json {
+                with_suffix(&item.rel_out, ".specs.json")
+            } else if args.chunks_json {
                 with_suffix(&item.rel_out, ".chunks.json")
             } else if args.ai_markdown || args.resolved_markdown {
                 item.rel_out.clone()
@@ -402,6 +471,11 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         } else {
             cfg.base_standalone.print_styles
         },
+        embed_json_ld: if args.no_json_ld {
+            false
+        } else {
+            cfg.base_standalone.embed_json_ld
+        },
         ..cfg.base_standalone.clone()
     };
     const BATCH_MEMORY_CACHE_MAX_ENTRIES: usize = 2048;
@@ -428,7 +502,11 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         let rel_url = rel_path_forward_slashes(&item.rel_out);
 
         if let Some(ref primary_dest) = dests.primary {
-            let rendered = if args.chunks_json {
+            let rendered = if args.extract_specs_json {
+                let specs = extract_specs(&source, file_options.as_ref())
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+                serde_json::to_string(&specs).map_err(|err| err.to_string())?
+            } else if args.chunks_json {
                 let chunk_options =
                     args.chunk_options(cfg.base_chunks, Some(item.display_path.clone()));
                 let chunks = chunk(&source, file_options.as_ref(), &chunk_options)

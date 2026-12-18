@@ -165,6 +165,48 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
+pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+    let (root, _) = match value_with_lang(source) {
+        Ok(v) => v,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let parsed = match parse_cloudevents(&root, None, None, None) {
+        Ok(p) => p,
+        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+    };
+    let entities = parsed
+        .events
+        .iter()
+        .map(|ev| crate::spec_extract::ExtractedEntity {
+            kind: "event".into(),
+            id: ev.id.clone(),
+            anchor: Some(crate::spec_extract::entity_anchor_id("event", &ev.id)),
+            label: Some(ev.event_type.clone()),
+            references: if ev.source_uri.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![ev.source_uri.clone()]
+            },
+        })
+        .collect();
+    let findings = super::findings_to_extract(&parsed.findings);
+    let data = serde_json::json!({
+        "title": parsed.title,
+        "spec_version": parsed.spec_version,
+        "unique_types": parsed.unique_types,
+        "unique_sources": parsed.unique_sources,
+        "events": parsed.events.iter().map(|ev| serde_json::json!({
+            "id": ev.id,
+            "type": ev.event_type,
+            "source": ev.source_uri,
+            "subject": ev.subject,
+            "time": ev.time,
+            "datacontenttype": ev.content_type,
+        })).collect::<Vec<_>>(),
+    });
+    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+}
+
 fn parse_cloudevents(
     root: &Value,
     type_filter: Option<&str>,

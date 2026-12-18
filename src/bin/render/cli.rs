@@ -18,6 +18,7 @@ pub(super) struct CliArgs {
     pub(super) fences_json: bool,
     pub(super) select_json: bool,
     pub(super) analyze_json: bool,
+    pub(super) extract_specs_json: bool,
     pub(super) chunks_json: bool,
     pub(super) chunks_jsonl: bool,
     pub(super) max_chunk_chars: Option<usize>,
@@ -39,6 +40,7 @@ pub(super) struct CliArgs {
     pub(super) keep_front_matter: bool,
     pub(super) standalone: bool,
     pub(super) no_print_styles: bool,
+    pub(super) no_json_ld: bool,
     pub(super) config_file: Option<PathBuf>,
     pub(super) no_config: bool,
     pub(super) profile: Option<String>,
@@ -181,6 +183,7 @@ impl CliArgs {
                 || self.fences_json
                 || self.select_json
                 || self.analyze_json
+                || self.extract_specs_json
                 || chunks_any
                 || self.resolved_markdown
                 || pure_ai_or_llms
@@ -255,6 +258,7 @@ impl CliArgs {
                 || self.fences_json
                 || self.select_json
                 || self.analyze_json
+                || self.extract_specs_json
                 || self.json)
         {
             return Err(
@@ -268,6 +272,9 @@ impl CliArgs {
         if self.no_print_styles && !self.standalone {
             return Err("--no-print-styles requires --standalone".into());
         }
+        if self.no_json_ld && !self.standalone {
+            return Err("--no-json-ld requires --standalone".into());
+        }
         if self.out_dir.is_some()
             && (linting
                 || self.chunks_jsonl
@@ -279,7 +286,7 @@ impl CliArgs {
                 || self.json)
         {
             return Err(
-                "--out-dir applies to --standalone, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
+                "--out-dir applies to --standalone, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
                     .into(),
             );
         }
@@ -324,6 +331,7 @@ impl CliArgs {
             || self.fences_json
             || self.select_json
             || self.analyze_json
+            || self.extract_specs_json
             || self.chunks_any()
             || self.resolved_markdown
             || self.ai_export_any()
@@ -349,6 +357,7 @@ impl CliArgs {
             && (self.format.is_some()
                 || self.fences_json
                 || self.analyze_json
+                || self.extract_specs_json
                 || chunks_any
                 || self.resolved_markdown
                 || ai_export_any
@@ -362,6 +371,7 @@ impl CliArgs {
         if self.analyze_json
             && (self.format.is_some()
                 || self.fences_json
+                || self.extract_specs_json
                 || chunks_any
                 || self.resolved_markdown
                 || ai_export_any
@@ -371,6 +381,19 @@ impl CliArgs {
                 || has_theme)
         {
             return Err("--analyze-json takes Markdown and --options only".into());
+        }
+        if self.extract_specs_json
+            && (self.format.is_some()
+                || self.fences_json
+                || chunks_any
+                || self.resolved_markdown
+                || ai_export_any
+                || self.standalone
+                || linting
+                || self.json
+                || has_theme)
+        {
+            return Err("--extract-specs-json takes Markdown and --options only".into());
         }
         if chunks_any
             && (self.format.is_some()
@@ -416,6 +439,7 @@ impl CliArgs {
         if llms_any
             && (self.format.is_some()
                 || self.fences_json
+                || self.extract_specs_json
                 || linting
                 || self.json
                 || self.trace_targets.is_some())
@@ -473,7 +497,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
     );
 }
 
@@ -483,6 +507,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut fences_json = false;
     let mut select_json = false;
     let mut analyze_json = false;
+    let mut extract_specs_json = false;
     let mut chunks_json = false;
     let mut chunks_jsonl = false;
     let mut max_chunk_chars: Option<usize> = None;
@@ -504,6 +529,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut keep_front_matter = false;
     let mut standalone = false;
     let mut no_print_styles = false;
+    let mut no_json_ld = false;
     let mut config_file: Option<PathBuf> = None;
     let mut no_config = false;
     let mut profile: Option<String> = None;
@@ -540,6 +566,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--json") => json = true,
             Some("--select-json") => select_json = true,
             Some("--analyze-json") => analyze_json = true,
+            Some("--extract-specs-json") => extract_specs_json = true,
             Some("--chunks-json") => chunks_json = true,
             Some("--chunks-jsonl") => chunks_jsonl = true,
             Some("--attach-footnotes") => attach_footnotes = true,
@@ -620,6 +647,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--keep-front-matter") => keep_front_matter = true,
             Some("--standalone") => standalone = true,
             Some("--no-print-styles") => no_print_styles = true,
+            Some("--no-json-ld") => no_json_ld = true,
             Some("--highlight") => highlight = true,
             Some("--config") => {
                 config_file = Some(PathBuf::from(
@@ -734,6 +762,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         fences_json,
         select_json,
         analyze_json,
+        extract_specs_json,
         chunks_json,
         chunks_jsonl,
         max_chunk_chars,
@@ -755,6 +784,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         keep_front_matter,
         standalone,
         no_print_styles,
+        no_json_ld,
         config_file,
         no_config,
         profile,
