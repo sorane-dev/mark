@@ -344,9 +344,7 @@ impl LowerBound {
             (Self::NegInf, Self::NegInf) => Ordering::Equal,
             (Self::NegInf, _) => Ordering::Less,
             (_, Self::NegInf) => Ordering::Greater,
-            (Self::Closed(a), Self::Closed(b)) | (Self::Open(a), Self::Open(b)) => {
-                a.total_cmp(&b)
-            }
+            (Self::Closed(a), Self::Closed(b)) | (Self::Open(a), Self::Open(b)) => a.total_cmp(&b),
             (Self::Closed(a), Self::Open(b)) => match a.total_cmp(&b) {
                 Ordering::Equal => Ordering::Less,
                 ord => ord,

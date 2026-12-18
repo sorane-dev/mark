@@ -532,7 +532,8 @@ impl Output {
                     "requirement" => {
                         let attrs = parse_requirement_attrs(argument, self.req_seq);
                         self.req_seq += 1;
-                        let anchor = crate::spec_extract::entity_anchor_id("requirement", &attrs.id);
+                        let anchor =
+                            crate::spec_extract::entity_anchor_id("requirement", &attrs.id);
                         let level_slug: String = attrs
                             .level
                             .to_ascii_lowercase()
@@ -578,12 +579,9 @@ impl Output {
                         }
                         open_html.push_str("</header>\n<div class=\"sorane-req-body\">\n");
                         let plain_label = match attrs.title.as_deref() {
-                            Some(t) if !t.trim().is_empty() => format!(
-                                "[Requirement {} | {}] {}",
-                                attrs.id,
-                                attrs.level,
-                                t.trim()
-                            ),
+                            Some(t) if !t.trim().is_empty() => {
+                                format!("[Requirement {} | {}] {}", attrs.id, attrs.level, t.trim())
+                            }
                             _ => format!("[Requirement {} | {}]", attrs.id, attrs.level),
                         };
                         let mut body_src = String::new();
@@ -605,7 +603,12 @@ impl Output {
                         self.changed = true;
                         self.push_layout_marker(prefix, line.offset, open_html, Some(plain_label));
                         self.lines(body, prefix, depth + 1);
-                        self.push_layout_marker(prefix, last, "</div>\n</section>\n".to_owned(), None);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            None,
+                        );
                         lines = &rest[block_len..];
                         continue;
                     }

@@ -1590,7 +1590,12 @@ fn find_ambiguous_normative_phrase(body: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|phrase| contains_ascii_term(&lower, phrase))
-        .or_else(|| JA_AMBIGUOUS.iter().copied().find(|phrase| body.contains(phrase)))
+        .or_else(|| {
+            JA_AMBIGUOUS
+                .iter()
+                .copied()
+                .find(|phrase| body.contains(phrase))
+        })
 }
 
 fn has_normative_keyword(body: &str) -> bool {

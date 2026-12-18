@@ -72,11 +72,7 @@ pub(crate) fn extract_typed_refs(text: &str) -> Vec<String> {
             i += 2 + end_rel + 2;
             continue;
         }
-        let ch_start = text[i..]
-            .chars()
-            .next()
-            .map(char::len_utf8)
-            .unwrap_or(1);
+        let ch_start = text[i..].chars().next().map(char::len_utf8).unwrap_or(1);
         if bytes[i].is_ascii_lowercase() {
             let left_ok = i == 0
                 || !(bytes[i - 1].is_ascii_alphanumeric()
@@ -102,10 +98,7 @@ pub(crate) fn extract_typed_refs(text: &str) -> Vec<String> {
                         id_end -= 1;
                     }
                     if id_end > id_start {
-                        push_unique(
-                            &mut refs,
-                            format!("{prefix}:{}", &text[id_start..id_end]),
-                        );
+                        push_unique(&mut refs, format!("{prefix}:{}", &text[id_start..id_end]));
                         i = id_end;
                         continue;
                     }
@@ -261,10 +254,7 @@ fn extract_rego_body_summary(stmt: &str) -> (String, Option<String>) {
                 .join("; ");
             (head, Some(condensed))
         }
-        None => (
-            stmt.split_whitespace().collect::<Vec<_>>().join(" "),
-            None,
-        ),
+        None => (stmt.split_whitespace().collect::<Vec<_>>().join(" "), None),
     }
 }
 
@@ -323,10 +313,7 @@ pub(crate) fn parse_rego_core(source: &str) -> Result<ParsedRegoDoc, String> {
         if let Some(rest) = head.strip_prefix("default ")
             && body_opt.is_none()
         {
-            if let Some((name, val)) = rest
-                .split_once(":=")
-                .or_else(|| rest.split_once('='))
-            {
+            if let Some((name, val)) = rest.split_once(":=").or_else(|| rest.split_once('=')) {
                 let name = name.trim();
                 let val = val.trim();
                 if !name.is_empty() {
@@ -755,8 +742,9 @@ pub(crate) fn parse_cedar_core(source: &str) -> Result<ParsedCedarDoc, String> {
             return Err("expected Cedar 'permit' or 'forbid' keyword".into());
         };
 
-        let close_scope = find_matching_delim(after_effect, b'(', b')')
-            .ok_or_else(|| "expected Cedar policy scope '(principal, action, resource)'".to_owned())?;
+        let close_scope = find_matching_delim(after_effect, b'(', b')').ok_or_else(|| {
+            "expected Cedar policy scope '(principal, action, resource)'".to_owned()
+        })?;
         let scope_inner = &after_effect[1..close_scope];
         let mut principal = String::from("principal");
         let mut action = String::from("action");

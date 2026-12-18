@@ -40,7 +40,8 @@ fn analyze_rego(doc: &ParsedRegoDoc) -> (Vec<AuditFinding>, Vec<ExtractedEntity>
             title: "Default allow is true".into(),
             severity: Severity::High,
             subject: "default allow".into(),
-            detail: "Setting default allow := true fails open when no deny condition triggers.".into(),
+            detail: "Setting default allow := true fails open when no deny condition triggers."
+                .into(),
         });
     } else if has_allow_rule && !has_default_allow_false {
         findings.push(AuditFinding {
@@ -152,7 +153,12 @@ pub(super) fn render_rego(source: &str, attrs: &str) -> Rendered {
             .with_entry_ids(rule_entry_ids),
         );
     }
-    push_section(&mut sections, "Defaults", &["Name", "Value"], default_entries);
+    push_section(
+        &mut sections,
+        "Defaults",
+        &["Name", "Value"],
+        default_entries,
+    );
     push_section(&mut sections, "Imports", &["Import"], import_entries);
     if let Some(sec) = findings_section("Audit Findings", "Rule", &findings) {
         sections.push(sec);
@@ -374,7 +380,14 @@ pub(super) fn render_cedar(source: &str, attrs: &str) -> Rendered {
     sections.push(
         crate::disclosure::Section::new(
             "Policies",
-            &["Policy", "Effect", "Principal", "Action", "Resource", "Conditions"],
+            &[
+                "Policy",
+                "Effect",
+                "Principal",
+                "Action",
+                "Resource",
+                "Conditions",
+            ],
             entries,
         )
         .with_entry_ids(entry_ids),

@@ -20,9 +20,7 @@ use sorane_mark::{
     build_spec_graph, export_ai_markdown, extract_specs, lint, lint_workspace, render,
 };
 #[cfg(feature = "specifications")]
-use sorane_mark::{
-    DECISION_VERIFY_SCHEMA_VERSION, render_fence, verify_decision_tables,
-};
+use sorane_mark::{DECISION_VERIFY_SCHEMA_VERSION, render_fence, verify_decision_tables};
 
 struct TempDir(PathBuf);
 
@@ -68,11 +66,17 @@ fn requirement_directive_renders_resolves_extracts_graphs_and_exports_ai() {
 
     let rendered = render(source, &RenderOptions::default()).unwrap();
     assert!(
-        rendered.html.contains("class=\"sorane-requirement sorane-req-must\""),
+        rendered
+            .html
+            .contains("class=\"sorane-requirement sorane-req-must\""),
         "{}",
         rendered.html
     );
-    assert!(rendered.html.contains("id=\"req-REQ-AUTH-01\""), "{}", rendered.html);
+    assert!(
+        rendered.html.contains("id=\"req-REQ-AUTH-01\""),
+        "{}",
+        rendered.html
+    );
     assert!(rendered.html.contains("data-sorane-req-id=\"REQ-AUTH-01\""));
     assert!(rendered.html.contains("data-sorane-req-level=\"MUST\""));
     assert!(rendered.html.contains("basis: policy:SEC-01, law:APPI-24"));
@@ -84,12 +88,26 @@ fn requirement_directive_renders_resolves_extracts_graphs_and_exports_ai() {
         "{}",
         rendered.html
     );
-    assert!(rendered.diagnostics.is_empty(), "{:?}", rendered.diagnostics);
+    assert!(
+        rendered.diagnostics.is_empty(),
+        "{:?}",
+        rendered.diagnostics
+    );
 
-    let ai = export_ai_markdown(source, &RenderOptions::default(), &AiMarkdownOptions::default())
-        .unwrap();
-    assert!(ai.markdown.contains("[Requirement REQ-AUTH-01 | MUST] Session Timeout"));
-    assert!(!ai.markdown.contains("<section class=\"sorane-requirement\""));
+    let ai = export_ai_markdown(
+        source,
+        &RenderOptions::default(),
+        &AiMarkdownOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        ai.markdown
+            .contains("[Requirement REQ-AUTH-01 | MUST] Session Timeout")
+    );
+    assert!(
+        !ai.markdown
+            .contains("<section class=\"sorane-requirement\"")
+    );
 
     let specs = extract_specs(source, &RenderOptions::default()).unwrap();
     let req_spec = specs
@@ -103,10 +121,7 @@ fn requirement_directive_renders_resolves_extracts_graphs_and_exports_ai() {
         req_spec.entities[0].references,
         vec!["policy:SEC-01".to_owned(), "law:APPI-24".to_owned()]
     );
-    assert_eq!(
-        req_spec.data.as_ref().unwrap()["level"],
-        json!("MUST")
-    );
+    assert_eq!(req_spec.data.as_ref().unwrap()["level"], json!("MUST"));
 
     #[cfg(feature = "lsp")]
     {
@@ -130,18 +145,14 @@ fn requirement_directive_renders_resolves_extracts_graphs_and_exports_ai() {
     );
     assert!(
         graph.edges.iter().any(|e| {
-            e.from == "req:REQ-AUTH-01"
-                && e.to == "policy:SEC-01"
-                && e.relation == "derived_from"
+            e.from == "req:REQ-AUTH-01" && e.to == "policy:SEC-01" && e.relation == "derived_from"
         }),
         "{:?}",
         graph.edges
     );
     assert!(
         graph.edges.iter().any(|e| {
-            e.from == "req:REQ-AUTH-01"
-                && e.to == "law:APPI-24"
-                && e.relation == "derived_from"
+            e.from == "req:REQ-AUTH-01" && e.to == "law:APPI-24" && e.relation == "derived_from"
         }),
         "{:?}",
         graph.edges
@@ -230,9 +241,21 @@ fn normative_ambiguity_lint_checks_en_ja_requirements_without_affecting_prose() 
         .filter(|i| i.rule == "normative-ambiguity")
         .collect();
     assert_eq!(norm_issues.len(), 3, "{norm_issues:#?}");
-    assert!(norm_issues.iter().all(|i| i.severity == LintSeverity::Warning));
-    assert!(norm_issues.iter().any(|i| i.message.contains("REQ-AMB-EN") && i.message.contains("as appropriate")));
-    assert!(norm_issues.iter().any(|i| i.message.contains("REQ-AMB-JA") && i.message.contains("必要に応じて")));
+    assert!(
+        norm_issues
+            .iter()
+            .all(|i| i.severity == LintSeverity::Warning)
+    );
+    assert!(
+        norm_issues
+            .iter()
+            .any(|i| i.message.contains("REQ-AMB-EN") && i.message.contains("as appropriate"))
+    );
+    assert!(
+        norm_issues
+            .iter()
+            .any(|i| i.message.contains("REQ-AMB-JA") && i.message.contains("必要に応じて"))
+    );
     assert!(norm_issues.iter().any(|i| i.message.contains("REQ-NO-KW")));
 }
 
@@ -494,7 +517,9 @@ fn feel_decision_table_verification_static_and_dynamic() {
         "  - when: [\">= 20\"]\n",
         "    then: [adult]\n",
     );
-    let html_clean = render_fence(clean_table_only, "decision-table").unwrap().unwrap();
+    let html_clean = render_fence(clean_table_only, "decision-table")
+        .unwrap()
+        .unwrap();
     assert_eq!(
         html_clean.matches("<table class=\"sorane-spec\">").count(),
         1,
@@ -522,8 +547,13 @@ fn feel_decision_table_verification_static_and_dynamic() {
         "    inputs: [50]\n",
         "    expected: [B]\n",
     );
-    let html_tests = render_fence(table_with_tests, "decision-table").unwrap().unwrap();
-    assert!(html_tests.contains("<caption>Test Cases</caption>"), "{html_tests}");
+    let html_tests = render_fence(table_with_tests, "decision-table")
+        .unwrap()
+        .unwrap();
+    assert!(
+        html_tests.contains("<caption>Test Cases</caption>"),
+        "{html_tests}"
+    );
     assert!(html_tests.contains("<td>PASS</td>"), "{html_tests}");
 
     // 4. Static bugs: UNIQUE overlap, FIRST unreachable/shadowed, 1D numeric gap, and COLLECT+ sum.
@@ -662,9 +692,18 @@ fn rego_and_cedar_preview_render_audit_extract_and_link() {
     let rego_html = render_fence(rego_bad, "rego preview layout=table source=full")
         .unwrap()
         .unwrap();
-    assert!(rego_html.contains("id=\"rule-authz.api.allow\""), "{rego_html}");
-    assert!(rego_html.contains("Missing default deny rule"), "{rego_html}");
-    assert!(rego_html.contains("Unconditional allow rule"), "{rego_html}");
+    assert!(
+        rego_html.contains("id=\"rule-authz.api.allow\""),
+        "{rego_html}"
+    );
+    assert!(
+        rego_html.contains("Missing default deny rule"),
+        "{rego_html}"
+    );
+    assert!(
+        rego_html.contains("Unconditional allow rule"),
+        "{rego_html}"
+    );
     assert!(rego_html.contains("Original Rego policy"), "{rego_html}");
 
     let rego_tree = render_fence(rego_bad, "opa preview layout=tree")
@@ -687,8 +726,16 @@ fn rego_and_cedar_preview_render_audit_extract_and_link() {
         "```\n",
     );
     let plain_rendered = render(plain_doc, &RenderOptions::default()).unwrap();
-    assert!(plain_rendered.html.contains("<code class=\"language-rego\">"));
-    assert!(plain_rendered.html.contains("<code class=\"language-cedar\">"));
+    assert!(
+        plain_rendered
+            .html
+            .contains("<code class=\"language-rego\">")
+    );
+    assert!(
+        plain_rendered
+            .html
+            .contains("<code class=\"language-cedar\">")
+    );
     assert!(!plain_rendered.html.contains("sorane-spec"));
     let plain_specs = extract_specs(plain_doc, &RenderOptions::default()).unwrap();
     assert_eq!(plain_specs.summary.total_specs, 0);
@@ -702,8 +749,14 @@ fn rego_and_cedar_preview_render_audit_extract_and_link() {
     );
     let cedar_html = render_fence(cedar_src, "cedar preview").unwrap().unwrap();
     assert!(cedar_html.contains("id=\"rule-POL-OPEN\""), "{cedar_html}");
-    assert!(cedar_html.contains("Unrestricted permit policy"), "{cedar_html}");
-    assert!(cedar_html.contains("Duplicate Cedar @id annotation"), "{cedar_html}");
+    assert!(
+        cedar_html.contains("Unrestricted permit policy"),
+        "{cedar_html}"
+    );
+    assert!(
+        cedar_html.contains("Duplicate Cedar @id annotation"),
+        "{cedar_html}"
+    );
 
     // Preview API works via render() on both blocks.
     let preview_md = concat!(
@@ -756,8 +809,18 @@ fn rego_and_cedar_preview_render_audit_extract_and_link() {
     assert_eq!(cedar_spec.entities[0].references, vec!["policy:SEC-2"]);
 
     let graph = build_spec_graph(&[("rules.md", preview_md)], &RenderOptions::default()).unwrap();
-    assert!(graph.nodes.iter().any(|n| n.key == "rule:authz.svc.allow" && n.defined));
-    assert!(graph.nodes.iter().any(|n| n.key == "rule:POL-EDIT" && n.defined));
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|n| n.key == "rule:authz.svc.allow" && n.defined)
+    );
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|n| n.key == "rule:POL-EDIT" && n.defined)
+    );
 }
 
 #[test]
@@ -778,21 +841,27 @@ fn rego_and_cedar_core_scanner_parity() {
     let analyzed = analyze(md, &RenderOptions::default()).unwrap();
     assert_eq!(analyzed.fences.len(), 2);
     let graph = build_spec_graph(&[("rules.md", md)], &RenderOptions::default()).unwrap();
-    assert!(graph.nodes.iter().any(|n| n.key == "rule:demo.auth.allow" && n.defined));
-    assert!(graph.nodes.iter().any(|n| n.key == "rule:CEDAR-9" && n.defined));
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|n| n.key == "rule:demo.auth.allow" && n.defined)
+    );
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|n| n.key == "rule:CEDAR-9" && n.defined)
+    );
 
     #[cfg(feature = "lsp")]
     {
         let scanned = lsp_scan_source_entities(md, &analyzed.fences);
-        assert!(
-            scanned
-                .iter()
-                .any(|(e, _)| e.kind == "rule" && e.id == "demo.auth.allow" && e.references == vec!["req:REQ-9"])
-        );
-        assert!(
-            scanned
-                .iter()
-                .any(|(e, _)| e.kind == "rule" && e.id == "CEDAR-9" && e.references == vec!["req:REQ-9"])
-        );
+        assert!(scanned.iter().any(|(e, _)| e.kind == "rule"
+            && e.id == "demo.auth.allow"
+            && e.references == vec!["req:REQ-9"]));
+        assert!(scanned.iter().any(|(e, _)| e.kind == "rule"
+            && e.id == "CEDAR-9"
+            && e.references == vec!["req:REQ-9"]));
     }
 }

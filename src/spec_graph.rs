@@ -14,9 +14,7 @@ use crate::{
     MetadataError, RenderOptions,
     analyze::LinkKind,
     inline::escape,
-    spec_extract::{
-        entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_source_entities,
-    },
+    spec_extract::{entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_source_entities},
 };
 
 /// Schema identifier emitted by [`build_spec_graph`].

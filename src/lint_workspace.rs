@@ -107,9 +107,7 @@ pub fn lint_workspace_with_known_paths(
             &custom_patterns,
             false,
         )?;
-        for (entity, _) in
-            crate::spec_extract::scan_source_entities(source, &ctx.analysis.fences)
-        {
+        for (entity, _) in crate::spec_extract::scan_source_entities(source, &ctx.analysis.fences) {
             let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
             defined_entities.insert((prefix.to_owned(), entity.id));
         }

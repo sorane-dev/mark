@@ -828,7 +828,8 @@ fn verify_parsed_table(
 
     for i in 0..n {
         for j in (i + 1)..n {
-            let same_conds = (0..col_count).all(|c| parsed_rules[i][c].1.equivalent(&parsed_rules[j][c].1));
+            let same_conds =
+                (0..col_count).all(|c| parsed_rules[i][c].1.equivalent(&parsed_rules[j][c].1));
             let i_subsumes_j =
                 (0..col_count).all(|c| parsed_rules[i][c].1.subsumes(&parsed_rules[j][c].1));
             let overlaps =
@@ -868,9 +869,7 @@ fn verify_parsed_table(
                         severity: "error".into(),
                         title: "Overlapping rule subsumed by earlier rule".into(),
                         subject: format!("{li} / {lj}"),
-                        detail: format!(
-                            "{li} subsumes {lj}, violating UNIQUE hit policy"
-                        ),
+                        detail: format!("{li} subsumes {lj}, violating UNIQUE hit policy"),
                     });
                 } else {
                     findings.push(ExtractedFinding {
@@ -910,10 +909,7 @@ fn verify_parsed_table(
         }
     }
 
-    if col_count == 1
-        && n >= 2
-        && (0..n).all(|i| parsed_rules[i][0].1.is_purely_numeric())
-    {
+    if col_count == 1 && n >= 2 && (0..n).all(|i| parsed_rules[i][0].1.is_purely_numeric()) {
         let mut covered = NumSet::empty();
         for row in &parsed_rules {
             covered = covered.union(&row[0].1.nums);
@@ -989,14 +985,21 @@ fn expected_display(raw: Option<&Value>, cols: &[String]) -> Vec<String> {
     }
 }
 
-fn parse_expected_single_row(raw: Option<&Value>, cols: &[String]) -> Result<Vec<FeelValue>, String> {
+fn parse_expected_single_row(
+    raw: Option<&Value>,
+    cols: &[String],
+) -> Result<Vec<FeelValue>, String> {
     let Some(val) = raw else {
         return Err("missing expected output".to_owned());
     };
     match val {
         Value::Array(arr) => {
             if arr.len() != cols.len() {
-                return Err(format!("expected {} outputs, got {}", cols.len(), arr.len()));
+                return Err(format!(
+                    "expected {} outputs, got {}",
+                    cols.len(),
+                    arr.len()
+                ));
             }
             Ok(arr.iter().map(json_to_feel_value).collect())
         }
@@ -1104,7 +1107,8 @@ fn run_decision_test_case(
                         matched_rules,
                         actual: Some(actual),
                         expected: expected_disp,
-                        message: (!passed).then(|| "actual output does not match expected".to_owned()),
+                        message: (!passed)
+                            .then(|| "actual output does not match expected".to_owned()),
                     }
                 }
                 Err(msg) => DecisionTestResult {
@@ -1144,7 +1148,8 @@ fn run_decision_test_case(
                         matched_rules,
                         actual: Some(actual),
                         expected: expected_disp,
-                        message: (!passed).then(|| "actual output does not match expected".to_owned()),
+                        message: (!passed)
+                            .then(|| "actual output does not match expected".to_owned()),
                     }
                 }
                 Err(msg) => DecisionTestResult {
@@ -1185,7 +1190,10 @@ fn run_decision_test_case(
                     matched_rules,
                     actual: Some(actual),
                     expected: expected_disp,
-                    message: Some("ANY hit policy violated: matching rules have conflicting outputs".to_owned()),
+                    message: Some(
+                        "ANY hit policy violated: matching rules have conflicting outputs"
+                            .to_owned(),
+                    ),
                 };
             }
             match parse_expected_single_row(tc.expected.as_ref(), &tbl.outputs) {
@@ -1199,7 +1207,8 @@ fn run_decision_test_case(
                         matched_rules,
                         actual: Some(actual),
                         expected: expected_disp,
-                        message: (!passed).then(|| "actual output does not match expected".to_owned()),
+                        message: (!passed)
+                            .then(|| "actual output does not match expected".to_owned()),
                     }
                 }
                 Err(msg) => DecisionTestResult {
@@ -1314,7 +1323,8 @@ fn run_decision_test_case(
                         matched_rules,
                         actual: Some(actual),
                         expected: expected_disp,
-                        message: (!passed).then(|| "aggregated output did not match expected".to_owned()),
+                        message: (!passed)
+                            .then(|| "aggregated output did not match expected".to_owned()),
                     }
                 }
                 Err(msg) => DecisionTestResult {
@@ -1330,7 +1340,9 @@ fn run_decision_test_case(
             }
         }
         HitPolicy::Collect(CollectAgg::List) | HitPolicy::RuleOrder => {
-            if matched_indices.is_empty() && !matches!(tc.expected.as_ref(), Some(Value::Array(a)) if a.is_empty()) {
+            if matched_indices.is_empty()
+                && !matches!(tc.expected.as_ref(), Some(Value::Array(a)) if a.is_empty())
+            {
                 return DecisionTestResult {
                     case_id: tc.id.clone(),
                     source: tc.source.clone(),
@@ -1604,9 +1616,7 @@ pub fn verify_decision_tables(
             continue;
         };
         if resolved.canonical == "test-vectors" {
-            for (tbl_idx, tc) in
-                extract_external_test_cases(&fence.source, attrs, &parsed_tables)
-            {
+            for (tbl_idx, tc) in extract_external_test_cases(&fence.source, attrs, &parsed_tables) {
                 attached[tbl_idx].push(tc);
             }
         }
@@ -1664,8 +1674,15 @@ fn render_test_cases_table(results: &[DecisionTestResult]) -> String {
         vec![
             r.case_id.clone(),
             r.expected.join(", "),
-            r.actual.as_ref().map(|a| a.join(", ")).unwrap_or_else(|| "-".into()),
-            if r.passed { "PASS".into() } else { "FAIL".into() },
+            r.actual
+                .as_ref()
+                .map(|a| a.join(", "))
+                .unwrap_or_else(|| "-".into()),
+            if r.passed {
+                "PASS".into()
+            } else {
+                "FAIL".into()
+            },
             r.message
                 .clone()
                 .unwrap_or_else(|| r.matched_rules.join(", ")),
@@ -1708,7 +1725,11 @@ fn test_cases_tree_section(results: &[DecisionTestResult]) -> Option<Section> {
                             .map(|a| a.join(", "))
                             .unwrap_or_else(|| "-".into()),
                     ),
-                    Cell::Text(if r.passed { "PASS".into() } else { "FAIL".into() }),
+                    Cell::Text(if r.passed {
+                        "PASS".into()
+                    } else {
+                        "FAIL".into()
+                    }),
                     Cell::Text(
                         r.message
                             .clone()
