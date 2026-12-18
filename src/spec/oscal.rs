@@ -91,12 +91,23 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Ok(view.render_source());
     }
 
+    let mut sections = parsed.sections;
+    for sec in &mut sections {
+        let kind = match sec.title.as_str() {
+            "Controls" | "Implemented Controls" | "Implemented Requirements" => Some("control"),
+            "Components" => Some("component"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            super::attach_entry_ids(sec, kind);
+        }
+    }
     let overview: Vec<(&str, &str)> = parsed
         .overview_owned
         .iter()
         .map(|(k, v)| (*k, v.as_str()))
         .collect();
-    Ok(view.render(&overview, &parsed.sections))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn summarize_plain_text(source: &str) -> Option<String> {

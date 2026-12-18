@@ -51,6 +51,11 @@ impl Server {
                 {
                     return false;
                 }
+                if issue.rule == "render-diagnostic"
+                    && issue.message.contains("unresolved entity reference [[")
+                {
+                    return false;
+                }
                 if issue.rule == "unresolved-policy-ref" {
                     return false;
                 }
@@ -170,6 +175,29 @@ impl Server {
                                 line: link.span.line,
                                 column: link.span.column,
                                 message: format!("unresolved inline policy reference @policy:{id}"),
+                            });
+                            added = true;
+                        }
+                    }
+                }
+                if let Some(severity) = effective_rule_severity(
+                    &self.lint_options,
+                    "unresolved-entity-ref",
+                    LintSeverity::Warning,
+                ) {
+                    for link in &analysis.links {
+                        if link.kind == LinkKind::EntityRef
+                            && let Some((prefix, id)) = link.target.split_once(':')
+                            && !self.workspace.has_entity(prefix, id)
+                        {
+                            report.issues.push(LintIssue {
+                                rule: "unresolved-entity-ref".to_owned(),
+                                severity,
+                                start: link.span.start,
+                                end: link.span.end,
+                                line: link.span.line,
+                                column: link.span.column,
+                                message: format!("unresolved entity reference [[{}]]", link.target),
                             });
                             added = true;
                         }

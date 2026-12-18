@@ -154,6 +154,7 @@ pub(super) fn build_chunk_metadata(
     let mut pillars: Vec<String> = Vec::new();
     let mut tags: Vec<String> = Vec::new();
     let mut policy_refs: Vec<String> = Vec::new();
+    let mut entity_refs: Vec<String> = Vec::new();
     let mut glossary_map: serde_json::Map<String, Value> = serde_json::Map::new();
 
     let push_unique = |vec: &mut Vec<String>, val: String| {
@@ -246,6 +247,11 @@ pub(super) fn build_chunk_metadata(
                                 }
                             }
                         }
+                        Span::EntityRef(raw, _) => {
+                            if let Some(er) = crate::inline::EntityRef::parse(raw) {
+                                push_unique(&mut entity_refs, format!("{}:{}", er.prefix, er.id));
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -272,6 +278,7 @@ pub(super) fn build_chunk_metadata(
     insert_vec(&mut meta, "pillars", pillars);
     insert_vec(&mut meta, "policy_tags", tags);
     insert_vec(&mut meta, "policy_refs", policy_refs);
+    insert_vec(&mut meta, "entity_refs", entity_refs);
     if !glossary_map.is_empty() {
         meta.insert("glossary".to_owned(), Value::Object(glossary_map));
     }

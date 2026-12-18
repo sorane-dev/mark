@@ -268,6 +268,8 @@ fn render_tree_preview(config: &RenderConfig<'_>, format: PreviewFormat, data: T
                     title: "Rows".into(),
                     columns,
                     entries,
+                    id: None,
+                    entry_ids: Vec::new(),
                 }]
             };
             render_tree(config, &overview, &sections)
@@ -327,6 +329,8 @@ fn render_tree_preview(config: &RenderConfig<'_>, format: PreviewFormat, data: T
                     title: section_title.into(),
                     columns: vec![key_col.into(), "Fields".into()],
                     entries,
+                    id: None,
+                    entry_ids: Vec::new(),
                 }]
             };
             render_tree(config, &overview, &sections)

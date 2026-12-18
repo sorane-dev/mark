@@ -81,6 +81,13 @@ export async function extractSpecsJson(source, optionsJson) {
   return specifications.extract_specs_json(source, optionsJson);
 }
 
+/** Build a cross-document specification dependency graph from an array of {path, source} files. */
+export async function buildSpecGraphJson(files, optionsJson) {
+  const specifications = await load("specifications");
+  const filesJson = typeof files === "string" ? files : JSON.stringify(files);
+  return specifications.build_spec_graph_json(filesJson, optionsJson);
+}
+
 /** Compute a deterministic cache key for a fence and optional theme tokens JSON. */
 export async function fenceCacheKey(source, info, themeTokensJson) {
   const core = await load("core");

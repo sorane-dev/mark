@@ -75,6 +75,7 @@ pub enum LinkKind {
     CrossRef,
     MystRef,
     Term,
+    EntityRef,
     Citation,
 }
 
@@ -599,6 +600,27 @@ pub(crate) fn analyze_internal<'a>(
                                         kind: LinkKind::Term,
                                         target: term.id.to_owned(),
                                         text: term.label.to_owned(),
+                                        span: map_range(
+                                            &normalized_source,
+                                            &span_range,
+                                            &line_index,
+                                        ),
+                                    });
+                                }
+                            }
+                            Span::EntityRef(raw, offset) => {
+                                if let Some(er) = crate::inline::EntityRef::parse(raw) {
+                                    let target_label = doc
+                                        .spec_entities
+                                        .get(&(er.prefix.to_owned(), er.id.to_owned()))
+                                        .and_then(|t| t.label.as_deref());
+                                    let text =
+                                        er.label.or(target_label).unwrap_or(er.id).to_owned();
+                                    let span_range = offset..offset + raw.len();
+                                    links.push(AnalyzedLink {
+                                        kind: LinkKind::EntityRef,
+                                        target: format!("{}:{}", er.prefix, er.id),
+                                        text,
                                         span: map_range(
                                             &normalized_source,
                                             &span_range,

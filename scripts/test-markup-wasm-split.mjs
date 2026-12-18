@@ -418,6 +418,49 @@ assert.equal(parsedSpecs.schema_version, "sorane-mark/specs/v1");
 assert.equal(parsedSpecs.summary.total_specs, 4);
 assert.equal(parsedSpecs.summary.parsed_specs, 4);
 
+const refDoc = [
+  "# Typed Refs",
+  "",
+  "See [[law:art-1]] and [[req:REQ-01|Acceptance]].",
+  "",
+  "```egov-law preview",
+  "title: Ref Act",
+  "articles:",
+  "  - num: '1'",
+  "    title: Article 1",
+  "    text: Scope of filing.",
+  "```",
+  "",
+  "```traceability",
+  "requirements:",
+  "  - id: REQ-01",
+  "    title: Acceptance check",
+  "```",
+].join("\n");
+const nativeRefJson = spawnSync(binary, ["--json", "-"], {
+  input: refDoc,
+  encoding: "utf8",
+});
+assert.equal(nativeRefJson.status, 0, nativeRefJson.stderr);
+const wasmRefRendered = JSON.parse(await loader.renderJson(refDoc));
+assert.equal(wasmRefRendered.html, JSON.parse(nativeRefJson.stdout).html);
+assert.match(wasmRefRendered.html, /href="#law-art-1"/);
+assert.match(wasmRefRendered.html, /href="#req-REQ-01"/);
+
+const graphFile = resolve(tmpdir(), `sorane-split-graph-${process.pid}.md`);
+writeFileSync(graphFile, extractDoc, "utf8");
+try {
+  const nativeGraph = spawnSync(binary, ["--spec-graph-json", graphFile], { encoding: "utf8" });
+  assert.equal(nativeGraph.status, 0, nativeGraph.stderr);
+  const wasmGraph = await loader.buildSpecGraphJson([{ path: graphFile, source: extractDoc }]);
+  assert.equal(wasmGraph, nativeGraph.stdout.trimEnd());
+  const parsedGraph = JSON.parse(wasmGraph);
+  assert.equal(parsedGraph.schema_version, "sorane-mark/spec-graph/v1");
+  assert.ok(parsedGraph.nodes.some((n) => n.key === "req:REQ-01"));
+} finally {
+  rmSync(graphFile, { force: true });
+}
+
 const cache = new Map();
 let customCalls = 0;
 const customSource = "```widget\nhello\n```\n\n```widget\nhello\n```\n";

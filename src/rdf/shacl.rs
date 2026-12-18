@@ -415,6 +415,8 @@ pub(super) fn render(
                         "Description".into(),
                     ],
                     entries: node_entries,
+                    id: None,
+                    entry_ids: Vec::new(),
                 });
             }
             if !properties.is_empty() {
@@ -441,6 +443,8 @@ pub(super) fn render(
                         "Description".into(),
                     ],
                     entries: prop_entries,
+                    id: None,
+                    entry_ids: Vec::new(),
                 });
             }
             Ok(render_tree(

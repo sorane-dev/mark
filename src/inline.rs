@@ -49,6 +49,7 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
         r"(?P<crossref>@(?:(?:fig|tbl|eq|sec):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
+        r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
@@ -129,6 +130,8 @@ impl TextRun {
                     Span::CrossRef(reference, source_offset())
                 } else if let Some(term) = get("term") {
                     Span::Term(term, source_offset())
+                } else if let Some(entityref) = get("entityref") {
+                    Span::EntityRef(entityref, source_offset())
                 } else if let Some(wiki) = get("wiki") {
                     Span::Wiki(wiki, source_offset())
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
@@ -193,6 +196,7 @@ pub(crate) enum Span<'a> {
     Citation(&'a str, usize),
     CrossRef(&'a str, usize),
     Term(&'a str, usize),
+    EntityRef(&'a str, usize),
     Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
@@ -205,6 +209,7 @@ impl<'a> Span<'a> {
             | Self::Citation(text, _)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
+            | Self::EntityRef(text, _)
             | Self::Wiki(text, _)
             | Self::Ruby(text, _)
             | Self::Styled(_, text)
@@ -218,6 +223,7 @@ impl<'a> Span<'a> {
             | Self::Citation(text, _)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
+            | Self::EntityRef(text, _)
             | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
             Self::Ruby(base, reading) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
@@ -229,6 +235,33 @@ impl<'a> Span<'a> {
             }
             Self::Styled(tag, text) => html(format!("<{tag}>{}</{tag}>", escape(text))),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EntityRef<'a> {
+    pub(crate) prefix: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) label: Option<&'a str>,
+}
+
+impl<'a> EntityRef<'a> {
+    pub(crate) fn parse(raw: &'a str) -> Option<Self> {
+        let inner = raw.strip_prefix("[[")?.strip_suffix("]]")?;
+        let (target, label) = match inner.split_once('|') {
+            Some((t, l)) => {
+                let trimmed = l.trim();
+                (t, (!trimmed.is_empty()).then_some(trimmed))
+            }
+            None => (inner, None),
+        };
+        let (prefix, id) = target.split_once(':')?;
+        let prefix = prefix.trim();
+        let id = id.trim();
+        if id.is_empty() || !crate::spec_extract::ENTITY_REF_PREFIXES.contains(&prefix) {
+            return None;
+        }
+        Some(Self { prefix, id, label })
     }
 }
 

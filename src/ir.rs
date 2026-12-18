@@ -115,6 +115,11 @@ pub(crate) struct AutoReferencesHeading {
     pub(crate) title: &'static str,
 }
 
+pub(crate) struct SpecEntityTarget {
+    pub(crate) anchor: String,
+    pub(crate) label: Option<String>,
+}
+
 pub(crate) enum PreparedOutcome<'a> {
     Ready(Box<PreparedDocument<'a>>),
     ReviewSourceFallback { offset: usize },
@@ -128,6 +133,7 @@ pub(crate) struct PreparedDocument<'a> {
     pub(crate) crossrefs: CrossRefs,
     pub(crate) policies: Vec<(PolicyItem, Range<usize>)>,
     pub(crate) policy_titles: BTreeMap<String, String>,
+    pub(crate) spec_entities: BTreeMap<(String, String), SpecEntityTarget>,
     pub(crate) anchors: Anchors,
     pub(crate) footnotes: Footnotes,
     pub(crate) headings: Vec<ResolvedHeading>,
@@ -170,6 +176,7 @@ impl<'a> PreparedDocument<'a> {
                 }
             }
         });
+        let spec_entities = collect_spec_entities(&events);
 
         let mut anchors = Anchors::new(
             &events,
@@ -180,6 +187,9 @@ impl<'a> PreparedDocument<'a> {
         anchors.explicit.extend(crossrefs.ids().cloned());
         for id in policy_titles.keys() {
             anchors.used.insert(crate::policy::policy_anchor_id(id));
+        }
+        for target in spec_entities.values() {
+            anchors.used.insert(target.anchor.clone());
         }
         for (id, _) in &citations.entries {
             anchors.used.insert(format!("sorane-bib-{id}"));
@@ -290,6 +300,7 @@ impl<'a> PreparedDocument<'a> {
             crossrefs,
             policies,
             policy_titles,
+            spec_entities,
             anchors,
             footnotes,
             headings,
@@ -331,8 +342,51 @@ impl<'a> PreparedDocument<'a> {
         for (id, _) in numbered_labels {
             extra.insert(id.clone());
         }
+        for target in self.spec_entities.values() {
+            extra.insert(target.anchor.clone());
+        }
         extra
     }
+}
+
+fn collect_spec_entities(
+    events: &[SpannedEvent<'_>],
+) -> BTreeMap<(String, String), SpecEntityTarget> {
+    let mut map = BTreeMap::new();
+    let mut index = 0usize;
+    while index < events.len() {
+        if let (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))), _) = &events[index] {
+            let mut content = String::new();
+            let mut end = index + 1;
+            while end < events.len() {
+                match &events[end].0 {
+                    Event::Text(text) => content.push_str(text),
+                    Event::End(TagEnd::CodeBlock) => break,
+                    _ => {}
+                }
+                end += 1;
+            }
+            if let Some((resolved, _)) = crate::fence::resolve_spec_fence(info) {
+                for entity in
+                    crate::spec_extract::scan_fence_entities_core(resolved.canonical, &content)
+                {
+                    let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
+                    let anchor = entity.anchor.unwrap_or_else(|| {
+                        crate::spec_extract::entity_anchor_id(prefix, &entity.id)
+                    });
+                    map.entry((prefix.to_owned(), entity.id))
+                        .or_insert(SpecEntityTarget {
+                            anchor,
+                            label: entity.label,
+                        });
+                }
+            }
+            index = end + 1;
+            continue;
+        }
+        index += 1;
+    }
+    map
 }
 
 pub(crate) fn lookup_heading(

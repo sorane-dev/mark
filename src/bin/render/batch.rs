@@ -15,9 +15,9 @@ use serde::Serialize;
 use sorane_mark::{
     ChunkOptions, DiskFenceCache, DocumentChunks, ExtractedSpecsDocument, LintOptions, LintReport,
     LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache, RenderExtensions, RenderOptions,
-    ResolveOptions, StandaloneOptions, chunk, extract_specs, fix_lint,
+    ResolveOptions, StandaloneOptions, build_spec_graph, chunk, extract_specs, fix_lint,
     generate_llms_full_txt_from_exported, generate_llms_txt, lint_workspace_with_known_paths,
-    llms_entry_from_source, resolve_markdown, sarif_log,
+    llms_entry_from_source, resolve_markdown, sarif_log, spec_graph_to_mermaid, spec_graph_to_svg,
 };
 
 use super::{
@@ -185,6 +185,28 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         .is_none()
         .then(|| LocalIncludeCache::new(cfg.options));
     let worker_count = cfg.effective_jobs.min(batch_inputs.len()).max(1);
+
+    if args.spec_graph_any() {
+        let mut loaded = Vec::with_capacity(batch_inputs.len());
+        for item in &batch_inputs {
+            let source = fs::read_to_string(&item.path)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
+            loaded.push((item.display_path.as_str(), source));
+        }
+        let pairs: Vec<(&str, &str)> = loaded
+            .iter()
+            .map(|(path, source)| (*path, source.as_str()))
+            .collect();
+        let graph = build_spec_graph(&pairs, cfg.options)?;
+        if args.spec_graph_json {
+            println!("{}", serde_json::to_string(&graph)?);
+        } else if args.spec_graph_mermaid {
+            print!("{}", spec_graph_to_mermaid(&graph));
+        } else if args.spec_graph_svg {
+            print!("{}", spec_graph_to_svg(&graph));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
 
     if args.extract_specs_json && args.out_dir.is_none() {
         let extract_one = |item: &BatchInput| -> Result<ExtractedSpecsDocument, String> {

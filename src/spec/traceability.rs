@@ -165,7 +165,14 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
                 }
                 row
             });
-            *html = table(title, &headers, rows);
+            let row_ids: Vec<Option<String>> = filtered
+                .iter()
+                .map(|req| {
+                    (!req.id.trim().is_empty())
+                        .then(|| crate::spec_extract::entity_anchor_id("requirement", &req.id))
+                })
+                .collect();
+            *html = super::table_with_ids(title, &headers, rows, None, &row_ids);
             Ok(())
         },
         || {
@@ -190,6 +197,13 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
                 ("With tests", test_cov.as_str()),
                 ("Filter", filter_str),
             ];
+            let entry_ids: Vec<Option<String>> = filtered
+                .iter()
+                .map(|req| {
+                    (!req.id.trim().is_empty())
+                        .then(|| crate::spec_extract::entity_anchor_id("requirement", &req.id))
+                })
+                .collect();
             let entries = filtered
                 .iter()
                 .map(|req| {
@@ -223,7 +237,8 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
                     "Notes",
                 ],
                 entries,
-            )];
+            )
+            .with_entry_ids(entry_ids)];
             Ok(view.render_tree(&overview, &sections))
         },
     )

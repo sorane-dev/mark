@@ -15,9 +15,10 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::p
 use regex::Regex;
 
 use crate::citations::Citations;
-use crate::inline::{Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
+use crate::inline::{EntityRef, Span, SpannedEvent, TextRun, escape, html, safe_url, web_url};
 use crate::ir::{
     PreparedDocument, PreparedOutcome, PreparedSource, ResolvedDirective, ResolvedHeading,
+    SpecEntityTarget,
 };
 use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::Footnotes;
@@ -134,6 +135,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         citations,
         crossrefs,
         policy_titles,
+        spec_entities,
         anchors,
         footnotes,
         headings,
@@ -160,6 +162,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         review: &prepared_source.review,
         crossrefs,
         policy_titles,
+        spec_entities,
         labels: HashMap::new(),
         directive_labels: HashMap::new(),
         local_links: Vec::new(),
@@ -273,6 +276,7 @@ struct Renderer<'a, 'r, 'f> {
     review: &'a Review,
     crossrefs: CrossRefs,
     policy_titles: BTreeMap<String, String>,
+    spec_entities: BTreeMap<(String, String), SpecEntityTarget>,
     labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
@@ -401,6 +405,38 @@ impl<'a> Renderer<'a, '_, '_> {
                                 match Term::read(raw, self.options) {
                                     Some(term) => self.term(term, offset),
                                     None => span.event(),
+                                }
+                            }
+                            Span::EntityRef(raw, offset) if self.links.is_empty() => {
+                                if let Some(er) = EntityRef::parse(raw) {
+                                    let prefix_escaped = escape(er.prefix);
+                                    let id_escaped = escape(er.id);
+                                    let key = (er.prefix.to_owned(), er.id.to_owned());
+                                    if let Some(target) = self.spec_entities.get(&key) {
+                                        let display =
+                                            er.label.or(target.label.as_deref()).unwrap_or(er.id);
+                                        html(format!(
+                                            "<a class=\"sorane-entity-ref sorane-entity-ref-{prefix_escaped}\" data-sorane-entity=\"{prefix_escaped}:{id_escaped}\" href=\"#{}\">{}</a>",
+                                            escape(&target.anchor),
+                                            escape(display)
+                                        ))
+                                    } else {
+                                        self.diagnostic_with_message(
+                                            DiagnosticKind::UnresolvedReference,
+                                            offset,
+                                            format!(
+                                                "unresolved entity reference [[{}:{}]]",
+                                                er.prefix, er.id
+                                            ),
+                                        );
+                                        let display = er.label.unwrap_or(er.id);
+                                        html(format!(
+                                            "<span class=\"sorane-entity-ref sorane-entity-ref-unresolved\" data-sorane-entity=\"{prefix_escaped}:{id_escaped}\">{}</span>",
+                                            escape(display)
+                                        ))
+                                    }
+                                } else {
+                                    span.event()
                                 }
                             }
                             Span::Wiki(raw, offset) if self.links.is_empty() => {

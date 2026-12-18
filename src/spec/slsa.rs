@@ -82,12 +82,18 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         return Ok(view.render_source());
     }
 
+    let mut sections = parsed.sections;
+    for sec in &mut sections {
+        if sec.title == "Subjects" {
+            super::attach_entry_ids(sec, "artifact");
+        }
+    }
     let overview: Vec<(&str, &str)> = parsed
         .overview_owned
         .iter()
         .map(|(k, v)| (*k, v.as_str()))
         .collect();
-    Ok(view.render(&overview, &parsed.sections))
+    Ok(view.render(&overview, &sections))
 }
 
 pub(super) fn summarize_plain_text(source: &str) -> Option<String> {

@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::disclosure::{Cell, Entry, Layout};
+use crate::disclosure::{Cell, Entry, Layout, Section};
 
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, entries,
@@ -158,6 +158,14 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
             }
         })
         .collect();
+    let node_row_ids: Vec<Option<String>> = parsed
+        .nodes
+        .iter()
+        .map(|node| {
+            let id = node.id.trim();
+            (!id.is_empty()).then(|| crate::spec_extract::entity_anchor_id("json-ld-node", id))
+        })
+        .collect();
     push_section(
         &mut sections,
         "Entities",
@@ -176,6 +184,13 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         &["Subject", "Predicate", "Object"],
         stmt_entries,
     );
+
+    for sec in &mut sections {
+        if sec.title == "Entities" {
+            *sec = std::mem::replace(sec, Section::new("", &[], Vec::new()))
+                .with_entry_ids(node_row_ids.clone());
+        }
+    }
 
     if let Some(sec) = findings_section("Audit Findings", "Target", &parsed.findings) {
         sections.push(sec);
@@ -229,7 +244,10 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
         .map(|node| crate::spec_extract::ExtractedEntity {
             kind: "json-ld-node".into(),
             id: node.id.clone(),
-            anchor: None,
+            anchor: Some(crate::spec_extract::entity_anchor_id(
+                "json-ld-node",
+                &node.id,
+            )),
             label: (!node.label.trim().is_empty()).then(|| node.label.clone()),
             references: Vec::new(),
         })

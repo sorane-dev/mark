@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Value, json};
-use sorane_mark::{RenderOptions, analyze};
+use sorane_mark::{
+    LinkKind, RenderOptions, analyze, lsp_entity_prefix, lsp_scan_document_entities,
+};
 
 use super::{
     super::{
@@ -113,6 +115,41 @@ pub(in super::super) fn references(
                 }
             }
         }
+        SymbolTarget::Entity { prefix, id } => {
+            let full_target = format!("{prefix}:{id}");
+            for doc in &docs {
+                if let Some(ref analysis_cow) = doc.analysis {
+                    let analysis = analysis_cow.as_ref();
+                    if include_declaration {
+                        let cached_entities =
+                            cached_doc_for(workspace, doc.uri, doc.text).map(|wd| &wd.entities);
+                        let owned_entities;
+                        let entities = match cached_entities {
+                            Some(e) => e,
+                            None => {
+                                owned_entities = lsp_scan_document_entities(&analysis.fences);
+                                &owned_entities
+                            }
+                        };
+                        for (entity, span) in entities {
+                            if lsp_entity_prefix(&entity.kind) == prefix && entity.id == id {
+                                raw_locs.push((doc.uri.to_owned(), span.start, span.end, true));
+                            }
+                        }
+                    }
+                    for link in &analysis.links {
+                        if link.kind == LinkKind::EntityRef && link.target == full_target {
+                            raw_locs.push((
+                                doc.uri.to_owned(),
+                                link.span.start,
+                                link.span.end,
+                                false,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let mut seen = BTreeSet::new();
@@ -199,7 +236,7 @@ pub(in super::super) fn prepare_rename(
                 "placeholder": name
             }))
         }
-        SymbolTarget::Include { .. } => None,
+        SymbolTarget::Include { .. } | SymbolTarget::Entity { .. } => None,
     }
 }
 
@@ -306,6 +343,9 @@ pub(in super::super) fn rename(
         }
         SymbolTarget::Include { .. } => {
             return Err("include targets cannot be renamed".into());
+        }
+        SymbolTarget::Entity { .. } => {
+            return Err("typed spec entities cannot be renamed".into());
         }
     }
 

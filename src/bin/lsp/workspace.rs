@@ -10,7 +10,8 @@ use std::{
 };
 
 use sorane_mark::{
-    DocumentAnalysis, PolicyItem, RenderOptions, TextSpan, analyze, extract_policies_from_fences,
+    DocumentAnalysis, ExtractedEntity, PolicyItem, RenderOptions, TextSpan, analyze,
+    extract_policies_from_fences, lsp_entity_prefix, lsp_scan_document_entities,
 };
 
 use super::{
@@ -37,6 +38,7 @@ pub(crate) struct WorkspaceDoc {
     pub(crate) analysis: Option<DocumentAnalysis>,
     pub(crate) policies: Vec<(PolicyItem, TextSpan)>,
     pub(crate) policy_ids: HashSet<String>,
+    pub(crate) entities: Vec<(ExtractedEntity, TextSpan)>,
     pub(crate) targets: BTreeSet<String>,
     pub(crate) include_refs: Vec<(String, usize, usize)>,
     pub(crate) extra_anchors: HashSet<String>,
@@ -48,16 +50,23 @@ impl WorkspaceDoc {
     }
 }
 
-fn analyze_doc_parts(
-    text: &str,
-    render_options: &RenderOptions,
-) -> (Option<DocumentAnalysis>, Vec<(PolicyItem, TextSpan)>) {
+type AnalyzedDocParts = (
+    Option<DocumentAnalysis>,
+    Vec<(PolicyItem, TextSpan)>,
+    Vec<(ExtractedEntity, TextSpan)>,
+);
+
+fn analyze_doc_parts(text: &str, render_options: &RenderOptions) -> AnalyzedDocParts {
     let analysis = analyze(text, render_options).ok();
     let policies = analysis
         .as_ref()
         .map(|a| extract_policies_from_fences(&a.fences))
         .unwrap_or_default();
-    (analysis, policies)
+    let entities = analysis
+        .as_ref()
+        .map(|a| lsp_scan_document_entities(&a.fences))
+        .unwrap_or_default();
+    (analysis, policies, entities)
 }
 
 struct DocDerived {
@@ -71,12 +80,18 @@ fn compute_doc_derived(
     text: &str,
     analysis: Option<&DocumentAnalysis>,
     policies: &[(PolicyItem, TextSpan)],
+    entities: &[(ExtractedEntity, TextSpan)],
 ) -> DocDerived {
     let mut policy_ids = HashSet::with_capacity(policies.len());
-    let mut extra_anchors = HashSet::with_capacity(policies.len());
+    let mut extra_anchors = HashSet::with_capacity(policies.len() + entities.len());
     for (item, _) in policies {
         policy_ids.insert(item.id.clone());
         extra_anchors.insert(format!("policy-{}", item.id.trim()));
+    }
+    for (entity, _) in entities {
+        if let Some(ref anchor) = entity.anchor {
+            extra_anchors.insert(anchor.clone());
+        }
     }
     let mut targets = BTreeSet::new();
     extract_target_tokens_from_source(text, &mut targets);
@@ -110,8 +125,8 @@ fn build_workspace_doc(
     render_options: &RenderOptions,
 ) -> WorkspaceDoc {
     let line_starts = compute_line_starts(&text);
-    let (analysis, policies) = analyze_doc_parts(&text, render_options);
-    let derived = compute_doc_derived(&text, analysis.as_ref(), &policies);
+    let (analysis, policies, entities) = analyze_doc_parts(&text, render_options);
+    let derived = compute_doc_derived(&text, analysis.as_ref(), &policies, &entities);
     WorkspaceDoc {
         uri,
         path,
@@ -122,6 +137,7 @@ fn build_workspace_doc(
         analysis,
         policies,
         policy_ids: derived.policy_ids,
+        entities,
         targets: derived.targets,
         include_refs: derived.include_refs,
         extra_anchors: derived.extra_anchors,
@@ -139,6 +155,7 @@ pub(crate) struct WorkspaceIndex {
     by_leaf: HashMap<String, BTreeSet<String>>,
     by_leaf_lower: HashMap<String, BTreeSet<String>>,
     by_policy_id: HashMap<String, BTreeSet<(String, usize)>>,
+    by_entity: HashMap<(String, String), BTreeSet<(String, usize)>>,
 }
 
 impl WorkspaceIndex {
@@ -186,6 +203,13 @@ impl WorkspaceIndex {
                 .or_default()
                 .insert((doc.uri.clone(), idx));
         }
+        for (idx, (entity, _)) in doc.entities.iter().enumerate() {
+            let prefix = lsp_entity_prefix(&entity.kind).to_owned();
+            self.by_entity
+                .entry((prefix, entity.id.clone()))
+                .or_default()
+                .insert((doc.uri.clone(), idx));
+        }
     }
 
     fn unindex_doc_entries(&mut self, doc: &WorkspaceDoc) {
@@ -212,6 +236,16 @@ impl WorkspaceIndex {
                 }
             }
         }
+        for (idx, (entity, _)) in doc.entities.iter().enumerate() {
+            let prefix = lsp_entity_prefix(&entity.kind).to_owned();
+            let key = (prefix, entity.id.clone());
+            if let Some(set) = self.by_entity.get_mut(&key) {
+                set.remove(&(doc.uri.clone(), idx));
+                if set.is_empty() {
+                    self.by_entity.remove(&key);
+                }
+            }
+        }
     }
 
     fn clear_all(&mut self) {
@@ -223,6 +257,7 @@ impl WorkspaceIndex {
         self.by_leaf.clear();
         self.by_leaf_lower.clear();
         self.by_policy_id.clear();
+        self.by_entity.clear();
     }
 
     fn insert_doc(&mut self, doc: WorkspaceDoc) {
@@ -378,18 +413,27 @@ impl WorkspaceIndex {
 
     pub(crate) fn reanalyze_all(&mut self, render_options: &RenderOptions) {
         self.by_policy_id.clear();
+        self.by_entity.clear();
         for doc in self.docs.values_mut() {
-            let (analysis, policies) = analyze_doc_parts(&doc.text, render_options);
-            let derived = compute_doc_derived(&doc.text, analysis.as_ref(), &policies);
+            let (analysis, policies, entities) = analyze_doc_parts(&doc.text, render_options);
+            let derived = compute_doc_derived(&doc.text, analysis.as_ref(), &policies, &entities);
             doc.analysis = analysis;
             doc.policies = policies;
             doc.policy_ids = derived.policy_ids;
+            doc.entities = entities;
             doc.targets = derived.targets;
             doc.include_refs = derived.include_refs;
             doc.extra_anchors = derived.extra_anchors;
             for (idx, (item, _)) in doc.policies.iter().enumerate() {
                 self.by_policy_id
                     .entry(item.id.clone())
+                    .or_default()
+                    .insert((doc.uri.clone(), idx));
+            }
+            for (idx, (entity, _)) in doc.entities.iter().enumerate() {
+                let prefix = lsp_entity_prefix(&entity.kind).to_owned();
+                self.by_entity
+                    .entry((prefix, entity.id.clone()))
                     .or_default()
                     .insert((doc.uri.clone(), idx));
             }
@@ -435,6 +479,37 @@ impl WorkspaceIndex {
         id: &str,
     ) -> Option<(&WorkspaceDoc, &PolicyItem, &TextSpan)> {
         self.find_policy(id)
+    }
+
+    pub(crate) fn find_entity(
+        &self,
+        prefix: &str,
+        id: &str,
+    ) -> Option<(&WorkspaceDoc, &ExtractedEntity, &TextSpan)> {
+        let key = (prefix.to_owned(), id.to_owned());
+        let (uri, idx) = self.by_entity.get(&key)?.iter().next()?;
+        let doc = self.docs.get(uri)?;
+        let (entity, span) = doc.entities.get(*idx)?;
+        Some((doc, entity, span))
+    }
+
+    pub(crate) fn has_entity(&self, prefix: &str, id: &str) -> bool {
+        self.find_entity(prefix, id).is_some()
+    }
+
+    pub(crate) fn entities_for_prefix(
+        &self,
+        prefix: &str,
+    ) -> Vec<(&WorkspaceDoc, &ExtractedEntity, &TextSpan)> {
+        let mut out = Vec::new();
+        for doc in self.docs.values() {
+            for (entity, span) in &doc.entities {
+                if lsp_entity_prefix(&entity.kind) == prefix {
+                    out.push((doc, entity, span));
+                }
+            }
+        }
+        out
     }
 }
 

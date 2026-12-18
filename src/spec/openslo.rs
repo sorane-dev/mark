@@ -134,6 +134,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         res_entries,
     );
 
+    for sec in &mut sections {
+        if sec.title == "SLOs" {
+            super::attach_entry_ids(sec, "slo");
+        }
+    }
+
     if let Some(sec) = findings_section("Audit Findings", "Resource", &parsed.findings) {
         sections.push(sec);
     }

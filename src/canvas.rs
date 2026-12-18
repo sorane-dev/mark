@@ -385,12 +385,16 @@ fn render_structured(
         title: "Nodes".into(),
         columns: cols(&["ID", "Type", "Content", "Position", "Color"]),
         entries: node_entries,
+        id: None,
+        entry_ids: Vec::new(),
     }];
     if !edge_entries.is_empty() {
         sections.push(Section {
             title: "Edges".into(),
             columns: cols(&["From", "To", "Label", "Color"]),
             entries: edge_entries,
+            id: None,
+            entry_ids: Vec::new(),
         });
     }
 

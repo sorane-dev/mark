@@ -66,6 +66,8 @@ pub(crate) fn heading_text(
                         Span::Term(raw, _) => {
                             Term::read(raw, options).map_or(raw, |term| term.label)
                         }
+                        Span::EntityRef(raw, _) => crate::inline::EntityRef::parse(raw)
+                            .map_or(raw, |er| er.label.unwrap_or(er.id)),
                         _ => span.text(),
                     };
                     text.push_str(label);

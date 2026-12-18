@@ -182,6 +182,14 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         );
     }
 
+    for sec in &mut sections {
+        match sec.title.as_str() {
+            "Models" => super::attach_entry_ids(sec, "model"),
+            "Datasets" => super::attach_entry_ids(sec, "dataset"),
+            _ => {}
+        }
+    }
+
     if let Some(sec) = findings_section("Audit Findings", "Component", &parsed.findings) {
         sections.push(sec);
     }

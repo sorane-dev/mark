@@ -167,6 +167,8 @@ fn render_triples(
                 title: "Subjects".into(),
                 columns: vec!["Subject".into(), "Statements".into()],
                 entries,
+                id: None,
+                entry_ids: Vec::new(),
             }];
             Ok(render_tree(
                 &view.render_config(source),
@@ -534,6 +536,8 @@ fn concepts(
                     "Definition".into(),
                 ],
                 entries,
+                id: None,
+                entry_ids: Vec::new(),
             }];
             Ok(render_tree(
                 &view.render_config(source),

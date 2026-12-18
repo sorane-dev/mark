@@ -96,6 +96,7 @@ pub fn lint_workspace_with_known_paths(
         norm_existing.insert(norm);
     }
 
+    let mut defined_entities: HashSet<(String, String)> = HashSet::new();
     for &(raw_path, source) in files {
         let mut ctx = analyze_internal(source, render_options)?;
         let report = lint_with_context(
@@ -106,6 +107,10 @@ pub fn lint_workspace_with_known_paths(
             &custom_patterns,
             false,
         )?;
+        for (entity, _) in crate::spec_extract::scan_document_entities(&ctx.analysis.fences) {
+            let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
+            defined_entities.insert((prefix.to_owned(), entity.id));
+        }
         let include_refs = extract_include_refs(&ctx);
         for h in &ctx.analysis.headings {
             if !h.id.is_empty() {
@@ -140,6 +145,16 @@ pub fn lint_workspace_with_known_paths(
     }
 
     let mut added = vec![false; indexed.len()];
+    for file_idx in 0..indexed.len() {
+        let before = reports[file_idx].1.issues.len();
+        reports[file_idx].1.issues.retain(|issue| {
+            !(issue.rule == "render-diagnostic"
+                && issue.message.contains("unresolved entity reference [["))
+        });
+        if reports[file_idx].1.issues.len() != before {
+            added[file_idx] = true;
+        }
+    }
 
     let dup_sev = effective_severity(lint_options, "duplicate-policy-id", LintSeverity::Error);
     let ref_sev = effective_severity(lint_options, "unresolved-policy-ref", LintSeverity::Error);
@@ -207,6 +222,8 @@ pub fn lint_workspace_with_known_paths(
         effective_severity(lint_options, "broken-relative-link", LintSeverity::Error);
     let frag_severity =
         effective_severity(lint_options, "broken-fragment-link", LintSeverity::Error);
+    let entity_ref_severity =
+        effective_severity(lint_options, "unresolved-entity-ref", LintSeverity::Warning);
 
     for (file_idx, entry) in indexed.iter().enumerate() {
         let report = &mut reports[file_idx].1;
@@ -328,6 +345,21 @@ pub fn lint_workspace_with_known_paths(
                             severity,
                             &link.span,
                             format!("wiki link target {:?} does not exist", note_part),
+                        );
+                        added[file_idx] = true;
+                    }
+                }
+                LinkKind::EntityRef => {
+                    if let Some(severity) = entity_ref_severity
+                        && let Some((prefix, id)) = link.target.split_once(':')
+                        && !defined_entities.contains(&(prefix.to_owned(), id.to_owned()))
+                    {
+                        push_span_issue(
+                            &mut report.issues,
+                            "unresolved-entity-ref",
+                            severity,
+                            &link.span,
+                            format!("unresolved entity reference [[{}]]", link.target),
                         );
                         added[file_idx] = true;
                     }

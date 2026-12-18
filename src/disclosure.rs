@@ -100,6 +100,8 @@ pub(crate) struct Section {
     pub(crate) title: String,
     pub(crate) columns: Vec<String>,
     pub(crate) entries: Vec<Entry>,
+    pub(crate) id: Option<String>,
+    pub(crate) entry_ids: Vec<Option<String>>,
 }
 
 #[cfg(feature = "specifications")]
@@ -109,7 +111,22 @@ impl Section {
             title: title.into(),
             columns: columns.iter().map(|&col| col.to_owned()).collect(),
             entries,
+            id: None,
+            entry_ids: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_id(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        if !id.trim().is_empty() {
+            self.id = Some(id);
+        }
+        self
+    }
+
+    pub(crate) fn with_entry_ids(mut self, entry_ids: Vec<Option<String>>) -> Self {
+        self.entry_ids = entry_ids;
+        self
     }
 }
 
@@ -304,15 +321,28 @@ fn append_source_pre(html: &mut String, source: &str, lang: &str) {
 fn append_section(html: &mut String, prefix: &str, section: &Section, show_section: bool) {
     let open = if show_section { " open" } else { "" };
     let count = section.entries.len();
+    let section_id_attr = section
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(String::new, |id| format!(" id=\"{}\"", escape(id)));
     writeln!(
         html,
-        "<details class=\"{prefix}-section\"{open}><summary>{} <span class=\"{prefix}-count\">({count})</span></summary>",
+        "<details class=\"{prefix}-section\"{section_id_attr}{open}><summary>{} <span class=\"{prefix}-count\">({count})</span></summary>",
         escape(&section.title)
     )
     .unwrap();
     let open_entry = if count == 1 { " open" } else { "" };
     let field_labels = section.columns.get(1..).unwrap_or_default();
-    for entry in &section.entries {
+    for (idx, entry) in section.entries.iter().enumerate() {
+        let entry_id_attr = section
+            .entry_ids
+            .get(idx)
+            .and_then(|opt| opt.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(String::new, |id| format!(" id=\"{}\"", escape(id)));
         let mut fields_html = String::new();
         for (label, cell) in field_labels.iter().zip(&entry.cells) {
             match cell {
@@ -327,14 +357,14 @@ fn append_section(html: &mut String, prefix: &str, section: &Section, show_secti
         if fields_html.is_empty() {
             writeln!(
                 html,
-                "<details class=\"{prefix}-entry\"{open_entry}><summary>{}</summary></details>",
+                "<details class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><summary>{}</summary></details>",
                 escape(&entry.name)
             )
             .unwrap();
         } else {
             writeln!(
                 html,
-                "<details class=\"{prefix}-entry\"{open_entry}><summary>{}</summary><dl class=\"{prefix}-fields\">{fields_html}</dl></details>",
+                "<details class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><summary>{}</summary><dl class=\"{prefix}-fields\">{fields_html}</dl></details>",
                 escape(&entry.name)
             )
             .unwrap();
@@ -363,7 +393,13 @@ pub(crate) fn render_section_table(title: &str, section: &Section) -> String {
             .chain(entry.cells.iter().map(Cell::table_text))
             .collect()
     });
-    crate::fence::table(title, &columns, rows)
+    crate::fence::table_with_ids(
+        title,
+        &columns,
+        rows,
+        section.id.as_deref(),
+        &section.entry_ids,
+    )
 }
 
 #[cfg(any(feature = "diagrams", feature = "specifications"))]

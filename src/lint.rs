@@ -377,6 +377,7 @@ fn rule_description(rule: &str) -> &str {
         "potential-secret" => "Potential secret or credential exposed in external edition",
         "duplicate-policy-id" => "Policy ID is defined more than once",
         "unresolved-policy-ref" => "Referenced policy ID does not exist",
+        "unresolved-entity-ref" => "Referenced typed entity ID does not exist",
         "unresolved-include" => "Include directive path was not provided by host",
         "circular-include" => "Include directives form a dependency cycle",
         "missing-h1" => "Accessible documents must contain a top-level H1 heading",

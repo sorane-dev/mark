@@ -6,7 +6,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sorane_mark::{analyze, extract_policies_from_fences};
+use sorane_mark::{
+    LSP_ENTITY_REF_PREFIXES, analyze, extract_policies_from_fences, lsp_entity_prefix,
+    lsp_scan_document_entities,
+};
 
 use super::{
     super::{
@@ -267,6 +270,54 @@ impl Server {
                 collect_anchor_completions(analysis, None, &mut items);
             }
             return items;
+        }
+
+        if let Some(wiki_pos) = prefix.rfind("[[") {
+            let tail = &prefix[wiki_pos + 2..];
+            if !tail.contains("]]")
+                && !tail.contains('|')
+                && let Some((typed_prefix, partial_id)) = tail.split_once(':')
+            {
+                let typed_prefix = typed_prefix.trim();
+                if LSP_ENTITY_REF_PREFIXES.contains(&typed_prefix) {
+                    let partial_id = partial_id.trim();
+                    let mut seen = HashSet::new();
+                    let mut items = Vec::new();
+                    for (doc, entity, _) in self.workspace.entities_for_prefix(typed_prefix) {
+                        if entity.id.starts_with(partial_id) && seen.insert(entity.id.clone()) {
+                            let kind_label = entity.label.as_deref().unwrap_or(&entity.kind);
+                            items.push(json!({
+                                "label": entity.id,
+                                "kind": 18,
+                                "detail": format!("{kind_label} ({})", doc.rel_path)
+                            }));
+                        }
+                    }
+                    let local_entities;
+                    let entities = if let Some(doc) = cached {
+                        &doc.entities
+                    } else if let Some(analysis) = analysis {
+                        local_entities = lsp_scan_document_entities(&analysis.fences);
+                        &local_entities
+                    } else {
+                        local_entities = Vec::new();
+                        &local_entities
+                    };
+                    for (entity, _) in entities {
+                        if lsp_entity_prefix(&entity.kind) == typed_prefix
+                            && entity.id.starts_with(partial_id)
+                            && seen.insert(entity.id.clone())
+                        {
+                            items.push(json!({
+                                "label": entity.id,
+                                "kind": 18,
+                                "detail": entity.label.as_deref().unwrap_or(&entity.kind)
+                            }));
+                        }
+                    }
+                    return items;
+                }
+            }
         }
 
         if let Some(wiki_pos) = prefix.rfind("[[") {
