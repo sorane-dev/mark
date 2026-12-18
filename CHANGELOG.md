@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-18
 
 - **Added:** AI-ready Markdown export (`export_ai_markdown`, `--ai-markdown`, Wasm `export_ai_markdown_json`), token estimation (`estimate_tokens`), `llms.txt` / `llms-full.txt` directory generation (`generate_llms_txt`, `generate_llms_full_txt`, `--llms-txt`, `--llms-full-txt`, `[llms]` in `sorane-mark.toml`), `--md-mirrors` static site `.md` mirror emission, and `Accept: text/markdown` content negotiation in `sorane-preview` (`X-Markdown-Tokens`, `Vary: Accept`).
 - **Added:** Compliance, legislation, open-data, API workflow, reliability, and AI agent specification fences (`oscal preview`, `csaf` / `csaf-vex preview`, `slsa` / `in-toto` / `intoto preview`, `akoma-ntoso` / `akn preview`, `csvw preview`, `json-ld` / `jsonld preview`, `arazzo preview` with themed SVG workflow diagram via `layout=diagram` and split-Wasm `themed_fence_html`, `openslo preview`, `cloudevents` / `cloudevent preview`, `a2a-card` / `agent-card preview`, `mcp-tools` / `mcp preview`, `aibom` / `ml-bom preview`) with shared parsing/audit helpers, AI plain-text summaries, LSP completions, and split-Wasm parity.
