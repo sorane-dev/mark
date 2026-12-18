@@ -444,14 +444,14 @@ mod tests {
             }
         }
         let total: usize = REGISTRY_GROUPS.iter().map(|group| group.len()).sum();
-        assert_eq!(total, 137);
-        assert_eq!(seen.len(), 187);
+        assert_eq!(total, 139);
+        assert_eq!(seen.len(), 190);
     }
 
     #[test]
     fn lsp_specs_cover_expected_entries() {
         let specs = fence_specs();
-        assert_eq!(specs.len(), 184);
+        assert_eq!(specs.len(), 187);
         let mut seen = HashSet::new();
         for spec in specs {
             assert!(

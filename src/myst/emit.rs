@@ -18,6 +18,8 @@ pub(super) struct Output {
     pub(super) generated_fences: HashSet<usize>,
     pub(super) layout_markers: HashMap<usize, LayoutMarker>,
     pub(super) tab_group_seq: usize,
+    pub(super) req_seq: usize,
+    pub(super) requirements: Vec<super::ScannedRequirement>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
     pub(super) changed: bool,
@@ -524,6 +526,86 @@ impl Output {
                             self.push(line.text, line.offset, true);
                         }
                         self.push(&format!("{prefix}{delimiter}\n{prefix}\n"), last, false);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "requirement" => {
+                        let attrs = parse_requirement_attrs(argument, self.req_seq);
+                        self.req_seq += 1;
+                        let anchor = crate::spec_extract::entity_anchor_id("requirement", &attrs.id);
+                        let level_slug: String = attrs
+                            .level
+                            .to_ascii_lowercase()
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                            .collect();
+                        let mut open_html = format!(
+                            "<section class=\"sorane-requirement sorane-req-{level_slug}\" id=\"{}\" data-sorane-req-id=\"{}\" data-sorane-req-level=\"{}\"",
+                            escape(&anchor),
+                            escape(&attrs.id),
+                            escape(&attrs.level),
+                        );
+                        if !attrs.basis.is_empty() {
+                            let basis_csv = attrs.basis.join(", ");
+                            open_html.push_str(&format!(
+                                " data-sorane-req-basis=\"{}\"",
+                                escape(&basis_csv)
+                            ));
+                        }
+                        open_html.push_str(">\n<header class=\"sorane-req-header\">");
+                        open_html.push_str(&format!(
+                            "<span class=\"sorane-req-id\">{}</span><span class=\"sorane-req-level\">{}</span>",
+                            escape(&attrs.id),
+                            escape(&attrs.level)
+                        ));
+                        if let Some(ref title) = attrs.title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-title\">{}</span>",
+                                escape(title)
+                            ));
+                        }
+                        if !attrs.basis.is_empty() {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-basis\">basis: {}</span>",
+                                escape(&attrs.basis.join(", "))
+                            ));
+                        }
+                        if let Some(ref status) = attrs.status {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-meta\">{}</span>",
+                                escape(status)
+                            ));
+                        }
+                        open_html.push_str("</header>\n<div class=\"sorane-req-body\">\n");
+                        let plain_label = match attrs.title.as_deref() {
+                            Some(t) if !t.trim().is_empty() => format!(
+                                "[Requirement {} | {}] {}",
+                                attrs.id,
+                                attrs.level,
+                                t.trim()
+                            ),
+                            _ => format!("[Requirement {} | {}]", attrs.id, attrs.level),
+                        };
+                        let mut body_src = String::new();
+                        for b_line in body {
+                            body_src.push_str(b_line.text);
+                        }
+                        let end_offset = rest[end].offset + rest[end].text.len();
+                        self.requirements.push(super::ScannedRequirement {
+                            id: attrs.id,
+                            level: attrs.level,
+                            basis: attrs.basis,
+                            owner: attrs.owner,
+                            status: attrs.status,
+                            title: attrs.title,
+                            body: body_src,
+                            start: line.offset,
+                            end: end_offset,
+                        });
+                        self.changed = true;
+                        self.push_layout_marker(prefix, line.offset, open_html, Some(plain_label));
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(prefix, last, "</div>\n</section>\n".to_owned(), None);
                         lines = &rest[block_len..];
                         continue;
                     }

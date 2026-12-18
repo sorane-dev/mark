@@ -176,7 +176,16 @@ impl<'a> PreparedDocument<'a> {
                 }
             }
         });
-        let spec_entities = collect_spec_entities(&events);
+        let mut spec_entities = collect_spec_entities(&events);
+        for req in &normalized_source.normalized.requirements {
+            let anchor = crate::spec_extract::entity_anchor_id("requirement", &req.id);
+            spec_entities
+                .entry(("req".to_owned(), req.id.clone()))
+                .or_insert(SpecEntityTarget {
+                    anchor,
+                    label: req.title.clone(),
+                });
+        }
 
         let mut anchors = Anchors::new(
             &events,

@@ -124,6 +124,7 @@ fn run() -> CliResult<ExitCode> {
         && !args.select_json
         && !args.analyze_json
         && !args.extract_specs_json
+        && !args.verify_decisions_json
         && !args.spec_graph_any()
         && !chunks_any
         && !args.resolved_markdown
@@ -209,6 +210,19 @@ fn run() -> CliResult<ExitCode> {
             "{}",
             serde_json::to_string(&extract_specs(&source, &options)?)?
         );
+    } else if args.verify_decisions_json {
+        #[cfg(feature = "specifications")]
+        {
+            let report = sorane_mark::verify_decision_tables(&source, &options)?;
+            println!("{}", serde_json::to_string(&report)?);
+            if !report.ok {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        #[cfg(not(feature = "specifications"))]
+        {
+            return Err("--verify-decisions-json requires the specifications feature".into());
+        }
     } else if args.spec_graph_any() {
         let graph = build_spec_graph(&[(single_uri.as_str(), source.as_str())], &options)?;
         if args.spec_graph_json {

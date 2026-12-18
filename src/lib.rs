@@ -137,6 +137,7 @@ pub use sheet::{
 pub use spec_extract::{
     ENTITY_REF_PREFIXES as LSP_ENTITY_REF_PREFIXES, entity_prefix_for_kind as lsp_entity_prefix,
     scan_document_entities as lsp_scan_document_entities,
+    scan_source_entities as lsp_scan_source_entities,
 };
 pub use spec_extract::{
     ExtractedEntity, ExtractedFinding, ExtractedSpec, ExtractedSpecsDocument,
@@ -158,6 +159,11 @@ pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{
     Audience, CriticMarkup, ManualProfile, SelectedBody, SourceSpan, select_body,
+};
+#[cfg(feature = "specifications")]
+pub use spec::decision::{
+    DECISION_VERIFY_SCHEMA_VERSION, DecisionTableVerification, DecisionTestResult,
+    DecisionVerificationReport, verify_decision_tables,
 };
 #[cfg(feature = "specifications")]
 pub use spec::traceability::{

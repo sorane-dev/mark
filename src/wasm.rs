@@ -129,6 +129,18 @@ mod bindings {
         serde_json::to_string(&graph).map_err(|error| JsError::new(&error.to_string()))
     }
 
+    /// Verify decision tables against FEEL static checks and linked test vectors.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn verify_decision_tables_json(
+        source: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let report = crate::verify_decision_tables(source, &options(options_json)?)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+    }
+
     #[cfg(feature = "wasm")]
     mod document {
         use super::options;

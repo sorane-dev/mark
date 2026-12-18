@@ -312,6 +312,8 @@ series:
 - **ビルド来歴・署名証明 (`slsa` / 別名 `in-toto` / `intoto` `(要 preview)`)**: in-toto Statement v1 / v0.1・DSSE エンベロープ（ペイロードを基底 Base64 デコードして検査、署名検証自体は行いません）・SLSA Provenance v1 / v0.2・SLSA VSA を解析し、ダイジェストやビルド主体・素材の一致と未保護秘密値を監査します（`subject=`）。
 - **コード解析結果 (`sarif` `(要 preview)`)**: SARIF 2.1.0 のツールドライバ・重大度集計・指摘・ルール一覧を表示します（`view=findings|rules|all`, `level=`, `rule=`）。
 - **Web トークン・セキュリティポリシー (`jwt` `(要 preview)` ・ `jwks` `(要 preview)` ・ `csp` `(要 preview)`)**: コンパクト JWT（署名検証なし、UTC 時刻変換、`alg=none`/期限切れ警告、秘密情報自動赤字マスク `redact=`）、JWKS（秘密鍵パラメータ `d`/`p`/`q`/`k` 自動マスク）、Content Security Policy（`Report-Only`、`unsafe-inline`、欠落ディレクティブ監査 `directive=`）を提供します。
+- **ポリシーコード（アクセス制御 DSL）**: `rego`（別名 `opa`、`(要 preview)`、OPA Rego `package`・`default`・ルール抽出・`default allow := false` 欠落と無条件 `allow := true` 監査）、`cedar` `(要 preview)`（AWS Cedar `permit`/`forbid` スコープ・`when`/`unless`・無制限 `permit` と重複 `@id` 監査）。
+- **要求仕様コンテナ (`:::requirement`)**: `:::requirement{id=REQ-01 level=MUST basis=law:APPI-24}` で規範要求を構造化し、型付きリンク（`[[req:REQ-01]]`）や仕様依存グラフ・あいまい表現診断 (`normative-ambiguity`) と連携します。
 
 ### 7.5 API・ワークフロー・イベント・信頼性・AI エージェント
 
@@ -362,7 +364,7 @@ workflows:
   - `sheet`（別名 `overview-sheet`, `policy-sheet`）: 概要や比較表をカード・グリッド・対比 (`SheetCompare`)・組み込みチャート・画像付きで組む複合ダッシュボード DSL です。
   - `era-timeline`（別名 `policy-timeline`）: 時代区分とマイルストーンを描く横軸タイムライン SVG。
   - `annotated-image`（別名 `callout-image`）: 画像上に番号付きコールアウトピンと注釈リストを重ねる注釈図。
-- **要求仕様・設計・テーブル系**: `gherkin`、`decision-table`（注釈 `annotation`/`note` 対応）、`dmn`、`traceability`（`status=` フィルタ、CLI `--check-traceability` 連携）、`sql-ddl`（`table=` / `sql-ddl diagram`）。
+- **要求仕様・設計・テーブル系**: `gherkin`、`decision-table`（注釈 `annotation`/`note`、純粋 Rust FEEL 静的重複/到達不能/隙間検査・インライン `test_cases:`・連携 `test-vectors`・CLI `--verify-decisions-json` 対応）、`dmn`、`traceability`（`status=` フィルタ、CLI `--check-traceability` 連携）、`sql-ddl`（`table=` / `sql-ddl diagram`）。
 - **構造化標準カタログ 21 種（YAML/JSON 直接描画、`title=`, `layout=table|tree|source`, `source=full` 対応）**:
   `ui-spec`（別名 `screen-spec`）、`rev-history`（別名 `revision-history`）、`raci`、`slo`（別名 `sla`）、`stride`（別名 `threat-model`）、`adr`、`roadmap`（別名 `gantt`）、`incident`（別名 `postmortem`）、`api`（別名 `http`）、`arch`、`state-table`、`asyncapi`（汎用カタログ表、詳細メッセージ検査は `asyncapi preview` を使用）、`test-vectors`、`finding`（別名 `vuln`）、`fw-rule`（別名 `network-matrix`）、`iam-matrix`、`terms`（別名 `glossary`）、`references`（別名 `normative-refs`）、`itu-header`、`iana`、`conformance`（別名 `ics`, `pics`）。
 - **コアメディア・ブラウザモック・構造化データ**:

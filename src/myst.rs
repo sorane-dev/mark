@@ -33,11 +33,25 @@ pub(crate) struct LayoutMarker {
     pub(crate) plain_label: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedRequirement {
+    pub(crate) id: String,
+    pub(crate) level: String,
+    pub(crate) basis: Vec<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) body: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
 pub(crate) struct Normalized<'a> {
     pub(crate) text: Cow<'a, str>,
     offsets: Vec<(usize, usize, bool)>,
     generated_fences: HashSet<usize>,
     layout_markers: HashMap<usize, LayoutMarker>,
+    pub(crate) requirements: Vec<ScannedRequirement>,
 }
 
 impl Normalized<'_> {
@@ -80,6 +94,66 @@ impl Normalized<'_> {
     }
 }
 
+pub(crate) fn scan_requirement_directives(source: &str) -> Vec<ScannedRequirement> {
+    if !source.contains(":::") {
+        return Vec::new();
+    }
+    let code = if source.contains(['`', '~']) {
+        code_ranges(source)
+    } else {
+        Vec::new()
+    };
+    let mut offset = 0usize;
+    let lines: Vec<Line<'_>> = source
+        .split_inclusive('\n')
+        .map(|text| {
+            let at = offset + text.len() - text.trim_start_matches(' ').len();
+            let line = Line {
+                offset,
+                text,
+                in_code: literal(&code, at),
+            };
+            offset += text.len();
+            line
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    let mut slice = lines.as_slice();
+    while let Some((line, rest)) = slice.split_first() {
+        let Some(open) = line.marker() else {
+            slice = rest;
+            continue;
+        };
+        if open.marker == b':'
+            && let Some(("requirement", arg)) = parse::directive(&open)
+            && let Some(end_idx) = parse::closing(rest, &open)
+        {
+            let attrs = parse::parse_requirement_attrs(arg, out.len());
+            let mut body = String::new();
+            for b_line in &rest[..end_idx] {
+                body.push_str(b_line.text);
+            }
+            let end_offset = rest[end_idx].offset + rest[end_idx].text.len();
+            out.push(ScannedRequirement {
+                id: attrs.id,
+                level: attrs.level,
+                basis: attrs.basis,
+                owner: attrs.owner,
+                status: attrs.status,
+                title: attrs.title,
+                body,
+                start: line.offset,
+                end: end_offset,
+            });
+            slice = &rest[end_idx + 1..];
+            continue;
+        }
+        slice = rest;
+    }
+    out
+}
+
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
     let myst_fence = source.contains('{') && (source.contains("```") || source.contains("~~~"));
     if !myst_fence && !source.contains(":::") && !has_definition_list_line(source) {
@@ -88,6 +162,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             offsets: Vec::new(),
             generated_fences: HashSet::new(),
             layout_markers: HashMap::new(),
+            requirements: Vec::new(),
         };
     }
     // In a list, the opening code fence can follow a bullet while the
@@ -122,6 +197,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             offsets: output.offsets,
             generated_fences: output.generated_fences,
             layout_markers: output.layout_markers,
+            requirements: output.requirements,
         }
     } else {
         Normalized {
@@ -129,6 +205,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             offsets: Vec::new(),
             generated_fences: HashSet::new(),
             layout_markers: HashMap::new(),
+            requirements: Vec::new(),
         }
     }
 }

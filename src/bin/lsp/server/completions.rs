@@ -8,7 +8,7 @@ use std::{
 use serde_json::{Value, json};
 use sorane_mark::{
     LSP_ENTITY_REF_PREFIXES, analyze, extract_policies_from_fences, lsp_entity_prefix,
-    lsp_scan_document_entities,
+    lsp_scan_source_entities,
 };
 
 use super::{
@@ -178,6 +178,10 @@ impl Server {
                     "Replace with [ 解答欄 ] in student manual profile",
                 ),
                 ("include", "Inline another Markdown file cleanly"),
+                (
+                    "requirement",
+                    "Normative requirement container (id=, level=, basis=)",
+                ),
                 ("toc", "Insert generated table of contents"),
                 ("bibliography", "Place resolved bibliography at this point"),
             ];
@@ -297,7 +301,7 @@ impl Server {
                     let entities = if let Some(doc) = cached {
                         &doc.entities
                     } else if let Some(analysis) = analysis {
-                        local_entities = lsp_scan_document_entities(&analysis.fences);
+                        local_entities = lsp_scan_source_entities(text, &analysis.fences);
                         &local_entities
                     } else {
                         local_entities = Vec::new();

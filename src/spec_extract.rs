@@ -22,6 +22,8 @@ use crate::{
     visuals::{parse_annotated_image_fence, parse_era_timeline_fence},
 };
 
+pub(crate) mod policy_core;
+
 /// Schema identifier emitted by [`extract_specs`].
 pub const SPECS_SCHEMA_VERSION: &str = "sorane-mark/specs/v1";
 
@@ -204,6 +206,30 @@ pub fn scan_document_entities(fences: &[AnalyzedFence]) -> Vec<(ExtractedEntity,
         for entity in scan_fence_entities_core(resolved.canonical, &fence.source) {
             out.push((entity, fence.span.clone()));
         }
+    }
+    out
+}
+
+/// Core-only entity scan across both document fences and `:::requirement` directives.
+pub fn scan_source_entities(
+    source: &str,
+    fences: &[AnalyzedFence],
+) -> Vec<(ExtractedEntity, TextSpan)> {
+    let mut out = scan_document_entities(fences);
+    let line_index = crate::analyze::LineIndex::new(source);
+    for req in crate::myst::scan_requirement_directives(source) {
+        let anchor = entity_anchor_id("requirement", &req.id);
+        let span = line_index.span_of(req.start, req.end);
+        out.push((
+            ExtractedEntity {
+                kind: "requirement".into(),
+                id: req.id,
+                anchor: Some(anchor),
+                label: req.title,
+                references: req.basis,
+            },
+            span,
+        ));
     }
     out
 }
@@ -576,6 +602,55 @@ pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<Ext
             };
             if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
                 scan_catalog_entities_core(&val, entity_kind, &mut entities);
+            }
+        }
+        "rego" | "opa" => {
+            if let Ok(doc) = policy_core::parse_rego_core(source) {
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                for rule in doc.rules {
+                    if let Some(&idx) = seen.get(&rule.entity_id) {
+                        for r in rule.references {
+                            if !entities[idx].references.contains(&r) {
+                                entities[idx].references.push(r);
+                            }
+                        }
+                    } else {
+                        seen.insert(rule.entity_id.clone(), entities.len());
+                        entities.push(ExtractedEntity {
+                            kind: "rule".into(),
+                            anchor: Some(entity_anchor_id("rule", &rule.entity_id)),
+                            id: rule.entity_id,
+                            label: Some(rule.head),
+                            references: rule.references,
+                        });
+                    }
+                }
+            }
+        }
+        "cedar" => {
+            if let Ok(doc) = policy_core::parse_cedar_core(source) {
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                for pol in doc.policies {
+                    if let Some(&idx) = seen.get(&pol.id) {
+                        for r in pol.references {
+                            if !entities[idx].references.contains(&r) {
+                                entities[idx].references.push(r);
+                            }
+                        }
+                    } else {
+                        seen.insert(pol.id.clone(), entities.len());
+                        entities.push(ExtractedEntity {
+                            kind: "rule".into(),
+                            anchor: Some(entity_anchor_id("rule", &pol.id)),
+                            id: pol.id,
+                            label: Some(format!(
+                                "{}({}, {}, {})",
+                                pol.effect, pol.principal, pol.action, pol.resource
+                            )),
+                            references: pol.references,
+                        });
+                    }
+                }
             }
         }
         _ => {}
@@ -1048,6 +1123,42 @@ pub fn extract_specs(
             error: extracted.error,
         });
     }
+
+    for req in crate::myst::scan_requirement_directives(&ctx.body.text) {
+        let start = ctx.body.original(req.start);
+        let end = ctx.body.original_end(req.start, req.end);
+        let span = ctx.line_index.span_of(start, end);
+        let anchor = entity_anchor_id("requirement", &req.id);
+        summary.total_specs += 1;
+        *summary.by_kind.entry("requirement".into()).or_insert(0) += 1;
+        summary.parsed_specs += 1;
+        summary.entity_count += 1;
+        specs.push(ExtractedSpec {
+            kind: "requirement".into(),
+            language: "requirement".into(),
+            title: req.title.clone(),
+            span,
+            entities: vec![ExtractedEntity {
+                kind: "requirement".into(),
+                id: req.id.clone(),
+                anchor: Some(anchor),
+                label: req.title.clone(),
+                references: req.basis.clone(),
+            }],
+            findings: Vec::new(),
+            data: Some(json!({
+                "id": req.id,
+                "level": req.level,
+                "basis": req.basis,
+                "owner": req.owner,
+                "status": req.status,
+                "title": req.title,
+                "body": req.body,
+            })),
+            error: None,
+        });
+    }
+    specs.sort_by_key(|spec| (spec.span.start, spec.span.end));
 
     Ok(ExtractedSpecsDocument {
         schema_version: SPECS_SCHEMA_VERSION,

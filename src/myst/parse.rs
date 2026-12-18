@@ -39,7 +39,9 @@ pub(super) fn fence(line: &str) -> Option<Fence<'_>> {
 }
 
 fn split_name_tail(info: &str) -> Option<(&str, &str)> {
-    let name = info.split(|c: char| c.is_whitespace() || c == '[').next()?;
+    let name = info
+        .split(|c: char| c.is_whitespace() || matches!(c, '[' | '{'))
+        .next()?;
     let tail = info.get(name.len()..).unwrap_or("");
     Some((name, tail))
 }
@@ -77,6 +79,7 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
         "columns" => return Some(("columns", tail.trim())),
         "cards" => return Some(("cards", tail.trim())),
         "align" => return Some(("align", tail.trim())),
+        "requirement" => return Some(("requirement", tail.trim())),
         "tabs" if tail.trim().is_empty() => return Some(("tabs", "")),
         "lead" if tail.trim().is_empty() => return Some(("lead", "")),
         "center" if tail.trim().is_empty() => return Some(("center", "")),
@@ -261,4 +264,121 @@ pub(super) fn parse_cards_attrs(arg: &str) -> Option<Option<usize>> {
         }
     }
     Some(cols)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RequirementAttrs {
+    pub(crate) id: String,
+    pub(crate) level: String,
+    pub(crate) basis: Vec<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
+fn split_attr_tokens(input: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b.is_ascii_whitespace() {
+                break;
+            }
+            i += 1;
+        }
+        tokens.push(&input[start..i]);
+    }
+    tokens
+}
+
+pub(crate) fn normalize_req_level(raw: &str) -> String {
+    let norm = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let upper = norm.to_ascii_uppercase();
+    match upper.as_str() {
+        "" => "MUST".to_owned(),
+        "MUST" | "MUST NOT" | "SHOULD" | "SHOULD NOT" | "MAY" | "SHALL" | "SHALL NOT"
+        | "REQUIRED" | "RECOMMENDED" | "OPTIONAL" => upper,
+        _ => upper,
+    }
+}
+
+pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> RequirementAttrs {
+    let trimmed = arg.trim();
+    let (attr_block, trailing_title) = if let Some(inner) = trimmed.strip_prefix('{') {
+        if let Some((inside, after)) = inner.split_once('}') {
+            (inside.trim(), after.trim())
+        } else {
+            (inner.trim(), "")
+        }
+    } else if trimmed.contains('=') {
+        (trimmed, "")
+    } else {
+        ("", trimmed)
+    };
+
+    let mut id = String::new();
+    let mut level = String::from("MUST");
+    let mut basis = Vec::new();
+    let mut owner = None;
+    let mut status = None;
+    let mut title = None;
+
+    for token in split_attr_tokens(attr_block) {
+        let Some((raw_key, raw_val)) = token.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let val = strip_opt_quotes(raw_val.trim()).trim();
+        match key.as_str() {
+            "id" if !val.is_empty() => id = val.to_owned(),
+            "level" | "rfc" if !val.is_empty() => level = normalize_req_level(val),
+            "basis" | "refs" | "ref" => {
+                for item in val.split(|c: char| c == ',' || c.is_whitespace()) {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        basis.push(t.to_owned());
+                    }
+                }
+            }
+            "owner" if !val.is_empty() => owner = Some(val.to_owned()),
+            "status" if !val.is_empty() => status = Some(val.to_owned()),
+            "title" | "label" if !val.is_empty() => title = Some(val.to_owned()),
+            _ => {}
+        }
+    }
+
+    if title.is_none() && !trailing_title.is_empty() {
+        let plain = strip_opt_quotes(trailing_title).trim();
+        if !plain.is_empty() {
+            title = Some(plain.to_owned());
+        }
+    }
+    if id.is_empty() {
+        id = format!("REQ-{}", fallback_seq + 1);
+    }
+
+    RequirementAttrs {
+        id,
+        level,
+        basis,
+        owner,
+        status,
+        title,
+    }
 }
