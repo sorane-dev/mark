@@ -440,6 +440,60 @@ impl WorkspaceIndex {
         }
     }
 
+    pub(crate) fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    pub(crate) fn handle_watched_file_change(
+        &mut self,
+        uri: &str,
+        change_type: u64,
+        open_docs: &HashMap<String, String>,
+        render_options: &RenderOptions,
+    ) -> bool {
+        if open_docs.contains_key(uri) {
+            return false;
+        }
+        if change_type == 3 {
+            let had = self.docs.contains_key(uri);
+            self.remove_by_uri(uri);
+            if let Some(norm_path) = uri_to_path(uri).map(|p| normalize_lexical(&p)) {
+                let had_path = self.by_path.contains_key(&norm_path);
+                self.remove_by_path_except(&norm_path, None);
+                return had || had_path;
+            }
+            return had;
+        }
+        if matches!(change_type, 1 | 2)
+            && let Some(path) = uri_to_path(uri).map(|p| normalize_lexical(&p))
+            && is_markdown_file(&path)
+            && let Ok(canon) = fs::canonicalize(&path)
+            && self
+                .roots
+                .iter()
+                .any(|root| fs::canonicalize(root).is_ok_and(|cr| canon.starts_with(cr)))
+            && let Ok(meta) = fs::symlink_metadata(&path)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && meta.len() as usize <= MAX_FILE_BYTES
+            && let Ok(text) = fs::read_to_string(&canon)
+        {
+            self.remove_by_path_except(&path, Some(uri));
+            let (rel_path, rel_stem) = compute_rel_parts(&self.roots, Some(&path), uri);
+            let doc = build_workspace_doc(
+                uri.to_owned(),
+                Some(path),
+                rel_path,
+                rel_stem,
+                text,
+                render_options,
+            );
+            self.insert_doc(doc);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn docs(&self) -> impl Iterator<Item = &WorkspaceDoc> {
         self.docs.values()
     }

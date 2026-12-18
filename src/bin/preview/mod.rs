@@ -6,8 +6,15 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex},
+    time::Duration,
+};
 
+use serde::Deserialize;
 use sorane_mark::{DiskFenceCache, RenderOptions};
 use tiny_http::{Header, Method, Response, Server};
 
@@ -16,6 +23,127 @@ use html::build_page_html_mode;
 use snapshot::{Snapshot, is_markdown_preview_path, parse_document_query};
 
 use crate::cli_support::{CliResult, options, paths, project_config, theme};
+
+const MAX_SYNC_BODY_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct SyncState {
+    seq: u64,
+    scroll_seq: u64,
+    scroll_line: Option<usize>,
+    shutdown: bool,
+}
+
+type SyncHub = Arc<(Mutex<SyncState>, Condvar)>;
+
+struct SseReader {
+    hub: SyncHub,
+    last_seq: u64,
+    last_scroll_seq: u64,
+    buf: Vec<u8>,
+    pos: usize,
+    sent_header: bool,
+}
+
+impl SseReader {
+    fn new(hub: SyncHub) -> Self {
+        let (seq, scroll_seq) = {
+            let guard = hub.0.lock().unwrap_or_else(|p| p.into_inner());
+            (guard.seq, guard.scroll_seq)
+        };
+        Self {
+            hub,
+            last_seq: seq,
+            last_scroll_seq: scroll_seq,
+            buf: Vec::new(),
+            pos: 0,
+            sent_header: false,
+        }
+    }
+}
+
+impl Read for SseReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.pos < self.buf.len() {
+            let n = (self.buf.len() - self.pos).min(out.len());
+            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.buf.clear();
+        self.pos = 0;
+
+        if !self.sent_header {
+            self.sent_header = true;
+            self.buf.extend_from_slice(b": connected\n\n");
+        } else {
+            let mut guard = self.hub.0.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shutdown {
+                return Ok(0);
+            }
+            if guard.seq == self.last_seq && guard.scroll_seq == self.last_scroll_seq {
+                let (next_guard, _) = self
+                    .hub
+                    .1
+                    .wait_timeout(guard, Duration::from_secs(15))
+                    .unwrap_or_else(|p| p.into_inner());
+                guard = next_guard;
+            }
+            if guard.shutdown {
+                return Ok(0);
+            }
+            let mut emitted = false;
+            if guard.seq != self.last_seq {
+                self.last_seq = guard.seq;
+                self.buf.extend_from_slice(
+                    format!("event: update\ndata: {{\"seq\":{}}}\n\n", self.last_seq).as_bytes(),
+                );
+                emitted = true;
+            }
+            if guard.scroll_seq != self.last_scroll_seq {
+                self.last_scroll_seq = guard.scroll_seq;
+                if let Some(line) = guard.scroll_line {
+                    self.buf.extend_from_slice(
+                        format!("event: scroll\ndata: {{\"line\":{line}}}\n\n").as_bytes(),
+                    );
+                    emitted = true;
+                }
+            }
+            if !emitted {
+                self.buf.extend_from_slice(b": ping\n\n");
+            }
+        }
+
+        let n = self.buf.len().min(out.len());
+        out[..n].copy_from_slice(&self.buf[..n]);
+        self.pos = n;
+        Ok(n)
+    }
+}
+
+#[derive(Deserialize)]
+struct SyncPayload {
+    path: Option<String>,
+    text: Option<String>,
+    line: Option<usize>,
+}
+
+fn resolve_sync_path(workspace_canon: &Path, raw: &str) -> Result<PathBuf, &'static str> {
+    let candidate = Path::new(raw);
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        workspace_canon.join(candidate)
+    };
+    let canon = fs::canonicalize(&joined).map_err(|_| "sync path does not exist")?;
+    if !canon.starts_with(workspace_canon) {
+        return Err("sync path outside workspace");
+    }
+    if !canon.is_file() {
+        return Err("sync path is not a regular file");
+    }
+    Ok(canon)
+}
 
 fn secret() -> CliResult<String> {
     let mut bytes = [0; 16];
@@ -73,6 +201,11 @@ pub(crate) fn run() -> CliResult<()> {
         return Err("expected a regular file".into());
     }
     let start_dir = paths::parent_dir_or_dot(&parsed.input);
+    let workspace_root = parsed
+        .workspace_dir
+        .clone()
+        .unwrap_or_else(|| start_dir.to_path_buf());
+    let workspace_canon = fs::canonicalize(&workspace_root)?;
     let loaded_cfg = project_config::load_project_config_with_profile(
         parsed.config_file.as_deref(),
         parsed.no_config,
@@ -106,34 +239,45 @@ pub(crate) fn run() -> CliResult<()> {
     )?;
     let eff_include_dir =
         options::resolve_include_dir(parsed.include_dir.as_deref(), loaded_cfg.as_ref())?;
-    let include_watch_owned: Option<(PathBuf, bool)> = if is_markdown_preview_path(&parsed.input) {
-        if let Some(dir) = eff_include_dir {
-            Some((dir, true))
+
+    let mut active_input = parsed.input.clone();
+    let mut has_overlay = false;
+    let include_watch_for = |input: &Path| -> Option<(PathBuf, bool)> {
+        if is_markdown_preview_path(input) {
+            if let Some(ref dir) = eff_include_dir {
+                Some((dir.clone(), true))
+            } else {
+                Some((paths::parent_dir_or_dot(input).to_path_buf(), false))
+            }
         } else {
-            Some((start_dir.to_path_buf(), false))
+            None
         }
-    } else {
-        None
     };
-    let include_watch = include_watch_owned
-        .as_ref()
-        .map(|(dir, explicit)| (dir.as_path(), *explicit));
 
     let disk_cache = match eff_cache_dir {
         Some(dir) => Some(DiskFenceCache::open(dir)?),
         None => None,
     };
     let mut snapshot = Snapshot::with_cache(disk_cache);
-    snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
+    let initial_watch = include_watch_for(&active_input);
+    snapshot.update_with_includes(
+        &active_input,
+        initial_watch.as_ref().map(|(d, e)| (d.as_path(), *e)),
+        &options,
+        &theme,
+    );
     let server = Server::http("127.0.0.1:0")?;
     let host = server.server_addr().to_string();
     let root = format!("/{}/", secret()?);
     let data = format!("{root}document");
+    let events_path = format!("{root}events");
+    let sync_path = format!("{root}sync");
     let nonce = secret()?;
-    let page = build_page_html_mode(parsed.watch, &nonce, theme.as_ref());
+    let page = build_page_html_mode(parsed.watch, parsed.editor_sync, &nonce, theme.as_ref());
     let policy = format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     );
+    let hub: SyncHub = Arc::new((Mutex::new(SyncState::default()), Condvar::new()));
     let url = format!("http://{host}{root}");
     println!("{url}");
     eprintln!("Serving {} until Ctrl+C", parsed.input.display());
@@ -143,7 +287,7 @@ pub(crate) fn run() -> CliResult<()> {
         eprintln!("Unable to launch browser ({err}). Open the URL above.");
     }
 
-    for req in server.incoming_requests() {
+    for mut req in server.incoming_requests() {
         let header = |name: &'static str| {
             req.headers()
                 .iter()
@@ -155,15 +299,129 @@ pub(crate) fn run() -> CliResult<()> {
             hosts.next().is_some_and(|h| h.value.as_str() == host) && hosts.next().is_none()
         };
         let (req_path, req_query) = req.url().split_once('?').unwrap_or((req.url(), ""));
-        let mut response = if req.method() != &Method::Get || !host_ok {
+        let method = req.method().clone();
+        if !host_ok {
+            let _ = req.respond(Response::from_string("").with_status_code(403));
+            continue;
+        }
+        if req_path == events_path && method == Method::Get {
+            let reader = SseReader::new(Arc::clone(&hub));
+            let headers = vec![
+                Header::from_bytes("Content-Type", "text/event-stream; charset=utf-8").unwrap(),
+                Header::from_bytes("Cache-Control", "no-cache").unwrap(),
+                Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap(),
+                Header::from_bytes("Content-Security-Policy", policy.as_str()).unwrap(),
+            ];
+            let res = Response::new(tiny_http::StatusCode(200), headers, reader, None, None);
+            std::thread::spawn(move || {
+                let _ = req.respond(res);
+            });
+            continue;
+        }
+        let mut response = if req_path == sync_path && method == Method::Post {
+            if !parsed.editor_sync {
+                Response::from_string("").with_status_code(403)
+            } else {
+                let mut body = Vec::new();
+                let read_res = req
+                    .as_reader()
+                    .take(MAX_SYNC_BODY_BYTES + 1)
+                    .read_to_end(&mut body);
+                if read_res.is_err() || body.len() as u64 > MAX_SYNC_BODY_BYTES {
+                    Response::from_string("{\"error\":\"sync payload too large\"}")
+                        .with_status_code(413)
+                        .with_header(
+                            Header::from_bytes("Content-Type", "application/json").unwrap(),
+                        )
+                } else {
+                    match serde_json::from_slice::<SyncPayload>(&body) {
+                        Ok(payload) => {
+                            let path_check = match payload.path.as_deref() {
+                                Some(raw) => resolve_sync_path(&workspace_canon, raw).map(Some),
+                                None => Ok(None),
+                            };
+                            match path_check {
+                                Err(msg) => Response::from_string(
+                                    serde_json::json!({ "error": msg }).to_string(),
+                                )
+                                .with_status_code(403)
+                                .with_header(
+                                    Header::from_bytes("Content-Type", "application/json").unwrap(),
+                                ),
+                                Ok(new_path) => {
+                                    let mut doc_changed = false;
+                                    if let Some(p) = new_path
+                                        && p != active_input
+                                    {
+                                        active_input = p;
+                                        doc_changed = true;
+                                    }
+                                    let watch_owned = include_watch_for(&active_input);
+                                    let watch_ref =
+                                        watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
+                                    if let Some(text) = payload.text {
+                                        has_overlay = true;
+                                        snapshot.update_from_overlay(
+                                            &active_input,
+                                            &text,
+                                            watch_ref,
+                                            &options,
+                                            &theme,
+                                        );
+                                        doc_changed = true;
+                                    } else if doc_changed {
+                                        has_overlay = false;
+                                        snapshot.update_with_includes(
+                                            &active_input,
+                                            watch_ref,
+                                            &options,
+                                            &theme,
+                                        );
+                                    }
+                                    let seq = {
+                                        let mut guard =
+                                            hub.0.lock().unwrap_or_else(|p| p.into_inner());
+                                        if doc_changed {
+                                            guard.seq += 1;
+                                        }
+                                        if let Some(line) = payload.line {
+                                            guard.scroll_line = Some(line);
+                                            guard.scroll_seq += 1;
+                                        }
+                                        hub.1.notify_all();
+                                        guard.seq
+                                    };
+                                    Response::from_string(
+                                        serde_json::json!({ "ok": true, "seq": seq }).to_string(),
+                                    )
+                                    .with_header(
+                                        Header::from_bytes("Content-Type", "application/json")
+                                            .unwrap(),
+                                    )
+                                }
+                            }
+                        }
+                        Err(err) => Response::from_string(
+                            serde_json::json!({ "error": err.to_string() }).to_string(),
+                        )
+                        .with_status_code(400)
+                        .with_header(
+                            Header::from_bytes("Content-Type", "application/json").unwrap(),
+                        ),
+                    }
+                }
+            }
+        } else if method != Method::Get {
             Response::from_string("").with_status_code(403)
         } else if req_path == root {
             if prefers_markdown(header("Accept")) {
                 let view = parse_document_query(req_query);
-                if parsed.watch {
-                    snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
+                if parsed.watch && !has_overlay {
+                    let watch_owned = include_watch_for(&active_input);
+                    let watch_ref = watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
+                    snapshot.update_with_includes(&active_input, watch_ref, &options, &theme);
                 }
-                match snapshot.render_markdown_for_view(&parsed.input, &options, &view) {
+                match snapshot.render_markdown_for_view(&active_input, &options, &view) {
                     Ok((md, tokens, tag)) => {
                         if header("If-None-Match") == Some(&tag) {
                             let mut res = Response::from_string("").with_status_code(304);
@@ -209,10 +467,12 @@ pub(crate) fn run() -> CliResult<()> {
             }
         } else if req_path == data {
             let view = parse_document_query(req_query);
-            if parsed.watch {
-                snapshot.update_with_includes(&parsed.input, include_watch, &options, &theme);
+            if parsed.watch && !has_overlay {
+                let watch_owned = include_watch_for(&active_input);
+                let watch_ref = watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
+                snapshot.update_with_includes(&active_input, watch_ref, &options, &theme);
             }
-            let (body, tag) = snapshot.render_for_view(&parsed.input, &options, &theme, &view);
+            let (body, tag) = snapshot.render_for_view(&active_input, &options, &theme, &view);
             if header("If-None-Match") == Some(&tag) {
                 Response::from_string("").with_status_code(304)
             } else {
@@ -238,5 +498,16 @@ pub(crate) fn run() -> CliResult<()> {
             eprintln!("Preview connection: {e}");
         }
     }
+    let mut guard = hub.0.lock().unwrap_or_else(|p| p.into_inner());
+    guard.shutdown = true;
+    hub.1.notify_all();
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn resolve_sync_path_for_test(
+    workspace_canon: &Path,
+    raw: &str,
+) -> Result<PathBuf, &'static str> {
+    resolve_sync_path(workspace_canon, raw)
 }

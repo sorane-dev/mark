@@ -225,6 +225,8 @@ JavaScript なしで動作し、印刷用 CSS（`@media print`）にも最適化
 :::
 ```
 
+CSS Paged Media（Vivliostyle など）および Typst 出力向けには、単一行の `:::pagebreak`（`right` / `recto`、`left` / `verso` 指定可）と名前付きページコンテナ `:::page`（`landscape`、`portrait`、`wide`、`cover`、`colophon`）も利用できます。`cover` と `colophon` には `role="doc-cover"` / `role="doc-colophon"` が付与され、AI-Ready Markdown 出力ではページ制御ラッパーのみ自動的に省略されます。
+
 ### 5.3 コードフェンス拡張属性とシンタックスハイライト
 
 通常の言語コードブロックにはヘッダファイル名・行ハイライト・コピー安全な行番号ガターを指定でき、`RenderOptions.highlight_code = true` または CLI `--highlight` でゼロ依存シンタックスハイライトが有効になります。
@@ -424,7 +426,7 @@ sorane-render --lint --fix docs/
 
 ### 9.2 プロジェクト設定ファイル (`sorane-mark.toml`) の完全例
 
-CLI・ライブプレビュー・LSP は親ディレクトリを `.git`・ホーム・一時ディレクトリ境界まで遡って `sorane-mark.toml`（または `.sorane-mark.toml`）を自動検出し、`--profile NAME` でエディション別の設定上書きを適用します。
+CLI・ライブプレビュー・LSP は親ディレクトリを `.git`・ホーム・一時ディレクトリ境界まで遡って `sorane-mark.toml`（または `.sorane-mark.toml`）を自動検出し、`--profile NAME` でエディション別の設定上書きを適用します。設定ファイルと JSON オプションの検証用に、`schemas/`（および `sorane-render --schema config|options|lint`）で Draft 2020-12 JSON Schema を提供しています。
 
 ```toml
 theme = "auto"
@@ -435,6 +437,9 @@ vars_files = ["vars/common.yaml"]
 [options]
 heading_ids = "docs"
 highlight_code = true
+emit_source_lines = false
+footnotes = "endnotes" # または "inline-paged"
+sectionize = false
 
 [lint]
 profile = "gov-accessible"
@@ -453,6 +458,22 @@ title = "技術仕様ドキュメント"
 summary = "soraneMark で管理された機械可読設計書・仕様一覧。"
 default_section = "Guides"
 
+[publication]
+title = "soraneMark 技術出版ハンドブック"
+author = "soraneMark Contributors"
+lang = "ja"
+size = "B5"
+margin = "18mm 16mm"
+writing_mode = "horizontal" # または "vertical"
+entries = ["01-introduction.md", "02-layout-and-notes.md", "03-colophon.md"]
+toc = true
+toc_title = "目次"
+output = "sorane-handbook.pdf"
+spread = true
+inline_footnotes = true
+sectionize = true
+target_counter_pages = true
+
 [profiles.slides.options]
 targets = ["slides"]
 preserve_speaker_notes = true
@@ -462,7 +483,8 @@ preserve_speaker_notes = true
 
 | ツール / 利用形態 | 代表的な起動・呼び出し例 | 主な機能 |
 | --- | --- | --- |
-| `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML（JSON-LD・`@page`・スキップリンク）、`--extract-specs-json`、`--spec-graph-*`、`--verify-decisions-json`、`--diff` / `--diff-markdown` / `--fail-on-breaking`、`--export-law-xml` / `--law-amendment`、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
-| `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch docs/sorane-mark-guide.md` | ライブリロード、Audience/Target 切替、`Accept: text/markdown` 応答 |
-| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 197 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、QuickFix |
+| `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML（JSON-LD・`@page`・スキップリンク・`--source-lines`・`--inline-footnotes`・`--sectionize`）、`--vivliostyle` / `--webpub` バンドル、`--typst` 出力、`--schema`、`--extract-specs-json`、`--spec-graph-*`、`--verify-decisions-json`、`--diff` / `--diff-markdown` / `--fail-on-breaking`、`--export-law-xml` / `--law-amendment`、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
+| `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch --editor-sync --workspace DIR FILE.md` | ライブリロード、SSE（`GET /events`）とエディタ同期（`POST /sync`）、Audience/Target 切替、`Accept: text/markdown` 応答 |
+| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 197 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、Semantic Tokens、CodeLens、`source.fixAll`、`workspace/executeCommand`、カスタムリクエスト、`didChangeWatchedFiles` |
+| エディタ拡張 (`editors/`) | `editors/zed`（＋`.zed/tasks.json`）、`editors/vscode` | Zed / VS Code 向け構文ハイライト・JSON Schema 検証・LSP 連携・同期プレビュー |
 | WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `extract_specs_json`, `build_spec_graph_json`, `verify_decision_tables_json`, `diff_specs_json`, `export_law_xml`, `diff_laws_to_amendment_yaml`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |

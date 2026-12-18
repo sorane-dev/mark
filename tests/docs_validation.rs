@@ -292,3 +292,193 @@ fn v06_semantic_specs_showcase_validates_end_to_end() {
         String::from_utf8_lossy(&lint.stderr)
     );
 }
+
+#[test]
+fn typesetting_samples_validate_end_to_end() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(prefix: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("{prefix}-{}-{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = repo_root();
+    let showcase = "examples/typesetting-and-editors.md";
+    let showcase_src = fs::read_to_string(root.join(showcase)).unwrap();
+    let showcase_doc = render(&showcase_src, &RenderOptions::default()).unwrap();
+    assert!(
+        showcase_doc.diagnostics.is_empty(),
+        "unexpected render diagnostics in {showcase}: {:?}",
+        showcase_doc.diagnostics
+    );
+
+    let lint = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--no-config",
+            "--lint",
+            "--lint-profile",
+            "gov-accessible",
+            "--deny-warnings",
+            showcase,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        lint.status.success(),
+        "{showcase} failed gov-accessible lint:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lint.stdout),
+        String::from_utf8_lossy(&lint.stderr)
+    );
+
+    let standalone = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--no-config",
+            "--standalone",
+            "--title-page",
+            "--inline-footnotes",
+            "--sectionize",
+            "--page-size",
+            "B5",
+            "--spread",
+            "--target-counter-pages",
+            "--css-layer",
+            showcase,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        standalone.status.success(),
+        "standalone paged render failed on {showcase}: {}",
+        String::from_utf8_lossy(&standalone.stderr)
+    );
+    let standalone_html = String::from_utf8(standalone.stdout).unwrap();
+    for expected in [
+        "sorane-titlepage",
+        "@layer sorane-base {",
+        "size: B5;",
+        "@page :left",
+        "target-counter(",
+        "class=\"footnote\"",
+        "<section class=\"level1\">",
+        "role=\"doc-colophon\"",
+    ] {
+        assert!(
+            standalone_html.contains(expected),
+            "{showcase} standalone HTML missing {expected:?}"
+        );
+    }
+
+    let typst = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--no-config",
+            "--typst",
+            "--typst-paper",
+            "jis-b5",
+            showcase,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        typst.status.success(),
+        "typst export failed on {showcase}: {}",
+        String::from_utf8_lossy(&typst.stderr)
+    );
+    let typst_out = String::from_utf8(typst.stdout).unwrap();
+    for expected in [
+        "#set document(",
+        "#set page(paper: \"jis-b5\")",
+        "#outline()",
+        "#footnote[",
+        "#pagebreak(to: \"odd\")",
+    ] {
+        assert!(
+            typst_out.contains(expected),
+            "{showcase} Typst export missing {expected:?}"
+        );
+    }
+
+    let book_dir = root.join("examples/publication-book");
+    for md_path in collect_markdown_files(&book_dir) {
+        let src = fs::read_to_string(&md_path).unwrap();
+        let doc = render(&src, &RenderOptions::default()).unwrap();
+        assert!(
+            doc.diagnostics.is_empty(),
+            "unexpected render diagnostics in {}: {:?}",
+            md_path.display(),
+            doc.diagnostics
+        );
+    }
+
+    let tmp = TempDir::new("sorane-book-sample");
+    let viv = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--vivliostyle",
+            "--out-dir",
+            tmp.0.to_str().unwrap(),
+            book_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        viv.status.success(),
+        "vivliostyle export failed on examples/publication-book:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&viv.stdout),
+        String::from_utf8_lossy(&viv.stderr)
+    );
+
+    let manifest_raw = fs::read_to_string(tmp.0.join("publication.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
+    let urls: Vec<&str> = manifest["readingOrder"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        urls,
+        vec![
+            "toc.html",
+            "01-introduction.html",
+            "02-layout-and-notes.html",
+            "03-colophon.html"
+        ]
+    );
+    assert!(tmp.0.join("vivliostyle.config.js").is_file());
+    assert!(tmp.0.join("toc.html").is_file());
+    let shared_css = fs::read_to_string(tmp.0.join("sorane-mark.css")).unwrap();
+    assert!(shared_css.contains("@layer sorane-base {"));
+    assert!(shared_css.contains("size: B5;"));
+    for ch in [
+        "01-introduction.html",
+        "02-layout-and-notes.html",
+        "03-colophon.html",
+    ] {
+        let html = fs::read_to_string(tmp.0.join(ch)).unwrap();
+        assert!(
+            html.contains("<link rel=\"stylesheet\" href=\"sorane-mark.css\">"),
+            "{ch}"
+        );
+        assert!(html.contains("<section class=\"level1\">"), "{ch}");
+    }
+    let ch2 = fs::read_to_string(tmp.0.join("02-layout-and-notes.html")).unwrap();
+    assert!(
+        ch2.contains("class=\"footnote\""),
+        "expected inline footnote in 02-layout-and-notes.html"
+    );
+}

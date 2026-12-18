@@ -14,12 +14,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
-    DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, analyze, build_spec_graph, chunk, diff_specs, diff_specs_to_markdown,
-    export_ai_markdown, extract_specs, fix_lint, generate_llms_full_txt_from_exported,
-    generate_llms_txt, lint, llms_entry_from_source, preview, render_fence,
-    render_fence_with_theme, resolve_markdown, sarif_log, select_body, spec_graph_to_mermaid,
-    spec_graph_to_svg,
+    DiskFenceCache, FootnoteMode, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
+    analyze, build_spec_graph, chunk, diff_specs, diff_specs_to_markdown, export_ai_markdown,
+    export_typst, extract_specs, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
+    lint, llms_entry_from_source, preview, render_fence, render_fence_with_theme, resolve_markdown,
+    sarif_log, select_body, spec_graph_to_mermaid, spec_graph_to_svg,
 };
 
 use crate::cli_support::{
@@ -97,6 +96,11 @@ fn run() -> CliResult<ExitCode> {
         }
         ParsedCli::Run(cli) => cli,
     };
+    if let Some(target) = args.schema {
+        let schema = sorane_mark::json_schema(target);
+        println!("{}", serde_json::to_string_pretty(&schema)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     args.validate_pre_config()?;
 
     let start_dir = args.start_dir();
@@ -121,6 +125,15 @@ fn run() -> CliResult<ExitCode> {
         &args.cli_targets,
         &args.vars_files,
     )?;
+    if args.source_lines {
+        options.emit_source_lines = true;
+    }
+    if args.inline_footnotes {
+        options.footnotes = FootnoteMode::InlinePaged;
+    }
+    if args.sectionize {
+        options.sectionize = true;
+    }
     if args.needs_includes()
         && let Some(dir) = &eff_include_dir
     {
@@ -206,6 +219,7 @@ fn run() -> CliResult<ExitCode> {
         && !chunks_any
         && !args.resolved_markdown
         && !args.ai_markdown
+        && !args.typst
         && (!llms_any || args.standalone || args.md_mirrors)
         && args.format.is_none();
     let theme = resolve_loaded_theme(
@@ -248,6 +262,7 @@ fn run() -> CliResult<ExitCode> {
             base_standalone: &base_standalone,
             base_chunks: &base_chunks,
             base_llms: &base_llms,
+            base_publication: cfg_ref.and_then(|c| c.publication.as_ref()),
             theme: &theme,
             eff_cache_dir: eff_cache_dir.as_deref(),
             eff_include_dir: eff_include_dir.as_deref(),
@@ -354,20 +369,13 @@ fn run() -> CliResult<ExitCode> {
             normalize_blank_lines: true,
         };
         print!("{}", resolve_markdown(&source, &options, &resolve_options)?);
+    } else if args.typst {
+        print!(
+            "{}",
+            export_typst(&source, &options, &args.typst_options())?
+        );
     } else if args.standalone {
-        let standalone_options = StandaloneOptions {
-            print_styles: if args.no_print_styles {
-                false
-            } else {
-                base_standalone.print_styles
-            },
-            embed_json_ld: if args.no_json_ld {
-                false
-            } else {
-                base_standalone.embed_json_ld
-            },
-            ..base_standalone
-        };
+        let standalone_options = args.standalone_options(&base_standalone);
         let renderer = theme.configure_renderer(&options);
         let html = if let Some(ref dir) = eff_cache_dir {
             let mut cache = DiskFenceCache::open(dir)?;

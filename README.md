@@ -33,6 +33,8 @@ Prebuilt archives for `sorane-render`, `sorane-preview`, and `sorane-lsp` (Linux
 cargo run --locked -p sorane-mark --bin sorane-render -- page.md
 cargo run --locked -p sorane-mark --bin sorane-render -- --ai-markdown page.md
 cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --md-mirrors --llms-txt --cache-dir .sorane-cache --jobs 4 --out-dir dist/ docs/
+cargo run --locked -p sorane-mark --bin sorane-render -- --vivliostyle --out-dir book/ docs/
+cargo run --locked -p sorane-mark --bin sorane-render -- --typst page.md > page.typ
 
 # Extract semantic spec IR, build dependency graphs, verify decisions, or diff revisions
 cargo run --locked -p sorane-mark --bin sorane-render -- --extract-specs-json examples/v06-semantic-specs.md
@@ -44,11 +46,12 @@ cargo run --locked -p sorane-mark --bin sorane-render -- --lint --lint-profile g
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint --fix docs/
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint-sarif docs/ > results.sarif
 
-# Live browser preview with background switcher (Auto / Light / Dark / Grid)
-cargo run --locked --features preview-server --bin sorane-preview -- --theme auto --highlight --watch examples/preview.md
+# Live browser preview with background switcher (Auto / Light / Dark / Grid) and optional editor sync
+cargo run --locked --features preview-server --bin sorane-preview -- --theme auto --highlight --watch --editor-sync examples/preview.md
 
-# Stdio Language Server Protocol server (LSP 3.17)
+# Stdio Language Server Protocol server (LSP 3.17) and JSON Schema export
 cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
+cargo run --locked -p sorane-mark --bin sorane-render -- --schema config > sorane-mark.toml.schema.json
 ```
 
 For standalone HTML pages styled with the bundled CSS without `render_standalone`, include [sorane-mark.css](assets/sorane-mark.css).
@@ -63,9 +66,11 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader |
 | [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML tools, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles/SARIF, `sorane-lsp` workspace navigation & code actions, chunk/resolved Markdown exports, `sorane-preview`, test corpora, releases |
-| [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `preview.md`) |
+| [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |
+
+Editor extensions and Draft 2020-12 JSON Schemas are maintained under [`editors/zed`](editors/zed/README.md), [`editors/vscode`](editors/vscode/README.md), and `schemas/` (`sorane-mark.toml.schema.json`, `options.schema.json`, `lint.schema.json`).
 
 ## Feature flags
 

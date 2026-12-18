@@ -139,6 +139,11 @@ impl Server {
                 ("lead", "Lead hero / intro typography container"),
                 ("center", "Centered block container"),
                 ("align", "Aligned block container (left | center | right)"),
+                ("pagebreak", "Explicit page break (optional: right | left)"),
+                (
+                    "page",
+                    "Named CSS Paged Media page container (e.g. landscape, cover, colophon)",
+                ),
                 ("details", "Collapsible <details> disclosure container"),
                 ("tip", "Tip callout container"),
                 ("note", "Note callout container"),

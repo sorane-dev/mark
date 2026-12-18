@@ -56,9 +56,20 @@ for Japanese composition and fence styles.
 - **Standalone printable HTML**: `render_standalone(source, &options, theme, &standalone_options)`
   and `standalone_html_from_document` (Wasm `render_standalone_html` /
   `renderStandaloneHtml`) emit a complete `<!DOCTYPE html>` document bundling
-  `BASE_CSS`, optional theme CSS, and `@media print` pagination styles.
+  `BASE_CSS`, optional theme CSS, and `@media print` pagination styles. Optional
+  paged-media flags (`--page-size`, `--page-margin`, `--writing-mode horizontal|vertical`,
+  `--spread`, `--no-print-link-urls`, `--target-counter-pages`, `--no-layout-styles`,
+  `--no-embed-base-css`, `--css-layer`, `--stylesheet HREF`, `--title-page`,
+  `--inline-footnotes`, `--sectionize`) tailor output for CSS Paged Media engines.
+- **Vivliostyle / Web Publication bundle (`--vivliostyle`, `--webpub`)**: with `--out-dir DIR`,
+  exports ordered chapter HTMLs (configured via `[publication]` in `sorane-mark.toml`),
+  a shared `@layer sorane-base` stylesheet (`sorane-mark.css`), `toc.html`,
+  `publication.json`, and `vivliostyle.config.js`.
+- **Pure-Rust Typst export (`--typst`, `export_typst`)**: converts Markdown directly to
+  `.typ` files without invoking an external Typst binary (`--typst-paper PAPER`,
+  `--no-preamble`, single file/stdin or `--out-dir DIR`).
 - **Batch export (`--out-dir DIR`, `--jobs N`)**: `sorane-render` can export whole directories
-  or file lists to `--out-dir` with `--standalone`, `--chunks-json`,
+  or file lists to `--out-dir` with `--standalone`, `--vivliostyle`, `--typst`, `--chunks-json`,
   `--resolved-markdown`, `--ai-markdown`, `--llms-txt`, `--llms-full-txt`, `--md-mirrors`,
   or default/themed HTML, reusing rendered fences via an
   in-memory cache or persistent `--cache-dir DIR` (`DiskFenceCache`). Batch
@@ -71,6 +82,8 @@ for Japanese composition and fence styles.
 sorane-render --ai-markdown --options public.json page.md
 sorane-render --llms-txt --site-title "Docs" --site-summary "Spec guide" docs/ > docs/llms.txt
 sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dist/ docs/
+sorane-render --vivliostyle --page-size B5 --spread --out-dir book/ docs/
+sorane-render --typst --typst-paper a4 page.md > page.typ
 sorane-render --chunks-json --max-chunk-chars 1200 --options public.json page.md
 sorane-render --resolved-markdown --keep-front-matter --options public.json page.md
 sorane-render --standalone --theme assets/themes/dads.yaml \
@@ -79,10 +92,14 @@ sorane-render --standalone --theme assets/themes/dads.yaml \
 ```
 
 `sorane-render` accepts `--profile NAME`, `--target T`, `--vars FILE`, `--include-dir DIR`,
-`--highlight`, `--theme auto|light|dark|FILE`, `--theme-light FILE`, `--theme-dark FILE`,
-`--cache-dir DIR`, `--no-cache`, and `--jobs N`. JSON document outputs (`--json`) and
-`Document.diagnostics` include optional human-readable `Diagnostic.message` details across
-renderers, citations, and split Wasm modules.
+`--highlight`, `--source-lines`, `--inline-footnotes`, `--sectionize`,
+`--theme auto|light|dark|FILE`, `--theme-light FILE`,
+`--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`. Pass `--source-lines`
+(`RenderOptions.emit_source_lines`) to attach 1-based `data-source-line` attributes on block
+HTML elements for editor-to-preview scroll synchronization. Export Draft 2020-12 JSON Schemas
+for editor validation with `--schema config|options|lint` (matching the committed files under
+`schemas/`). JSON document outputs (`--json`) and `Document.diagnostics` include optional
+human-readable `Diagnostic.message` details across renderers, citations, and split Wasm modules.
 
 
 ## Project configuration (`sorane-mark.toml`)
@@ -273,9 +290,20 @@ across workspace files (policy IDs, typed specification entity IDs, explicit hea
 indicators), `documentLink` (clickable includes, relative links, and wiki links), `foldingRange`
 (front matter, fenced blocks, containers, and heading sections), `hover` across workspace files,
 policy cards, typed specification entities, includes, publication/layout directives, and fence headers, and
-`textDocument/codeAction` (`quickfix`) edits for lint issues (`heading-level-skip`,
+`textDocument/codeAction` (`quickfix` and `source.fixAll.soraneMark`) edits for lint issues (`heading-level-skip`,
 `duplicate-heading`, `broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
-`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`).
+`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`),
+`textDocument/semanticTokens/full` (highlighting Sorane directives, variables, ruby/emphasis dots,
+CriticMarkup, cross-references, and dimming omitted edition blocks via the `deprecated` modifier),
+`textDocument/codeLens` (workspace reference counts for policies and typed entities plus FEEL
+decision-table verification status), `workspace/didChangeWatchedFiles` (updating closed workspace
+Markdown files and dynamically reloading `sorane-mark.toml`, `vars_files`, and `include_dir`),
+`workspace/executeCommand` (`sorane.fixAll`, `sorane.setProfile`, `sorane.verifyDecisions`,
+`sorane.specGraph`), and custom requests (`sorane/renderPreview`, `sorane/setProfile`,
+`sorane/listProfiles`, `sorane/specGraph`). Ready-to-use editor integrations live under
+[editors/zed/](../editors/zed/README.md) (Zed extension with automatic release binary download)
+and [editors/vscode/](../editors/vscode/README.md) (VS Code extension with live scroll-synced
+Webview preview, status bar profile switcher, and TextMate syntax injection).
 
 
 ## Live browser preview
@@ -321,7 +349,10 @@ and `--cache-dir DIR | --no-cache`. Under `--watch`,
 unchanged diagram and fence blocks are reused via `MemoryFenceCache` backed optionally by `DiskFenceCache`.
 The preview header includes Audience (`Default` / `External` / `Internal`) and Target selectors
 for Markdown documents alongside the `Auto` / `Light` / `Dark` / `Grid` background switcher to
-inspect editions, targets, and transparent SVG/PNG assets across surfaces. Requests carrying
+inspect editions, targets, and transparent SVG/PNG assets across surfaces. Pass `--editor-sync`
+(or `--workspace DIR`) to enable the confined `POST /sync` endpoint (accepting active file switches,
+unsaved Markdown overlays, and cursor line sync) and push updates over Server-Sent Events
+(`GET /events`) while preserving `data-source-line` scroll sync. Requests carrying
 `Accept: text/markdown` receive the edition-filtered AI-ready Markdown representation
 (`Content-Type: text/markdown; charset=utf-8`, `X-Markdown-Tokens`, `Vary: Accept`). The server
 exposes no neighboring files over HTTP and only loads embedded data images.

@@ -351,3 +351,61 @@ Format references include [Git patch format](https://git-scm.com/docs/diff-forma
   the label. Markdown processing does not read files or make network requests.
 - Recognized diagram and specification fences render using the Rust engines
   below. The document still contains their original source in its fence inventory.
+
+## Typesetting and Paged Media (Vivliostyle and Typst)
+
+All typesetting HTML and CSS enhancements are opt-in so default `RenderOptions::default()` and `StandaloneOptions::default()` output remains unchanged.
+
+### Page breaks and named pages
+
+Use single-line `:::pagebreak` directives and `:::page` containers for CSS Paged Media layout (omitted automatically in AI Markdown exports):
+
+```markdown
+:::pagebreak
+:::pagebreak right
+:::pagebreak left
+
+:::page landscape
+Wide table or diagram content.
+:::
+
+:::page colophon
+Published by soraneMark.
+:::
+```
+
+`:::pagebreak right` (`recto`) and `:::pagebreak left` (`verso`) emit `.sorane-pagebreak-right` / `.sorane-pagebreak-left`. `:::page cover` and `:::page colophon` add `role="doc-cover"` and `role="doc-colophon"`.
+
+### Inline paged footnotes and DPUB-ARIA sections
+
+- Set `footnotes = "inline-paged"` (aliases `"paged"`, `"inline"`) in `RenderOptions` or pass `--inline-footnotes` to emit `<span class="footnote" role="doc-footnote">` inline at reference positions for `float: footnote` engines such as Vivliostyle.
+- Set `sectionize = true` or pass `--sectionize` to wrap headings in nested `<section class="levelN">` elements, attach `role="doc-toc"` / `role="doc-bibliography"`, and mark cross-reference links with `class="sorane-xref"`.
+
+### Vivliostyle and Web Publication Manifest export
+
+Configure multi-chapter publications under `[publication]` in `sorane-mark.toml`:
+
+```toml
+[publication]
+title = "Technical Handbook"
+author = "sorane"
+lang = "ja"
+size = "B5"
+margin = "18mm 16mm"
+writing_mode = "horizontal" # or "vertical"
+entries = ["chapter1.md", "chapter2.md"]
+toc = true
+toc_title = "目次"
+output = "handbook.pdf"
+spread = true
+inline_footnotes = true
+sectionize = true
+target_counter_pages = true
+```
+
+Run `sorane-render --vivliostyle --out-dir dist/ docs/` (or `--webpub`) to emit chapter HTMLs linked to a shared layered stylesheet (`sorane-mark.css` with `@layer sorane-base`), `toc.html`, `publication.json` (W3C Web Publication Manifest), and `vivliostyle.config.js`.
+
+### Pure-Rust Typst export
+
+Use `export_typst` (zero optional features required) or `sorane-render --typst` to convert soraneMark documents directly into `.typ` source files with headings/labels, ruby, emphasis dots, callouts, tables, inline `#footnote[...]`, `#outline()`, and `#pagebreak()`.
+

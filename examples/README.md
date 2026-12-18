@@ -16,6 +16,8 @@ grammar and fence catalog.
 | [domain-fences.md](domain-fences.md) | Domain fences: `amendment`, `egov-law`, `regex`, `tfplan`, `k8s`, `csp`, `dns`, `dockerfile`, `systemd`, `nginx`, `robots`, and `sitemap` |
 | [v05-machine-readable.md](v05-machine-readable.md) | v0.5 compliance, legislation, API workflow, reliability, and AI specs (`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`) |
 | [v06-semantic-specs.md](v06-semantic-specs.md) | v0.6 end-to-end semantic specification showcase (JSON-LD, `:::requirement`, typed cross-refs, `egov-law`, `decision-table` with FEEL tests, `rego`, `cedar`, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`) |
+| [typesetting-and-editors.md](typesetting-and-editors.md) | Paged Media / Vivliostyle & Typst showcase (front matter title page, `[TOC]`, Ruby/emphasis dots/tate-chu-yoko, inline paged footnotes, `:::pagebreak`, `:::page landscape`/`colophon`, cross-refs) |
+| [publication-book/](publication-book/sorane-mark.toml) | Multi-chapter Vivliostyle / Web Publication book project (`sorane-mark.toml` `[publication]` + 3 ordered chapters `01-introduction.md`, `02-layout-and-notes.md`, `03-colophon.md`) |
 
 ## Commands
 
@@ -23,9 +25,17 @@ grammar and fence catalog.
 # Live preview with dark theme and background switcher (Auto / Light / Dark / Grid)
 cargo run --locked --features preview-server --bin sorane-preview -- --theme assets/themes/dark.yaml --watch examples/domain-fences.md
 
+# Live preview with editor sync and workspace confinement (for Zed / VS Code)
+cargo run --locked --features preview-server --bin sorane-preview -- --editor-sync --workspace examples/publication-book examples/publication-book/01-introduction.md
+
 # Render standalone HTML5 with bundled CSS or export AI-ready Markdown
 cargo run --locked --bin sorane-render -- --standalone --theme assets/themes/light.yaml examples/publication-markup.md > publication.html
 cargo run --locked --bin sorane-render -- --ai-markdown examples/v05-machine-readable.md
+
+# Export paged-media standalone HTML, Vivliostyle publication bundle, or pure-Rust Typst source
+cargo run --locked --bin sorane-render -- --standalone --title-page --inline-footnotes --sectionize --page-size B5 --spread --target-counter-pages --css-layer examples/typesetting-and-editors.md > typesetting-showcase.html
+cargo run --locked --bin sorane-render -- --vivliostyle --out-dir dist-book/ examples/publication-book/
+cargo run --locked --bin sorane-render -- --typst --typst-paper jis-b5 examples/typesetting-and-editors.md > typesetting-showcase.typ
 
 # Extract semantic IR, build dependency graph, verify decision tables, and diff revisions
 cargo run --locked --bin sorane-render -- --extract-specs-json examples/v06-semantic-specs.md
@@ -35,6 +45,6 @@ cargo run --locked --bin sorane-render -- --diff --fail-on-breaking examples/v05
 
 # Lint with domain profiles, check links/headings, and emit SARIF 2.1.0 across all examples
 cargo run --locked --bin sorane-render -- --lint --deny-warnings examples/
-cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/ examples/v06-semantic-specs.md
+cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/ examples/v06-semantic-specs.md examples/typesetting-and-editors.md
 cargo run --locked --bin sorane-render -- --lint-sarif examples/ > examples.sarif
 ```

@@ -96,9 +96,11 @@ pub(super) fn render_source(
         };
         return Ok((html, String::new(), None));
     }
+    let mut eff_options = options.clone();
+    eff_options.emit_source_lines = true;
     let mut extensions = RenderExtensions::new().with_cache(cache);
     let doc = theme
-        .configure_renderer(options)
+        .configure_renderer(&eff_options)
         .render_with_extensions(source, &mut extensions)?
         .document;
     let warnings = doc
@@ -410,6 +412,79 @@ impl Snapshot {
                 (None, e.to_string(), Vec::new(), None)
             }
         };
+        let inputs_changed =
+            self.cached_source != new_source || self.cached_includes != eff_options.includes;
+        self.cached_source = new_source;
+        self.cached_includes = eff_options.includes;
+        self.is_markdown = is_markdown;
+        self.available_targets = available_targets;
+        let json = serde_json::json!({
+            "name": path.file_name().unwrap_or_default().to_string_lossy(),
+            "html": html,
+            "message": message,
+            "meta": {
+                "markdown": self.is_markdown,
+                "available_targets": &self.available_targets,
+            }
+        })
+        .to_string();
+        if json != self.json || inputs_changed {
+            self.revision += 1;
+            self.json = json;
+            self.view_cache.clear();
+        }
+    }
+
+    pub(super) fn update_from_overlay(
+        &mut self,
+        path: &Path,
+        source: &str,
+        include_watch: Option<(&Path, bool)>,
+        options: &RenderOptions,
+        theme: &LoadedTheme,
+    ) {
+        let is_markdown = is_markdown_preview_path(path);
+        let mut eff_options = options.clone();
+        if is_markdown
+            && let Some((dir, explicit)) = include_watch
+            && dir.is_dir()
+        {
+            let (dir_includes, watched) =
+                resolve_referenced_includes(source, dir, explicit, &options.includes);
+            if explicit {
+                for (k, v) in dir_includes {
+                    eff_options.includes.insert(k, v);
+                }
+            } else {
+                for (k, v) in dir_includes {
+                    eff_options.includes.entry(k).or_insert(v);
+                }
+            }
+            self.watched_include_paths = watched;
+        } else {
+            self.watched_include_paths.clear();
+        }
+        self.stamp = None;
+        let (html, message, available_targets) =
+            match render_source(source, path, &eff_options, theme, &mut self.cache) {
+                Ok((html, message, metadata)) => {
+                    let targets = if is_markdown {
+                        collect_available_targets(source, &eff_options, metadata.as_ref())
+                    } else {
+                        Vec::new()
+                    };
+                    (Some(html), message, targets)
+                }
+                Err(e) => {
+                    let targets = if is_markdown {
+                        collect_available_targets(source, &eff_options, None)
+                    } else {
+                        Vec::new()
+                    };
+                    (None, e.to_string(), targets)
+                }
+            };
+        let new_source = Some(source.to_owned());
         let inputs_changed =
             self.cached_source != new_source || self.cached_includes != eff_options.includes;
         self.cached_source = new_source;

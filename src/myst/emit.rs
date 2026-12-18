@@ -140,6 +140,26 @@ impl Output {
                 continue;
             };
             let parsed = directive(&open);
+            if open.marker == b':'
+                && let Some(pb_variant) = parse_pagebreak(open.info)
+            {
+                self.changed = true;
+                if !self.ai_mode {
+                    let class = match pb_variant {
+                        PageBreakVariant::Auto => "sorane-pagebreak",
+                        PageBreakVariant::Right => "sorane-pagebreak sorane-pagebreak-right",
+                        PageBreakVariant::Left => "sorane-pagebreak sorane-pagebreak-left",
+                    };
+                    self.push_layout_marker(
+                        prefix,
+                        line.offset,
+                        format!("<hr class=\"{class}\" aria-hidden=\"true\">\n"),
+                        None,
+                    );
+                }
+                lines = rest;
+                continue;
+            }
             if open.marker == b':' && parsed.is_none() {
                 self.push(prefix, line.offset, false);
                 self.push(line.text, line.offset, true);
@@ -609,6 +629,26 @@ impl Output {
                             "</div>\n</section>\n".to_owned(),
                             None,
                         );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "page" if let Some(page_name) = parse_page_name(argument) => {
+                        self.changed = true;
+                        if self.ai_mode {
+                            self.lines(body, prefix, depth + 1);
+                        } else {
+                            let role = match page_name.as_str() {
+                                "colophon" => " role=\"doc-colophon\"",
+                                "cover" => " role=\"doc-cover\"",
+                                _ => "",
+                            };
+                            let open_html = format!(
+                                "<div class=\"sorane-page sorane-page-{page_name}\" data-sorane-page=\"{page_name}\"{role}>\n"
+                            );
+                            self.push_layout_marker(prefix, line.offset, open_html, None);
+                            self.lines(body, prefix, depth + 1);
+                            self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        }
                         lines = &rest[block_len..];
                         continue;
                     }

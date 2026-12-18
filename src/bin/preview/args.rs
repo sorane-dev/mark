@@ -5,16 +5,18 @@ use std::{ffi::OsString, path::PathBuf};
 use crate::cli_support::{CliResult, options};
 
 pub(super) const USAGE: &str =
-    "Usage: sorane-preview [--watch] [--no-open] [--highlight] [--config FILE | --no-config] [--profile NAME] [--options FILE]
+    "Usage: sorane-preview [--watch] [--editor-sync] [--workspace DIR] [--no-open] [--highlight] [--config FILE | --no-config] [--profile NAME] [--options FILE]
                       [--target T] [--vars FILE] [--include-dir DIR]
                       [--cache-dir DIR | --no-cache]
                       [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
                       ([--] FILE | --zed-file)
-Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes.";
+Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes. With --editor-sync, accept POST /sync and push SSE /events.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct CliArgs {
     pub(super) watch: bool,
+    pub(super) editor_sync: bool,
+    pub(super) workspace_dir: Option<PathBuf>,
     pub(super) launch: bool,
     pub(super) highlight: bool,
     pub(super) input: PathBuf,
@@ -43,6 +45,8 @@ where
     I: IntoIterator<Item = OsString>,
 {
     let mut watch = false;
+    let mut editor_sync = false;
+    let mut workspace_dir = None;
     let mut launch = true;
     let mut highlight = false;
     let mut input = None;
@@ -98,6 +102,12 @@ where
                     iter.next().ok_or("--include-dir requires a directory")?,
                 ));
             }
+            Some("--workspace") if workspace_dir.is_none() => {
+                workspace_dir = Some(PathBuf::from(
+                    iter.next().ok_or("--workspace requires a directory")?,
+                ));
+                editor_sync = true;
+            }
             Some("--cache-dir") if cache_dir.is_none() => {
                 cache_dir = Some(PathBuf::from(
                     iter.next().ok_or("--cache-dir requires a directory")?,
@@ -118,6 +128,7 @@ where
                 token_file = Some((flag == "--theme-tokens-css", file));
             }
             Some("--watch") => watch = true,
+            Some("--editor-sync") => editor_sync = true,
             Some("--no-open") => launch = false,
             Some("--highlight") => highlight = true,
             Some("-h" | "--help") => return Ok(ParsedArgs::Help),
@@ -139,6 +150,8 @@ where
     let input = input.ok_or(USAGE)?;
     Ok(ParsedArgs::Run(CliArgs {
         watch,
+        editor_sync,
+        workspace_dir,
         launch,
         highlight,
         input,

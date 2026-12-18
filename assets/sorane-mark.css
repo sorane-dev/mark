@@ -989,3 +989,62 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
   }
 }
 
+.sorane-pagebreak {
+  border: 0;
+  height: 0;
+  margin: 0;
+  break-before: page;
+  page-break-before: always;
+}
+.sorane-pagebreak-right {
+  break-before: right;
+}
+.sorane-pagebreak-left {
+  break-before: left;
+}
+.sorane-page-landscape {
+  page: landscape;
+}
+.sorane-page-portrait {
+  page: portrait;
+}
+.sorane-page-wide {
+  page: wide;
+}
+.sorane-page-cover {
+  page: cover;
+  break-after: page;
+}
+.sorane-page-colophon {
+  page: colophon;
+  break-before: page;
+}
+.sorane-titlepage {
+  break-after: page;
+  text-align: center;
+  padding-block: 4rem 2rem;
+}
+.sorane-titlepage-subtitle {
+  font-size: 1.2em;
+  opacity: .85;
+}
+.sorane-titlepage-meta {
+  margin-block-start: 2rem;
+  font-size: .95em;
+}
+html.sorane-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  line-break: strict;
+  hanging-punctuation: allow-end;
+}
+html.sorane-vertical pre,
+html.sorane-vertical code,
+html.sorane-vertical table,
+html.sorane-vertical .diagram,
+html.sorane-vertical .spec-preview,
+html.sorane-vertical .sorane-sheet,
+html.sorane-vertical .sorane-code-block {
+  writing-mode: horizontal-tb;
+}
+

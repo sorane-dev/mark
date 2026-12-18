@@ -10,7 +10,7 @@ repository = "https://github.com/sorane-dev/mark"
 readme = "README.md"
 keywords = ["markdown", "yaml", "toml", "mathml", "ruby"]
 categories = ["parser-implementations", "text-processing", "wasm"]
-exclude = ["fuzz/"]
+exclude = ["fuzz/", "editors/"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]

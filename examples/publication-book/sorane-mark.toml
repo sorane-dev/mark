@@ -1,0 +1,19 @@
+[options]
+heading_ids = "docs"
+highlight_code = true
+
+[publication]
+title = "soraneMark 技術出版ハンドブック"
+author = "soraneMark Contributors"
+lang = "ja"
+size = "B5"
+margin = "18mm 16mm"
+writing_mode = "horizontal"
+entries = ["01-introduction.md", "02-layout-and-notes.md", "03-colophon.md"]
+toc = true
+toc_title = "目次"
+output = "sorane-handbook.pdf"
+spread = true
+inline_footnotes = true
+sectionize = true
+target_counter_pages = true

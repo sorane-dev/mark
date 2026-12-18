@@ -59,7 +59,7 @@ pub(super) struct DocEntry<'a> {
     pub(super) include_refs: Option<&'a [(String, usize, usize)]>,
 }
 
-pub(super) fn cached_doc_for<'a>(
+pub(in super::super) fn cached_doc_for<'a>(
     workspace: &'a WorkspaceIndex,
     uri: &str,
     text: &str,
@@ -114,7 +114,7 @@ pub(super) fn collect_docs<'a>(
     out
 }
 
-pub(super) fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
+pub(in super::super) fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
     let bytes = line.as_bytes();
     let mut ranges = Vec::new();
     let mut i = 0usize;
@@ -158,7 +158,7 @@ pub(super) fn inline_code_ranges(line: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
-pub(super) fn in_ranges(ranges: &[(usize, usize)], pos: usize) -> bool {
+pub(in super::super) fn in_ranges(ranges: &[(usize, usize)], pos: usize) -> bool {
     ranges.iter().any(|&(start, end)| pos >= start && pos < end)
 }
 

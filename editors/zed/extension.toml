@@ -1,0 +1,11 @@
+id = "sorane-mark"
+name = "soraneMark"
+version = "0.6.0"
+schema_version = 1
+authors = ["Sorane"]
+description = "soraneMark language server integration (LSP, semantic tokens, cross-references, code lens, lint, and edition support) for Markdown."
+repository = "https://github.com/sorane-dev/mark"
+
+[language_servers.sorane-lsp]
+name = "sorane-lsp"
+languages = ["Markdown"]

@@ -122,12 +122,19 @@ html[data-bg="grid"] main > div {
   background-color: transparent;
   --sm-surface: transparent;
 }
+.sorane-sync-highlight {
+  outline: 2px solid var(--preview-accent);
+  outline-offset: 4px;
+  border-radius: .2rem;
+  transition: outline-color .8s ease-out;
+}
 </style>
 <header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><small></small></header>
 <div role="status" id="notice"></div>
 <main></main>
 <script nonce="{{nonce}}">
 const watch = {{watch}};
+const editorSync = {{editor_sync}};
 const statusLabel = document.querySelector("header small");
 const article = document.querySelector("main");
 const notice = document.querySelector("#notice");
@@ -219,6 +226,44 @@ async function refresh() {
     if (activeController === controller) activeController = null;
   }
   if (watch && gen === refreshGen) refreshTimer = setTimeout(refresh, 500);
+}
+let highlightTimer = 0;
+function scrollToSourceLine(line) {
+  if (!Number.isFinite(line) || line < 1) return;
+  const nodes = article.querySelectorAll("[data-source-line]");
+  let best = null;
+  let bestLine = -1;
+  for (const el of nodes) {
+    const n = Number.parseInt(el.dataset.sourceLine, 10);
+    if (Number.isFinite(n) && n <= line && n >= bestLine) {
+      best = el;
+      bestLine = n;
+    }
+  }
+  if (!best && nodes.length > 0) best = nodes[0];
+  if (!best) return;
+  for (const prev of article.querySelectorAll(".sorane-sync-highlight")) {
+    prev.classList.remove("sorane-sync-highlight");
+  }
+  best.scrollIntoView({ behavior: "smooth", block: "center" });
+  best.classList.add("sorane-sync-highlight");
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => best.classList.remove("sorane-sync-highlight"), 900);
+}
+if (editorSync && typeof EventSource === "function") {
+  const es = new EventSource("events");
+  es.addEventListener("update", () => {
+    version = "";
+    refresh();
+  });
+  es.addEventListener("scroll", (ev) => {
+    try {
+      const payload = JSON.parse(ev.data);
+      if (payload && typeof payload.line === "number") {
+        scrollToSourceLine(payload.line);
+      }
+    } catch (_) {}
+  });
 }
 refresh();
 </script>

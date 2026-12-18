@@ -47,6 +47,14 @@ impl LoadedTheme {
     pub(crate) fn is_none(&self) -> bool {
         matches!(self, Self::None)
     }
+
+    pub(crate) fn stylesheet_css(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Single(t) => Some(t.stylesheet().css),
+            Self::Dual { light, dark } => Some(Theme::dual_stylesheet(light, dark).css),
+        }
+    }
 }
 
 pub(crate) fn resolve_config_theme_spec(

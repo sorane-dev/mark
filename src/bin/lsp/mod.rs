@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 mod actions;
+mod codelens;
 mod fences;
 mod helpers;
 mod navigation;
 mod protocol;
+mod semantic_tokens;
 mod server;
 mod symbols;
 mod utf16;

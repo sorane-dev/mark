@@ -21,7 +21,10 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 
 | Key | Purpose | Example |
 | --- | --- | --- |
-| `title` | Standalone HTML title and `llms.txt` entry title | `title: Developer Guide` |
+| `title` | Standalone HTML title, title page heading, and `llms.txt` entry title | `title: Developer Guide` |
+| `subtitle` | Optional subtitle on standalone HTML title page and Typst title block | `subtitle: Edition 2026` |
+| `author` | Author metadata (`<meta name="author">`, title page, Typst document) | `author: soraneMark Team` |
+| `date` | Issued date (`dcterms.issued`, title page, Typst title block; `issued` alias) | `date: "2026-12-18"` |
 | `description` | Summary text for `AiMarkdownDocument` and `llms.txt` | `description: Public API reference` |
 | `audience` | Visibility edition (`external` default, or `internal`) | `audience: internal` |
 | `manual_profile` | Manual target (`student` default, or `instructor`) | `manual_profile: instructor` |
@@ -76,6 +79,8 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::columns [2\|3\|4] [ratio=] [align=]` + `:::column` or `:::columnbreak` | Responsive CSS Grid multi-column layout (`ratio`: `2:1`, `1:2`, `3:2`, `2:3`, `3:1`, `1:3`, `1:2:1`) |
 | `:::cards [2\|3\|4]` + `:::card[Title]` … `:::` | Responsive card grid with optional card headings |
 | `:::lead`, `:::center`, `:::align left\|center\|right` … `:::` | Lead intro typography and CSP-safe block alignment containers |
+| `:::pagebreak [right\|recto\|left\|verso]` | Single-line CSS Paged Media page break (`#pagebreak()` in Typst; omitted in AI Markdown) |
+| `:::page landscape\|portrait\|wide\|cover\|colophon` … `:::` | Named page container (`role="doc-cover"` / `role="doc-colophon"` for cover/colophon; wrapper omitted in AI Markdown) |
 | ```` ```rust{2,4} title="src/main.rs" hl="6-8" linenos start=10 ```` | Code block header title/filename, highlighted line ranges, and copy-safe line-number gutter |
 | ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives and `{ref}` role |
 | `(label)=` before heading | MyST explicit heading label target |

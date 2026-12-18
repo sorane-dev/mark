@@ -58,12 +58,18 @@ fn write_preview_root_vars(css: &mut String, selector: &str, theme: &Theme, inde
 pub(super) fn build_page_html(watch: bool, nonce: &str, theme: Option<&Theme>) -> String {
     build_page_html_mode(
         watch,
+        false,
         nonce,
         theme.map_or(LoadedThemeRef::None, LoadedThemeRef::Single),
     )
 }
 
-pub(super) fn build_page_html_mode(watch: bool, nonce: &str, theme: LoadedThemeRef<'_>) -> String {
+pub(super) fn build_page_html_mode(
+    watch: bool,
+    editor_sync: bool,
+    nonce: &str,
+    theme: LoadedThemeRef<'_>,
+) -> String {
     let theme_dark = matches!(theme, LoadedThemeRef::Single(t) if t.is_dark());
     let theme_css = match theme {
         LoadedThemeRef::None => String::new(),
@@ -88,6 +94,10 @@ pub(super) fn build_page_html_mode(watch: bool, nonce: &str, theme: LoadedThemeR
     };
     include_str!("index.html")
         .replace("{{watch}}", if watch { "true" } else { "false" })
+        .replace(
+            "{{editor_sync}}",
+            if editor_sync { "true" } else { "false" },
+        )
         .replace("{{nonce}}", nonce)
         .replace("{{theme_dark}}", if theme_dark { "true" } else { "false" })
         .replace("{{css}}", sorane_mark::BASE_CSS)

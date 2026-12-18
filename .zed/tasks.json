@@ -16,5 +16,72 @@
     "cwd": "$ZED_WORKTREE_ROOT",
     "reveal": "always",
     "allow_concurrent_runs": false
+  },
+  {
+    "label": "soraneMark: Preview (Editor Sync)",
+    "command": "cargo",
+    "args": [
+      "run",
+      "--locked",
+      "--features",
+      "preview-server",
+      "--bin",
+      "sorane-preview",
+      "--",
+      "--watch",
+      "--editor-sync",
+      "--workspace",
+      "$ZED_WORKTREE_ROOT",
+      "--zed-file"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "reveal": "always",
+    "allow_concurrent_runs": false
+  },
+  {
+    "label": "soraneMark: Lint Workspace",
+    "command": "cargo",
+    "args": [
+      "run",
+      "--locked",
+      "--bin",
+      "sorane-render",
+      "--",
+      "--lint",
+      "."
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "reveal": "always"
+  },
+  {
+    "label": "soraneMark: Lint & Fix",
+    "command": "cargo",
+    "args": [
+      "run",
+      "--locked",
+      "--bin",
+      "sorane-render",
+      "--",
+      "--lint",
+      "--fix",
+      "."
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "reveal": "always"
+  },
+  {
+    "label": "soraneMark: Verify Decisions",
+    "command": "cargo",
+    "args": [
+      "run",
+      "--locked",
+      "--bin",
+      "sorane-render",
+      "--",
+      "--verify-decisions-json",
+      "$ZED_FILE"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "reveal": "always"
   }
 ]
