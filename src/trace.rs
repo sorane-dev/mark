@@ -956,6 +956,8 @@ fn render_structured(
         title: "Spans".into(),
         columns,
         entries,
+        id: None,
+        entry_ids: Vec::new(),
     }];
     let mut overview: Vec<(&str, &str)> = Vec::new();
     if let Some(tid) = trace_id {

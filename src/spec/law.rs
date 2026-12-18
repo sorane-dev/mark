@@ -9,7 +9,7 @@ use crate::{
     disclosure::{
         Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
     },
-    fence::{attribute, nonempty_attr, parse_xml, table},
+    fence::{attribute, nonempty_attr, parse_xml},
     inline::escape,
 };
 
@@ -250,12 +250,19 @@ pub(super) fn render_law_doc(
     view.render_with_table(
         |html| {
             let mut rows = Vec::new();
-            for article in &doc.articles {
+            let mut row_ids: Vec<Option<String>> = Vec::new();
+            for (a_idx, article) in doc.articles.iter().enumerate() {
+                let art_anchor = crate::spec_extract::entity_anchor_id(
+                    "article",
+                    &stable_article_id(article, a_idx),
+                );
                 let art_label = format_article_heading(article);
                 if article.paragraphs.is_empty() {
                     rows.push(vec![art_label, String::new(), String::new(), String::new()]);
+                    row_ids.push(Some(art_anchor));
                     continue;
                 }
+                let mut first_row_for_article = true;
                 for (p_idx, para) in article.paragraphs.iter().enumerate() {
                     let p_label = if para.num_label.is_empty() {
                         format!("{}", p_idx + 1)
@@ -269,11 +276,24 @@ pub(super) fn render_law_doc(
                             String::new(),
                             para.text.clone(),
                         ]);
+                        row_ids.push(first_row_for_article.then(|| art_anchor.clone()));
+                        first_row_for_article = false;
                     }
+                    let before_items = rows.len();
                     push_item_rows(&art_label, &p_label, "", &para.items, &mut rows);
+                    for _ in before_items..rows.len() {
+                        row_ids.push(first_row_for_article.then(|| art_anchor.clone()));
+                        first_row_for_article = false;
+                    }
                 }
             }
-            *html = table(&title, &["Article", "Paragraph", "Item", "Text"], rows);
+            *html = super::table_with_ids(
+                &title,
+                &["Article", "Paragraph", "Item", "Text"],
+                rows,
+                None,
+                &row_ids,
+            );
             if let Some(sec) = findings_section("Audit Findings", "Element", &doc.findings) {
                 html.push_str(&crate::disclosure::render_section_table(
                     "Audit Findings",
@@ -299,8 +319,13 @@ pub(super) fn render_law_doc(
             let mut sections: Vec<Section> = doc
                 .articles
                 .iter()
-                .map(|article| {
+                .enumerate()
+                .map(|(a_idx, article)| {
                     let heading = format_article_heading(article);
+                    let art_anchor = crate::spec_extract::entity_anchor_id(
+                        "article",
+                        &stable_article_id(article, a_idx),
+                    );
                     let entries = article
                         .paragraphs
                         .iter()
@@ -321,6 +346,7 @@ pub(super) fn render_law_doc(
                         })
                         .collect();
                     Section::new(heading, &["Paragraph", "Text", "Items"], entries)
+                        .with_id(art_anchor)
                 })
                 .collect();
             if let Some(sec) = findings_section("Audit Findings", "Element", &doc.findings) {
@@ -443,7 +469,7 @@ fn render_provision_html(
     }
 
     let mut active_headings: Vec<String> = Vec::new();
-    for article in &doc.articles {
+    for (idx, article) in doc.articles.iter().enumerate() {
         let mut common = 0;
         while common < active_headings.len()
             && common < article.section_headings.len()
@@ -456,6 +482,8 @@ fn render_provision_html(
         }
         active_headings = article.section_headings.clone();
 
+        let anchor =
+            crate::spec_extract::entity_anchor_id("article", &stable_article_id(article, idx));
         if let Some(eid) = article
             .eid
             .as_deref()
@@ -464,12 +492,18 @@ fn render_provision_html(
         {
             writeln!(
                 html,
-                "<article class=\"law-article\" data-eid=\"{}\">",
+                "<article class=\"law-article\" id=\"{}\" data-eid=\"{}\">",
+                escape(&anchor),
                 escape(eid)
             )
             .unwrap();
         } else {
-            html.push_str("<article class=\"law-article\">\n");
+            writeln!(
+                html,
+                "<article class=\"law-article\" id=\"{}\">",
+                escape(&anchor)
+            )
+            .unwrap();
         }
         if !article.caption.trim().is_empty() {
             writeln!(
@@ -921,6 +955,13 @@ fn parse_structured_article(
         .or_else(|| obj.get("heading"))
         .map(repr)
         .unwrap_or_default();
+    let eid = obj
+        .get("eid")
+        .or_else(|| obj.get("eId"))
+        .or_else(|| obj.get("id"))
+        .map(repr)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
 
     let mut paragraphs = Vec::new();
     if let Some(list) = obj
@@ -955,7 +996,7 @@ fn parse_structured_article(
         num,
         caption,
         title,
-        eid: None,
+        eid,
         paragraphs,
     })
 }

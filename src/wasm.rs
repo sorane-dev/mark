@@ -106,6 +106,29 @@ mod bindings {
         serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
     }
 
+    /// Build a cross-document specification dependency graph from `[{path, source}]` JSON.
+    #[cfg(feature = "specifications")]
+    #[wasm_bindgen]
+    pub fn build_spec_graph_json(
+        files_json: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsError> {
+        #[derive(serde::Deserialize)]
+        struct FileInput {
+            path: String,
+            source: String,
+        }
+        let entries: Vec<FileInput> =
+            serde_json::from_str(files_json).map_err(|error| JsError::new(&error.to_string()))?;
+        let pairs: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.source.as_str()))
+            .collect();
+        let graph = crate::build_spec_graph(&pairs, &options(options_json)?)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&graph).map_err(|error| JsError::new(&error.to_string()))
+    }
+
     #[cfg(feature = "wasm")]
     mod document {
         use super::options;

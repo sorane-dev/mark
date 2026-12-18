@@ -15,9 +15,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sorane_mark::{
     DiskFenceCache, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, analyze, chunk, export_ai_markdown, extract_specs, fix_lint,
-    generate_llms_full_txt_from_exported, generate_llms_txt, lint, llms_entry_from_source, preview,
-    render_fence, render_fence_with_theme, resolve_markdown, sarif_log, select_body,
+    StandaloneOptions, analyze, build_spec_graph, chunk, export_ai_markdown, extract_specs,
+    fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt, lint,
+    llms_entry_from_source, preview, render_fence, render_fence_with_theme, resolve_markdown,
+    sarif_log, select_body, spec_graph_to_mermaid, spec_graph_to_svg,
 };
 
 use crate::cli_support::{
@@ -123,6 +124,7 @@ fn run() -> CliResult<ExitCode> {
         && !args.select_json
         && !args.analyze_json
         && !args.extract_specs_json
+        && !args.spec_graph_any()
         && !chunks_any
         && !args.resolved_markdown
         && !args.ai_markdown
@@ -207,6 +209,15 @@ fn run() -> CliResult<ExitCode> {
             "{}",
             serde_json::to_string(&extract_specs(&source, &options)?)?
         );
+    } else if args.spec_graph_any() {
+        let graph = build_spec_graph(&[(single_uri.as_str(), source.as_str())], &options)?;
+        if args.spec_graph_json {
+            println!("{}", serde_json::to_string(&graph)?);
+        } else if args.spec_graph_mermaid {
+            print!("{}", spec_graph_to_mermaid(&graph));
+        } else if args.spec_graph_svg {
+            print!("{}", spec_graph_to_svg(&graph));
+        }
     } else if chunks_any {
         let doc_id = base_chunks
             .doc_id

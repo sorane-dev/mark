@@ -62,6 +62,7 @@ mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
 mod spec_extract;
+mod spec_graph;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
@@ -131,9 +132,19 @@ pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
 };
+#[cfg(feature = "lsp")]
+#[doc(hidden)]
+pub use spec_extract::{
+    ENTITY_REF_PREFIXES as LSP_ENTITY_REF_PREFIXES, entity_prefix_for_kind as lsp_entity_prefix,
+    scan_document_entities as lsp_scan_document_entities,
+};
 pub use spec_extract::{
     ExtractedEntity, ExtractedFinding, ExtractedSpec, ExtractedSpecsDocument,
     ExtractedSpecsSummary, SPECS_SCHEMA_VERSION, extract_specs,
+};
+pub use spec_graph::{
+    ImpactReport, RequirementCoverage, SPEC_GRAPH_SCHEMA_VERSION, SpecCoverage, SpecEdge,
+    SpecGraph, SpecNode, build_spec_graph, spec_graph_to_mermaid, spec_graph_to_svg,
 };
 pub use visuals::{
     AnnotatedImageSpec, EraMilestone, EraPhase, EraTimelineSpec, ImageCallout,

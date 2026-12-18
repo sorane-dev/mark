@@ -289,6 +289,12 @@ pub(super) fn render(source: &str, language: &str, attrs: &str, theme: Option<&T
                 );
             }
 
+            for sec in &mut sections {
+                if sec.title == "Workflows" {
+                    super::attach_entry_ids(sec, "workflow");
+                }
+            }
+
             if let Some(sec) = findings_section("Audit Findings", "Target", &parsed.findings) {
                 sections.push(sec);
             }

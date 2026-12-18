@@ -5,7 +5,7 @@ use std::{collections::HashSet, fmt::Write as _};
 use serde_json::Value;
 
 use crate::disclosure::{Cell, Entry, Layout, Section};
-use crate::fence::{catalog_title, nonempty_attr, table};
+use crate::fence::{catalog_title, nonempty_attr};
 
 use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, value_with_lang};
 
@@ -47,6 +47,15 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let title = title_attr.as_deref().or(header_title).unwrap_or(caption);
     let view = spec_layout.view(title, source, source_lang, source_lang);
 
+    let entity_kind = catalog_entity_kind(language);
+    let doc_entity_anchor = entity_kind.and_then(|kind| {
+        object
+            .get("id")
+            .map(catalog_cell)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(|id| crate::spec_extract::entity_anchor_id(kind, &id))
+    });
     let mut summaries = Vec::new();
     let mut tables = String::new();
     let mut scalars = Vec::new();
@@ -82,6 +91,28 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             if total_cells > 4_096 {
                 return Err("catalog tables exceed 4096 cells".into());
             }
+            let row_ids: Vec<Option<String>> = entity_kind
+                .map(|kind| {
+                    rows.iter()
+                        .map(|row| {
+                            row.as_object().and_then(|obj| {
+                                [
+                                    "id", "term", "name", "key", "endpoint", "path", "control",
+                                    "rule", "state", "title",
+                                ]
+                                .iter()
+                                .find_map(|k| {
+                                    obj.get(*k)
+                                        .map(catalog_cell)
+                                        .map(|s| s.trim().to_owned())
+                                        .filter(|s| !s.is_empty())
+                                })
+                                .map(|id| crate::spec_extract::entity_anchor_id(kind, &id))
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             match view.layout {
                 Layout::Source => {}
                 Layout::Table => {
@@ -90,11 +121,13 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                     } else {
                         format!("{title} · {name}")
                     };
-                    tables.push_str(&table(
+                    tables.push_str(&super::table_with_ids(
                         &table_caption,
                         &headers,
                         rows.iter()
                             .map(|row| headers.iter().map(|key| catalog_cell(&row[key])).collect()),
+                        None,
+                        &row_ids,
                     ));
                 }
                 Layout::Tree => {
@@ -131,7 +164,9 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                             }
                         })
                         .collect();
-                    sections.push(Section::new(name.clone(), &columns, entries));
+                    sections.push(
+                        Section::new(name.clone(), &columns, entries).with_entry_ids(row_ids),
+                    );
                 }
             }
         } else if view.layout == Layout::Tree
@@ -174,7 +209,13 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             *html = if summaries.is_empty() && !tables.is_empty() {
                 String::new()
             } else {
-                table(title, &["Field", "Value"], summaries)
+                super::table_with_ids(
+                    title,
+                    &["Field", "Value"],
+                    summaries,
+                    doc_entity_anchor.as_deref(),
+                    &[],
+                )
             };
             html.push_str(&tables);
             Ok(())
@@ -190,7 +231,11 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                         table_labels: false,
                     }],
                 }];
-                let sections = [Section::new("Fields", &["Section", "Fields"], entries)];
+                let mut sec = Section::new("Fields", &["Section", "Fields"], entries);
+                if let Some(ref anchor) = doc_entity_anchor {
+                    sec = sec.with_id(anchor.clone());
+                }
+                let sections = [sec];
                 Ok(view.render_tree(&overview, &sections))
             } else {
                 let overview: Vec<(&str, &str)> = scalars
@@ -276,6 +321,26 @@ fn is_primitive(value: &Value) -> bool {
     )
 }
 
+fn catalog_entity_kind(language: &str) -> Option<&'static str> {
+    match language {
+        "terms" | "glossary" => Some("term"),
+        "references" | "normative-refs" => Some("reference"),
+        "conformance" | "ics" | "pics" => Some("conformance"),
+        "test-vectors" => Some("test-vector"),
+        "adr" => Some("adr"),
+        "ui-spec" | "screen-spec" => Some("screen"),
+        "stride" | "threat-model" => Some("threat"),
+        "iam-matrix" => Some("access-rule"),
+        "finding" | "vuln" => Some("finding"),
+        "slo" | "sla" => Some("slo"),
+        "api" | "http" => Some("endpoint"),
+        "arch" => Some("component"),
+        "roadmap" | "gantt" => Some("milestone"),
+        "state-table" => Some("state"),
+        _ => None,
+    }
+}
+
 pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::SpecBlockExtraction {
     if catalog_title(language).is_none() {
         return crate::spec_extract::SpecBlockExtraction::from_error(format!(
@@ -296,23 +361,7 @@ pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::Spec
         .map(str::to_owned)
         .or_else(|| catalog_title(language).map(str::to_owned));
 
-    let entity_kind = match language {
-        "terms" | "glossary" => Some("term"),
-        "references" | "normative-refs" => Some("reference"),
-        "conformance" | "ics" | "pics" => Some("conformance"),
-        "test-vectors" => Some("test-vector"),
-        "adr" => Some("adr"),
-        "ui-spec" | "screen-spec" => Some("screen"),
-        "stride" | "threat-model" => Some("threat"),
-        "iam-matrix" => Some("access-rule"),
-        "finding" | "vuln" => Some("finding"),
-        "slo" | "sla" => Some("slo"),
-        "api" | "http" => Some("endpoint"),
-        "arch" => Some("component"),
-        "roadmap" | "gantt" => Some("milestone"),
-        "state-table" => Some("state"),
-        _ => None,
-    };
+    let entity_kind = catalog_entity_kind(language);
 
     let mut entities = Vec::new();
     if let Some(kind) = entity_kind {

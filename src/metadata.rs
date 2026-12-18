@@ -99,7 +99,6 @@ pub(crate) fn parse_json_or_yaml_value(
         .map_err(|error| error.to_string())
 }
 
-#[cfg(feature = "specifications")]
 pub(crate) fn parse_yaml_documents<T: DeserializeOwned>(
     source: &str,
     max_documents: usize,

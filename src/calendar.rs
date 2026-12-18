@@ -343,6 +343,8 @@ pub(crate) fn render(source: &str, attrs: &str) -> Result<String, String> {
                         "Description".into(),
                     ],
                     entries,
+                    id: None,
+                    entry_ids: Vec::new(),
                 }]
             };
             Ok(render_tree(&config, &overview, &sections))

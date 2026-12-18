@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::disclosure::{Cell, Entry, Layout, Section};
-use crate::fence::{attribute, nonempty_attr, parse_xml, table};
+use crate::fence::{attribute, nonempty_attr, parse_xml};
 use crate::metadata::parse_yaml;
 
 use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, repr};
@@ -161,9 +161,33 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
     let full_title = caption(&decision.title, &decision.hit_policy);
     let src_lang = detect_source_lang(source);
     let view = spec_layout.view(&full_title, source, src_lang, src_lang);
+    let decision_id_attr = decision
+        .id
+        .as_deref()
+        .map(|id| crate::spec_extract::entity_anchor_id("decision", id));
+    let rule_ids: Vec<Option<String>> = decision
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let rid =
+                r.id.as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("rule-{}", idx + 1));
+            Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+        })
+        .collect();
     view.render_with_table(
         |html| {
-            *html = table(&full_title, &headers, rows.iter().cloned());
+            *html = super::table_with_ids(
+                &full_title,
+                &headers,
+                rows.iter().cloned(),
+                decision_id_attr.as_deref(),
+                &rule_ids,
+            );
             Ok(())
         },
         || {
@@ -188,7 +212,11 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
                     cells: row.iter().cloned().map(Cell::Text).collect(),
                 })
                 .collect();
-            let sections = [Section::new("Rules", &columns, entries)];
+            let mut sec = Section::new("Rules", &columns, entries).with_entry_ids(rule_ids.clone());
+            if let Some(ref did) = decision_id_attr {
+                sec = sec.with_id(did.clone());
+            }
+            let sections = [sec];
             Ok(view.render_tree(&overview, &sections))
         },
     )
@@ -346,7 +374,31 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                 let item_caption = caption(&item.title, &item.hit_policy);
                 let headers = item.headers(false);
                 let rows = item.rows(false);
-                html.push_str(&table(&item_caption, &headers, rows));
+                let did = item
+                    .id
+                    .as_deref()
+                    .map(|id| crate::spec_extract::entity_anchor_id("decision", id));
+                let rule_ids: Vec<Option<String>> = item
+                    .rules
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, r)| {
+                        let rid =
+                            r.id.as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| format!("rule-{}", idx + 1));
+                        Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+                    })
+                    .collect();
+                html.push_str(&super::table_with_ids(
+                    &item_caption,
+                    &headers,
+                    rows,
+                    did.as_deref(),
+                    &rule_ids,
+                ));
             }
             Ok(())
         },
@@ -366,6 +418,20 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                     let mut columns = Vec::with_capacity(headers.len() + 1);
                     columns.push("Rule");
                     columns.extend(headers);
+                    let rule_ids: Vec<Option<String>> = item
+                        .rules
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, r)| {
+                            let rid =
+                                r.id.as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| format!("rule-{}", idx + 1));
+                            Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+                        })
+                        .collect();
                     let entries = rows
                         .into_iter()
                         .enumerate()
@@ -374,7 +440,12 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                             cells: row.into_iter().map(Cell::Text).collect(),
                         })
                         .collect();
-                    Section::new(item_caption, &columns, entries)
+                    let mut sec =
+                        Section::new(item_caption, &columns, entries).with_entry_ids(rule_ids);
+                    if let Some(ref did) = item.id {
+                        sec = sec.with_id(crate::spec_extract::entity_anchor_id("decision", did));
+                    }
+                    sec
                 })
                 .collect::<Vec<_>>();
             Ok(view.render_tree(&overview, &sections))

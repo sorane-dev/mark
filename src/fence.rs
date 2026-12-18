@@ -19,14 +19,15 @@ mod svg;
 
 #[cfg(feature = "diagrams")]
 pub(crate) use attrs::optional_uint_attr;
+pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
 #[cfg(any(
     feature = "diagrams",
     feature = "specifications",
     feature = "rdf",
     feature = "canvases"
 ))]
-pub(crate) use attrs::table;
-pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
+#[allow(unused_imports)]
+pub(crate) use attrs::{table, table_with_ids};
 use link::render_link;
 use qr::qr;
 #[cfg(not(feature = "lsp"))]

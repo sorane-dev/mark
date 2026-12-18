@@ -184,6 +184,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         prov_entries,
     );
 
+    for sec in &mut sections {
+        if sec.title == "Tables" {
+            super::attach_entry_ids(sec, "dataset-table");
+        }
+    }
+
     if let Some(sec) = findings_section("Audit Findings", "Target", &parsed.findings) {
         sections.push(sec);
     }

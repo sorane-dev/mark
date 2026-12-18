@@ -194,6 +194,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     type ParamCache = (Vec<Vec<String>>, HashMap<(String, String), usize>);
     let mut op_count = 0usize;
     let mut rows = Vec::new();
+    let mut op_row_ids: Vec<Option<String>> = Vec::new();
     let mut op_entries = Vec::new();
     let mut details = String::new();
     let mut total_detail_rows = 0usize;
@@ -215,6 +216,15 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                 return Err("OpenAPI preview exceeds 1024 operations".into());
             }
             op_count += 1;
+            let op_key = if id.trim().is_empty() {
+                format!("{} {path}", method.to_ascii_uppercase())
+            } else {
+                id.to_owned()
+            };
+            op_row_ids.push(Some(crate::spec_extract::entity_anchor_id(
+                "operation",
+                &op_key,
+            )));
             let deprecated = operation["deprecated"].as_bool() == Some(true);
             let summary = repr(&operation["summary"]);
             let upper_method = if matches!(spec_layout.layout, Layout::Table | Layout::Tree) {
@@ -435,7 +445,13 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     let view = spec_layout.view(title, source, source_lang, source_lang);
     view.render_with_table(
         |html| {
-            *html = table(title, &["Method", "Path", "Operation", "Summary"], rows);
+            *html = super::table_with_ids(
+                title,
+                &["Method", "Path", "Operation", "Summary"],
+                rows,
+                None,
+                &op_row_ids,
+            );
             html.push_str(&details);
             Ok(())
         },
@@ -448,19 +464,22 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
                 ("Operations", op_count.as_str()),
                 ("Operation", selected_op),
             ];
-            let mut sections = vec![Section::new(
-                "Operations",
-                &[
-                    "Operation",
-                    "Operation ID",
-                    "Summary",
-                    "Status",
-                    "Parameters",
-                    "Request",
-                    "Responses",
-                ],
-                op_entries,
-            )];
+            let mut sections = vec![
+                Section::new(
+                    "Operations",
+                    &[
+                        "Operation",
+                        "Operation ID",
+                        "Summary",
+                        "Status",
+                        "Parameters",
+                        "Request",
+                        "Responses",
+                    ],
+                    op_entries,
+                )
+                .with_entry_ids(op_row_ids.clone()),
+            ];
             if selected.is_none()
                 && let Some(schemas) = root["components"]["schemas"].as_object()
                 && !schemas.is_empty()

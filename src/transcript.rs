@@ -230,6 +230,8 @@ pub(crate) fn render(source: &str, webvtt: bool, attrs: &str) -> Result<String, 
                 title: "Cues".into(),
                 columns: vec!["Cue".into(), "ID".into(), "Speakers".into(), "Text".into()],
                 entries,
+                id: None,
+                entry_ids: Vec::new(),
             }];
             Ok(render_tree(&config, &overview, &sections))
         }

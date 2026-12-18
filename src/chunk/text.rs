@@ -152,6 +152,13 @@ pub(super) fn plain_text_from_events(
                                 out.push_str(raw);
                             }
                         }
+                        Span::EntityRef(raw, _) => {
+                            if let Some(er) = crate::inline::EntityRef::parse(raw) {
+                                out.push_str(er.label.unwrap_or(er.id));
+                            } else {
+                                out.push_str(raw);
+                            }
+                        }
                         Span::Wiki(raw, _) => {
                             if raw.starts_with("![[") {
                                 continue;

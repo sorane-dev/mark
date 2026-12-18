@@ -31,6 +31,7 @@ pub(super) static CROSSREF_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 
 pub(super) enum SymbolTarget {
     Policy(String),
+    Entity { prefix: String, id: String },
     Anchor { def_uri: String, id: String },
     Var { uri: String, name: String },
     Include { target_uri: String },
@@ -303,6 +304,14 @@ pub(super) fn detect_symbol_at(
                     return Some(SymbolTarget::Anchor {
                         def_uri: target_doc.uri.clone(),
                         id: resolved_id,
+                    });
+                }
+            }
+            LinkKind::EntityRef => {
+                if let Some((prefix, id)) = link.target.split_once(':') {
+                    return Some(SymbolTarget::Entity {
+                        prefix: prefix.to_owned(),
+                        id: id.to_owned(),
                     });
                 }
             }

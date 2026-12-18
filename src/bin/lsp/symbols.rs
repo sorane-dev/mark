@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use serde_json::{Value, json};
-use sorane_mark::{DocumentAnalysis, LabelKind, RenderOptions, analyze};
+use sorane_mark::{DocumentAnalysis, LabelKind, RenderOptions, analyze, lsp_entity_prefix};
 
 use super::{
     utf16::{Range, Utf16Index},
@@ -143,6 +143,34 @@ pub(super) fn workspace_symbols(workspace: &WorkspaceIndex, raw_query: &str) -> 
                     "location": {
                         "uri": doc.uri,
                         "range": index.span_to_range(label.span.start, label.span.end)
+                    }
+                }));
+                if items.len() >= 500 {
+                    return items;
+                }
+            }
+        }
+        for (entity, span) in &doc.entities {
+            let prefix = lsp_entity_prefix(&entity.kind);
+            let key = format!("{prefix}:{}", entity.id);
+            let label_match = entity
+                .label
+                .as_deref()
+                .is_some_and(|l| l.to_lowercase().contains(&query));
+            if query.is_empty() || key.to_lowercase().contains(&query) || label_match {
+                let name = match &entity.label {
+                    Some(lbl) if !lbl.trim().is_empty() && lbl.trim() != entity.id => {
+                        format!("{key} — {lbl}")
+                    }
+                    _ => key,
+                };
+                items.push(json!({
+                    "name": name,
+                    "kind": 18,
+                    "containerName": doc.rel_path,
+                    "location": {
+                        "uri": doc.uri,
+                        "range": index.span_to_range(span.start, span.end)
                     }
                 }));
                 if items.len() >= 500 {

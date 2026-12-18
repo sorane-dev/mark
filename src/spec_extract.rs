@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use crate::{
     Metadata, MetadataError, RenderOptions,
-    analyze::{TextSpan, analyze_internal},
-    fence::resolve_spec_fence,
+    analyze::{AnalyzedFence, TextSpan, analyze_internal},
+    fence::{parse_xml, resolve_spec_fence},
+    metadata::parse_json_or_yaml_value,
     policy::{parse_policy_fence, parse_policy_refs_fence},
     sheet::parse_sheet_fence,
     util::has_japanese,
@@ -146,24 +147,805 @@ pub(crate) fn sanitize_anchor_token(raw: &str) -> String {
     if out.is_empty() { "item".into() } else { out }
 }
 
-/// Compute the canonical HTML anchor ID for a typed specification entity.
-pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
+/// Valid typed entity reference prefixes accepted inside `[[prefix:id]]`.
+pub const ENTITY_REF_PREFIXES: &[&str] = &[
+    "law", "req", "policy", "ctrl", "op", "wf", "rule", "decision", "adr", "test", "screen",
+    "threat", "model", "dataset", "tool", "skill", "slo", "event", "ref",
+];
+
+/// Map any extracted entity kind (or short prefix) to its canonical `[[prefix:id]]` prefix.
+pub fn entity_prefix_for_kind(kind: &str) -> &'static str {
     match kind {
+        "article" | "law" => "law",
+        "requirement" | "req" | "conformance" => "req",
+        "policy" | "policy-ref" => "policy",
+        "control" | "ctrl" | "component" | "access-rule" => "ctrl",
+        "operation" | "endpoint" | "op" => "op",
+        "workflow" | "wf" => "wf",
+        "rule" => "rule",
+        "decision" => "decision",
+        "adr" => "adr",
+        "test-vector" | "test" | "scenario" => "test",
+        "screen" => "screen",
+        "threat" | "vulnerability" | "finding" => "threat",
+        "model" => "model",
+        "dataset" | "dataset-table" => "dataset",
+        "tool" => "tool",
+        "skill" => "skill",
+        "slo" => "slo",
+        "event" => "event",
+        "reference" | "ref" => "ref",
+        "term" => "term",
+        _ => "ref",
+    }
+}
+
+/// Compute the canonical HTML anchor ID for a typed specification entity or reference prefix.
+pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
+    let prefix = entity_prefix_for_kind(kind);
+    let tok = sanitize_anchor_token(id);
+    match prefix {
         "policy" => crate::policy::policy_anchor_id(id),
-        "article" | "law" => format!("law-{}", sanitize_anchor_token(id)),
-        "requirement" => format!("req-{}", sanitize_anchor_token(id)),
-        "control" => format!("ctrl-{}", sanitize_anchor_token(id)),
-        "operation" => format!("op-{}", sanitize_anchor_token(id)),
-        "workflow" => format!("wf-{}", sanitize_anchor_token(id)),
-        "term" => format!("term-{}", sanitize_anchor_token(id)),
-        "rule" => format!("rule-{}", sanitize_anchor_token(id)),
-        "adr" => format!("adr-{}", sanitize_anchor_token(id)),
-        "test-vector" | "test" => format!("tv-{}", sanitize_anchor_token(id)),
-        _ => format!(
-            "{}-{}",
-            sanitize_anchor_token(kind),
-            sanitize_anchor_token(id)
-        ),
+        "test" => format!("tv-{tok}"),
+        _ => format!("{prefix}-{tok}"),
+    }
+}
+
+/// Core-only lightweight scan of declared spec entities across document fences.
+///
+/// Operates identically whether `feature = "specifications"` is enabled or not,
+/// allowing `PreparedDocument`, `core.wasm`, and `sorane-lsp` to share one target table.
+pub fn scan_document_entities(fences: &[AnalyzedFence]) -> Vec<(ExtractedEntity, TextSpan)> {
+    let mut out = Vec::new();
+    for fence in fences {
+        let Some((resolved, _)) = resolve_spec_fence(&fence.info) else {
+            continue;
+        };
+        for entity in scan_fence_entities_core(resolved.canonical, &fence.source) {
+            out.push((entity, fence.span.clone()));
+        }
+    }
+    out
+}
+
+pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<ExtractedEntity> {
+    let mut entities = Vec::new();
+    match canonical {
+        "policy" | "policy-list" => {
+            if let Ok(items) = parse_policy_fence(source) {
+                for item in items {
+                    entities.push(ExtractedEntity {
+                        kind: "policy".into(),
+                        anchor: Some(entity_anchor_id("policy", &item.id)),
+                        id: item.id,
+                        label: Some(item.title),
+                        references: item.refs,
+                    });
+                }
+            }
+        }
+        "egov-law" | "law-provision" | "akoma-ntoso" => {
+            scan_law_entities_core(source, &mut entities);
+        }
+        "traceability" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(reqs) = val.get("requirements").and_then(Value::as_array)
+            {
+                for req in reqs {
+                    if let Some(id) = str_field(req, &["id"]) {
+                        let label = str_field(req, &["title"]);
+                        let mut references = str_list_field(req, &["decisions"]);
+                        references.extend(str_list_field(req, &["tests"]));
+                        entities.push(ExtractedEntity {
+                            kind: "requirement".into(),
+                            anchor: Some(entity_anchor_id("requirement", &id)),
+                            id,
+                            label,
+                            references,
+                        });
+                    }
+                }
+            }
+        }
+        "decision-table" | "dmn" => {
+            scan_decision_entities_core(source, &mut entities);
+        }
+        "openapi" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(paths) = val.get("paths").and_then(Value::as_object)
+            {
+                for (path, path_item) in paths {
+                    let Some(methods) = path_item.as_object() else {
+                        continue;
+                    };
+                    for (method, op_val) in methods {
+                        let upper = method.to_ascii_uppercase();
+                        if !matches!(
+                            upper.as_str(),
+                            "GET"
+                                | "POST"
+                                | "PUT"
+                                | "PATCH"
+                                | "DELETE"
+                                | "HEAD"
+                                | "OPTIONS"
+                                | "TRACE"
+                        ) {
+                            continue;
+                        }
+                        let id = str_field(op_val, &["operationId"])
+                            .unwrap_or_else(|| format!("{upper} {path}"));
+                        let label = str_field(op_val, &["summary"])
+                            .or_else(|| Some(format!("{upper} {path}")));
+                        entities.push(ExtractedEntity {
+                            kind: "operation".into(),
+                            anchor: Some(entity_anchor_id("operation", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        "arazzo" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(wfs) = val.get("workflows").and_then(Value::as_array)
+            {
+                for (idx, wf) in wfs.iter().enumerate() {
+                    let id = str_field(wf, &["workflowId"])
+                        .unwrap_or_else(|| format!("workflow-{}", idx + 1));
+                    let label = str_field(wf, &["summary", "description"]);
+                    entities.push(ExtractedEntity {
+                        kind: "workflow".into(),
+                        anchor: Some(entity_anchor_id("workflow", &id)),
+                        id,
+                        label,
+                        references: Vec::new(),
+                    });
+                }
+            }
+        }
+        "oscal" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                scan_oscal_entities_core(&val, &mut entities);
+            }
+        }
+        "csaf" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                if let Some(vulns) = val.get("vulnerabilities").and_then(Value::as_array) {
+                    for v in vulns {
+                        if let Some(id) = str_field(v, &["cve", "id", "title"]) {
+                            let label = str_field(v, &["title", "notes"]);
+                            entities.push(ExtractedEntity {
+                                kind: "vulnerability".into(),
+                                anchor: Some(entity_anchor_id("vulnerability", &id)),
+                                id,
+                                label,
+                                references: Vec::new(),
+                            });
+                        }
+                    }
+                }
+                if let Some(tree) = val.get("product_tree") {
+                    scan_csaf_products_core(tree, &mut entities);
+                }
+            }
+        }
+        "slsa" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let target = val.get("predicate").unwrap_or(&val);
+                if let Some(subjects) = val
+                    .get("subject")
+                    .or_else(|| target.get("subject"))
+                    .and_then(Value::as_array)
+                {
+                    for subj in subjects {
+                        if let Some(id) = str_field(subj, &["name"]) {
+                            entities.push(ExtractedEntity {
+                                kind: "artifact".into(),
+                                anchor: Some(entity_anchor_id("artifact", &id)),
+                                id,
+                                label: None,
+                                references: Vec::new(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        "csvw" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                if let Some(tables) = val.get("tables").and_then(Value::as_array) {
+                    for t in tables {
+                        if let Some(id) = str_field(t, &["url", "id"]) {
+                            let label = str_field(t, &["dc:title", "title"]);
+                            entities.push(ExtractedEntity {
+                                kind: "dataset-table".into(),
+                                anchor: Some(entity_anchor_id("dataset-table", &id)),
+                                id,
+                                label,
+                                references: Vec::new(),
+                            });
+                        }
+                    }
+                } else if let Some(id) = str_field(&val, &["url", "id"]) {
+                    let label = str_field(&val, &["dc:title", "title"]);
+                    entities.push(ExtractedEntity {
+                        kind: "dataset-table".into(),
+                        anchor: Some(entity_anchor_id("dataset-table", &id)),
+                        id,
+                        label,
+                        references: Vec::new(),
+                    });
+                }
+            }
+        }
+        "json-ld" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                scan_json_ld_nodes_core(&val, 0, &mut entities);
+            }
+        }
+        "openslo" => {
+            for doc in
+                crate::metadata::parse_yaml_documents::<Value>(source, 64).unwrap_or_default()
+            {
+                let is_slo = doc
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| k.eq_ignore_ascii_case("slo"));
+                if !is_slo {
+                    continue;
+                }
+                if let Some(name) = doc
+                    .get("metadata")
+                    .and_then(|m| str_field(m, &["name"]))
+                    .or_else(|| str_field(&doc, &["name"]))
+                {
+                    let service = doc
+                        .get("spec")
+                        .and_then(|s| str_field(s, &["service"]))
+                        .unwrap_or_default();
+                    let label = if service.is_empty() {
+                        Some(name.clone())
+                    } else {
+                        Some(format!("{name} ({service})"))
+                    };
+                    entities.push(ExtractedEntity {
+                        kind: "slo".into(),
+                        anchor: Some(entity_anchor_id("slo", &name)),
+                        id: name,
+                        label,
+                        references: if service.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![service]
+                        },
+                    });
+                }
+            }
+        }
+        "cloudevents" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let items: Vec<&Value> = if let Some(arr) = val.as_array() {
+                    arr.iter().collect()
+                } else if let Some(arr) = val.get("events").and_then(Value::as_array) {
+                    arr.iter().collect()
+                } else {
+                    vec![&val]
+                };
+                for ev in items {
+                    if let Some(id) = str_field(ev, &["id"]) {
+                        let label = str_field(ev, &["type"]);
+                        entities.push(ExtractedEntity {
+                            kind: "event".into(),
+                            anchor: Some(entity_anchor_id("event", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        "a2a-card" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(skills) = val.get("skills").and_then(Value::as_array)
+            {
+                for s in skills {
+                    if let Some(id) = str_field(s, &["id", "name"]) {
+                        let label = str_field(s, &["name", "description"]);
+                        entities.push(ExtractedEntity {
+                            kind: "skill".into(),
+                            anchor: Some(entity_anchor_id("skill", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        "mcp-tools" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(tools) = val.get("tools").and_then(Value::as_array)
+            {
+                for t in tools {
+                    if let Some(id) = str_field(t, &["name", "id"]) {
+                        let label = str_field(t, &["title", "description"]);
+                        entities.push(ExtractedEntity {
+                            kind: "tool".into(),
+                            anchor: Some(entity_anchor_id("tool", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        "aibom" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(components) = val.get("components").and_then(Value::as_array)
+            {
+                for c in components {
+                    let ctype = str_field(c, &["type"]).unwrap_or_default();
+                    let name = str_field(c, &["name"]);
+                    if ctype == "data" {
+                        if let Some(data_arr) = c
+                            .get("data")
+                            .and_then(Value::as_array)
+                            .filter(|arr| !arr.is_empty())
+                        {
+                            for d in data_arr {
+                                if let Some(id) = str_field(d, &["name"]) {
+                                    entities.push(ExtractedEntity {
+                                        kind: "dataset".into(),
+                                        anchor: Some(entity_anchor_id("dataset", &id)),
+                                        id,
+                                        label: None,
+                                        references: Vec::new(),
+                                    });
+                                }
+                            }
+                        } else if let Some(id) = name {
+                            entities.push(ExtractedEntity {
+                                kind: "dataset".into(),
+                                anchor: Some(entity_anchor_id("dataset", &id)),
+                                id,
+                                label: None,
+                                references: Vec::new(),
+                            });
+                        }
+                    } else if let Some(id) = name
+                        && (ctype == "machine-learning-model"
+                            || c.get("modelCard").is_some_and(Value::is_object))
+                    {
+                        entities.push(ExtractedEntity {
+                            kind: "model".into(),
+                            anchor: Some(entity_anchor_id("model", &id)),
+                            id,
+                            label: None,
+                            references: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        "gherkin" => {
+            let mut count = 0usize;
+            for line in source.lines() {
+                let trimmed = line.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                if let Some(rest) = lower
+                    .strip_prefix("scenario outline:")
+                    .or_else(|| lower.strip_prefix("scenario template:"))
+                    .or_else(|| lower.strip_prefix("scenario:"))
+                {
+                    let name = &trimmed[trimmed.len() - rest.len()..];
+                    let id = name.trim();
+                    let id = if id.is_empty() {
+                        format!("scenario-{}", count + 1)
+                    } else {
+                        id.to_owned()
+                    };
+                    count += 1;
+                    entities.push(ExtractedEntity {
+                        kind: "scenario".into(),
+                        anchor: Some(entity_anchor_id("scenario", &id)),
+                        id,
+                        label: None,
+                        references: Vec::new(),
+                    });
+                }
+            }
+        }
+        "conformance" | "test-vectors" | "adr" | "ui-spec" | "stride" | "references" | "terms"
+        | "slo" | "api" => {
+            let entity_kind = match canonical {
+                "terms" => "term",
+                "references" => "reference",
+                "conformance" => "conformance",
+                "test-vectors" => "test-vector",
+                "adr" => "adr",
+                "ui-spec" => "screen",
+                "stride" => "threat",
+                "slo" => "slo",
+                "api" => "endpoint",
+                _ => return entities,
+            };
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                scan_catalog_entities_core(&val, entity_kind, &mut entities);
+            }
+        }
+        _ => {}
+    }
+    entities
+}
+
+fn str_field(val: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| {
+        val.get(*k).and_then(|v| match v {
+            Value::String(s) => {
+                let trimmed = s.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            Value::Number(_) => Some(v.to_string()),
+            _ => None,
+        })
+    })
+}
+
+fn str_list_field(val: &Value, keys: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for k in keys {
+        match val.get(*k) {
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if !t.is_empty() {
+                    out.push(t.to_owned());
+                }
+            }
+            Some(Value::Array(arr)) => {
+                for item in arr {
+                    if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        out.push(s.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn scan_csaf_products_core(tree: &Value, out: &mut Vec<ExtractedEntity>) {
+    fn push_product(obj: &Value, out: &mut Vec<ExtractedEntity>) {
+        if let Some(id) = str_field(obj, &["product_id"]) {
+            let label = str_field(obj, &["name"]);
+            out.push(ExtractedEntity {
+                kind: "product".into(),
+                anchor: Some(entity_anchor_id("product", &id)),
+                id,
+                label,
+                references: Vec::new(),
+            });
+        }
+    }
+    fn walk_branches(val: &Value, depth: usize, out: &mut Vec<ExtractedEntity>) {
+        if depth >= 16 {
+            return;
+        }
+        if let Some(arr) = val.as_array() {
+            for b in arr {
+                if let Some(prod) = b.get("product") {
+                    push_product(prod, out);
+                }
+                if let Some(sub) = b.get("branches") {
+                    walk_branches(sub, depth + 1, out);
+                }
+            }
+        }
+    }
+    if let Some(arr) = tree.get("full_product_names").and_then(Value::as_array) {
+        for item in arr {
+            push_product(item, out);
+        }
+    }
+    if let Some(branches) = tree.get("branches") {
+        walk_branches(branches, 0, out);
+    }
+}
+
+fn scan_json_ld_nodes_core(val: &Value, depth: usize, out: &mut Vec<ExtractedEntity>) {
+    if depth >= 16 {
+        return;
+    }
+    match val {
+        Value::Array(arr) => {
+            for item in arr {
+                scan_json_ld_nodes_core(item, depth + 1, out);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(id) = str_field(val, &["@id", "id"]) {
+                let label = str_field(val, &["name", "title", "dc:title"]);
+                out.push(ExtractedEntity {
+                    kind: "json-ld-node".into(),
+                    anchor: Some(entity_anchor_id("json-ld-node", &id)),
+                    id,
+                    label,
+                    references: Vec::new(),
+                });
+            }
+            for (k, v) in map {
+                if k != "@context" {
+                    scan_json_ld_nodes_core(v, depth + 1, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scan_law_entities_core(source: &str, out: &mut Vec<ExtractedEntity>) {
+    let trimmed = source.trim_start();
+    if trimmed.starts_with('<') {
+        if let Ok(xml) = parse_xml(source, 8_192) {
+            let mut idx = 0usize;
+            for node in xml.root_element().descendants().filter(|n| n.is_element()) {
+                if matches!(node.tag_name().name(), "Article" | "article") {
+                    let eid = node
+                        .attribute("eId")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let num = node
+                        .attribute("Num")
+                        .or_else(|| node.attribute("num"))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let id = if let Some(eid) = eid {
+                        eid.to_owned()
+                    } else if let Some(num) = num {
+                        format!("art-{}", sanitize_anchor_token(num))
+                    } else {
+                        format!("art-{}", idx + 1)
+                    };
+                    let title = node
+                        .children()
+                        .find(|c| {
+                            c.is_element()
+                                && matches!(
+                                    c.tag_name().name(),
+                                    "ArticleTitle" | "ArticleCaption" | "heading" | "num"
+                                )
+                        })
+                        .map(|c| c.descendants().filter_map(|d| d.text()).collect::<String>())
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty());
+                    out.push(ExtractedEntity {
+                        kind: "article".into(),
+                        anchor: Some(entity_anchor_id("article", &id)),
+                        id,
+                        label: title,
+                        references: Vec::new(),
+                    });
+                    idx += 1;
+                }
+            }
+        }
+    } else if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+        && let Some(arr) = val
+            .get("articles")
+            .or_else(|| val.get("provisions"))
+            .and_then(Value::as_array)
+    {
+        for (idx, item) in arr.iter().enumerate() {
+            let eid = str_field(item, &["eid", "eId", "id"]);
+            let num = str_field(item, &["num", "article", "number"]);
+            let id = if let Some(eid) = eid {
+                eid
+            } else if let Some(num) = num {
+                format!("art-{}", sanitize_anchor_token(&num))
+            } else {
+                format!("art-{}", idx + 1)
+            };
+            let title = str_field(item, &["title", "caption"]);
+            out.push(ExtractedEntity {
+                kind: "article".into(),
+                anchor: Some(entity_anchor_id("article", &id)),
+                id,
+                label: title,
+                references: Vec::new(),
+            });
+        }
+    }
+}
+
+fn scan_decision_entities_core(source: &str, out: &mut Vec<ExtractedEntity>) {
+    let trimmed = source.trim_start();
+    if trimmed.starts_with('<') {
+        if let Ok(xml) = parse_xml(source, 8_192) {
+            for (d_idx, dec) in xml
+                .root_element()
+                .descendants()
+                .filter(|n| n.is_element() && n.tag_name().name() == "decision")
+                .enumerate()
+            {
+                let did = dec
+                    .attribute("id")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("decision-{}", d_idx + 1));
+                let title = dec
+                    .attribute("name")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                out.push(ExtractedEntity {
+                    kind: "decision".into(),
+                    anchor: Some(entity_anchor_id("decision", &did)),
+                    id: did,
+                    label: title,
+                    references: Vec::new(),
+                });
+                for (r_idx, rule) in dec
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "rule")
+                    .enumerate()
+                {
+                    let rid = rule
+                        .attribute("id")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("rule-{}", r_idx + 1));
+                    out.push(ExtractedEntity {
+                        kind: "rule".into(),
+                        anchor: Some(entity_anchor_id("rule", &rid)),
+                        id: rid,
+                        label: None,
+                        references: Vec::new(),
+                    });
+                }
+            }
+        }
+    } else if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+        if let Some(did) = str_field(&val, &["id"]) {
+            let label = str_field(&val, &["title", "name"]);
+            out.push(ExtractedEntity {
+                kind: "decision".into(),
+                anchor: Some(entity_anchor_id("decision", &did)),
+                id: did,
+                label,
+                references: Vec::new(),
+            });
+        }
+        if let Some(rules) = val.get("rules").and_then(Value::as_array) {
+            for (idx, rule) in rules.iter().enumerate() {
+                let rid = str_field(rule, &["id"]).unwrap_or_else(|| format!("rule-{}", idx + 1));
+                let label = str_field(rule, &["annotation"]);
+                out.push(ExtractedEntity {
+                    kind: "rule".into(),
+                    anchor: Some(entity_anchor_id("rule", &rid)),
+                    id: rid,
+                    label,
+                    references: Vec::new(),
+                });
+            }
+        }
+    }
+}
+
+fn scan_oscal_entities_core(root: &Value, out: &mut Vec<ExtractedEntity>) {
+    fn walk_controls(controls: &[Value], out: &mut Vec<ExtractedEntity>) {
+        for c in controls {
+            if let Some(id) = str_field(c, &["id"]) {
+                let label = str_field(c, &["title", "name"]);
+                out.push(ExtractedEntity {
+                    kind: "control".into(),
+                    anchor: Some(entity_anchor_id("control", &id)),
+                    id,
+                    label,
+                    references: Vec::new(),
+                });
+            }
+            if let Some(sub) = c.get("controls").and_then(Value::as_array) {
+                walk_controls(sub, out);
+            }
+        }
+    }
+    if let Some(cat) = root.get("catalog") {
+        if let Some(ctrls) = cat.get("controls").and_then(Value::as_array) {
+            walk_controls(ctrls, out);
+        }
+        if let Some(groups) = cat.get("groups").and_then(Value::as_array) {
+            for g in groups {
+                if let Some(ctrls) = g.get("controls").and_then(Value::as_array) {
+                    walk_controls(ctrls, out);
+                }
+            }
+        }
+    }
+    if let Some(ssp) = root.get("system-security-plan")
+        && let Some(reqs) = ssp
+            .get("control-implementation")
+            .and_then(|ci| ci.get("implemented-requirements"))
+            .and_then(Value::as_array)
+    {
+        for req in reqs {
+            if let Some(id) = str_field(req, &["control-id"]) {
+                out.push(ExtractedEntity {
+                    kind: "control".into(),
+                    anchor: Some(entity_anchor_id("control", &id)),
+                    id,
+                    label: None,
+                    references: Vec::new(),
+                });
+            }
+        }
+    }
+}
+
+fn scan_catalog_entities_core(data: &Value, entity_kind: &str, out: &mut Vec<ExtractedEntity>) {
+    let mut collect_row = |obj: &serde_json::Map<String, Value>| {
+        let val = Value::Object(obj.clone());
+        let id = str_field(
+            &val,
+            &[
+                "id", "term", "name", "key", "endpoint", "path", "control", "rule", "state",
+                "title",
+            ],
+        );
+        if let Some(id) = id {
+            let label = str_field(
+                &val,
+                &["title", "name", "summary", "description", "definition"],
+            );
+            let references = str_list_field(
+                &val,
+                &[
+                    "target",
+                    "basis",
+                    "refs",
+                    "references",
+                    "req",
+                    "requirement",
+                ],
+            );
+            out.push(ExtractedEntity {
+                kind: entity_kind.into(),
+                anchor: Some(entity_anchor_id(entity_kind, &id)),
+                id,
+                label,
+                references,
+            });
+        }
+    };
+    match data {
+        Value::Array(rows) => {
+            for row in rows {
+                if let Some(obj) = row.as_object() {
+                    collect_row(obj);
+                }
+            }
+        }
+        Value::Object(map) => {
+            if entity_kind == "adr" {
+                collect_row(map);
+            }
+            for val in map.values() {
+                if let Some(rows) = val.as_array() {
+                    for row in rows {
+                        if let Some(obj) = row.as_object() {
+                            collect_row(obj);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 

@@ -127,6 +127,12 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         iface_entries,
     );
 
+    for sec in &mut sections {
+        if sec.title == "Skills" {
+            super::attach_entry_ids(sec, "skill");
+        }
+    }
+
     if let Some(sec) = findings_section("Audit Findings", "Field", &parsed.findings) {
         sections.push(sec);
     }

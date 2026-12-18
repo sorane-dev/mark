@@ -212,13 +212,36 @@ pub(crate) fn uint_attr(
     feature = "rdf",
     feature = "canvases"
 ))]
+#[allow(dead_code)]
 pub(crate) fn table(
     caption: &str,
     headers: &[&str],
     rows: impl IntoIterator<Item = Vec<String>>,
 ) -> String {
+    table_with_ids(caption, headers, rows, None, &[])
+}
+
+#[cfg(any(
+    feature = "diagrams",
+    feature = "specifications",
+    feature = "rdf",
+    feature = "canvases"
+))]
+pub(crate) fn table_with_ids(
+    caption: &str,
+    headers: &[&str],
+    rows: impl IntoIterator<Item = Vec<String>>,
+    table_id: Option<&str>,
+    row_ids: &[Option<String>],
+) -> String {
     let mut out = String::with_capacity(128 + caption.len() + headers.len() * 32);
-    out.push_str("<table class=\"sorane-spec\"><caption>");
+    out.push_str("<table class=\"sorane-spec\"><caption");
+    if let Some(id) = table_id.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(" id=\"");
+        escape_into(&mut out, id);
+        out.push('"');
+    }
+    out.push('>');
     escape_into(&mut out, caption);
     out.push_str("</caption><thead><tr>");
     for header in headers {
@@ -227,8 +250,19 @@ pub(crate) fn table(
         out.push_str("</th>");
     }
     out.push_str("</tr></thead><tbody>\n");
-    for row in rows {
-        out.push_str("<tr>");
+    for (idx, row) in rows.into_iter().enumerate() {
+        out.push_str("<tr");
+        if let Some(id) = row_ids
+            .get(idx)
+            .and_then(|opt| opt.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.push_str(" id=\"");
+            escape_into(&mut out, id);
+            out.push('"');
+        }
+        out.push('>');
         for cell in row {
             out.push_str("<td>");
             escape_into(&mut out, &cell);

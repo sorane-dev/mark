@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::disclosure::{Cell, Entry, Layout, Section};
-use crate::fence::{attribute, nonempty_attr, table};
+use crate::fence::{attribute, nonempty_attr};
 
 use super::{MAX_SPEC_ROWS, Rendered, SpecLayout};
 
@@ -64,8 +64,10 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     let select = |tags: &[String]| tag_filter.is_none_or(|t| tags.iter().any(|value| value == t));
 
     let mut rows = Vec::new();
+    let mut row_ids: Vec<Option<String>> = Vec::new();
     let mut row_count = 0usize;
-    let mut section_groups: Vec<(Option<&gherkin::Rule>, Vec<Entry>)> = Vec::new();
+    type ScenarioGroup<'a> = (Option<&'a gherkin::Rule>, Vec<Entry>, Vec<Option<String>>);
+    let mut section_groups: Vec<ScenarioGroup<'_>> = Vec::new();
     let mut total_scenarios = 0usize;
     let feature_matched = select(&feature.tags);
 
@@ -77,6 +79,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     ) {
         let inherited_match = feature_matched || rule.is_some_and(|rule| select(&rule.tags));
         let mut group_entries = Vec::new();
+        let mut group_entry_ids = Vec::new();
         for scenario in scenarios {
             let scenario_matched = inherited_match || select(&scenario.tags);
             let matched_examples: Vec<&gherkin::Examples> = scenario
@@ -87,6 +90,13 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             if !scenario_matched && matched_examples.is_empty() {
                 continue;
             }
+            let scenario_id = if scenario.name.trim().is_empty() {
+                format!("scenario-{}", total_scenarios + 1)
+            } else {
+                scenario.name.trim().to_owned()
+            };
+            let scenario_anchor = crate::spec_extract::entity_anchor_id("scenario", &scenario_id);
+            let mut first_row_for_scenario = true;
             let label = rule.map_or("", |rule| rule.name.as_str());
             let backgrounds = feature
                 .background
@@ -111,6 +121,8 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         append_gherkin_table(&mut content, data);
                     }
                     rows.push(vec![label.into(), scenario.name.clone(), content]);
+                    row_ids.push(first_row_for_scenario.then(|| scenario_anchor.clone()));
+                    first_row_for_scenario = false;
                 } else if spec_layout.layout == Layout::Tree {
                     let mut detail = step.value.clone();
                     if let Some(docstring) = &step.docstring {
@@ -138,6 +150,8 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                             .to_owned();
                         append_gherkin_table(&mut content, example_table);
                         rows.push(vec![label.into(), scenario.name.clone(), content]);
+                        row_ids.push(first_row_for_scenario.then(|| scenario_anchor.clone()));
+                        first_row_for_scenario = false;
                     } else if spec_layout.layout == Layout::Tree {
                         let example_label = example
                             .name
@@ -190,10 +204,11 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         },
                     ],
                 });
+                group_entry_ids.push(Some(scenario_anchor));
             }
         }
         if spec_layout.layout == Layout::Tree && !group_entries.is_empty() {
-            section_groups.push((rule, group_entries));
+            section_groups.push((rule, group_entries, group_entry_ids));
         }
     }
     if row_count == 0 {
@@ -209,7 +224,13 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
     let view = spec_layout.view(title, source, "gherkin", "gherkin");
     view.render_with_table(
         |html| {
-            *html = table(title, &["Rule", "Scenario", "Step or example"], rows);
+            *html = super::table_with_ids(
+                title,
+                &["Rule", "Scenario", "Step or example"],
+                rows,
+                None,
+                &row_ids,
+            );
             Ok(())
         },
         || {
@@ -226,7 +247,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             ];
             let sections = section_groups
                 .into_iter()
-                .map(|(rule, entries)| {
+                .map(|(rule, entries, entry_ids)| {
                     let section_title = match rule {
                         Some(rule) if !rule.name.trim().is_empty() => rule.name.clone(),
                         Some(_) => "Rule".into(),
@@ -237,6 +258,7 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
                         &["Scenario", "Tags", "Description", "Steps", "Examples"],
                         entries,
                     )
+                    .with_entry_ids(entry_ids)
                 })
                 .collect::<Vec<_>>();
             Ok(view.render_tree(&overview, &sections))

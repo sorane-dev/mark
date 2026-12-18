@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sorane_mark::{DocumentAnalysis, LinkKind, analyze, extract_policies_from_fences};
+use sorane_mark::{
+    DocumentAnalysis, LinkKind, analyze, extract_policies_from_fences, lsp_entity_prefix,
+    lsp_scan_document_entities,
+};
 
 use super::{
     super::{
@@ -115,6 +118,32 @@ impl Server {
                         "uri": uri,
                         "range": index.span_to_range(target_span.start, target_span.end)
                     }));
+                }
+                LinkKind::EntityRef => {
+                    let (prefix, id) = link.target.split_once(':')?;
+                    if let Some((target_doc, _, span)) = self.workspace.find_entity(prefix, id) {
+                        return Some(json!({
+                            "uri": target_doc.uri,
+                            "range": target_doc.utf16_index().span_to_range(span.start, span.end)
+                        }));
+                    }
+                    let local_entities;
+                    let entities = if let Some(doc) = cached {
+                        &doc.entities
+                    } else {
+                        local_entities = lsp_scan_document_entities(&analysis.fences);
+                        &local_entities
+                    };
+                    if let Some((_, span)) = entities
+                        .iter()
+                        .find(|(e, _)| lsp_entity_prefix(&e.kind) == prefix && e.id == id)
+                    {
+                        return Some(json!({
+                            "uri": uri,
+                            "range": index.span_to_range(span.start, span.end)
+                        }));
+                    }
+                    return None;
                 }
                 _ => return None,
             }
@@ -292,6 +321,25 @@ impl Server {
                         })
                         .collect();
                     format!("**Citations**\n\n{}", lines.join("\n"))
+                }
+                LinkKind::EntityRef => {
+                    let (prefix, id) = link.target.split_once(':')?;
+                    if let Some((target_doc, entity, span)) = self.workspace.find_entity(prefix, id)
+                    {
+                        format_entity_hover(prefix, entity, Some(&target_doc.rel_path), span.line)
+                    } else {
+                        let local_entities;
+                        let entities = if let Some(doc) = cached {
+                            &doc.entities
+                        } else {
+                            local_entities = lsp_scan_document_entities(&analysis.fences);
+                            &local_entities
+                        };
+                        let (entity, span) = entities
+                            .iter()
+                            .find(|(e, _)| lsp_entity_prefix(&e.kind) == prefix && e.id == id)?;
+                        format_entity_hover(prefix, entity, None, span.line)
+                    }
                 }
                 _ => return None,
             };
@@ -472,4 +520,27 @@ impl Server {
         }
         keys
     }
+}
+
+fn format_entity_hover(
+    prefix: &str,
+    entity: &sorane_mark::ExtractedEntity,
+    rel_path: Option<&str>,
+    line: usize,
+) -> String {
+    let mut out = format!("**Entity** `{prefix}:{}` (`{}`)", entity.id, entity.kind);
+    if let Some(ref label) = entity.label
+        && !label.trim().is_empty()
+    {
+        out.push_str("\n\n");
+        out.push_str(label.trim());
+    }
+    if let Some(ref anchor) = entity.anchor {
+        out.push_str(&format!("\n\nAnchor: `#{anchor}`"));
+    }
+    match rel_path {
+        Some(path) => out.push_str(&format!("\n\nDeclared in `{path}` (line {line})")),
+        None => out.push_str(&format!("\n\nDeclared at line {line}")),
+    }
+    out
 }

@@ -10,7 +10,7 @@ use crate::disclosure::{
     render_disclosure_view, render_source_only, render_tree, source_label_for_lang,
 };
 use crate::fence::uint_attr;
-pub(super) use crate::fence::{attribute, nonempty_attr, table};
+pub(super) use crate::fence::{attribute, nonempty_attr, table, table_with_ids};
 
 mod a2a_card;
 mod aibom;
@@ -235,6 +235,18 @@ pub(super) fn push_section(
     if !entries.is_empty() {
         sections.push(Section::new(title, columns, entries));
     }
+}
+
+pub(super) fn attach_entry_ids(section: &mut Section, kind: &str) {
+    section.entry_ids = section
+        .entries
+        .iter()
+        .map(|entry| {
+            let id = entry.name.trim();
+            (!id.is_empty() && id != "(unknown)")
+                .then(|| crate::spec_extract::entity_anchor_id(kind, id))
+        })
+        .collect();
 }
 
 pub(super) fn nonempty_str(value: &Value) -> Option<&str> {
