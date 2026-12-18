@@ -54,10 +54,12 @@ mod patch;
 mod policy;
 mod preview;
 mod publication;
+mod publication_export;
 #[cfg(feature = "rdf")]
 mod rdf;
 mod references;
 mod render;
+mod schema;
 mod sheet;
 #[cfg(feature = "specifications")]
 mod spec;
@@ -73,6 +75,7 @@ mod theme;
 #[cfg(feature = "diagrams")]
 mod trace;
 mod transcript;
+mod typst_export;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
 mod util;
@@ -122,13 +125,14 @@ pub use lint_workspace::{
     WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
 };
 pub use output::{
-    ResolveOptions, StandaloneOptions, render_standalone, resolve_markdown,
-    standalone_html_from_document,
+    ResolveOptions, StandaloneOptions, WritingMode, build_paged_media_css, render_standalone,
+    resolve_markdown, standalone_html_from_document,
 };
 pub use policy::{
     PolicyItem, extract_policies_from_fences, format_policies_plain_text, parse_policy_fence,
     parse_policy_refs_fence,
 };
+pub use schema::{SchemaTarget, json_schema};
 pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
@@ -165,6 +169,10 @@ pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{
     Audience, CriticMarkup, ManualProfile, SelectedBody, SourceSpan, select_body,
 };
+pub use publication_export::{
+    PublicationConfig, PublicationEntry, build_shared_publication_css, generate_toc_html,
+    generate_vivliostyle_config, generate_webpub_manifest,
+};
 #[cfg(feature = "specifications")]
 pub use spec::decision::{
     DECISION_VERIFY_SCHEMA_VERSION, DecisionTableVerification, DecisionTestResult,
@@ -180,6 +188,7 @@ pub use spec::traceability::{
     ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability,
 };
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
+pub use typst_export::{TypstExportOptions, export_typst};
 
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -190,6 +199,18 @@ pub enum HeadingIds {
     Sites,
     /// Follow the Docs heading and duplicate numbering rules.
     Docs,
+}
+
+/// How Markdown footnotes are emitted in rendered HTML.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FootnoteMode {
+    /// Emit numbered superscript links and footnote definitions at their source positions (default).
+    #[default]
+    Endnotes,
+    /// Inline footnote definitions at each reference point as `<span class="footnote" role="doc-footnote">` for CSS Paged Media (`float: footnote`).
+    #[serde(alias = "paged", alias = "inline")]
+    InlinePaged,
 }
 
 /// Options shared by native builds and WebAssembly builds.
@@ -223,6 +244,15 @@ pub struct RenderOptions {
     pub vars: BTreeMap<String, serde_json::Value>,
     /// Host-supplied Markdown snippets keyed by path for `::: include` / `{{include:...}}`.
     pub includes: BTreeMap<String, String>,
+    /// Emit `data-source-line="<1-based line>"` attributes on block HTML elements mapped to the original Markdown source.
+    #[serde(default)]
+    pub emit_source_lines: bool,
+    /// Controls whether footnotes render as endnotes (default) or inline paged-media footnotes.
+    #[serde(default)]
+    pub footnotes: FootnoteMode,
+    /// Wrap top-level headings in nested `<section class="levelN">` elements and add DPUB-ARIA roles (`doc-toc`, `doc-bibliography`) and `.sorane-xref` classes.
+    #[serde(default)]
+    pub sectionize: bool,
 }
 
 /// A published note and the anchors of its headings.

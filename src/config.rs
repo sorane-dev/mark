@@ -8,7 +8,8 @@ use serde::Deserialize;
 
 use crate::{
     AiMarkdownOptions, Audience, ChunkOptions, CriticMarkup, GlossaryTerm, HeadingIds, LintOptions,
-    LintProfile, LlmsOptions, ManualProfile, NoteLink, RenderOptions, RuleLevel, StandaloneOptions,
+    LintProfile, LlmsOptions, ManualProfile, NoteLink, PublicationConfig, RenderOptions, RuleLevel,
+    StandaloneOptions, WritingMode,
 };
 
 /// Error returned when parsing or validating a [`ProjectConfig`].
@@ -39,6 +40,9 @@ struct RenderOptionsPatch {
     preserve_speaker_notes: Option<bool>,
     vars: Option<BTreeMap<String, serde_json::Value>>,
     includes: Option<BTreeMap<String, String>>,
+    emit_source_lines: Option<bool>,
+    footnotes: Option<crate::FootnoteMode>,
+    sectionize: Option<bool>,
 }
 
 impl RenderOptionsPatch {
@@ -95,6 +99,15 @@ impl RenderOptionsPatch {
                 .includes
                 .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
+        if let Some(v) = self.emit_source_lines {
+            merged.emit_source_lines = v;
+        }
+        if let Some(v) = self.footnotes {
+            merged.footnotes = v;
+        }
+        if let Some(v) = self.sectionize {
+            merged.sectionize = v;
+        }
         merged
     }
 
@@ -150,6 +163,18 @@ struct StandaloneOptionsPatch {
     lang: Option<String>,
     print_styles: Option<bool>,
     embed_json_ld: Option<bool>,
+    page_size: Option<String>,
+    page_margin: Option<String>,
+    writing_mode: Option<crate::WritingMode>,
+    spread: Option<bool>,
+    print_link_urls: Option<bool>,
+    target_counter_pages: Option<bool>,
+    layout_styles: Option<bool>,
+    embed_base_css: Option<bool>,
+    css_layer: Option<bool>,
+    stylesheets: Option<Vec<String>>,
+    include_title_page: Option<bool>,
+    paged_footnotes_css: Option<bool>,
 }
 
 impl StandaloneOptionsPatch {
@@ -166,6 +191,42 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = self.embed_json_ld {
             merged.embed_json_ld = v;
+        }
+        if let Some(v) = &self.page_size {
+            merged.page_size = Some(v.clone());
+        }
+        if let Some(v) = &self.page_margin {
+            merged.page_margin = Some(v.clone());
+        }
+        if let Some(v) = self.writing_mode {
+            merged.writing_mode = v;
+        }
+        if let Some(v) = self.spread {
+            merged.spread = v;
+        }
+        if let Some(v) = self.print_link_urls {
+            merged.print_link_urls = v;
+        }
+        if let Some(v) = self.target_counter_pages {
+            merged.target_counter_pages = v;
+        }
+        if let Some(v) = self.layout_styles {
+            merged.layout_styles = v;
+        }
+        if let Some(v) = self.embed_base_css {
+            merged.embed_base_css = v;
+        }
+        if let Some(v) = self.css_layer {
+            merged.css_layer = v;
+        }
+        if let Some(v) = &self.stylesheets {
+            merged.stylesheets = v.clone();
+        }
+        if let Some(v) = self.include_title_page {
+            merged.include_title_page = v;
+        }
+        if let Some(v) = self.paged_footnotes_css {
+            merged.paged_footnotes_css = v;
         }
         merged
     }
@@ -404,6 +465,8 @@ pub struct ProjectConfig {
     pub chunks: Option<ChunkOptions>,
     /// Default AI-ready export and `llms.txt` / `llms-full.txt` options (`[llms]`).
     pub llms: Option<LlmsOptions>,
+    /// Optional publication / Vivliostyle export configuration (`[publication]`).
+    pub publication: Option<PublicationConfig>,
     /// Named edition/target profiles declared under `[profiles.<name>]`.
     pub profiles: BTreeMap<String, ProfileConfig>,
 }
@@ -567,6 +630,11 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
     merged
         .includes
         .extend(overlay.includes.iter().map(|(k, v)| (k.clone(), v.clone())));
+    merged.emit_source_lines |= overlay.emit_source_lines;
+    if overlay.footnotes != defaults.footnotes {
+        merged.footnotes = overlay.footnotes;
+    }
+    merged.sectionize |= overlay.sectionize;
     merged
 }
 
@@ -607,6 +675,32 @@ fn merge_standalone_options(
     if !overlay.embed_json_ld {
         merged.embed_json_ld = false;
     }
+    if overlay.page_size.is_some() {
+        merged.page_size = overlay.page_size.clone();
+    }
+    if overlay.page_margin.is_some() {
+        merged.page_margin = overlay.page_margin.clone();
+    }
+    if overlay.writing_mode != WritingMode::default() {
+        merged.writing_mode = overlay.writing_mode;
+    }
+    merged.spread |= overlay.spread;
+    if !overlay.print_link_urls {
+        merged.print_link_urls = false;
+    }
+    merged.target_counter_pages |= overlay.target_counter_pages;
+    if !overlay.layout_styles {
+        merged.layout_styles = false;
+    }
+    if !overlay.embed_base_css {
+        merged.embed_base_css = false;
+    }
+    merged.css_layer |= overlay.css_layer;
+    if !overlay.stylesheets.is_empty() {
+        merged.stylesheets = overlay.stylesheets.clone();
+    }
+    merged.include_title_page |= overlay.include_title_page;
+    merged.paged_footnotes_css |= overlay.paged_footnotes_css;
     merged
 }
 

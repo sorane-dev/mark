@@ -27,6 +27,7 @@ use crate::{
 };
 
 pub(crate) struct PreparedSource<'src> {
+    pub(crate) raw_source: &'src str,
     pub(crate) metadata: Option<Metadata>,
     pub(crate) body: SelectedBody<'src>,
     pub(crate) review: Review,
@@ -39,6 +40,7 @@ impl<'src> PreparedSource<'src> {
     ) -> Result<Self, MetadataError> {
         let (metadata, body, review) = crate::publication::prepare(source, options, true)?;
         Ok(Self {
+            raw_source: source,
             metadata,
             body,
             review,
@@ -50,7 +52,12 @@ impl<'src> PreparedSource<'src> {
         metadata: Option<Metadata>,
         review: Review,
     ) -> Self {
+        let raw_source = match &body.text {
+            std::borrow::Cow::Borrowed(s) => *s,
+            std::borrow::Cow::Owned(_) => "",
+        };
         Self {
+            raw_source,
             metadata,
             body,
             review,

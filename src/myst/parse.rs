@@ -79,6 +79,7 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
         "columns" => return Some(("columns", tail.trim())),
         "cards" => return Some(("cards", tail.trim())),
         "align" => return Some(("align", tail.trim())),
+        "page" => return Some(("page", tail.trim())),
         "requirement" => return Some(("requirement", tail.trim())),
         "tabs" if tail.trim().is_empty() => return Some(("tabs", "")),
         "lead" if tail.trim().is_empty() => return Some(("lead", "")),
@@ -381,4 +382,38 @@ pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> Require
         status,
         title,
     }
+}
+
+pub(super) enum PageBreakVariant {
+    Auto,
+    Right,
+    Left,
+}
+
+pub(super) fn parse_pagebreak(info: &str) -> Option<PageBreakVariant> {
+    let trimmed = info.trim();
+    let (name, tail) = split_name_tail(trimmed)?;
+    if !name.eq_ignore_ascii_case("pagebreak") {
+        return None;
+    }
+    match tail.trim().to_ascii_lowercase().as_str() {
+        "" => Some(PageBreakVariant::Auto),
+        "right" | "recto" => Some(PageBreakVariant::Right),
+        "left" | "verso" => Some(PageBreakVariant::Left),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_page_name(argument: &str) -> Option<String> {
+    let name = argument.trim().to_ascii_lowercase();
+    if name.is_empty()
+        || name.len() > 32
+        || !name.as_bytes()[0].is_ascii_lowercase()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(name)
 }

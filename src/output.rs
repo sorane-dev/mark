@@ -165,6 +165,122 @@ pub(crate) fn normalize_blank_lines(input: &str) -> String {
     out
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Writing direction for standalone HTML and publication exports.
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WritingMode {
+    /// Standard left-to-right horizontal layout (default).
+    #[default]
+    Horizontal,
+    /// Japanese vertical right-to-left layout (`writing-mode: vertical-rl`).
+    Vertical,
+}
+
+/// Strictly validate a CSS `@page` dimension/margin token against CSS injection.
+pub(crate) fn sanitize_css_page_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return None;
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'-' | b'%'))
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Build `@media print` / CSS Paged Media rules for standalone HTML or shared publication stylesheets.
+pub fn build_paged_media_css(
+    standalone: &StandaloneOptions,
+    lang: &str,
+    has_inline_footnotes: bool,
+) -> String {
+    let is_default = standalone.page_size.is_none()
+        && standalone.page_margin.is_none()
+        && !standalone.spread
+        && standalone.print_link_urls
+        && !standalone.target_counter_pages
+        && !standalone.paged_footnotes_css
+        && !has_inline_footnotes;
+    if is_default {
+        return STANDALONE_PRINT_CSS.to_owned();
+    }
+
+    let size_decl = standalone
+        .page_size
+        .as_deref()
+        .and_then(sanitize_css_page_value)
+        .map(|s| format!("    size: {s};\n"))
+        .unwrap_or_default();
+    let margin_val = standalone
+        .page_margin
+        .as_deref()
+        .and_then(sanitize_css_page_value)
+        .unwrap_or_else(|| "18mm 16mm".to_owned());
+
+    let mut css = String::from("@media print {\n  @page {\n");
+    css.push_str(&size_decl);
+    css.push_str(&format!("    margin: {margin_val};\n"));
+    css.push_str("    @top-left { content: string(doc-title); font-size: 9pt; color: #555; }\n");
+    css.push_str("    @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n");
+    if standalone.paged_footnotes_css || has_inline_footnotes {
+        css.push_str(
+            "    @footnote { border-top: 0.5pt solid #888; padding-top: 4pt; margin-top: 8pt; }\n",
+        );
+    }
+    css.push_str("  }\n");
+    css.push_str("  @page :first {\n    @top-left { content: none; }\n  }\n");
+    css.push_str("  @page landscape { size: landscape; }\n");
+    css.push_str("  @page portrait { size: portrait; }\n");
+    if standalone.spread {
+        css.push_str("  @page :left {\n    @top-left { content: string(doc-title); }\n    @top-right { content: none; }\n    @bottom-left { content: counter(page); font-size: 9pt; color: #555; }\n    @bottom-center { content: none; }\n  }\n");
+        css.push_str("  @page :right {\n    @top-left { content: none; }\n    @top-right { content: string(doc-title); }\n    @bottom-right { content: counter(page); font-size: 9pt; color: #555; }\n    @bottom-center { content: none; }\n  }\n");
+    }
+    css.push_str("  body { background: #fff; color: #000; }\n");
+    css.push_str("  .sorane-skip-link { display: none; }\n");
+    css.push_str("  .sorane-document { max-inline-size: none; padding: 0; margin: 0; }\n");
+    css.push_str("  h1 { string-set: doc-title content(text); }\n");
+    css.push_str("  h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }\n");
+    css.push_str("  p, li { orphans: 3; widows: 3; }\n");
+    css.push_str("  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-requirement, .sorane-policy-card, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  thead { display: table-header-group; }\n");
+    css.push_str("  tr, img { break-inside: avoid; page-break-inside: avoid; }\n");
+    if standalone.print_link_urls {
+        css.push_str("  a[href^=\"http\"]:not(.sorane-link-card)::after { content: \" (\" attr(href) \")\"; font-size: 85%; color: #444; word-break: break-all; }\n");
+    }
+    if standalone.paged_footnotes_css || has_inline_footnotes {
+        css.push_str("  .footnote { float: footnote; font-size: 85%; line-height: 1.45; }\n");
+        css.push_str("  ::footnote-call { content: counter(footnote); font-size: 75%; vertical-align: super; line-height: none; }\n");
+        css.push_str(
+            "  ::footnote-marker { content: counter(footnote) \". \"; font-size: 85%; }\n",
+        );
+    }
+    if standalone.target_counter_pages {
+        css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after { content: leader('.') target-counter(attr(href url), page); }\n");
+        let xref_fmt = if lang.to_ascii_lowercase().starts_with("ja") {
+            "\"（p.\" target-counter(attr(href url), page) \"）\""
+        } else {
+            "\" (p. \" target-counter(attr(href url), page) \")\""
+        };
+        css.push_str(&format!(
+            "  a.sorane-xref::after {{ content: {xref_fmt}; font-size: 90%; }}\n"
+        ));
+    }
+    css.push_str("  .sorane-tabs { display: block; border: 0; }\n");
+    css.push_str("  .sorane-tab-label { display: none; }\n");
+    css.push_str("  .sorane-tab-panel { display: block; border: 1px solid var(--sorane-rule); border-radius: var(--sorane-radius); margin-block-end: .65rem; }\n");
+    css.push_str("  .sorane-tab-print-title { display: block; }\n");
+    css.push_str("}\n");
+    css
+}
+
 /// Options for [`render_standalone`] and [`standalone_html_from_document`].
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -174,9 +290,38 @@ pub struct StandaloneOptions {
     /// Override `<html lang="...">` (defaults to front matter `lang` or auto-detected `"ja"` / `"en"`).
     pub lang: Option<String>,
     /// Include `@media print` pagination rules in the embedded stylesheet.
+    #[serde(default = "default_true")]
     pub print_styles: bool,
     /// Embed Schema.org and active `json-ld` `<script type="application/ld+json">` metadata in `<head>`.
+    #[serde(default = "default_true")]
     pub embed_json_ld: bool,
+    /// Optional CSS `@page` size (e.g. `"A4"`, `"JIS-B5"`, `"A4 landscape"`).
+    pub page_size: Option<String>,
+    /// Optional CSS `@page` margin (e.g. `"18mm 16mm"`).
+    pub page_margin: Option<String>,
+    /// Horizontal (default) or vertical Japanese writing mode (`html.sorane-vertical`).
+    pub writing_mode: WritingMode,
+    /// Emit `@page :left` / `@page :right` running header and folio rules for spread layouts.
+    pub spread: bool,
+    /// Append external link URLs in print CSS (`a[href^="http"]::after`).
+    #[serde(default = "default_true")]
+    pub print_link_urls: bool,
+    /// Emit CSS Paged Media `target-counter(attr(href url), page)` page numbers for TOC and `.sorane-xref`.
+    pub target_counter_pages: bool,
+    /// Include `STANDALONE_LAYOUT_CSS` (`body` / `.sorane-document` defaults). Disable for Vivliostyle themes.
+    #[serde(default = "default_true")]
+    pub layout_styles: bool,
+    /// Embed `BASE_CSS` inline inside `<style>`. Disable when linking an external `sorane-mark.css`.
+    #[serde(default = "default_true")]
+    pub embed_base_css: bool,
+    /// Wrap embedded `BASE_CSS` in `@layer sorane-base { ... }` so external typesetting themes override cleanly.
+    pub css_layer: bool,
+    /// External stylesheet URLs emitted as `<link rel="stylesheet" href="...">` in `<head>`.
+    pub stylesheets: Vec<String>,
+    /// Prepend a `<section class="sorane-titlepage" role="doc-titlepage">` built from front matter metadata.
+    pub include_title_page: bool,
+    /// Always emit CSS Paged Media `@footnote` / `float: footnote` rules even if no inline footnotes are detected.
+    pub paged_footnotes_css: bool,
 }
 
 impl Default for StandaloneOptions {
@@ -186,6 +331,18 @@ impl Default for StandaloneOptions {
             lang: None,
             print_styles: true,
             embed_json_ld: true,
+            page_size: None,
+            page_margin: None,
+            writing_mode: WritingMode::Horizontal,
+            spread: false,
+            print_link_urls: true,
+            target_counter_pages: false,
+            layout_styles: true,
+            embed_base_css: true,
+            css_layer: false,
+            stylesheets: Vec::new(),
+            include_title_page: false,
+            paged_footnotes_css: false,
         }
     }
 }
@@ -309,23 +466,45 @@ pub(crate) fn standalone_html_parts(
         }
     });
 
+    let has_inline_footnotes = html.contains("class=\"footnote\"");
+    let print_css = if standalone.print_styles {
+        build_paged_media_css(standalone, lang, has_inline_footnotes)
+    } else {
+        String::new()
+    };
+
     let mut css = String::with_capacity(
-        BASE_CSS.len()
-            + STANDALONE_LAYOUT_CSS.len()
-            + if standalone.print_styles {
-                STANDALONE_PRINT_CSS.len()
-            } else {
-                0
-            }
+        if standalone.embed_base_css {
+            BASE_CSS.len() + 32
+        } else {
+            0
+        } + if standalone.layout_styles {
+            STANDALONE_LAYOUT_CSS.len()
+        } else {
+            0
+        } + print_css.len()
             + theme_css.map_or(0, str::len)
             + body_override.as_ref().map_or(0, String::len)
             + 16,
     );
-    css.push_str(BASE_CSS);
-    if !css.ends_with('\n') {
-        css.push('\n');
+    if standalone.embed_base_css {
+        if standalone.css_layer {
+            css.push_str("@layer sorane-base {\n");
+            css.push_str(BASE_CSS);
+            if !css.ends_with('\n') {
+                css.push('\n');
+            }
+            css.push_str("}\n");
+        } else {
+            css.push_str(BASE_CSS);
+            if !css.ends_with('\n') {
+                css.push('\n');
+            }
+        }
     }
-    css.push_str(STANDALONE_LAYOUT_CSS);
+    if standalone.layout_styles {
+        css.push_str(STANDALONE_LAYOUT_CSS);
+    }
     if let Some(theme_css) = theme_css {
         // Escape </style sequences so caller-provided CSS cannot close the enclosing <style> element.
         let bytes = theme_css.as_bytes();
@@ -344,11 +523,13 @@ pub(crate) fn standalone_html_parts(
             css.push('\n');
         }
     }
-    if let Some(body_css) = body_override {
+    if standalone.layout_styles
+        && let Some(body_css) = body_override
+    {
         css.push_str(&body_css);
     }
-    if standalone.print_styles {
-        css.push_str(STANDALONE_PRINT_CSS);
+    if !print_css.is_empty() {
+        css.push_str(&print_css);
     }
 
     let json_ld_scripts = if standalone.embed_json_ld {
@@ -395,6 +576,30 @@ pub(crate) fn standalone_html_parts(
             }
         }
     }
+    let mut link_tags = String::new();
+    for href in &standalone.stylesheets {
+        let trimmed = href.trim();
+        if !trimmed.is_empty() && crate::inline::safe_url(trimmed, false) {
+            link_tags.push_str(&format!(
+                "<link rel=\"stylesheet\" href=\"{}\">\n",
+                escape(trimmed)
+            ));
+        }
+    }
+    let style_block = if css.is_empty() {
+        String::new()
+    } else {
+        format!("<style>\n{css}</style>\n")
+    };
+    let html_class = match standalone.writing_mode {
+        WritingMode::Horizontal => "",
+        WritingMode::Vertical => " class=\"sorane-vertical\"",
+    };
+    let title_page_html = if standalone.include_title_page {
+        build_title_page_html(title, metadata)
+    } else {
+        String::new()
+    };
     let skip_label = if lang.to_ascii_lowercase().starts_with("ja") {
         "本文へスキップ"
     } else {
@@ -402,15 +607,61 @@ pub(crate) fn standalone_html_parts(
     };
 
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{}<title>{}</title>\n{}<style>\n{}</style>\n</head>\n<body>\n<a class=\"sorane-skip-link\" href=\"#sorane-main-content\">{}</a>\n<main class=\"sorane-document\">\n<div id=\"sorane-main-content\" tabindex=\"-1\"></div>\n{}</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\"{html_class}>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{}<title>{}</title>\n{}{}{}</head>\n<body>\n<a class=\"sorane-skip-link\" href=\"#sorane-main-content\">{}</a>\n<main class=\"sorane-document\">\n<div id=\"sorane-main-content\" tabindex=\"-1\"></div>\n{}{}</main>\n</body>\n</html>\n",
         escape(lang),
         meta_tags,
         escape(title),
         json_ld_scripts,
-        css,
+        link_tags,
+        style_block,
         skip_label,
+        title_page_html,
         html
     )
+}
+
+fn build_title_page_html(title: &str, metadata: Option<&Metadata>) -> String {
+    let mut out = String::from("<section class=\"sorane-titlepage\" role=\"doc-titlepage\">\n");
+    out.push_str(&format!("<h1>{}</h1>\n", escape(title)));
+    if let Some(meta) = metadata {
+        if let Some(subtitle) = meta
+            .values
+            .get("subtitle")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.push_str(&format!(
+                "<p class=\"sorane-titlepage-subtitle\">{}</p>\n",
+                escape(subtitle)
+            ));
+        }
+        let mut meta_lines = Vec::new();
+        for key in ["author", "date", "issued", "version"] {
+            if let Some(val) = meta
+                .values
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if key == "issued" && meta.values.contains_key("date") {
+                    continue;
+                }
+                meta_lines.push(format!("<p>{}</p>", escape(val)));
+            }
+        }
+        if !meta_lines.is_empty() {
+            out.push_str("<div class=\"sorane-titlepage-meta\">\n");
+            for line in meta_lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push_str("</div>\n");
+        }
+    }
+    out.push_str("</section>\n");
+    out
 }
 
 fn body_color_decls(theme_css: &str) -> String {

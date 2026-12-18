@@ -143,6 +143,13 @@ pub(crate) fn document_at_depth<'r, 'f>(
         auto_references_heading,
         ..
     } = prepared;
+    let mut notes = footnotes;
+    notes.set_paged_inline(options.footnotes == crate::FootnoteMode::InlinePaged);
+    let source_line_starts = if options.emit_source_lines && table_depth == 0 {
+        compute_line_starts(prepared_source.raw_source)
+    } else {
+        Vec::new()
+    };
     let mut renderer = Renderer {
         source: normalized_source.text(),
         body: &prepared_source.body,
@@ -170,7 +177,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         in_table: false,
         table_depth,
         math: None,
-        notes: footnotes,
+        notes,
         links: Vec::new(),
         images: Vec::new(),
         quotes: Vec::new(),
@@ -178,6 +185,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         citations,
         pending_dt: false,
         in_dt_paragraph: false,
+        source_line_starts,
         fences,
     };
     for offset in std::mem::take(&mut renderer.crossrefs.duplicates) {
@@ -219,9 +227,14 @@ pub(crate) fn document_at_depth<'r, 'f>(
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
     if !renderer.toc_positions.is_empty() {
+        let toc_role = if options.sectionize {
+            " role=\"doc-toc\""
+        } else {
+            ""
+        };
         for (pos, max_depth) in renderer.toc_positions {
-            let mut toc = String::from(
-                "<nav class=\"table-of-contents\" aria-label=\"Table of contents\"><ul>",
+            let mut toc = format!(
+                "<nav class=\"table-of-contents\"{toc_role} aria-label=\"Table of contents\"><ul>"
             );
             for heading in renderer
                 .document
@@ -240,13 +253,21 @@ pub(crate) fn document_at_depth<'r, 'f>(
             renderer.output[pos] = html(toc);
         }
     }
-    renderer.notes.link_back(&mut renderer.output);
+    if renderer.notes.is_paged_inline() {
+        renderer.notes.apply_inline_paged(&mut renderer.output);
+    } else {
+        renderer.notes.link_back(&mut renderer.output);
+    }
     crate::table_spans::apply(&mut renderer.output);
     crate::references::resolve(&mut renderer.output, &renderer.anchor_used);
     if let Some(entries) = renderer.bibliography {
         crate::bibliography::resolve(&mut renderer.output, &entries, false);
     } else if !renderer.citations.entries.is_empty() {
         crate::bibliography::resolve(&mut renderer.output, &renderer.citations.entries, true);
+    }
+    if options.sectionize && table_depth == 0 {
+        wrap_bibliography_dpub(&mut renderer.output);
+        sectionize_events(&mut renderer.output);
     }
     let has_table = renderer
         .output
@@ -259,6 +280,9 @@ pub(crate) fn document_at_depth<'r, 'f>(
             TABLE_ALIGNMENT.replace_all(&renderer.document.html, r#"<$1 align="$2">"#)
     {
         renderer.document.html = html;
+    }
+    if options.emit_source_lines && table_depth == 0 {
+        apply_source_line_markers(&mut renderer.document.html);
     }
     renderer.document
 }
@@ -292,12 +316,27 @@ struct Renderer<'a, 'r, 'f> {
     citations: Citations,
     pending_dt: bool,
     in_dt_paragraph: bool,
+    source_line_starts: Vec<usize>,
     fences: &'r mut KeyedFenceRenderer<'f>,
 }
 
 impl<'a> Renderer<'a, '_, '_> {
     fn original(&self, offset: usize) -> usize {
         self.body.original(self.normalized.original(offset))
+    }
+
+    fn source_line_for(&self, norm_offset: usize) -> Option<usize> {
+        if self.source_line_starts.is_empty() {
+            return None;
+        }
+        let orig = self.original(norm_offset);
+        Some(self.source_line_starts.partition_point(|&s| s <= orig))
+    }
+
+    fn push_source_line_marker(&mut self, norm_offset: usize) {
+        if let Some(line) = self.source_line_for(norm_offset) {
+            self.output.push(html(format!("<!--sorane-sl:{line}-->")));
+        }
     }
 
     fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
@@ -319,6 +358,7 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Paragraph) if self.pending_dt => {
                     self.pending_dt = false;
                     self.in_dt_paragraph = true;
+                    self.push_source_line_marker(range.start);
                     html("<dt>".to_owned())
                 }
                 Event::End(TagEnd::Paragraph) if self.in_dt_paragraph => {
@@ -328,6 +368,7 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Paragraph)
                     if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
                 {
+                    self.push_source_line_marker(range.start);
                     html(open)
                 }
                 Event::Start(Tag::Paragraph)
@@ -343,13 +384,23 @@ impl<'a> Renderer<'a, '_, '_> {
                         .iter()
                         .position(|(event, _)| *event == Event::End(TagEnd::Paragraph))
                     else {
+                        self.push_source_line_marker(range.start);
                         self.output.push(event.clone());
                         continue;
                     };
+                    self.push_source_line_marker(range.start);
                     self.toc_positions.push((self.output.len(), max_depth));
                     self.output.push(html(String::new()));
                     events = &tail[end + 1..];
                     continue;
+                }
+                Event::Start(Tag::Paragraph) => {
+                    self.push_source_line_marker(range.start);
+                    event.clone()
+                }
+                Event::Start(Tag::List(_)) | Event::Start(Tag::Item) | Event::Rule => {
+                    self.push_source_line_marker(range.start);
+                    event.clone()
                 }
                 Event::Text(_) if self.images.is_empty() => {
                     let (run, count) = TextRun::read(current, self.source);
@@ -391,7 +442,13 @@ impl<'a> Renderer<'a, '_, '_> {
                                         span.event()
                                     }
                                 } else if let Some(label) = self.crossrefs.label(id) {
-                                    html(format!("<a href=\"#{id}\">{label}</a>"))
+                                    if self.options.sectionize {
+                                        html(format!(
+                                            "<a href=\"#{id}\" class=\"sorane-xref\">{label}</a>"
+                                        ))
+                                    } else {
+                                        html(format!("<a href=\"#{id}\">{label}</a>"))
+                                    }
                                 } else {
                                     self.diagnostic_with_message(
                                         DiagnosticKind::UnresolvedReference,
@@ -472,6 +529,7 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Start(Tag::Table(_)) => {
                     self.in_table = true;
+                    self.push_source_line_marker(range.start);
                     event.clone()
                 }
                 Event::End(TagEnd::Table) => {
@@ -500,6 +558,11 @@ impl<'a> Renderer<'a, '_, '_> {
                     match &marker.kind {
                         crate::myst::LayoutMarkerKind::Html(markup) => {
                             self.pending_dt = false;
+                            let trimmed_markup = markup.trim_start();
+                            if trimmed_markup.starts_with('<') && !trimmed_markup.starts_with("</")
+                            {
+                                self.push_source_line_marker(range.start);
+                            }
                             html(markup.clone())
                         }
                         crate::myst::LayoutMarkerKind::DtNextParagraph => {
@@ -521,11 +584,17 @@ impl<'a> Renderer<'a, '_, '_> {
                         id: id.clone(),
                         text: resolved.text.clone(),
                     });
+                    let attrs = self
+                        .source_line_for(range.start)
+                        .map(|line| {
+                            vec![("data-source-line".into(), Some(line.to_string().into()))]
+                        })
+                        .unwrap_or_default();
                     let open = Event::Start(Tag::Heading {
                         level: *level,
                         id: Some(id.into()),
                         classes: Vec::new(),
-                        attrs: Vec::new(),
+                        attrs,
                     });
                     if let Some(ref label) = resolved.crossref_prefix {
                         self.output.push(open);
@@ -535,6 +604,7 @@ impl<'a> Renderer<'a, '_, '_> {
                     }
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
+                    self.push_source_line_marker(range.start);
                     let first_line = raw.lines().next().unwrap_or_default();
                     let definitions = self
                         .document
@@ -702,8 +772,12 @@ impl<'a> Renderer<'a, '_, '_> {
                         });
                     }
                     if let Some(markup) = rendered {
+                        if !markup.is_empty() {
+                            self.push_source_line_marker(range.start);
+                        }
                         self.output.push(html(markup));
                     } else {
+                        self.push_source_line_marker(range.start);
                         self.output.push(event.clone());
                         self.output
                             .extend(tail[..=end].iter().map(|(event, _)| event.clone()));
@@ -801,6 +875,7 @@ impl<'a> Renderer<'a, '_, '_> {
                     self.notes.reference(label)
                 }
                 Event::Start(Tag::FootnoteDefinition(label)) => {
+                    self.push_source_line_marker(range.start);
                     let (event, duplicate) = self.notes.start_definition(label);
                     if duplicate {
                         self.diagnostic_with_message(
@@ -819,4 +894,223 @@ impl<'a> Renderer<'a, '_, '_> {
             self.output.push(output);
         }
     }
+}
+
+fn compute_line_starts(source: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (idx, b) in source.bytes().enumerate() {
+        if b == b'\n' {
+            starts.push(idx + 1);
+        }
+    }
+    starts
+}
+
+/// Replace internal `<!--sorane-sl:N-->` markers with `data-source-line="N"` on the
+/// immediately following opening HTML tag. User-authored HTML comments are escaped to
+/// `&lt;!--...--&gt;` before this step, so only renderer-emitted markers match.
+fn apply_source_line_markers(html: &mut String) {
+    const PREFIX: &str = "<!--sorane-sl:";
+    const SUFFIX: &str = "-->";
+    if !html.contains(PREFIX) {
+        return;
+    }
+    let src = std::mem::take(html);
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut cursor = 0;
+
+    while let Some(rel) = src[cursor..].find(PREFIX) {
+        let marker_start = cursor + rel;
+        out.push_str(&src[cursor..marker_start]);
+        let num_start = marker_start + PREFIX.len();
+        let Some(end_rel) = src[num_start..].find(SUFFIX) else {
+            out.push_str(&src[marker_start..]);
+            cursor = src.len();
+            break;
+        };
+        let num_str = &src[num_start..num_start + end_rel];
+        let marker_end = num_start + end_rel + SUFFIX.len();
+        if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+            out.push_str(&src[marker_start..marker_end]);
+            cursor = marker_end;
+            continue;
+        }
+        // Skip ASCII whitespace between marker and the following element start tag.
+        let mut ws_end = marker_end;
+        while ws_end < bytes.len() && bytes[ws_end].is_ascii_whitespace() {
+            ws_end += 1;
+        }
+        out.push_str(&src[marker_end..ws_end]);
+        if ws_end + 1 < bytes.len()
+            && bytes[ws_end] == b'<'
+            && bytes[ws_end + 1].is_ascii_alphabetic()
+            && let Some(tag_close) = find_opening_tag_end(bytes, ws_end)
+            && !src[ws_end..=tag_close].contains("data-source-line=")
+        {
+            let tag_slice = &src[ws_end..=tag_close];
+            let insert_at = if tag_slice.ends_with("/>") {
+                tag_close - 1
+            } else {
+                tag_close
+            };
+            out.push_str(src[ws_end..insert_at].trim_end_matches(' '));
+            out.push_str(" data-source-line=\"");
+            out.push_str(num_str);
+            out.push('"');
+            out.push_str(&src[insert_at..=tag_close]);
+            cursor = tag_close + 1;
+            continue;
+        }
+        cursor = ws_end;
+    }
+    out.push_str(&src[cursor..]);
+    *html = out;
+}
+
+fn find_opening_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(i),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn wrap_bibliography_dpub(output: &mut [Event<'_>]) {
+    for ev in output.iter_mut() {
+        if let Event::Html(raw) | Event::InlineHtml(raw) = ev
+            && raw.starts_with("<ol class=\"bibliography")
+            && !raw.contains("role=\"doc-bibliography\"")
+        {
+            *ev = html(format!(
+                "<section class=\"sorane-bibliography\" role=\"doc-bibliography\">\n{raw}</section>\n"
+            ));
+        }
+    }
+}
+
+fn sectionize_events<'a>(output: &mut Vec<Event<'a>>) {
+    let mut out: Vec<Event<'a>> = Vec::with_capacity(output.len() + 8);
+    let mut open_sections: Vec<u8> = Vec::new();
+    let mut container_depth: usize = 0;
+
+    for ev in std::mem::take(output) {
+        match &ev {
+            Event::Start(
+                Tag::BlockQuote(_)
+                | Tag::List(_)
+                | Tag::Item
+                | Tag::Table(_)
+                | Tag::FootnoteDefinition(_),
+            ) => {
+                container_depth += 1;
+                out.push(ev);
+                continue;
+            }
+            Event::End(
+                TagEnd::BlockQuote(_)
+                | TagEnd::List(_)
+                | TagEnd::Item
+                | TagEnd::Table
+                | TagEnd::FootnoteDefinition,
+            ) => {
+                container_depth = container_depth.saturating_sub(1);
+                out.push(ev);
+                continue;
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                let delta = html_container_delta(raw);
+                if delta >= 0 {
+                    container_depth += delta as usize;
+                } else {
+                    container_depth = container_depth.saturating_sub((-delta) as usize);
+                }
+                out.push(ev);
+                continue;
+            }
+            Event::Start(Tag::Heading { level, .. }) if container_depth == 0 => {
+                let lvl = *level as u8;
+                // Keep any immediately preceding source-line marker attached to the heading itself.
+                let pending_sl = match out.last() {
+                    Some(Event::Html(raw) | Event::InlineHtml(raw))
+                        if raw.starts_with("<!--sorane-sl:") =>
+                    {
+                        out.pop()
+                    }
+                    _ => None,
+                };
+                while let Some(&top) = open_sections.last() {
+                    if top >= lvl {
+                        open_sections.pop();
+                        out.push(html("</section>\n".to_owned()));
+                    } else {
+                        break;
+                    }
+                }
+                open_sections.push(lvl);
+                out.push(html(format!("<section class=\"level{lvl}\">\n")));
+                if let Some(sl) = pending_sl {
+                    out.push(sl);
+                }
+                out.push(ev);
+                continue;
+            }
+            _ => {}
+        }
+        out.push(ev);
+    }
+
+    while open_sections.pop().is_some() {
+        out.push(html("</section>\n".to_owned()));
+    }
+    *output = out;
+}
+
+fn html_container_delta(raw: &str) -> isize {
+    const TAGS: &[&str] = &["div", "aside", "details", "section", "dl", "figure"];
+    let mut delta: isize = 0;
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            if let Some(rel) = raw[i + 4..].find("-->") {
+                i += 4 + rel + 3;
+                continue;
+            }
+            break;
+        }
+        let closing = i + 1 < bytes.len() && bytes[i + 1] == b'/';
+        let name_start = if closing { i + 2 } else { i + 1 };
+        let mut name_end = name_start;
+        while name_end < bytes.len() && bytes[name_end].is_ascii_alphabetic() {
+            name_end += 1;
+        }
+        let name = raw[name_start..name_end].to_ascii_lowercase();
+        let next_b = bytes.get(name_end).copied();
+        let boundary = next_b.is_some_and(|b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
+        if boundary && TAGS.contains(&name.as_str()) {
+            let tag_close = find_opening_tag_end(bytes, i).unwrap_or(bytes.len() - 1);
+            let self_closing = !closing && tag_close > i && bytes[tag_close - 1] == b'/';
+            if !self_closing {
+                delta += if closing { -1 } else { 1 };
+            }
+            i = tag_close + 1;
+            continue;
+        }
+        i += 1;
+    }
+    delta
 }

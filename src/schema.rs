@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! JSON Schema (Draft 2020-12) generation for `sorane-mark.toml`, `options.json`, and `lint.json`.
+
+use serde_json::{Value, json};
+
+/// Configuration file format for which [`json_schema`] produces a JSON Schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaTarget {
+    /// `sorane-mark.toml` (`ProjectConfig`).
+    ProjectConfig,
+    /// Host rendering options JSON (`RenderOptions`).
+    RenderOptions,
+    /// Linter configuration JSON (`LintOptions`).
+    LintOptions,
+}
+
+impl SchemaTarget {
+    /// Parse a CLI target name (`config`, `options`, or `lint`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "config" | "project" | "sorane-mark.toml" => Some(Self::ProjectConfig),
+            "options" | "render" | "render-options" => Some(Self::RenderOptions),
+            "lint" | "lint-options" => Some(Self::LintOptions),
+            _ => None,
+        }
+    }
+}
+
+/// Generate a Draft 2020-12 JSON Schema for the given [`SchemaTarget`].
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{SchemaTarget, json_schema};
+///
+/// let schema = json_schema(SchemaTarget::RenderOptions);
+/// assert_eq!(schema["$schema"], "https://json-schema.org/draft/2020-12/schema");
+/// assert!(schema["properties"]["emit_source_lines"].is_object());
+/// ```
+pub fn json_schema(target: SchemaTarget) -> Value {
+    match target {
+        SchemaTarget::ProjectConfig => project_config_schema(),
+        SchemaTarget::RenderOptions => {
+            let mut s = render_options_schema();
+            s["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+            s["$id"] = json!("https://sorane.dev/schemas/options.schema.json");
+            s["title"] = json!("soraneMark RenderOptions");
+            s["description"] = json!(
+                "Host rendering options passed to sorane-render --options, sorane-preview --options, sorane-lsp --options, or Wasm render_json."
+            );
+            s
+        }
+        SchemaTarget::LintOptions => {
+            let mut s = lint_options_schema();
+            s["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+            s["$id"] = json!("https://sorane.dev/schemas/lint.schema.json");
+            s["title"] = json!("soraneMark LintOptions");
+            s["description"] = json!(
+                "Publication linter configuration passed to sorane-render --lint-config or sorane-lsp --lint-config."
+            );
+            s
+        }
+    }
+}
+
+fn render_options_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "heading_ids": {
+                "type": "string",
+                "enum": ["sites", "docs"],
+                "default": "sites",
+                "description": "Policy for automatically generated heading IDs."
+            },
+            "audience": {
+                "type": ["string", "null"],
+                "enum": ["external", "internal", null],
+                "description": "Force the audience for restricted content, overriding front matter."
+            },
+            "manual_profile": {
+                "type": ["string", "null"],
+                "enum": ["student", "instructor", null],
+                "description": "Force the training edition, overriding front matter."
+            },
+            "critic_markup": {
+                "type": "string",
+                "enum": ["accept", "reject", "review", "preserve"],
+                "default": "accept",
+                "description": "How to handle CriticMarkup tracked changes and comments."
+            },
+            "bibliographies": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Host-supplied BibTeX or CSL-JSON contents keyed by bibliography path."
+            },
+            "glossary": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "required": ["title", "href"],
+                    "properties": {
+                        "title": { "type": "string" },
+                        "href": { "type": "string" },
+                        "description": { "type": ["string", "null"] }
+                    }
+                },
+                "description": "Site-wide glossary entries keyed by [[term:id]] identifier."
+            },
+            "note_links": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "required": ["href"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "href": { "type": "string" },
+                        "headings": {
+                            "type": "object",
+                            "additionalProperties": { "type": "string" }
+                        }
+                    }
+                },
+                "description": "Published paths and heading anchors for Obsidian wiki note links."
+            },
+            "image_links": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Published image URLs keyed by source-relative attachment path."
+            },
+            "highlight_code": {
+                "type": "boolean",
+                "default": false,
+                "description": "Apply built-in syntax highlighting to plain fenced code blocks."
+            },
+            "targets": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Active publication targets (e.g. doc, slides, summary, full, rag)."
+            },
+            "preserve_speaker_notes": {
+                "type": "boolean",
+                "default": false,
+                "description": "Preserve :::notes / :::speaker-notes containers instead of omitting them."
+            },
+            "vars": {
+                "type": "object",
+                "description": "Host-supplied template variables merged under front matter vars:."
+            },
+            "includes": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Host-supplied Markdown snippets keyed by path for :::include / {{include:...}}."
+            },
+            "emit_source_lines": {
+                "type": "boolean",
+                "default": false,
+                "description": "Emit data-source-line attributes on block HTML elements mapped to 1-based source line numbers."
+            },
+            "footnotes": {
+                "type": "string",
+                "enum": ["endnotes", "inline-paged", "paged", "inline"],
+                "default": "endnotes",
+                "description": "How footnotes are emitted (endnotes by default, or inline-paged for CSS Paged Media)."
+            },
+            "sectionize": {
+                "type": "boolean",
+                "default": false,
+                "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
+            }
+        }
+    })
+}
+
+fn lint_rule_names() -> &'static [&'static str] {
+    &[
+        "heading-level-skip",
+        "duplicate-heading",
+        "broken-fragment-link",
+        "broken-relative-link",
+        "unused-footnote",
+        "render-diagnostic",
+        "missing-image-alt",
+        "missing-diagram-alt",
+        "empty-link-text",
+        "generic-link-text",
+        "empty-table-header",
+        "missing-h1",
+        "multiple-h1",
+        "missing-document-lang",
+        "bare-url-link",
+        "unlabeled-code-block",
+        "redundant-image-alt",
+        "non-descriptive-heading",
+        "missing-table-caption",
+        "normative-ambiguity",
+        "draft-marker",
+        "potential-secret",
+        "duplicate-policy-id",
+        "unresolved-policy-ref",
+        "unresolved-entity-ref",
+        "unresolved-include",
+        "circular-include",
+        "skill-missing-front-matter",
+        "skill-missing-name",
+        "skill-missing-description",
+        "skill-excessive-length",
+        "skill-missing-heading",
+        "madr-missing-h1",
+        "madr-missing-status",
+        "madr-invalid-status",
+        "madr-missing-context",
+        "madr-missing-decision",
+        "madr-missing-consequences",
+    ]
+}
+
+fn lint_options_schema() -> Value {
+    let mut rule_props = serde_json::Map::new();
+    let severity_schema = json!({
+        "type": "string",
+        "enum": ["off", "info", "warning", "error"]
+    });
+    for &rule in lint_rule_names() {
+        rule_props.insert(rule.to_owned(), severity_schema.clone());
+    }
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "profile": {
+                "type": ["string", "null"],
+                "enum": ["gov-accessible", "gov", "agent-skill", "skill", "madr", "adr", null],
+                "description": "Built-in domain lint profile preset."
+            },
+            "rules": {
+                "type": "object",
+                "properties": rule_props,
+                "additionalProperties": severity_schema,
+                "description": "Per-rule severity overrides (off, info, warning, or error)."
+            },
+            "include_render_diagnostics": {
+                "type": "boolean",
+                "default": true,
+                "description": "Include renderer diagnostics as lint issues."
+            },
+            "check_fences": {
+                "type": "boolean",
+                "default": true,
+                "description": "Validate fenced diagram and specification blocks during lint."
+            },
+            "custom_secret_patterns": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Additional regex patterns flagged by potential-secret."
+            }
+        }
+    })
+}
+
+fn standalone_options_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "title": { "type": ["string", "null"], "description": "Override HTML <title>." },
+            "lang": { "type": ["string", "null"], "description": "Override HTML <html lang=\"...\">." },
+            "print_styles": { "type": "boolean", "default": true, "description": "Include @media print pagination rules." },
+            "embed_json_ld": { "type": "boolean", "default": true, "description": "Embed Schema.org JSON-LD scripts in <head>." },
+            "page_size": { "type": ["string", "null"], "description": "CSS @page size declaration (e.g. A4, B5, A5)." },
+            "page_margin": { "type": ["string", "null"], "description": "CSS @page margin declaration (e.g. 18mm 16mm)." },
+            "writing_mode": {
+                "type": "string",
+                "enum": ["horizontal", "vertical"],
+                "default": "horizontal",
+                "description": "Document writing mode (horizontal-tb or vertical-rl)."
+            },
+            "spread": { "type": "boolean", "default": false, "description": "Emit asymmetric @page :left and :right spread rules." },
+            "print_link_urls": { "type": "boolean", "default": true, "description": "Print external HTTP(S) link URLs after anchor text in print media." },
+            "target_counter_pages": { "type": "boolean", "default": false, "description": "Emit CSS target-counter() page numbers for TOC and cross-references." },
+            "layout_styles": { "type": "boolean", "default": true, "description": "Include default standalone screen layout CSS." },
+            "embed_base_css": { "type": "boolean", "default": true, "description": "Embed BASE_CSS inside the generated <style> element." },
+            "css_layer": { "type": "boolean", "default": false, "description": "Wrap embedded BASE_CSS inside @layer sorane-base." },
+            "stylesheets": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "External stylesheet URLs linked in <head>."
+            },
+            "include_title_page": { "type": "boolean", "default": false, "description": "Emit a <section class=\"sorane-titlepage\" role=\"doc-titlepage\"> cover block." },
+            "paged_footnotes_css": { "type": "boolean", "default": false, "description": "Include CSS Paged Media @footnote and float: footnote rules." }
+        }
+    })
+}
+
+fn publication_config_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "title": { "type": ["string", "null"], "description": "Publication title." },
+            "author": { "type": ["string", "null"], "description": "Author or issuing organization." },
+            "lang": { "type": ["string", "null"], "description": "BCP 47 language tag (e.g. ja, en)." },
+            "size": { "type": ["string", "null"], "description": "CSS @page size (e.g. A4, B5)." },
+            "margin": { "type": ["string", "null"], "description": "CSS @page margin (e.g. 18mm 16mm)." },
+            "writing_mode": {
+                "type": "string",
+                "enum": ["horizontal", "vertical"],
+                "default": "horizontal",
+                "description": "Publication writing direction (ltr or rtl vertical)."
+            },
+            "theme": { "type": ["string", "null"], "description": "Optional theme YAML path or Vivliostyle theme name." },
+            "entries": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Ordered chapter source paths relative to the project root."
+            },
+            "toc": { "type": "boolean", "default": true, "description": "Generate toc.html navigation document for multi-entry publications." },
+            "toc_title": { "type": ["string", "null"], "description": "Heading label for generated toc.html." },
+            "output": { "type": ["string", "null"], "description": "Output filename written to vivliostyle.config.js (e.g. book.pdf)." },
+            "spread": { "type": "boolean", "default": false, "description": "Emit asymmetric :left/:right spread page margin boxes." },
+            "inline_footnotes": { "type": "boolean", "default": true, "description": "Render footnotes inline for CSS Paged Media." },
+            "sectionize": { "type": "boolean", "default": true, "description": "Wrap headings in nested <section> elements with DPUB-ARIA roles." },
+            "target_counter_pages": { "type": "boolean", "default": true, "description": "Emit target-counter() page number rules for TOC and cross-references." }
+        }
+    })
+}
+
+fn chunk_options_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "max_chars": { "type": ["integer", "null"], "minimum": 1, "description": "Maximum characters per chunk." },
+            "max_heading_level": { "type": "integer", "minimum": 1, "maximum": 6, "default": 6 },
+            "include_code_in_text": { "type": "boolean", "default": true },
+            "overlap_chars": { "type": "integer", "minimum": 0, "default": 0 },
+            "attach_referenced_footnotes": { "type": "boolean", "default": false },
+            "repeat_table_headers": { "type": "boolean", "default": false },
+            "expand_structured_fences": { "type": "boolean", "default": false },
+            "doc_id": { "type": ["string", "null"] }
+        }
+    })
+}
+
+fn ai_markdown_options_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "include_front_matter": { "type": "boolean", "default": false },
+            "expand_structured_fences": { "type": "boolean", "default": true },
+            "strip_layout_containers": { "type": "boolean", "default": true },
+            "normalize_blank_lines": { "type": "boolean", "default": true }
+        }
+    })
+}
+
+fn llms_options_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "title": { "type": "string", "default": "Documentation" },
+            "summary": { "type": ["string", "null"] },
+            "notes": { "type": ["string", "null"] },
+            "base_url": { "type": ["string", "null"] },
+            "default_section": { "type": "string", "default": "Docs" },
+            "ai_markdown": ai_markdown_options_schema()
+        }
+    })
+}
+
+fn profile_config_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "options": render_options_schema(),
+            "lint": lint_options_schema(),
+            "theme": { "type": "string" },
+            "theme_tokens_css": { "type": "string" },
+            "theme_tokens_json": { "type": "string" },
+            "theme_light": { "type": "string" },
+            "theme_dark": { "type": "string" },
+            "standalone": standalone_options_schema(),
+            "cache_dir": { "type": "string" },
+            "include_dir": { "type": "string" },
+            "vars_files": { "type": "array", "items": { "type": "string" } },
+            "chunks": chunk_options_schema(),
+            "llms": llms_options_schema()
+        }
+    })
+}
+
+fn project_config_schema() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sorane.dev/schemas/sorane-mark.toml.schema.json",
+        "title": "soraneMark Project Configuration (sorane-mark.toml)",
+        "description": "Repository or workspace defaults loaded by sorane-render, sorane-preview, and sorane-lsp.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "options": render_options_schema(),
+            "lint": lint_options_schema(),
+            "theme": { "type": "string", "description": "Default theme preset name (auto, light, dark) or relative YAML path." },
+            "theme_tokens_css": { "type": "string", "description": "Relative path to CSS design tokens accompanying theme." },
+            "theme_tokens_json": { "type": "string", "description": "Relative path to DTCG JSON design tokens accompanying theme." },
+            "theme_light": { "type": "string", "description": "Relative path to light theme YAML for dual-theme outputs." },
+            "theme_dark": { "type": "string", "description": "Relative path to dark theme YAML for dual-theme outputs." },
+            "standalone": standalone_options_schema(),
+            "cache_dir": { "type": "string", "description": "Persistent fence cache directory path." },
+            "include_dir": { "type": "string", "description": "Directory containing reusable Markdown include snippets." },
+            "vars_files": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Variable files (.yaml, .yml, .json, .toml) merged before CLI --vars."
+            },
+            "chunks": chunk_options_schema(),
+            "llms": llms_options_schema(),
+            "publication": publication_config_schema(),
+            "profiles": {
+                "type": "object",
+                "additionalProperties": profile_config_schema(),
+                "description": "Named edition/target profile overrides under [profiles.<name>]."
+            }
+        }
+    })
+}
