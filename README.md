@@ -29,12 +29,13 @@ For reusable options, single/dual themes, and custom fence extensions without pi
 Prebuilt archives for `sorane-render`, `sorane-preview`, and `sorane-lsp` (Linux, macOS, Windows) and the split `@sorane/mark` WebAssembly package are attached to tagged GitHub Releases alongside crates.io releases.
 
 ```sh
-# Render a Markdown file or batch directory (shared defaults via sorane-mark.toml)
+# Render a Markdown file, AI-ready Markdown, or batch site (shared defaults via sorane-mark.toml)
 cargo run --locked -p sorane-mark --bin sorane-render -- page.md
-cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --cache-dir .sorane-cache --jobs 4 --out-dir dist/ docs/
+cargo run --locked -p sorane-mark --bin sorane-render -- --ai-markdown page.md
+cargo run --locked -p sorane-mark --bin sorane-render -- --theme auto --standalone --highlight --md-mirrors --llms-txt --cache-dir .sorane-cache --jobs 4 --out-dir dist/ docs/
 
-# Workspace lint across links/headings, auto-fix safe issues, and optionally emit SARIF 2.1.0
-cargo run --locked -p sorane-mark --bin sorane-render -- --lint --deny-warnings docs/
+# Workspace lint across links/headings (optionally with a domain profile), auto-fix safe issues, and emit SARIF 2.1.0
+cargo run --locked -p sorane-mark --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint --fix docs/
 cargo run --locked -p sorane-mark --bin sorane-render -- --lint-sarif docs/ > results.sarif
 
@@ -51,12 +52,14 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 
 | Guide | Covers |
 | --- | --- |
+| [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全137種のフェンスブロック、AI-Ready 出力、Lint プロファイルまで網羅した日本語総合ガイド |
 | [Editions, Publication Markup, and References](docs/editions-and-publication.md) | YAML/TOML metadata, `audience`/`manual_profile`, CriticMarkup, variables, heading IDs, cross-references, citations, MyST/Obsidian/Docusaurus/Zenn syntax, prompts, diff/subtitle previews |
-| [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, security/config/OpenAPI previews, Typst, structured data previews |
+| [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra previews, Typst, structured data previews |
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader |
-| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags & batch output, `analyze`/`lint`/SARIF, `sorane-lsp` workspace navigation & code actions, chunk/resolved Markdown exports, `sorane-preview`, test corpora, releases |
-| [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `preview.md`) |
+| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles/SARIF, `sorane-lsp` workspace navigation & code actions, chunk/resolved Markdown exports, `sorane-preview`, test corpora, releases |
+| [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `preview.md`) |
+| [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |
 
 ## Feature flags

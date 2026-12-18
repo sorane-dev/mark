@@ -55,6 +55,10 @@ jobs:
           cargo test --locked -p sorane-mark --no-default-features --features standard-fences
           scripts/test-markup-commonmark.sh
           scripts/test-markup-corpora.sh
+      - name: Validate documentation and examples
+        run: |
+          cargo run --locked --bin sorane-render -- --no-config --lint --lint-profile gov-accessible --deny-warnings docs/
+          cargo run --locked --bin sorane-render -- --no-config --lint --deny-warnings docs/ README.md examples/
       - name: Verify crate package
         run: cargo package --locked -p sorane-mark --all-features
       - name: Check fuzz targets

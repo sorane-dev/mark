@@ -1,6 +1,13 @@
+---
+title: Editions, Publication Markup, and References
+description: YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
+lang: en
+section: Reference
+---
+
 # Editions, Publication Markup, and References
 
-Back to [README](../README.md).
+Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 ## Front matter metadata
 
@@ -17,7 +24,9 @@ YAML uses strict indentation and YAML 1.2 Core boolean spellings. Values such
 as `off` and `yes` stay strings, as in existing Sites settings. Metadata uses a
 single mapping. YAML aliases, duplicate keys, merges, and custom tags are
 rejected. TOML dates and times become strings in the structured result, and
-non-finite floats are rejected.
+non-finite floats are rejected. Optional presentation/index fields such as
+`title`, `description`, `section`, `llms_optional` (or `optional`), and `lang`
+drive standalone HTML headers and AI-ready `llms.txt` exports.
 
 
 ## Document editions
@@ -63,8 +72,8 @@ must apply the same selection themselves.
 
 - **Target filtering (`:::only`, `:::exclude`)**: filter blocks across outputs (such as `doc`, `slides`, `summary`, `full`, or `rag`) via `RenderOptions.targets`, CLI `--target`, `<sorane-mark targets="...">`, or front matter `targets:`. Shorthand aliases `:::slide-only`, `:::summary-only`, and `:::rag-only` are also supported, and `preserve_speaker_notes` retains `:::notes` / `:::speaker-notes`.
 - **Includes (`:::include PATH`, `{{include:PATH}}`)**: embed reusable Markdown snippets loaded via `RenderOptions.includes`, CLI `--include-dir`, or `include_dir` in `sorane-mark.toml` (front matter in included files is stripped and nesting/cycles are bounded). Workspace linting (`lint_workspace`) validates cross-file include resolution and emits `circular-include` on dependency cycles.
-- **Policy catalogs and executive sheets**: define items in `policy` / `policy-list` fences, cite them with `@policy:ID` or `policy-refs` fences across one document or an entire workspace (`duplicate-policy-id`, `unresolved-policy-ref`), and lay out 2D grids with `sheet` / `overview-sheet` / `policy-sheet`.
-- **Named `[profiles.<name>]` in `sorane-mark.toml`**: declare per-edition overrides for `options`, `lint`, `theme`, `standalone`, `cache_dir`, `include_dir`, `vars_files`, and `[chunks]`, and activate via `ProjectConfig::resolve_profile` or `--profile NAME`.
+- **Policy catalogs and executive sheets**: define items in `policy` / `policy-list` fences, cite them with `@policy:ID` or `policy-refs` fences across one document or an entire workspace (`duplicate-policy-id`, `unresolved-policy-ref`), and lay out 2D grids with `sheet` / `overview-sheet` / `policy-sheet`, plus visual `era-timeline` and `annotated-image` fences.
+- **Named `[profiles.<name>]` in `sorane-mark.toml`**: declare per-edition overrides for `options`, `lint`, `theme`, `standalone`, `cache_dir`, `include_dir`, `vars_files`, `[chunks]`, and `[llms]`, and activate via `ProjectConfig::resolve_profile` or `--profile NAME`.
 
 ### Tracked changes and comments
 

@@ -1,6 +1,13 @@
+---
+title: Themes, Design Tokens, and WebAssembly
+description: Light/dark presets, DADS/Carbon/DTCG design token integration, dual-theme output, opt-in syntax highlighting, caching hooks, and split WebAssembly loading.
+lang: en
+section: Reference
+---
+
 # Themes, Design Tokens, and WebAssembly
 
-Back to [README](../README.md).
+Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
 Standalone light and dark theme presets (`light.yaml`, `dark.yaml`), PlantUML theming, and `Theme::is_dark()` adapt diagram surfaces and foreground accents cleanly across dark and light pages.
 
@@ -11,9 +18,9 @@ Use `render_with_theme` for scoped HTML and a separate `stylesheet`. Hosts can
 select a theme using their own `design_system` mapping and load it before rendering.
 The theme CSS covers document colors, links, callouts, font families, type scale,
 and paragraph and heading spacing, and adapters theme Mermaid, charts, BPMN,
-maps, canvases, grammars, and PlantUML fences (while keeping canvas backgrounds
-transparent and respecting explicit user `skinparam` / `<style>` / `!theme`
-directives). `colors.chart` supplies colors inside chart
+maps, canvases, grammars, PlantUML, and `arazzo preview layout=diagram` fences
+(while keeping canvas backgrounds transparent and respecting explicit user
+`skinparam` / `<style>` / `!theme` directives). `colors.chart` supplies colors inside chart
 images and falls back to `colors.accents` if the chart palette is empty. Code colors
 use `colors.code_text` and `colors.code_background`.
 
@@ -103,11 +110,17 @@ document, while page chrome and webfont delivery belong to the host.
   - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
     SHA-256 key covering crate version, active feature flags, theme fingerprint,
     fence info, and source.
+- **Core Wasm AI, chunking, and lint exports**: the core Wasm module exposes
+  `export_ai_markdown_json`, `generate_llms_txt`, `chunks_json` / `chunksJson`,
+  `resolve_markdown` / `resolveMarkdown`, and `lint_json` / `lintJson`
+  (accepting `LintProfile` names via `"profile"`).
 - **Split Wasm hooks & `@sorane/mark` package**: `wasm/build.sh` produces a
   complete `@sorane/mark` ES module package (`./loader`, `./element`, `./css`, `./themes/*`).
   `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, and `fenceHtml`
   accept `{ customFence, cache }` as an optional trailing `extensions` object,
-  and `builtinThemeYaml(name)` exposes the embedded `"light"` / `"dark"` preset
+  the `specifications` module exports `themed_fence_html` so `arazzo preview layout=diagram`
+  renders with active theme colors across split Wasm builds, and
+  `builtinThemeYaml(name)` exposes the embedded `"light"` / `"dark"` preset
   YAML from Rust (`Theme::builtin_yaml`).
 - **Web Component (`<sorane-mark>`)**: import `@sorane/mark/element` to render
   Markdown in Shadow DOM with `sorane-mark.css` and `adoptedStyleSheets`
@@ -148,7 +161,7 @@ on error. `previewJson(source, format)` uses the core module.
 
 | Module | Renderers |
 | --- | --- |
-| `core` | Markdown, metadata, math, structured data previews, patches, transcripts, bibliography, raw SVG, QR, links |
+| `core` | Markdown, metadata, math, structured data previews, patches, transcripts, bibliography, raw SVG, QR, links, policy catalogs, sheets, `era-timeline`, `annotated-image` |
 | `diagrams` | Mermaid, charts, OpenTelemetry trace waterfalls, ASCII diagrams, DOT, D2, DBML, BPMN, Structurizr, C4, WaveDrom, Protobuf, GraphQL |
 | `maps` | GeoJSON, TopoJSON, GPX |
 | `calendars` | iCalendar event tables |
@@ -158,7 +171,7 @@ on error. `previewJson(source, format)` uses the core module.
 | `references` | BibTeX and CSL-JSON bibliographies |
 | `grammars` | ABNF and regular expression (`regex preview`) railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, AsyncAPI, JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, HAR / HTTP exchanges, Gherkin, SQL DDL, decision tables, DMN, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
+| `specifications` | OpenAPI, AsyncAPI, Arazzo (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSCAL, CSAF, SLSA/in-toto, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables, DMN, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for
