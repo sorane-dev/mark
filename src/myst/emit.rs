@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::collections::{HashMap, HashSet};
+
+use crate::inline::escape;
+
+use super::{
+    FIGURE, LayoutMarker, LayoutMarkerKind, MATH,
+    deflist::{DefListProbe, probe_definition_list},
+    image_url,
+    parse::*,
+};
+
+#[derive(Default)]
+pub(super) struct Output {
+    pub(super) text: String,
+    pub(super) offsets: Vec<(usize, usize, bool)>,
+    pub(super) generated_fences: HashSet<usize>,
+    pub(super) layout_markers: HashMap<usize, LayoutMarker>,
+    pub(super) tab_group_seq: usize,
+    pub(super) has_def_marker: bool,
+    pub(super) changed: bool,
+}
+
+impl Output {
+    fn push(&mut self, value: &str, offset: usize, source: bool) {
+        if !value.is_empty() {
+            self.offsets.push((self.text.len(), offset, source));
+            self.text.push_str(value);
+        }
+    }
+
+    fn ensure_marker_newline(&mut self, prefix: &str, offset: usize) {
+        if !self.text.is_empty() && !self.text.ends_with('\n') {
+            self.push("\n", offset, false);
+        }
+        self.push(&format!("{prefix}\n{prefix}"), offset, false);
+    }
+
+    fn push_layout_marker(
+        &mut self,
+        prefix: &str,
+        offset: usize,
+        html: String,
+        plain_label: Option<String>,
+    ) {
+        self.ensure_marker_newline(prefix, offset);
+        let pos = self.text.len();
+        self.layout_markers.insert(
+            pos,
+            LayoutMarker {
+                kind: LayoutMarkerKind::Html(html),
+                plain_label,
+            },
+        );
+        self.push("<!--sorane-layout-->\n", offset, false);
+        self.push(&format!("{prefix}\n"), offset, false);
+    }
+
+    fn push_dt_marker(&mut self, prefix: &str, offset: usize) {
+        self.ensure_marker_newline(prefix, offset);
+        let pos = self.text.len();
+        self.layout_markers.insert(
+            pos,
+            LayoutMarker {
+                kind: LayoutMarkerKind::DtNextParagraph,
+                plain_label: None,
+            },
+        );
+        self.push("<!--sorane-layout-->\n", offset, false);
+    }
+
+    pub(super) fn lines(&mut self, mut lines: &[Line<'_>], prefix: &str, depth: usize) {
+        while let Some((line, rest)) = lines.split_first() {
+            let Some(open) = line.marker() else {
+                if self.has_def_marker && depth < 8 {
+                    match probe_definition_list(lines) {
+                        DefListProbe::Matched(groups, consumed) => {
+                            self.changed = true;
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                "<dl class=\"sorane-dl\">\n".to_owned(),
+                                None,
+                            );
+                            for group in groups {
+                                for term in group.terms {
+                                    self.push_dt_marker(prefix, term.offset);
+                                    self.push(prefix, term.offset, false);
+                                    self.push(term.text, term.offset, true);
+                                    if !term.text.ends_with('\n') {
+                                        self.push("\n", term.offset, false);
+                                    }
+                                    self.push(&format!("{prefix}\n"), term.offset, false);
+                                }
+                                for dd_lines in group.defs {
+                                    let dd_start =
+                                        dd_lines.first().map_or(line.offset, |l| l.offset);
+                                    let dd_end = dd_lines.last().map_or(dd_start, |l| l.offset);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        dd_start,
+                                        "<dd>\n".to_owned(),
+                                        None,
+                                    );
+                                    self.lines(&dd_lines, prefix, depth + 1);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        dd_end,
+                                        "</dd>\n".to_owned(),
+                                        None,
+                                    );
+                                }
+                            }
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                "</dl>\n".to_owned(),
+                                None,
+                            );
+                            lines = &lines[consumed..];
+                            continue;
+                        }
+                        DefListProbe::NoMatch(skip) => {
+                            for plain in &lines[..skip] {
+                                self.push(prefix, plain.offset, false);
+                                self.push(plain.text, plain.offset, true);
+                            }
+                            lines = &lines[skip..];
+                            continue;
+                        }
+                    }
+                }
+                self.push(prefix, line.offset, false);
+                self.push(line.text, line.offset, true);
+                lines = rest;
+                continue;
+            };
+            let parsed = directive(&open);
+            if open.marker == b':' && parsed.is_none() {
+                self.push(prefix, line.offset, false);
+                self.push(line.text, line.offset, true);
+                lines = rest;
+                continue;
+            }
+            let close = closing(rest, &open);
+            let block_len = close.map_or(rest.len(), |end| end + 1);
+            if let Some((kind, argument)) = parsed
+                && let Some(end) = close
+                && depth < 8
+            {
+                let body = &rest[..end];
+                let last = rest[end].offset;
+                match kind {
+                    "note" | "tip" | "important" | "warning" | "caution" | "hint" | "attention"
+                    | "details" => {
+                        self.changed = true;
+                        let fold = if kind == "details" { "-" } else { "" };
+                        let in_header = open.info.starts_with('{') || kind == "details";
+                        let header = if in_header { argument } else { "" };
+                        self.push(
+                            &format!(
+                                "{prefix}\n{prefix}> [!{}]{fold} {header}\n{prefix}>\n",
+                                kind.to_ascii_uppercase()
+                            ),
+                            line.offset,
+                            false,
+                        );
+                        // Docs shows the alert kind followed by the optional
+                        // bold title, which can itself contain inline Markdown.
+                        if !in_header && !argument.is_empty() {
+                            self.push(&format!("{prefix}> **"), line.offset, false);
+                            self.push(
+                                argument,
+                                line.offset + line.text.rfind(argument).unwrap(),
+                                true,
+                            );
+                            self.push("**\n", line.offset, false);
+                        }
+                        self.lines(body, &format!("{prefix}> "), depth + 1);
+                        self.push(&format!("{prefix}\n"), last, false);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "tabs" => {
+                        if let Some(raw_tabs) = parse_colon_children(body, "tab") {
+                            let mut parsed_tabs = Vec::with_capacity(raw_tabs.len());
+                            let mut valid = true;
+                            for (idx, (tail, tab_body)) in raw_tabs.into_iter().enumerate() {
+                                let Some((raw_label, active)) = parse_tab_header(tail) else {
+                                    valid = false;
+                                    break;
+                                };
+                                let label = if raw_label.is_empty() {
+                                    format!("Tab {}", idx + 1)
+                                } else {
+                                    raw_label
+                                };
+                                parsed_tabs.push((label, active, tab_body));
+                            }
+                            if valid {
+                                self.changed = true;
+                                let active_idx = parsed_tabs
+                                    .iter()
+                                    .position(|(_, active, _)| *active)
+                                    .unwrap_or(0);
+                                let mut hash = 0x811c_9dc5_u32;
+                                let mut feed = |bytes: &[u8]| {
+                                    for &b in bytes {
+                                        hash ^= u32::from(b);
+                                        hash = hash.wrapping_mul(0x0100_0193);
+                                    }
+                                };
+                                feed(&parsed_tabs.len().to_le_bytes());
+                                for (label, _, _) in &parsed_tabs {
+                                    feed(label.as_bytes());
+                                    feed(&[0xff]);
+                                }
+                                self.tab_group_seq += 1;
+                                let group =
+                                    format!("sorane-tabs-{}-{hash:08x}", self.tab_group_seq);
+                                self.push_layout_marker(
+                                    prefix,
+                                    line.offset,
+                                    "<div class=\"sorane-tabs\">\n".to_owned(),
+                                    None,
+                                );
+                                for (idx, (label, _, tab_body)) in
+                                    parsed_tabs.into_iter().enumerate()
+                                {
+                                    let checked = if idx == active_idx { " checked" } else { "" };
+                                    let esc_label = escape(&label);
+                                    let open_html = format!(
+                                        "<input class=\"sorane-tab-input\" type=\"radio\" name=\"{group}\" id=\"{group}-{idx}\"{checked}>\n<label class=\"sorane-tab-label\" for=\"{group}-{idx}\">{esc_label}</label>\n<div class=\"sorane-tab-panel\">\n<p class=\"sorane-tab-print-title\" aria-hidden=\"true\">{esc_label}</p>\n"
+                                    );
+                                    self.push_layout_marker(
+                                        prefix,
+                                        line.offset,
+                                        open_html,
+                                        Some(label),
+                                    );
+                                    self.lines(tab_body, prefix, depth + 1);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        last,
+                                        "</div>\n".to_owned(),
+                                        None,
+                                    );
+                                }
+                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                lines = &rest[block_len..];
+                                continue;
+                            }
+                        }
+                    }
+                    "steps" => {
+                        self.changed = true;
+                        let (open_html, plain_label) = if argument.is_empty() {
+                            ("<div class=\"sorane-steps\">\n".to_owned(), None)
+                        } else {
+                            (
+                                format!(
+                                    "<div class=\"sorane-steps\">\n<p class=\"sorane-steps-title\">{}</p>\n",
+                                    escape(argument)
+                                ),
+                                Some(argument.to_owned()),
+                            )
+                        };
+                        self.push_layout_marker(prefix, line.offset, open_html, plain_label);
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "columns" => {
+                        if let Some((explicit_cols, ratio, align)) = parse_columns_attrs(argument) {
+                            let columns = parse_colon_children(body, "column")
+                                .filter(|children| children.iter().all(|(tail, _)| tail.is_empty()))
+                                .map(|children| {
+                                    children.into_iter().map(|(_, col)| col).collect::<Vec<_>>()
+                                })
+                                .or_else(|| split_columnbreaks(body));
+                            if let Some(columns) = columns {
+                                self.changed = true;
+                                let count =
+                                    explicit_cols.unwrap_or_else(|| columns.len().clamp(2, 4));
+                                let ratio_attr = ratio
+                                    .map_or_else(String::new, |r| format!(" data-ratio=\"{r}\""));
+                                let align_attr = align
+                                    .map_or_else(String::new, |a| format!(" data-align=\"{a}\""));
+                                self.push_layout_marker(
+                                    prefix,
+                                    line.offset,
+                                    format!(
+                                        "<div class=\"sorane-columns\" data-columns=\"{count}\"{ratio_attr}{align_attr}>\n"
+                                    ),
+                                    None,
+                                );
+                                for col_body in columns {
+                                    self.push_layout_marker(
+                                        prefix,
+                                        line.offset,
+                                        "<div class=\"sorane-column\">\n".to_owned(),
+                                        None,
+                                    );
+                                    self.lines(col_body, prefix, depth + 1);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        last,
+                                        "</div>\n".to_owned(),
+                                        None,
+                                    );
+                                }
+                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                lines = &rest[block_len..];
+                                continue;
+                            }
+                        }
+                    }
+                    "cards" => {
+                        if let Some(explicit_cols) = parse_cards_attrs(argument)
+                            && let Some(raw_cards) = parse_colon_children(body, "card")
+                        {
+                            let mut parsed_cards = Vec::with_capacity(raw_cards.len());
+                            let mut valid = true;
+                            for (tail, card_body) in raw_cards {
+                                let Some(title) = parse_bracket_or_plain_title(tail) else {
+                                    valid = false;
+                                    break;
+                                };
+                                parsed_cards.push((title, card_body));
+                            }
+                            if valid {
+                                self.changed = true;
+                                let cols_attr = explicit_cols
+                                    .map_or_else(String::new, |n| format!(" data-columns=\"{n}\""));
+                                self.push_layout_marker(
+                                    prefix,
+                                    line.offset,
+                                    format!("<div class=\"sorane-cards\"{cols_attr}>\n"),
+                                    None,
+                                );
+                                for (title, card_body) in parsed_cards {
+                                    let (open_html, plain_label) = if title.is_empty() {
+                                        ("<article class=\"sorane-card\">\n".to_owned(), None)
+                                    } else {
+                                        (
+                                            format!(
+                                                "<article class=\"sorane-card\">\n<p class=\"sorane-card-title\">{}</p>\n",
+                                                escape(title)
+                                            ),
+                                            Some(title.to_owned()),
+                                        )
+                                    };
+                                    self.push_layout_marker(
+                                        prefix,
+                                        line.offset,
+                                        open_html,
+                                        plain_label,
+                                    );
+                                    self.lines(card_body, prefix, depth + 1);
+                                    self.push_layout_marker(
+                                        prefix,
+                                        last,
+                                        "</article>\n".to_owned(),
+                                        None,
+                                    );
+                                }
+                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                lines = &rest[block_len..];
+                                continue;
+                            }
+                        }
+                    }
+                    "lead" => {
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            "<div class=\"sorane-lead\">\n".to_owned(),
+                            None,
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "center" => {
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            "<div class=\"sorane-align sorane-align-center\">\n".to_owned(),
+                            None,
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "align" => {
+                        let align = match argument.to_ascii_lowercase().as_str() {
+                            "left" => Some("left"),
+                            "center" => Some("center"),
+                            "right" => Some("right"),
+                            _ => None,
+                        };
+                        if let Some(align) = align {
+                            self.changed = true;
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                format!("<div class=\"sorane-align sorane-align-{align}\">\n"),
+                                None,
+                            );
+                            self.lines(body, prefix, depth + 1);
+                            self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                            lines = &rest[block_len..];
+                            continue;
+                        }
+                    }
+                    "figure" | "math"
+                        if (kind == "figure" && image_url(argument))
+                            || (kind == "math" && argument.is_empty()) =>
+                    {
+                        self.changed = true;
+                        let fence_size = body
+                            .iter()
+                            .filter_map(|line| fence(line.text))
+                            .filter(|fence| fence.marker == b'~')
+                            .map(|fence| fence.width)
+                            .max()
+                            .unwrap_or(2)
+                            + 1;
+                        let delimiter = "~".repeat(fence_size);
+                        let language = if kind == "figure" { FIGURE } else { MATH };
+                        self.push(&format!("{prefix}\n{prefix}"), line.offset, false);
+                        self.generated_fences.insert(self.text.len());
+                        self.push(&format!("{delimiter}{language}\n"), line.offset, false);
+                        if kind == "figure" {
+                            self.push(&format!("{prefix}:src: {argument}\n"), line.offset, false);
+                        }
+                        for line in body {
+                            self.push(prefix, line.offset, false);
+                            self.push(line.text, line.offset, true);
+                        }
+                        self.push(&format!("{prefix}{delimiter}\n{prefix}\n"), last, false);
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            // Ordinary fences and unknown directives keep their contents literal.
+            for line in &lines[..=block_len] {
+                self.push(prefix, line.offset, false);
+                self.push(line.text, line.offset, true);
+            }
+            lines = &rest[block_len..];
+        }
+    }
+}
