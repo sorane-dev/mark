@@ -168,7 +168,7 @@ pub fn entity_prefix_for_kind(kind: &str) -> &'static str {
         "decision" => "decision",
         "adr" => "adr",
         "test-vector" | "test" | "scenario" => "test",
-        "screen" => "screen",
+        "screen" | "form" => "screen",
         "threat" | "vulnerability" | "finding" => "threat",
         "model" => "model",
         "dataset" | "dataset-table" => "dataset",
@@ -648,6 +648,131 @@ pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<Ext
                                 pol.effect, pol.principal, pol.action, pol.resource
                             )),
                             references: pol.references,
+                        });
+                    }
+                }
+            }
+        }
+        "form-spec" | "application-form" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && let Some(id) = str_field(&val, &["id"])
+            {
+                let label = str_field(&val, &["title", "name"]).or_else(|| Some(id.clone()));
+                let references = str_list_field(&val, &["basis", "legal_basis", "refs"]);
+                entities.push(ExtractedEntity {
+                    kind: "form".into(),
+                    anchor: Some(entity_anchor_id("form", &id)),
+                    id,
+                    label,
+                    references,
+                });
+            }
+        }
+        "dcat" | "dcat-ap" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && val.is_object()
+            {
+                let datasets: Vec<&Value> = val
+                    .get("datasets")
+                    .and_then(Value::as_array)
+                    .filter(|a| !a.is_empty())
+                    .or_else(|| {
+                        val.get("dcat:dataset")
+                            .and_then(Value::as_array)
+                            .filter(|a| !a.is_empty())
+                    })
+                    .map(|arr| arr.iter().collect())
+                    .unwrap_or_else(|| vec![&val]);
+                for (idx, ds) in datasets.iter().enumerate() {
+                    let id = str_field(ds, &["id", "@id", "identifier", "dct:identifier"])
+                        .unwrap_or_else(|| format!("dataset-{}", idx + 1));
+                    let label =
+                        str_field(ds, &["title", "dct:title", "name"]).or_else(|| Some(id.clone()));
+                    let references =
+                        str_list_field(ds, &["conformsTo", "dct:conformsTo", "basis", "refs"]);
+                    entities.push(ExtractedEntity {
+                        kind: "dataset".into(),
+                        anchor: Some(entity_anchor_id("dataset", &id)),
+                        id,
+                        label,
+                        references,
+                    });
+                }
+            }
+        }
+        "dpia" | "pia" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                if let Some(risks) = val.get("risks").and_then(Value::as_array) {
+                    for (idx, risk) in risks.iter().enumerate() {
+                        let id =
+                            str_field(risk, &["id"]).unwrap_or_else(|| format!("risk-{}", idx + 1));
+                        let label = str_field(risk, &["title", "description", "name"]);
+                        let references = str_list_field(risk, &["refs", "basis"]);
+                        entities.push(ExtractedEntity {
+                            kind: "threat".into(),
+                            anchor: Some(entity_anchor_id("threat", &id)),
+                            id,
+                            label,
+                            references,
+                        });
+                    }
+                }
+                let ctrls = val
+                    .get("controls")
+                    .and_then(Value::as_array)
+                    .filter(|a| !a.is_empty())
+                    .or_else(|| val.get("mitigations").and_then(Value::as_array));
+                if let Some(ctrls) = ctrls {
+                    for (idx, ctrl) in ctrls.iter().enumerate() {
+                        let id =
+                            str_field(ctrl, &["id"]).unwrap_or_else(|| format!("ctrl-{}", idx + 1));
+                        let label = str_field(ctrl, &["title", "name", "description"]);
+                        let references = str_list_field(ctrl, &["refs", "basis"]);
+                        entities.push(ExtractedEntity {
+                            kind: "control".into(),
+                            anchor: Some(entity_anchor_id("control", &id)),
+                            id,
+                            label,
+                            references,
+                        });
+                    }
+                }
+            }
+        }
+        "ocds" | "open-contracting" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && val.is_object()
+            {
+                let releases: Vec<&Value> = val
+                    .get("releases")
+                    .and_then(Value::as_array)
+                    .filter(|a| !a.is_empty())
+                    .map(|arr| arr.iter().collect())
+                    .unwrap_or_else(|| {
+                        if val.get("ocid").is_some()
+                            || val.get("tender").is_some()
+                            || val.get("awards").is_some()
+                            || val.get("contracts").is_some()
+                        {
+                            vec![&val]
+                        } else {
+                            Vec::new()
+                        }
+                    });
+                let mut seen = std::collections::BTreeSet::new();
+                for rel in releases {
+                    if let Some(ocid) = str_field(rel, &["ocid"])
+                        && seen.insert(ocid.clone())
+                    {
+                        let label = rel
+                            .get("tender")
+                            .and_then(|t| str_field(t, &["title", "id"]));
+                        entities.push(ExtractedEntity {
+                            kind: "reference".into(),
+                            anchor: Some(entity_anchor_id("reference", &ocid)),
+                            id: ocid,
+                            label,
+                            references: Vec::new(),
                         });
                     }
                 }

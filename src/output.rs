@@ -11,18 +11,32 @@ use crate::{
 
 const STANDALONE_LAYOUT_CSS: &str = "\
 body { margin: 0; background: #fff; color: #1a1a1a; font-family: system-ui, -apple-system, sans-serif; }
+.sorane-skip-link { position: absolute; left: -9999px; top: 0; z-index: 1000; padding: .5rem 1rem; background: #0b57d0; color: #fff; text-decoration: none; border-radius: 0 0 .375rem 0; }
+.sorane-skip-link:focus { position: fixed; left: 0; top: 0; }
 .sorane-document { box-sizing: border-box; max-inline-size: 52rem; margin: 0 auto; padding: 2rem 1.25rem; line-height: 1.7; }
 ";
 
 const STANDALONE_PRINT_CSS: &str = "\
 @media print {
-  @page { margin: 18mm 16mm; }
+  @page {
+    margin: 18mm 16mm;
+    @top-left { content: string(doc-title); font-size: 9pt; color: #555; }
+    @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }
+  }
+  @page :first {
+    @top-left { content: none; }
+  }
   body { background: #fff; color: #000; }
+  .sorane-skip-link { display: none; }
   .sorane-document { max-inline-size: none; padding: 0; margin: 0; }
+  h1 { string-set: doc-title content(text); }
   h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
+  p, li { orphans: 3; widows: 3; }
   figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }
+  .sorane-requirement, .sorane-policy-card, .spec-preview { break-inside: avoid; page-break-inside: avoid; }
   thead { display: table-header-group; }
   tr, img { break-inside: avoid; page-break-inside: avoid; }
+  a[href^=\"http\"]:not(.sorane-link-card)::after { content: \" (\" attr(href) \")\"; font-size: 85%; color: #444; word-break: break-all; }
   .sorane-tabs { display: block; border: 0; }
   .sorane-tab-label { display: none; }
   .sorane-tab-panel { display: block; border: 1px solid var(--sorane-rule); border-radius: var(--sorane-radius); margin-block-end: .65rem; }
@@ -350,12 +364,51 @@ pub(crate) fn standalone_html_parts(
         String::new()
     };
 
+    let mut meta_tags = format!(
+        "<meta name=\"dcterms.language\" content=\"{}\">\n",
+        escape(lang)
+    );
+    if let Some(meta) = metadata {
+        for (src_key, meta_name) in [
+            ("description", "description"),
+            ("summary", "description"),
+            ("author", "author"),
+            ("date", "dcterms.issued"),
+            ("issued", "dcterms.issued"),
+            ("updated", "dcterms.modified"),
+            ("modified", "dcterms.modified"),
+        ] {
+            if let Some(val) = meta
+                .values
+                .get(src_key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let marker = format!("name=\"{meta_name}\"");
+                if !meta_tags.contains(&marker) {
+                    meta_tags.push_str(&format!(
+                        "<meta name=\"{meta_name}\" content=\"{}\">\n",
+                        escape(val)
+                    ));
+                }
+            }
+        }
+    }
+    let skip_label = if lang.to_ascii_lowercase().starts_with("ja") {
+        "本文へスキップ"
+    } else {
+        "Skip to main content"
+    };
+
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n{}<style>\n{}</style>\n</head>\n<body>\n<main class=\"sorane-document\">\n{}</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{}<title>{}</title>\n{}<style>\n{}</style>\n</head>\n<body>\n<a class=\"sorane-skip-link\" href=\"#sorane-main-content\">{}</a>\n<main class=\"sorane-document\">\n<div id=\"sorane-main-content\" tabindex=\"-1\"></div>\n{}</main>\n</body>\n</html>\n",
         escape(lang),
+        meta_tags,
         escape(title),
         json_ld_scripts,
         css,
+        skip_label,
         html
     )
 }
