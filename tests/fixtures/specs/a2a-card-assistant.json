@@ -1,0 +1,50 @@
+{
+  "name": "Sorane Policy Assistant",
+  "description": "Autonomous compliance and technical documentation review agent.",
+  "url": "https://agents.example.org/a2a/policy-assistant",
+  "version": "1.2.0",
+  "protocolVersion": "0.3.0",
+  "provider": {
+    "organization": "Sorane Platform Team",
+    "url": "https://example.org"
+  },
+  "documentationUrl": "https://docs.example.org/agents/policy-assistant",
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": false,
+    "stateTransitionHistory": true
+  },
+  "securitySchemes": {
+    "oauth2": {
+      "type": "oauth2",
+      "description": "OAuth 2.1 client credentials flow for agent invocations"
+    }
+  },
+  "security": [
+    {
+      "oauth2": ["a2a.read", "a2a.task.submit"]
+    }
+  ],
+  "defaultInputModes": ["text/plain", "application/json"],
+  "defaultOutputModes": ["text/markdown", "application/json"],
+  "skills": [
+    {
+      "id": "review-compliance",
+      "name": "Review Compliance Spec",
+      "description": "Checks OSCAL, CSAF, and SLSA provenance blocks against release baselines.",
+      "tags": ["compliance", "security", "audit"],
+      "examples": [
+        "Verify SLSA provenance and VEX statements in release-notes.md"
+      ]
+    },
+    {
+      "id": "summarize-adr",
+      "name": "Summarize MADR Decision",
+      "description": "Extracts decision outcome and operational consequences from ADR records.",
+      "tags": ["architecture", "madr"],
+      "examples": [
+        "Summarize consequences for ADR-0014"
+      ]
+    }
+  ]
+}

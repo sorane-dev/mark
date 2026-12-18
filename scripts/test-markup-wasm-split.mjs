@@ -170,6 +170,26 @@ const phaseBSource = [
   "arazzo: '1.0.1'\ninfo:\n  title: Mini Flow\n  version: '1.0'\nsourceDescriptions:\n  - name: api\n    url: https://example.org/openapi.json\nworkflows:\n  - workflowId: ping\n    steps:\n      - stepId: s1\n        operationId: api.getHealth",
   "```",
   "",
+  "```openslo preview",
+  "apiVersion: openslo/v1\nkind: SLO\nmetadata:\n  name: api-availability\nspec:\n  service: api\n  indicator:\n    metadata:\n      name: good-requests\n  objectives:\n    - displayName: 99.9% availability\n      target: 0.999",
+  "```",
+  "",
+  "```cloudevents preview",
+  '{"specversion":"1.0","type":"org.example.order.created","source":"/orders","id":"evt-1","subject":"ord-1"}',
+  "```",
+  "",
+  "```a2a-card preview",
+  '{"name":"Helper Agent","url":"https://agent.example.org","version":"1.0.0","capabilities":{"streaming":true},"skills":[{"id":"summarize","name":"Summarize","description":"Summarizes docs"}]}',
+  "```",
+  "",
+  "```mcp-tools preview",
+  '{"server":{"name":"docs-mcp","version":"1.0.0"},"tools":[{"name":"search_docs","description":"Search documentation","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}',
+  "```",
+  "",
+  "```aibom preview",
+  '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"name":"sorane-embed-v1","type":"machine-learning-model","version":"1.0"}},"components":[{"type":"machine-learning-model","name":"sorane-embed-v1","version":"1.0","licenses":[{"license":{"id":"Apache-2.0"}}],"modelCard":{"modelParameters":{"task":"Embedding"}}}]}',
+  "```",
+  "",
   "```har preview",
   '{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"https://example.org/"},"response":{"status":200,"statusText":"OK"}}]}}',
   "```",
@@ -196,7 +216,12 @@ const phaseBSource = [
   "```",
   "",
 ].join("\n");
-assertDocument(await loader.renderJson(phaseBSource, options), nativeJson(phaseBSource), "Node Phase B blocks");
+const phaseBRendered = await loader.renderJson(phaseBSource, options);
+assertDocument(phaseBRendered, nativeJson(phaseBSource), "Node Phase B blocks");
+const phaseBHtml = JSON.parse(phaseBRendered).html;
+for (const marker of ["api-availability", "org.example.order.created", "Helper Agent", "search_docs", "sorane-embed-v1"]) {
+  assert.ok(phaseBHtml.includes(marker), `Phase B HTML missing rendered marker: ${marker}`);
+}
 const nativePhaseBThemed = nativeJson(phaseBSource, themeArgs);
 const phaseBThemed = await loader.renderThemedJson(phaseBSource, themeYaml, themeTokens, options);
 assertDocument(phaseBThemed, nativePhaseBThemed, "Node themed Phase B and diagrams");

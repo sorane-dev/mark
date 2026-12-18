@@ -19,7 +19,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let ns_filter = attribute(attrs, "namespace");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Kubernetes manifests".into());
 
-    let (raw_docs, src_lang) = parse_manifests_input(source)?;
+    let (raw_docs, src_lang) = super::parse_yaml_or_json_docs(source, 256)?;
     let manifests = flatten_manifests(raw_docs)?;
     if manifests.is_empty() {
         return Err("expected at least one Kubernetes manifest object".into());
@@ -167,22 +167,6 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     Ok(spec_layout
         .view(&title, source, src_lang, "k8s")
         .render(&overview, &sections))
-}
-
-fn parse_manifests_input(source: &str) -> Result<(Vec<Value>, &'static str), String> {
-    if source.trim_start().starts_with(['{', '['])
-        && let Ok(parsed) = serde_json::from_str::<Value>(source)
-    {
-        let docs = match parsed {
-            Value::Array(arr) => arr,
-            Value::Null => Vec::new(),
-            other => vec![other],
-        };
-        return Ok((docs, "json"));
-    }
-    let docs = crate::metadata::parse_yaml_documents::<Value>(source, 256)
-        .map_err(|error| error.to_string())?;
-    Ok((docs, "yaml"))
 }
 
 fn flatten_manifests(docs: Vec<Value>) -> Result<Vec<Value>, String> {

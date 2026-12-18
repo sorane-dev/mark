@@ -21,7 +21,7 @@ use sorane_mark::{LintOptions, RenderOptions};
 use crate::cli_support;
 use server::Server;
 
-const USAGE: &str = "Usage: sorane-lsp [--config FILE | --no-config] [--profile NAME] [--options FILE] [--lint-config FILE] [--target T] [--vars FILE] [--include-dir DIR]";
+const USAGE: &str = "Usage: sorane-lsp [--config FILE | --no-config] [--profile NAME] [--options FILE] [--lint-config FILE] [--lint-profile NAME] [--target T] [--vars FILE] [--include-dir DIR]";
 
 pub(crate) fn main() -> ExitCode {
     match run() {
@@ -43,6 +43,7 @@ fn run() -> cli_support::CliResult<ExitCode> {
     let mut include_dir: Option<std::path::PathBuf> = None;
     let mut cli_render_options: Option<RenderOptions> = None;
     let mut lint_options: Option<LintOptions> = None;
+    let mut cli_lint_profile: Option<sorane_mark::LintProfile> = None;
 
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -87,6 +88,18 @@ fn run() -> cli_support::CliResult<ExitCode> {
             Some("--lint-config") => {
                 let file = args.next().ok_or("--lint-config requires a file")?;
                 lint_options = Some(serde_json::from_str(&fs::read_to_string(file)?)?);
+            }
+            Some("--lint-profile") => {
+                let raw = args.next().ok_or(
+                    "--lint-profile requires a profile name (gov-accessible, agent-skill, madr)",
+                )?;
+                let name = raw.to_str().ok_or("--lint-profile must be UTF-8")?;
+                cli_lint_profile =
+                    Some(sorane_mark::LintProfile::from_name(name).ok_or_else(|| {
+                        format!(
+                            "unknown --lint-profile {name:?} (expected gov-accessible, agent-skill, or madr)"
+                        )
+                    })?);
             }
             Some(flag) => {
                 return Err(format!("unexpected argument {flag}\n{USAGE}").into());
@@ -139,9 +152,12 @@ fn run() -> cli_support::CliResult<ExitCode> {
         )?;
     }
     let has_cli_lint_config = lint_options.is_some();
-    let lint_options = lint_options
+    let mut lint_options = lint_options
         .or_else(|| loaded.as_ref().and_then(|c| c.config.lint.clone()))
         .unwrap_or_default();
+    if let Some(lint_profile) = cli_lint_profile {
+        lint_options.profile = Some(lint_profile);
+    }
 
     let startup = server::StartupConfig {
         allow_workspace_config: loaded.is_none() && config_file.is_none() && !no_config,
@@ -151,6 +167,7 @@ fn run() -> cli_support::CliResult<ExitCode> {
         cli_vars_files: vars_files,
         has_cli_include_dir,
         has_cli_lint_config,
+        cli_lint_profile,
     };
 
     let stdin = io::stdin();

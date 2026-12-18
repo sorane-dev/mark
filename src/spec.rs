@@ -12,11 +12,14 @@ use crate::disclosure::{
 use crate::fence::uint_attr;
 pub(super) use crate::fence::{attribute, nonempty_attr, table};
 
+mod a2a_card;
+mod aibom;
 mod akoma_ntoso;
 mod amendment;
 mod arazzo;
 mod asyncapi;
 mod catalog;
+mod cloudevents;
 mod config;
 mod cron;
 mod csaf;
@@ -36,9 +39,11 @@ mod json_patch;
 mod jwt;
 mod k8s;
 mod law;
+mod mcp_tools;
 mod metrics;
 mod nginx;
 mod openapi;
+mod openslo;
 mod oscal;
 mod robots;
 mod sarif;
@@ -280,6 +285,11 @@ pub(crate) fn render(
         "csvw" => csvw::render(source, attrs),
         "json-ld" | "jsonld" => json_ld::render(source, attrs),
         "arazzo" => arazzo::render(source, language, attrs, theme),
+        "openslo" => openslo::render(source, attrs),
+        "cloudevents" | "cloudevent" => cloudevents::render(source, attrs),
+        "a2a-card" | "agent-card" => a2a_card::render(source, attrs),
+        "mcp-tools" | "mcp" => mcp_tools::render(source, attrs),
+        "aibom" | "ml-bom" => aibom::render(source, attrs),
         "har" => har::render(source, attrs, false),
         "http-exchange" => har::render(source, attrs, true),
         "jwt" => jwt::render_jwt(source, attrs),
@@ -331,6 +341,11 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         "csvw" => csvw::summarize_plain_text(source),
         "json-ld" | "jsonld" => json_ld::summarize_plain_text(source),
         "arazzo" => arazzo::summarize_plain_text(source),
+        "openslo" => openslo::summarize_plain_text(source),
+        "cloudevents" | "cloudevent" => cloudevents::summarize_plain_text(source),
+        "a2a-card" | "agent-card" => a2a_card::summarize_plain_text(source),
+        "mcp-tools" | "mcp" => mcp_tools::summarize_plain_text(source),
+        "aibom" | "ml-bom" => aibom::summarize_plain_text(source),
         _ => None,
     }
 }
@@ -970,4 +985,23 @@ pub(super) fn lang_map_text(value: &Value) -> String {
         }
         _ => repr(value),
     }
+}
+
+pub(super) fn parse_yaml_or_json_docs(
+    source: &str,
+    max_docs: usize,
+) -> Result<(Vec<Value>, &'static str), String> {
+    if source.trim_start().starts_with(['{', '['])
+        && let Ok(parsed) = serde_json::from_str::<Value>(source)
+    {
+        let docs = match parsed {
+            Value::Array(arr) => arr,
+            Value::Null => Vec::new(),
+            other => vec![other],
+        };
+        return Ok((docs, "json"));
+    }
+    let docs = crate::metadata::parse_yaml_documents::<Value>(source, max_docs)
+        .map_err(|error| error.to_string())?;
+    Ok((docs, "yaml"))
 }

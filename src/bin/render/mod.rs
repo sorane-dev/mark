@@ -138,10 +138,13 @@ fn run() -> CliResult<ExitCode> {
     if args.fences_json && theme.is_dual() {
         return Err("--fences-json does not support dual themes".into());
     }
-    let lint_options: LintOptions = match &args.lint_config {
+    let mut lint_options: LintOptions = match &args.lint_config {
         Some(file) => serde_json::from_str(&fs::read_to_string(file)?)?,
         None => cfg_ref.and_then(|c| c.lint.clone()).unwrap_or_default(),
     };
+    if let Some(profile) = args.lint_profile {
+        lint_options.profile = Some(profile);
+    }
 
     let effective_jobs = args
         .jobs

@@ -50,6 +50,7 @@ pub(super) struct CliArgs {
     pub(super) fix_mode: bool,
     pub(super) deny_warnings: bool,
     pub(super) lint_config: Option<OsString>,
+    pub(super) lint_profile: Option<sorane_mark::LintProfile>,
     pub(super) trace_targets: Option<OsString>,
     pub(super) format: Option<PreviewFormat>,
     pub(super) cli_options: Option<RenderOptions>,
@@ -190,9 +191,11 @@ impl CliArgs {
                     .into(),
             );
         }
-        if (self.lint_config.is_some() || self.deny_warnings) && !linting {
+        if (self.lint_config.is_some() || self.lint_profile.is_some() || self.deny_warnings)
+            && !linting
+        {
             return Err(
-                "--lint-config and --deny-warnings require --lint or --lint-json (or --lint-sarif)"
+                "--lint-config, --lint-profile, and --deny-warnings require --lint or --lint-json (or --lint-sarif)"
                     .into(),
             );
         }
@@ -470,7 +473,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--highlight] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]"
     );
 }
 
@@ -512,6 +515,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut fix_mode = false;
     let mut deny_warnings = false;
     let mut lint_config = None;
+    let mut lint_profile: Option<sorane_mark::LintProfile> = None;
     let mut trace_targets = None;
     let mut format = None;
     let mut cli_options: Option<RenderOptions> = None;
@@ -658,6 +662,18 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--lint-config") => {
                 lint_config = Some(args.next().ok_or("--lint-config requires a file")?);
             }
+            Some("--lint-profile") => {
+                let raw = args.next().ok_or(
+                    "--lint-profile requires a profile name (gov-accessible, agent-skill, madr)",
+                )?;
+                let name = raw.to_str().ok_or("--lint-profile must be UTF-8")?;
+                lint_profile =
+                    Some(sorane_mark::LintProfile::from_name(name).ok_or_else(|| {
+                        format!(
+                            "unknown --lint-profile {name:?} (expected gov-accessible, agent-skill, or madr)"
+                        )
+                    })?);
+            }
             Some("--out-dir") => {
                 out_dir = Some(PathBuf::from(
                     args.next().ok_or("--out-dir requires a directory")?,
@@ -750,6 +766,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         fix_mode,
         deny_warnings,
         lint_config,
+        lint_profile,
         trace_targets,
         format,
         cli_options,

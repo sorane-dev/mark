@@ -31,6 +31,7 @@ pub(crate) struct StartupConfig {
     pub(crate) cli_vars_files: Vec<PathBuf>,
     pub(crate) has_cli_include_dir: bool,
     pub(crate) has_cli_lint_config: bool,
+    pub(crate) cli_lint_profile: Option<sorane_mark::LintProfile>,
 }
 
 pub(crate) struct Server {
@@ -127,6 +128,9 @@ impl Server {
             && let Some(lint_cfg) = loaded.config.lint
         {
             self.lint_options = lint_cfg;
+        }
+        if let Some(profile) = self.startup.cli_lint_profile {
+            self.lint_options.profile = Some(profile);
         }
     }
 
@@ -580,6 +584,8 @@ impl Server {
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
         struct LintOptionsPatch {
+            #[serde(deserialize_with = "deserialize_some_option")]
+            profile: Option<Option<sorane_mark::LintProfile>>,
             rules: Option<BTreeMap<String, sorane_mark::RuleLevel>>,
             include_render_diagnostics: Option<bool>,
             check_fences: Option<bool>,
@@ -639,6 +645,9 @@ impl Server {
                     }
                 }
                 if let Some(lint_patch) = settings.lint {
+                    if let Some(profile) = lint_patch.profile {
+                        self.lint_options.profile = profile;
+                    }
                     if let Some(rules) = lint_patch.rules {
                         self.lint_options.rules.extend(rules);
                     }

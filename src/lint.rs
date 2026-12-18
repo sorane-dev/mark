@@ -110,10 +110,51 @@ pub enum RuleLevel {
     Error,
 }
 
+/// Built-in preset lint profile for specialized documentation domains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LintProfile {
+    /// Strict accessibility and structural rules for public government documents.
+    GovAccessible,
+    /// Metadata and hygiene rules for `SKILL.md` agent skill instructions.
+    AgentSkill,
+    /// Architecture Decision Record (MADR) structure and status rules.
+    Madr,
+}
+
+impl LintProfile {
+    /// Parse a preset lint profile name (`gov-accessible`, `agent-skill`, or `madr`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "gov-accessible" | "gov" => Some(Self::GovAccessible),
+            "agent-skill" | "skill" => Some(Self::AgentSkill),
+            "madr" | "adr" => Some(Self::Madr),
+            _ => None,
+        }
+    }
+
+    /// Return the canonical CLI/config name for this profile.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GovAccessible => "gov-accessible",
+            Self::AgentSkill => "agent-skill",
+            Self::Madr => "madr",
+        }
+    }
+}
+
+impl fmt::Display for LintProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// Configuration for [`lint`].
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LintOptions {
+    /// Preset domain lint profile (`gov-accessible`, `agent-skill`, or `madr`).
+    pub profile: Option<LintProfile>,
     /// Override severity (or `"off"`) for specific rule IDs.
     pub rules: BTreeMap<String, RuleLevel>,
     /// Include existing renderer diagnostics (`render-diagnostic` rule).
@@ -127,6 +168,7 @@ pub struct LintOptions {
 impl Default for LintOptions {
     fn default() -> Self {
         Self {
+            profile: None,
             rules: BTreeMap::new(),
             include_render_diagnostics: true,
             check_fences: true,
@@ -225,6 +267,9 @@ pub(crate) fn lint_with_context(
     check_empty_table_header(ctx, lint_options, &mut issues);
     check_draft_marker(ctx, lint_options, &mut issues);
     check_potential_secret(ctx, lint_options, custom_patterns, &mut issues);
+    check_gov_accessible_rules(ctx, lint_options, &mut issues);
+    check_agent_skill_rules(source, ctx, lint_options, &mut issues);
+    check_madr_rules(source, ctx, lint_options, &mut issues);
     if run_single_file_policy_and_includes {
         check_policy_catalog(ctx, lint_options, &mut issues);
         check_unresolved_includes(ctx, lint_options, &mut issues);
@@ -334,6 +379,38 @@ fn rule_description(rule: &str) -> &str {
         "unresolved-policy-ref" => "Referenced policy ID does not exist",
         "unresolved-include" => "Include directive path was not provided by host",
         "circular-include" => "Include directives form a dependency cycle",
+        "missing-h1" => "Accessible documents must contain a top-level H1 heading",
+        "multiple-h1" => "Document should have only one top-level H1 heading",
+        "missing-document-lang" => {
+            "Front matter should declare a non-empty document language (lang)"
+        }
+        "bare-url-link" => {
+            "Bare URLs should be replaced with descriptive link text for accessibility"
+        }
+        "unlabeled-code-block" => {
+            "Fenced code blocks should declare an explicit language identifier"
+        }
+        "skill-missing-front-matter" => {
+            "Agent skill document must start with YAML or TOML front matter"
+        }
+        "skill-missing-name" => "Agent skill front matter must specify a non-empty name",
+        "skill-missing-description" => {
+            "Agent skill front matter must specify a non-empty description"
+        }
+        "skill-excessive-length" => "Agent skill document exceeds recommended maximum line count",
+        "skill-missing-heading" => {
+            "Agent skill document should organize instructions with at least one heading"
+        }
+        "madr-missing-h1" => "MADR decision record must have a top-level H1 title",
+        "madr-missing-status" => "MADR decision record must declare a decision status",
+        "madr-invalid-status" => {
+            "MADR decision status should be proposed, accepted, rejected, deprecated, or superseded"
+        }
+        "madr-missing-context" => {
+            "MADR decision record must include a Context (and Problem Statement) section"
+        }
+        "madr-missing-decision" => "MADR decision record must include a Decision (Outcome) section",
+        "madr-missing-consequences" => "MADR decision record should include a Consequences section",
         _ => rule,
     }
 }
@@ -353,6 +430,44 @@ pub(crate) fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>,
         .collect()
 }
 
+fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<LintSeverity> {
+    let profile = profile?;
+    match profile {
+        LintProfile::GovAccessible => match rule {
+            "missing-image-alt"
+            | "missing-diagram-alt"
+            | "empty-link-text"
+            | "generic-link-text"
+            | "empty-table-header"
+            | "heading-level-skip"
+            | "broken-fragment-link"
+            | "missing-h1" => Some(LintSeverity::Error),
+            "multiple-h1" | "missing-document-lang" | "bare-url-link" | "unlabeled-code-block" => {
+                Some(LintSeverity::Warning)
+            }
+            _ => None,
+        },
+        LintProfile::AgentSkill => match rule {
+            "potential-secret"
+            | "skill-missing-front-matter"
+            | "skill-missing-name"
+            | "skill-missing-description" => Some(LintSeverity::Error),
+            "draft-marker" | "skill-excessive-length" | "skill-missing-heading" => {
+                Some(LintSeverity::Warning)
+            }
+            _ => None,
+        },
+        LintProfile::Madr => match rule {
+            "madr-missing-h1"
+            | "madr-missing-status"
+            | "madr-missing-context"
+            | "madr-missing-decision" => Some(LintSeverity::Error),
+            "madr-invalid-status" | "madr-missing-consequences" => Some(LintSeverity::Warning),
+            _ => None,
+        },
+    }
+}
+
 pub(crate) fn effective_severity(
     options: &LintOptions,
     rule: &str,
@@ -363,7 +478,17 @@ pub(crate) fn effective_severity(
         Some(RuleLevel::Info) => Some(LintSeverity::Info),
         Some(RuleLevel::Warning) => Some(LintSeverity::Warning),
         Some(RuleLevel::Error) => Some(LintSeverity::Error),
-        None => Some(default),
+        None => Some(profile_rule_severity(options.profile, rule).unwrap_or(default)),
+    }
+}
+
+fn effective_optional_severity(options: &LintOptions, rule: &str) -> Option<LintSeverity> {
+    match options.rules.get(rule) {
+        Some(RuleLevel::Off) => None,
+        Some(RuleLevel::Info) => Some(LintSeverity::Info),
+        Some(RuleLevel::Warning) => Some(LintSeverity::Warning),
+        Some(RuleLevel::Error) => Some(LintSeverity::Error),
+        None => profile_rule_severity(options.profile, rule),
     }
 }
 
@@ -776,7 +901,9 @@ fn check_potential_secret(
     custom_patterns: &[Regex],
     issues: &mut Vec<LintIssue>,
 ) {
-    if ctx.analysis.audience != Some(Audience::External) {
+    if ctx.analysis.audience != Some(Audience::External)
+        && options.profile != Some(LintProfile::AgentSkill)
+    {
         return;
     }
     let Some(severity) = effective_severity(options, "potential-secret", LintSeverity::Error)
@@ -968,4 +1095,388 @@ fn check_unresolved_includes(
             format!("unresolved include path {path:?}"),
         );
     }
+}
+
+fn check_gov_accessible_rules(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let doc_start = ctx.line_index.span_of(0, 0);
+
+    if let Some(severity) = effective_optional_severity(options, "missing-h1")
+        && !ctx.analysis.headings.iter().any(|h| h.level == 1)
+    {
+        push_span_issue(
+            issues,
+            "missing-h1",
+            severity,
+            &doc_start,
+            "document is missing a top-level H1 heading".to_owned(),
+        );
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "multiple-h1") {
+        for heading in ctx
+            .analysis
+            .headings
+            .iter()
+            .filter(|h| h.level == 1)
+            .skip(1)
+        {
+            push_span_issue(
+                issues,
+                "multiple-h1",
+                severity,
+                &heading.span,
+                format!("multiple top-level H1 headings: {:?}", heading.text),
+            );
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "missing-document-lang") {
+        let has_lang = ctx.analysis.metadata.as_ref().is_some_and(|meta| {
+            ["lang", "language"].into_iter().any(|key| {
+                meta.values
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+            })
+        });
+        if !has_lang {
+            push_span_issue(
+                issues,
+                "missing-document-lang",
+                severity,
+                &doc_start,
+                "front matter is missing a non-empty \"lang\" attribute".to_owned(),
+            );
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "bare-url-link") {
+        for link in &ctx.analysis.links {
+            let is_http = link.target.starts_with("http://") || link.target.starts_with("https://");
+            if is_http
+                && (link.kind == LinkKind::Autolink || link.text.trim() == link.target.trim())
+            {
+                push_span_issue(
+                    issues,
+                    "bare-url-link",
+                    severity,
+                    &link.span,
+                    format!(
+                        "bare URL link {:?} should use descriptive link text",
+                        link.target
+                    ),
+                );
+            }
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "unlabeled-code-block") {
+        for fence in &ctx.analysis.fences {
+            if fence.language.trim().is_empty() {
+                push_span_issue(
+                    issues,
+                    "unlabeled-code-block",
+                    severity,
+                    &fence.span,
+                    "fenced code block should specify a language identifier".to_owned(),
+                );
+            }
+        }
+    }
+}
+
+fn check_agent_skill_rules(
+    source: &str,
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    const SKILL_MAX_LINES: usize = 500;
+    let doc_start = ctx.line_index.span_of(0, 0);
+
+    match &ctx.analysis.metadata {
+        None => {
+            if let Some(severity) =
+                effective_optional_severity(options, "skill-missing-front-matter")
+            {
+                push_span_issue(
+                    issues,
+                    "skill-missing-front-matter",
+                    severity,
+                    &doc_start,
+                    "agent skill document is missing YAML or TOML front matter".to_owned(),
+                );
+            }
+        }
+        Some(meta) => {
+            if let Some(severity) = effective_optional_severity(options, "skill-missing-name")
+                && !meta
+                    .values
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+            {
+                push_span_issue(
+                    issues,
+                    "skill-missing-name",
+                    severity,
+                    &doc_start,
+                    "agent skill front matter is missing a non-empty \"name\"".to_owned(),
+                );
+            }
+
+            if let Some(severity) =
+                effective_optional_severity(options, "skill-missing-description")
+                && !meta
+                    .values
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+            {
+                push_span_issue(
+                    issues,
+                    "skill-missing-description",
+                    severity,
+                    &doc_start,
+                    "agent skill front matter is missing a non-empty \"description\"".to_owned(),
+                );
+            }
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "skill-excessive-length") {
+        let line_count = source.lines().count();
+        if line_count > SKILL_MAX_LINES {
+            let end_span = ctx.line_index.span_of(source.len(), source.len());
+            push_span_issue(
+                issues,
+                "skill-excessive-length",
+                severity,
+                &end_span,
+                format!(
+                    "agent skill document is {line_count} lines (recommended maximum: {SKILL_MAX_LINES})"
+                ),
+            );
+        }
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "skill-missing-heading")
+        && ctx.analysis.headings.is_empty()
+    {
+        push_span_issue(
+            issues,
+            "skill-missing-heading",
+            severity,
+            &doc_start,
+            "agent skill document should include at least one section heading".to_owned(),
+        );
+    }
+}
+
+fn check_madr_rules(
+    source: &str,
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let doc_start = ctx.line_index.span_of(0, 0);
+
+    if let Some(severity) = effective_optional_severity(options, "madr-missing-h1")
+        && !ctx.analysis.headings.iter().any(|h| h.level == 1)
+    {
+        push_span_issue(
+            issues,
+            "madr-missing-h1",
+            severity,
+            &doc_start,
+            "MADR decision record is missing a top-level H1 heading".to_owned(),
+        );
+    }
+
+    let status_sev = effective_optional_severity(options, "madr-missing-status");
+    let invalid_status_sev = effective_optional_severity(options, "madr-invalid-status");
+    if status_sev.is_some() || invalid_status_sev.is_some() {
+        match extract_madr_status(source, ctx) {
+            None => {
+                if let Some(severity) = status_sev {
+                    push_span_issue(
+                        issues,
+                        "madr-missing-status",
+                        severity,
+                        &doc_start,
+                        "MADR decision record is missing a status declaration".to_owned(),
+                    );
+                }
+            }
+            Some((status, offset)) => {
+                if let Some(severity) = invalid_status_sev
+                    && !is_valid_madr_status(&status)
+                {
+                    let span = ctx.line_index.span_of(offset, offset);
+                    push_span_issue(
+                        issues,
+                        "madr-invalid-status",
+                        severity,
+                        &span,
+                        format!(
+                            "unrecognized MADR status {status:?} (expected proposed, accepted, rejected, deprecated, or superseded)"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    let normalized_headings: Vec<String> = ctx
+        .analysis
+        .headings
+        .iter()
+        .filter(|h| h.level >= 2)
+        .map(|h| h.text.trim().to_ascii_lowercase())
+        .collect();
+
+    if let Some(severity) = effective_optional_severity(options, "madr-missing-context")
+        && !normalized_headings.iter().any(|text| {
+            text == "context"
+                || text == "context and problem statement"
+                || text.starts_with("context and ")
+        })
+    {
+        push_span_issue(
+            issues,
+            "madr-missing-context",
+            severity,
+            &doc_start,
+            "MADR decision record is missing a \"Context and Problem Statement\" section"
+                .to_owned(),
+        );
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "madr-missing-decision")
+        && !normalized_headings.iter().any(|text| {
+            text == "decision" || text == "decision outcome" || text.starts_with("decision ")
+        })
+    {
+        push_span_issue(
+            issues,
+            "madr-missing-decision",
+            severity,
+            &doc_start,
+            "MADR decision record is missing a \"Decision Outcome\" section".to_owned(),
+        );
+    }
+
+    if let Some(severity) = effective_optional_severity(options, "madr-missing-consequences")
+        && !normalized_headings.iter().any(|text| {
+            text == "consequences"
+                || text.starts_with("consequences ")
+                || text.starts_with("consequences:")
+        })
+    {
+        push_span_issue(
+            issues,
+            "madr-missing-consequences",
+            severity,
+            &doc_start,
+            "MADR decision record should include a \"Consequences\" section".to_owned(),
+        );
+    }
+}
+
+fn extract_madr_status(source: &str, ctx: &AnalysisContext<'_>) -> Option<(String, usize)> {
+    if let Some(val) = ctx
+        .analysis
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.values.get("status"))
+        .and_then(serde_json::Value::as_str)
+    {
+        let trimmed = val.trim();
+        return (!trimmed.is_empty()).then(|| (trimmed.to_owned(), 0));
+    }
+
+    let first_h2 = ctx
+        .analysis
+        .headings
+        .iter()
+        .find(|h| h.level >= 2)
+        .map_or(source.len(), |h| h.span.start.min(source.len()));
+    let header_slice = source.get(..first_h2).unwrap_or(source);
+    let mut offset = 0usize;
+    let mut lines = header_slice.split_inclusive('\n').peekable();
+    if let Some(&first_line) = lines.peek() {
+        let trimmed = first_line.trim();
+        if trimmed == "---" || trimmed == "+++" {
+            let is_yaml = trimmed == "---";
+            offset += first_line.len();
+            lines.next();
+            for line in lines.by_ref() {
+                offset += line.len();
+                let t = line.trim();
+                if (is_yaml && (t == "---" || t == "...")) || (!is_yaml && t == "+++") {
+                    break;
+                }
+            }
+        }
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        let cleaned = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("+ "))
+            .unwrap_or(trimmed)
+            .trim();
+        if let Some(prefix) = cleaned.get(..7)
+            && prefix.eq_ignore_ascii_case("status:")
+        {
+            let val = cleaned[7..].trim();
+            return (!val.is_empty()).then(|| (val.to_owned(), offset));
+        }
+        offset += line.len();
+    }
+
+    for heading in &ctx.analysis.headings {
+        if heading.level >= 2 && heading.text.trim().eq_ignore_ascii_case("status") {
+            let start = heading.span.end.min(source.len());
+            let end = heading.section_end.min(source.len());
+            if let Some(section) = source.get(start..end) {
+                let mut rel_off = 0usize;
+                for line in section.split_inclusive('\n') {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with("<!--") {
+                        let cleaned = trimmed
+                            .strip_prefix("- ")
+                            .or_else(|| trimmed.strip_prefix("* "))
+                            .or_else(|| trimmed.strip_prefix("+ "))
+                            .unwrap_or(trimmed)
+                            .trim();
+                        if !cleaned.is_empty() {
+                            return Some((cleaned.to_owned(), start + rel_off));
+                        }
+                    }
+                    rel_off += line.len();
+                }
+            }
+            return None;
+        }
+    }
+
+    None
+}
+
+fn is_valid_madr_status(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    let first = lower
+        .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == ';')
+        .next()
+        .unwrap_or_default();
+    matches!(
+        first,
+        "proposed" | "accepted" | "rejected" | "deprecated" | "superseded"
+    )
 }
