@@ -12,13 +12,16 @@ use crate::disclosure::{
 use crate::fence::uint_attr;
 pub(super) use crate::fence::{attribute, nonempty_attr, table};
 
+mod akoma_ntoso;
 mod amendment;
+mod arazzo;
 mod asyncapi;
 mod catalog;
 mod config;
 mod cron;
 mod csaf;
 mod csp;
+mod csvw;
 mod cyclonedx;
 mod decision;
 mod devops;
@@ -28,6 +31,7 @@ mod feed;
 mod gherkin;
 mod graphql;
 mod har;
+mod json_ld;
 mod json_patch;
 mod jwt;
 mod k8s;
@@ -247,7 +251,12 @@ pub(super) fn is_unpinned_image(image: &str) -> bool {
     }
 }
 
-pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
+pub(crate) fn render(
+    language: &str,
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Rendered {
     match language {
         "openapi" => openapi::openapi(source, attrs),
         "json-schema" => openapi::json_schema(source, attrs),
@@ -267,6 +276,10 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
         "oscal" => oscal::render(source, attrs),
         "csaf" | "csaf-vex" => csaf::render(source, attrs),
         "slsa" | "in-toto" | "intoto" => slsa::render(source, attrs),
+        "akoma-ntoso" | "akn" => akoma_ntoso::render(source, language, attrs),
+        "csvw" => csvw::render(source, attrs),
+        "json-ld" | "jsonld" => json_ld::render(source, attrs),
+        "arazzo" => arazzo::render(source, language, attrs, theme),
         "har" => har::render(source, attrs, false),
         "http-exchange" => har::render(source, attrs, true),
         "jwt" => jwt::render_jwt(source, attrs),
@@ -297,11 +310,27 @@ pub(crate) fn render(language: &str, source: &str, attrs: &str) -> Rendered {
     }
 }
 
+pub(crate) fn render_svg_only(
+    language: &str,
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<Option<String>, String> {
+    match language {
+        "arazzo" => arazzo::render_svg_only(source, attrs, theme),
+        _ => Ok(None),
+    }
+}
+
 pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
     match lang {
         "oscal" => oscal::summarize_plain_text(source),
         "csaf" | "csaf-vex" => csaf::summarize_plain_text(source),
         "slsa" | "in-toto" | "intoto" => slsa::summarize_plain_text(source),
+        "akoma-ntoso" | "akn" => akoma_ntoso::summarize_plain_text(source),
+        "csvw" => csvw::summarize_plain_text(source),
+        "json-ld" | "jsonld" => json_ld::summarize_plain_text(source),
+        "arazzo" => arazzo::summarize_plain_text(source),
         _ => None,
     }
 }
@@ -876,5 +905,69 @@ pub(super) fn text_entry(
     Entry {
         name: name.into(),
         cells: cells.into_iter().map(Cell::Text).collect(),
+    }
+}
+
+pub(super) fn is_unsafe_uri_scheme(uri: &str) -> bool {
+    let trimmed = uri.trim();
+    let Some((scheme, _)) = trimmed.split_once(':') else {
+        return false;
+    };
+    let scheme = scheme.trim();
+    scheme.eq_ignore_ascii_case("javascript")
+        || scheme.eq_ignore_ascii_case("vbscript")
+        || scheme.eq_ignore_ascii_case("data")
+}
+
+pub(super) fn lang_map_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.trim().to_owned(),
+        Value::Array(arr) => arr
+            .iter()
+            .map(lang_map_text)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(map) => {
+            if let Some(val) = map.get("@value") {
+                let text = repr(val);
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return String::new();
+                }
+                if let Some(lang) = map.get("@language").and_then(Value::as_str).map(str::trim)
+                    && !lang.is_empty()
+                {
+                    return format!("{trimmed} ({lang})");
+                }
+                if let Some(ty) = map.get("@type").and_then(Value::as_str).map(str::trim)
+                    && !ty.is_empty()
+                {
+                    return format!("{trimmed} ({ty})");
+                }
+                return trimmed.to_owned();
+            }
+            if map.len() == 1
+                && let Some((k, v)) = map.iter().next()
+                && (k == "und" || k == "@none")
+            {
+                return lang_map_text(v);
+            }
+            map.iter()
+                .filter_map(|(k, v)| {
+                    let rendered = lang_map_text(v);
+                    if rendered.is_empty() {
+                        None
+                    } else if k == "und" || k == "@none" {
+                        Some(rendered)
+                    } else {
+                        Some(format!("{k}: {rendered}"))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+        _ => repr(value),
     }
 }

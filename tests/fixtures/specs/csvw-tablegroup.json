@@ -1,0 +1,87 @@
+{
+  "@context": [
+    "http://www.w3.org/ns/csvw",
+    { "@language": "en" }
+  ],
+  "url": "https://data.example.gov/catalog/csvw.json",
+  "dc:title": {
+    "en": "Municipal Budget Open Dataset",
+    "ja": "自治体予算オープンデータ"
+  },
+  "dc:description": "Annual municipal revenue and expenditure CSV Tables.",
+  "dc:license": "https://creativecommons.org/licenses/by/4.0/",
+  "dc:publisher": {
+    "schema:name": "Open Data Office"
+  },
+  "dialect": {
+    "encoding": "utf-8",
+    "delimiter": ",",
+    "header": true,
+    "trim": true
+  },
+  "null": ["", "N/A"],
+  "tables": [
+    {
+      "url": "regions.csv",
+      "dc:title": "Regions",
+      "tableSchema": {
+        "columns": [
+          {
+            "name": "region_code",
+            "titles": "Region Code",
+            "datatype": { "base": "string", "length": 6 },
+            "required": true,
+            "propertyUrl": "https://data.example.gov/prop/regionCode"
+          },
+          {
+            "name": "region_name",
+            "titles": { "en": "Region Name", "ja": "地域名" },
+            "datatype": "string",
+            "required": true
+          }
+        ],
+        "primaryKey": "region_code"
+      }
+    },
+    {
+      "url": "expenditure.csv",
+      "dc:title": "Annual Expenditure",
+      "tableSchema": {
+        "columns": [
+          {
+            "name": "entry_id",
+            "titles": "Entry ID",
+            "datatype": "string",
+            "required": true
+          },
+          {
+            "name": "region_code",
+            "titles": "Region Code",
+            "datatype": "string",
+            "required": true
+          },
+          {
+            "name": "amount_jpy",
+            "titles": "Amount (JPY)",
+            "datatype": { "base": "integer", "minimum": 0 }
+          },
+          {
+            "virtual": true,
+            "propertyUrl": "rdf:type",
+            "valueUrl": "http://example.org/vocab/BudgetEntry"
+          }
+        ],
+        "primaryKey": ["entry_id"],
+        "foreignKeys": [
+          {
+            "columnReference": "region_code",
+            "reference": {
+              "resource": "regions.csv",
+              "columnReference": "region_code"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

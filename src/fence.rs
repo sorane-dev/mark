@@ -243,6 +243,14 @@ fn render_fence_svg_with_options(
                 Err(error) => Err(error),
             }
         }
+        #[cfg(feature = "specifications")]
+        FenceTarget::Module(FenceModule::Specifications) => {
+            match crate::spec::render_svg_only(language, source_stripped, attrs, _theme) {
+                Ok(Some(svg)) => Ok(svg),
+                Ok(None) => return None,
+                Err(error) => Err(error),
+            }
+        }
         FenceTarget::Core => match language {
             "qr" | "qrcode" => qr(source_stripped, attrs),
             "svg" => validate_user_svg(source_stripped).map(|()| source_stripped.to_owned()),
@@ -301,8 +309,8 @@ pub(crate) fn is_builtin_fence(info: &str) -> bool {
 
 pub(crate) fn is_builtin_theme_sensitive(info: &str) -> bool {
     fence_info(info)
-        .and_then(|(language, attrs)| registry::resolve(language, attrs))
-        .is_some_and(registry::ResolvedFence::is_theme_sensitive)
+        .and_then(|(language, attrs)| registry::resolve(language, attrs).map(|r| (r, attrs)))
+        .is_some_and(|(resolved, attrs)| resolved.is_theme_sensitive(attrs))
 }
 
 fn render_fence_with_options(
@@ -383,7 +391,7 @@ fn render_module(
         FenceModule::BrowserMockups => crate::browser::render(_source, attrs, _theme)
             .and_then(|image| render_image(_source, language, attrs, image)),
         #[cfg(feature = "specifications")]
-        FenceModule::Specifications => crate::spec::render(language, _source, attrs),
+        FenceModule::Specifications => crate::spec::render(language, _source, attrs, _theme),
         #[cfg(feature = "calendars")]
         FenceModule::Calendars => crate::calendar::render(_source, attrs),
         #[cfg(feature = "canvases")]

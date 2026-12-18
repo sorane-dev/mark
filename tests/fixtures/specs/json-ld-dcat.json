@@ -1,0 +1,35 @@
+{
+  "@context": {
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "title": { "@id": "dcterms:title" },
+    "issued": { "@id": "dcterms:issued", "@type": "xsd:date" }
+  },
+  "@graph": [
+    {
+      "@id": "https://data.example.gov/catalog",
+      "@type": "dcat:Catalog",
+      "title": {
+        "@value": "National Core Data Catalog",
+        "@language": "en"
+      },
+      "dcterms:publisher": {
+        "@id": "https://data.example.gov/org/digital-agency",
+        "@type": "foaf:Organization",
+        "foaf:name": "Digital Standards Agency"
+      },
+      "dcat:dataset": [
+        { "@id": "https://data.example.gov/dataset/transit-gtfs" }
+      ]
+    },
+    {
+      "@id": "https://data.example.gov/dataset/transit-gtfs",
+      "@type": ["dcat:Dataset", "dcat:Resource"],
+      "title": "Public Transit Feed Archive",
+      "issued": "2026-10-01",
+      "dcat:keyword": ["transit", "gtfs", "open-data"]
+    }
+  ]
+}

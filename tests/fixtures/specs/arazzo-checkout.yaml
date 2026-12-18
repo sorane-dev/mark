@@ -1,0 +1,80 @@
+arazzo: "1.0.1"
+info:
+  title: Petstore Order Checkout Workflows
+  version: "1.2.0"
+  summary: End-to-end cart creation, payment authorization, and order dispatch.
+sourceDescriptions:
+  - name: storeApi
+    type: openapi
+    url: https://api.example.org/openapi.yaml
+  - name: payWorkflows
+    type: arazzo
+    url: https://api.example.org/payments.arazzo.yaml
+workflows:
+  - workflowId: createSession
+    summary: Authenticate customer and create cart
+    steps:
+      - stepId: authUser
+        description: Obtain bearer token
+        operationId: $sourceDescriptions.storeApi.createToken
+        parameters:
+          - name: grant_type
+            in: body
+            value: client_credentials
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          token: $response.body.access_token
+        onFailure:
+          - $ref: "#/components/failureActions/retryTransient"
+      - stepId: createCart
+        description: Open active shopping cart
+        operationPath: $sourceDescriptions.storeApi#/paths/~1carts/post
+        successCriteria:
+          - condition: $statusCode == 201
+        outputs:
+          cartId: $response.body.id
+    outputs:
+      sessionToken: $steps.authUser.outputs.token
+      cartId: $steps.createCart.outputs.cartId
+  - workflowId: checkoutOrder
+    summary: Authorize payment and finalize order
+    dependsOn:
+      - createSession
+    steps:
+      - stepId: applyCoupon
+        description: Apply optional discount code
+        operationId: $sourceDescriptions.storeApi.applyCoupon
+        onSuccess:
+          - name: skipPaymentIfFree
+            type: goto
+            stepId: confirmOrder
+            criteria:
+              - condition: $response.body.total == 0
+        onFailure:
+          - name: fallbackToPay
+            type: goto
+            stepId: authorizePayment
+      - stepId: authorizePayment
+        description: Authorize customer payment instrument
+        workflowId: $sourceDescriptions.payWorkflows.authorize
+        parameters:
+          - name: cartId
+            value: $workflows.createSession.outputs.cartId
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: confirmOrder
+        description: Confirm order fulfillment
+        operationId: $sourceDescriptions.storeApi.confirmOrder
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: finish
+            type: end
+components:
+  failureActions:
+    retryTransient:
+      name: retryTransient
+      type: retry
+      retryAfter: 2
+      retryLimit: 3
