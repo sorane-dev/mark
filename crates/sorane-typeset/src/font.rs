@@ -121,6 +121,11 @@ impl FontBundle {
         Self { faces: Vec::new() }
     }
 
+    /// Return the number of registered font faces.
+    pub fn len(&self) -> usize {
+        self.faces.len()
+    }
+
     /// Validate and register a TTF/OTF/TTC font face from raw bytes.
     pub fn add_font(
         &mut self,

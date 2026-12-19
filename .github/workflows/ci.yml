@@ -79,17 +79,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
           rustup override set 1.96.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: "typeset"
-      - name: Check formatting, lint, docs, and tests for sorane-typeset
+      - name: Check formatting, lint, docs, wasm32 build, and tests for sorane-typeset
         run: |
           cargo fmt --all --check
           cargo clippy --locked -p sorane-typeset --all-features --all-targets -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-typeset --no-deps
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-typeset --no-deps --all-features
+          cargo check --locked -p sorane-typeset --target wasm32-unknown-unknown --features wasm --lib
           cargo test --locked -p sorane-typeset
+          cargo test --locked -p sorane-typeset --features cli
 
   preview-browser:
     name: Preview UI and Chromium visual checks
