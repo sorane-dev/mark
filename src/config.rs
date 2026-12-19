@@ -16,6 +16,12 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(String);
 
+impl ConfigError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
 impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -43,6 +49,7 @@ struct RenderOptionsPatch {
     emit_source_lines: Option<bool>,
     footnotes: Option<crate::FootnoteMode>,
     sectionize: Option<bool>,
+    edition_containers: Option<crate::EditionContainerMode>,
 }
 
 impl RenderOptionsPatch {
@@ -107,6 +114,9 @@ impl RenderOptionsPatch {
         }
         if let Some(v) = self.sectionize {
             merged.sectionize = v;
+        }
+        if let Some(v) = self.edition_containers {
+            merged.edition_containers = v;
         }
         merged
     }
@@ -635,6 +645,9 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
         merged.footnotes = overlay.footnotes;
     }
     merged.sectionize |= overlay.sectionize;
+    if overlay.edition_containers != defaults.edition_containers {
+        merged.edition_containers = overlay.edition_containers;
+    }
     merged
 }
 

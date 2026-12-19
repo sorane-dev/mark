@@ -169,6 +169,12 @@ fn render_options_schema() -> Value {
                 "type": "boolean",
                 "default": false,
                 "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
+            },
+            "edition_containers": {
+                "type": "string",
+                "enum": ["unwrap", "preserve-authoring"],
+                "default": "unwrap",
+                "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
             }
         }
     })
@@ -203,6 +209,8 @@ fn lint_rule_names() -> &'static [&'static str] {
         "unresolved-entity-ref",
         "unresolved-include",
         "circular-include",
+        "unresolved-variable",
+        "unresolved-clause-ref",
         "skill-missing-front-matter",
         "skill-missing-name",
         "skill-missing-description",

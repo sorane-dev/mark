@@ -15,6 +15,7 @@ mod ai_export;
 mod analyze;
 #[cfg(feature = "diagrams")]
 mod ascii;
+mod assets;
 mod bibliography;
 #[cfg(feature = "diagrams")]
 mod bpmn;
@@ -34,6 +35,7 @@ mod disclosure;
 mod dual_theme;
 mod ext;
 mod fence;
+mod fence_blocks;
 #[cfg(feature = "grammars")]
 mod grammar;
 mod highlight;
@@ -94,9 +96,14 @@ pub use ai_export::{
 };
 pub use analyze::{
     AnalyzedFence, AnalyzedFootnote, AnalyzedHeading, AnalyzedImage, AnalyzedLabel, AnalyzedLink,
-    AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, LabelKind, LinkKind, TextSpan,
-    analyze,
+    AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, DocumentSourceMap, LabelKind,
+    LinkKind, SourceBlock, SourceBlockKind, TextSpan, analyze, source_map,
 };
+pub use assets::{
+    AssetError, AssetResolver, LoadedAssets, is_safe_relative_asset_path, resolve_document_assets,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use assets::{FsAssetResolver, discover_project_config};
 pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProfileConfig, ProjectConfig};
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,11 +112,16 @@ pub use ext::{
     FenceCache, FenceContext, FenceRenderer, MemoryFenceCache, RenderExtensions, fence_cache_key,
 };
 pub use fence::{
-    FenceError, FenceSvg, render_fence, render_fence_svg, render_fence_svg_with_theme,
+    FenceCapabilities, FenceError, FenceOutputKind, FenceSvg, fence_capabilities,
+    is_registered_fence_language, render_fence, render_fence_svg, render_fence_svg_with_theme,
     render_fence_with_theme,
 };
 #[cfg(feature = "lsp")]
 pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
+pub use fence_blocks::{
+    FenceBlock, FenceBlockDocument, FenceInline, FenceTableCell, render_fence_blocks,
+    render_fence_blocks_with_theme,
+};
 pub use lint::{
     LintError, LintIssue, LintOptions, LintProfile, LintReport, LintSeverity, LintSummary,
     RuleLevel, lint, sarif_log,
@@ -167,7 +179,8 @@ pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{
-    Audience, CriticMarkup, ManualProfile, SelectedBody, SourceSpan, select_body,
+    Audience, CriticChange, CriticChangeKind, CriticMarkup, EditionContainerMode, ManualProfile,
+    SelectedBody, SourceSpan, extract_critic_markup, select_body,
 };
 pub use publication_export::{
     PublicationConfig, PublicationEntry, build_shared_publication_css, generate_toc_html,
@@ -253,6 +266,9 @@ pub struct RenderOptions {
     /// Wrap top-level headings in nested `<section class="levelN">` elements and add DPUB-ARIA roles (`doc-toc`, `doc-bibliography`) and `.sorane-xref` classes.
     #[serde(default)]
     pub sectionize: bool,
+    /// Controls whether visible edition containers are unwrapped (default) or preserved for authoring pipelines.
+    #[serde(default)]
+    pub edition_containers: EditionContainerMode,
 }
 
 /// A published note and the anchors of its headings.

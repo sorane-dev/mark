@@ -73,6 +73,34 @@ impl Default for PublicationConfig {
     }
 }
 
+impl PublicationConfig {
+    /// Populate unset or default publication fields from document front matter [`crate::Metadata`].
+    ///
+    /// Explicit values already configured on `self` take precedence over front matter.
+    pub fn apply_metadata(&mut self, metadata: &crate::Metadata) {
+        if self.title.is_none() {
+            self.title = crate::output::extract_string_from_metadata(metadata, &["title"]);
+        }
+        if self.author.is_none() {
+            self.author = crate::output::extract_string_from_metadata(metadata, &["author"]);
+        }
+        if self.lang.is_none() {
+            self.lang = crate::output::extract_string_from_metadata(metadata, &["lang"]);
+        }
+        if self.size.is_none() {
+            self.size = crate::output::extract_page_size_from_metadata(metadata);
+        }
+        if self.margin.is_none() {
+            self.margin = crate::output::extract_page_margin_from_metadata(metadata);
+        }
+        if self.writing_mode == WritingMode::Horizontal
+            && let Some(mode) = crate::output::extract_writing_mode_from_metadata(metadata)
+        {
+            self.writing_mode = mode;
+        }
+    }
+}
+
 /// One ordered HTML reading-order entry in a generated publication.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PublicationEntry {

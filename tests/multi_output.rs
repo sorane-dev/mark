@@ -213,6 +213,7 @@ fn resolve_markdown_filters_editions_expands_vars_and_preserves_code_blank_lines
         &ResolveOptions {
             include_front_matter: true,
             normalize_blank_lines: true,
+            ..ResolveOptions::default()
         },
     )
     .unwrap();

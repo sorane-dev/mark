@@ -631,6 +631,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 let resolve_options = ResolveOptions {
                     include_front_matter: args.keep_front_matter,
                     normalize_blank_lines: true,
+                    ..ResolveOptions::default()
                 };
                 resolve_markdown(&source, file_options.as_ref(), &resolve_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?

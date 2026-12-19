@@ -449,6 +449,7 @@ fn deterministic_fuzz_all_fences_previews_and_workspace_never_panic() {
             &ResolveOptions {
                 include_front_matter: true,
                 normalize_blank_lines: false,
+                ..ResolveOptions::default()
             },
         );
         if let Ok(report) = lint(&buf, &active_opts, &LintOptions::default()) {

@@ -83,11 +83,17 @@ impl FenceDispatch {
         }
     }
 
-    #[cfg(any(test, feature = "lsp"))]
-    pub(super) const fn lsp_requires_preview(self) -> bool {
+    pub(super) const fn requires_preview(self) -> bool {
         matches!(
             self,
             Self::PreviewOnly(_) | Self::DirectOrPreview { .. } | Self::PreviewOrDiagram { .. }
+        )
+    }
+
+    pub(super) const fn supports_diagram(self) -> bool {
+        matches!(
+            self,
+            Self::DiagramOnly(_) | Self::DirectOrDiagram { .. } | Self::PreviewOrDiagram { .. }
         )
     }
 }
@@ -249,7 +255,7 @@ pub fn fence_specs() -> &'static [FenceSpec] {
             let Some(doc) = &entry.lsp else {
                 continue;
             };
-            let requires_preview = entry.dispatch.lsp_requires_preview();
+            let requires_preview = entry.dispatch.requires_preview();
             specs.push(FenceSpec {
                 language: entry.canonical,
                 canonical: entry.canonical,
@@ -277,6 +283,87 @@ pub fn fence_specs() -> &'static [FenceSpec] {
         }
         specs
     })
+}
+
+/// Output representation class produced by a resolved built-in fence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceOutputKind {
+    /// Standalone vector SVG output (`render_fence_svg` / `<svg>`).
+    Svg,
+    /// Raster or HTML-mockup visual output (e.g. `browser`, `typst`).
+    RasterImage,
+    /// Structured HTML blocks/tables convertible to native DOCX/PPTX blocks.
+    StructuredBlocks,
+}
+
+/// Capability descriptor for a built-in fence resolved from its info string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct FenceCapabilities {
+    /// Canonical fence language name.
+    pub canonical: &'static str,
+    /// Optional lazy/feature module backing this fence.
+    pub module: Option<&'static str>,
+    /// Primary output representation kind for the given info string.
+    pub output_kind: FenceOutputKind,
+    /// Whether the fence emits visual content (SVG, image, or mockup).
+    pub is_visual: bool,
+    /// Whether the fence emits standalone SVG via `render_fence_svg`.
+    pub produces_svg: bool,
+    /// Whether rendered output varies with active light/dark theme tokens.
+    pub is_theme_sensitive: bool,
+    /// Whether the backing feature flag is enabled in the current build.
+    pub is_enabled: bool,
+    /// Whether this language requires `preview` to render as a rich block.
+    pub requires_preview: bool,
+    /// Whether this language supports `diagram` mode to render as an SVG diagram.
+    pub supports_diagram: bool,
+    /// Default accessible alt text when configured.
+    pub default_alt: Option<&'static str>,
+}
+
+/// Resolve runtime capabilities for a fence info string (e.g. `"arazzo preview layout=diagram"`).
+///
+/// Returns `None` for plain code fences or languages requiring `preview` / `diagram` when omitted.
+pub fn fence_capabilities(info: &str) -> Option<FenceCapabilities> {
+    let (language, attrs) = super::fence_info(info)?;
+    let lang = language.to_ascii_lowercase();
+    let resolved = resolve(&lang, attrs)?;
+    let is_visual = resolved.is_visual(attrs);
+    let produces_svg = resolved.produces_svg(attrs);
+    let output_kind = if produces_svg {
+        FenceOutputKind::Svg
+    } else if is_visual {
+        FenceOutputKind::RasterImage
+    } else {
+        FenceOutputKind::StructuredBlocks
+    };
+    let module = match resolved.target {
+        FenceTarget::Module(m) => Some(m.name()),
+        FenceTarget::Core | FenceTarget::StructuredPreview(_) => None,
+    };
+    Some(FenceCapabilities {
+        canonical: resolved.entry.canonical,
+        module,
+        output_kind,
+        is_visual,
+        produces_svg,
+        is_theme_sensitive: resolved.is_theme_sensitive(attrs),
+        is_enabled: resolved.is_enabled(),
+        requires_preview: resolved.entry.dispatch.requires_preview(),
+        supports_diagram: resolved.entry.dispatch.supports_diagram()
+            || resolved.entry.visual == VisualRule::SpecDiagramLayout,
+        default_alt: resolved.entry.default_alt,
+    })
+}
+
+/// Returns `true` if `language` matches any canonical built-in fence name or alias (case-insensitive).
+pub fn is_registered_fence_language(language: &str) -> bool {
+    let trimmed = language.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    lookup(&trimmed.to_ascii_lowercase()).is_some()
 }
 
 /// Look up editor/LSP metadata for a built-in fence language (case-insensitive).
@@ -461,7 +548,7 @@ mod tests {
             );
             let entry = lookup(spec.language).expect("spec must exist in registry");
             assert_eq!(spec.canonical, entry.canonical);
-            assert_eq!(spec.requires_preview, entry.dispatch.lsp_requires_preview());
+            assert_eq!(spec.requires_preview, entry.dispatch.requires_preview());
         }
         for omitted in ["markdown", "md", crate::bibliography::LEGACY] {
             assert!(

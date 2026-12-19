@@ -163,6 +163,15 @@
           "type": "boolean",
           "default": false,
           "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
+        },
+        "edition_containers": {
+          "type": "string",
+          "enum": [
+            "unwrap",
+            "preserve-authoring"
+          ],
+          "default": "unwrap",
+          "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
         }
       }
     },
@@ -424,6 +433,24 @@
               ]
             },
             "circular-include": {
+              "type": "string",
+              "enum": [
+                "off",
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            "unresolved-variable": {
+              "type": "string",
+              "enum": [
+                "off",
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            "unresolved-clause-ref": {
               "type": "string",
               "enum": [
                 "off",
@@ -1064,6 +1091,15 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
+              },
+              "edition_containers": {
+                "type": "string",
+                "enum": [
+                  "unwrap",
+                  "preserve-authoring"
+                ],
+                "default": "unwrap",
+                "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
               }
             }
           },
@@ -1325,6 +1361,24 @@
                     ]
                   },
                   "circular-include": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "info",
+                      "warning",
+                      "error"
+                    ]
+                  },
+                  "unresolved-variable": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "info",
+                      "warning",
+                      "error"
+                    ]
+                  },
+                  "unresolved-clause-ref": {
                     "type": "string",
                     "enum": [
                       "off",

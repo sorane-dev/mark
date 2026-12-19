@@ -32,6 +32,9 @@ use link::render_link;
 use qr::qr;
 #[cfg(not(feature = "lsp"))]
 pub(crate) use registry::default_alt_text;
+pub use registry::{
+    FenceCapabilities, FenceOutputKind, fence_capabilities, is_registered_fence_language,
+};
 #[cfg(feature = "lsp")]
 pub use registry::{FenceSpec, default_alt_text, fence_specs, lookup_fence_spec};
 use registry::{FenceTarget, InputLimit};
@@ -76,7 +79,6 @@ macro_rules! define_fence_modules {
         }
 
         impl FenceModule {
-            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             pub(crate) fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)+

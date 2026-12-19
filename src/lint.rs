@@ -141,6 +141,76 @@ impl LintProfile {
             Self::Madr => "madr",
         }
     }
+
+    /// Detect the most appropriate [`LintProfile`] from a file path and document contents.
+    pub fn detect(source: &str, file_path: Option<&str>) -> Option<Self> {
+        if let Some(raw_path) = file_path {
+            let norm = raw_path.replace('\\', "/").to_ascii_lowercase();
+            let base = norm.rsplit('/').next().unwrap_or(norm.as_str());
+            if base == "skill.md" {
+                return Some(Self::AgentSkill);
+            }
+            if norm.starts_with("adr/") || norm.contains("/adr/") || base.starts_with("adr-") {
+                return Some(Self::Madr);
+            }
+        }
+
+        let (meta, fm_end) = crate::metadata::front_matter(source)
+            .ok()
+            .unwrap_or((None, 0));
+        let body = &source[fm_end..];
+
+        if let Some(ref m) = meta {
+            if let Some(profile_name) = m.values.get("lint_profile").and_then(|v| v.as_str())
+                && let Some(profile) = Self::from_name(profile_name)
+            {
+                return Some(profile);
+            }
+            let has_nonempty_str = |k: &str| {
+                m.values
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty())
+            };
+            if has_nonempty_str("name")
+                && has_nonempty_str("description")
+                && (m.values.contains_key("allowed-tools")
+                    || m.values.contains_key("user-invocable"))
+            {
+                return Some(Self::AgentSkill);
+            }
+            if has_nonempty_str("status")
+                && (m.values.contains_key("decision-makers")
+                    || m.values.contains_key("consulted")
+                    || m.values.contains_key("informed"))
+            {
+                return Some(Self::Madr);
+            }
+            let is_ja = m
+                .values
+                .get("lang")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("ja"));
+            let is_external = m
+                .values
+                .get("audience")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("external"));
+            if is_ja
+                && is_external
+                && (body.contains(":::requirement")
+                    || body.contains("```egov-law")
+                    || body.contains("```form-spec")
+                    || body.contains("```dcat")
+                    || body.contains("```dpia")
+                    || body.contains("```ocds")
+                    || body.contains("```amendment"))
+            {
+                return Some(Self::GovAccessible);
+            }
+        }
+        None
+    }
 }
 
 impl fmt::Display for LintProfile {
@@ -271,6 +341,8 @@ pub(crate) fn lint_with_context(
     check_agent_skill_rules(source, ctx, lint_options, &mut issues);
     check_madr_rules(source, ctx, lint_options, &mut issues);
     check_normative_ambiguity(ctx, lint_options, &mut issues);
+    check_unresolved_variables(ctx, lint_options, &mut issues);
+    check_unresolved_clause_refs(ctx, lint_options, &mut issues);
     if run_single_file_policy_and_includes {
         check_policy_catalog(ctx, lint_options, &mut issues);
         check_unresolved_includes(ctx, lint_options, &mut issues);
@@ -381,6 +453,10 @@ fn rule_description(rule: &str) -> &str {
         "unresolved-entity-ref" => "Referenced typed entity ID does not exist",
         "unresolved-include" => "Include directive path was not provided by host",
         "circular-include" => "Include directives form a dependency cycle",
+        "unresolved-variable" => "Template variable placeholder was not expanded",
+        "unresolved-clause-ref" => {
+            "Referenced clause number (第N条 / Article N) is not defined in this document"
+        }
         "missing-h1" => "Accessible documents must contain a top-level H1 heading",
         "multiple-h1" => "Document should have only one top-level H1 heading",
         "missing-document-lang" => {
@@ -1756,4 +1832,168 @@ fn has_normative_keyword(body: &str) -> bool {
         .iter()
         .any(|kw| contains_ascii_term(&lower, kw))
         || JA_NORMATIVE.iter().any(|kw| body.contains(kw))
+}
+
+static UNRESOLVED_VAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{[ \t]*([^\s{}:]+)[ \t]*\}\}").expect("var pattern"));
+
+static CLAUSE_JA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"第([0-9０-９]+)条").expect("ja clause pattern"));
+
+static CLAUSE_EN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bArticle[ \t]+([0-9]+)\b").expect("en clause pattern"));
+
+fn parse_clause_digits(raw: &str) -> Option<usize> {
+    let ascii: String = raw
+        .chars()
+        .map(|c| {
+            if ('０'..='９').contains(&c) {
+                char::from_u32((c as u32) - ('０' as u32) + ('0' as u32)).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect();
+    ascii.parse::<usize>().ok()
+}
+
+fn check_unresolved_variables(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let Some(severity) = effective_optional_severity(options, "unresolved-variable") else {
+        return;
+    };
+    for seg in &ctx.prose_segments {
+        if !seg.text.contains("{{") {
+            continue;
+        }
+        for m in UNRESOLVED_VAR.find_iter(&seg.text) {
+            if crate::inline::escaped(&seg.text, m.start()) {
+                continue;
+            }
+            let (start, end) = if seg.verbatim_in_source {
+                (seg.orig_start + m.start(), seg.orig_start + m.end())
+            } else {
+                (seg.orig_start, seg.orig_end)
+            };
+            if seg.verbatim_in_source && crate::inline::escaped(ctx.line_index.source(), start) {
+                continue;
+            }
+            let span = ctx.line_index.span_of(start, end);
+            push_span_issue(
+                issues,
+                "unresolved-variable",
+                severity,
+                &span,
+                format!("unresolved variable placeholder `{}`", m.as_str()),
+            );
+        }
+    }
+}
+
+fn check_unresolved_clause_refs(
+    ctx: &AnalysisContext<'_>,
+    options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    let Some(severity) = effective_optional_severity(options, "unresolved-clause-ref") else {
+        return;
+    };
+    let mut defined = HashSet::new();
+    for heading in &ctx.analysis.headings {
+        for cap in CLAUSE_JA.captures_iter(&heading.text) {
+            if let Some(n) = parse_clause_digits(&cap[1]) {
+                defined.insert(n);
+            }
+        }
+        for cap in CLAUSE_EN.captures_iter(&heading.text) {
+            if let Some(n) = parse_clause_digits(&cap[1]) {
+                defined.insert(n);
+            }
+        }
+    }
+    let mut fence = crate::util::MarkdownFenceScanner::default();
+    for line in ctx.body.text.lines() {
+        let stripped = line.trim_end_matches(['\r', '\n']);
+        if matches!(
+            fence.step(stripped),
+            crate::util::FenceState::Inside
+                | crate::util::FenceState::Opened
+                | crate::util::FenceState::Closed
+        ) {
+            continue;
+        }
+        let mut trimmed = stripped.trim_start();
+        let marker = if let Some(rest) = trimmed.strip_prefix("**") {
+            trimmed = rest;
+            Some("**")
+        } else if let Some(rest) = trimmed.strip_prefix("__") {
+            trimmed = rest;
+            Some("__")
+        } else {
+            None
+        };
+        if let Some(cap) = CLAUSE_JA.captures(trimmed)
+            && let Some(m) = cap.get(0)
+            && m.start() == 0
+            && let Some(n) = parse_clause_digits(&cap[1])
+        {
+            let mut rest = &trimmed[m.end()..];
+            if let Some(mark) = marker {
+                rest = rest.strip_prefix(mark).unwrap_or(rest);
+            }
+            if rest.is_empty() || rest.starts_with(['（', '(', ' ', '\u{3000}', '\t', '：', ':'])
+            {
+                defined.insert(n);
+            }
+        }
+        if let Some(cap) = CLAUSE_EN.captures(trimmed)
+            && let Some(m) = cap.get(0)
+            && m.start() == 0
+            && let Some(n) = parse_clause_digits(&cap[1])
+        {
+            let mut rest = &trimmed[m.end()..];
+            if let Some(mark) = marker {
+                rest = rest.strip_prefix(mark).unwrap_or(rest);
+            }
+            if rest.is_empty() || rest.starts_with(['.', ':', '—', '–', '-', '(']) {
+                defined.insert(n);
+            }
+        }
+    }
+    if defined.is_empty() {
+        return;
+    }
+
+    for seg in &ctx.prose_segments {
+        for re in [&*CLAUSE_JA, &*CLAUSE_EN] {
+            for cap in re.captures_iter(&seg.text) {
+                let whole = cap.get(0).expect("clause match");
+                let Some(num) = parse_clause_digits(&cap[1]) else {
+                    continue;
+                };
+                if defined.contains(&num) {
+                    continue;
+                }
+                let (start, end) = if seg.verbatim_in_source {
+                    (seg.orig_start + whole.start(), seg.orig_start + whole.end())
+                } else {
+                    (seg.orig_start, seg.orig_end)
+                };
+                let span = ctx.line_index.span_of(start, end);
+                push_span_issue(
+                    issues,
+                    "unresolved-clause-ref",
+                    severity,
+                    &span,
+                    format!(
+                        "referenced clause `{}` is not defined in this document",
+                        whole.as_str()
+                    ),
+                );
+            }
+        }
+    }
 }
