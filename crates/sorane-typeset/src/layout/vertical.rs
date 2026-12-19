@@ -410,10 +410,11 @@ impl Paginator<'_> {
             let (raw_hdr, hdr_cols) = self.place_table_section_grid(&hdr_rows, true);
             let (raw_body, body_cols) = self.place_table_section_grid(&body_rows, false);
             let total_cols = hdr_cols.max(body_cols).max(1);
-            let col_w = band_w / total_cols as f32;
             let pad = 4.0_f32;
-            let hdr_sec = self.measure_table_section(hdr_rows.len(), raw_hdr, col_w, pad);
-            let body_sec = self.measure_table_section(body_rows.len(), raw_body, col_w, pad);
+            let col_widths =
+                self.compute_table_column_widths(total_cols, band_w, pad, &[&raw_hdr, &raw_body]);
+            let hdr_sec = self.measure_table_section(hdr_rows.len(), raw_hdr, &col_widths, pad);
+            let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
             let est_h: f32 =
                 hdr_sec.row_heights.iter().sum::<f32>() + body_sec.row_heights.iter().sum::<f32>();
             if cur_y + est_h > max_y && cur_y > self.current.content_y() + 1.0 {
@@ -422,8 +423,8 @@ impl Paginator<'_> {
                 cur_y = self.current.island_y;
                 let saved_y = self.current.cursor_y;
                 self.current.cursor_y = cur_y;
-                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, nbx, col_w, pad);
-                self.emit_table_band(&body_sec, 0..body_sec.row_count, nbx, col_w, pad);
+                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, nbx, &col_widths, pad);
+                self.emit_table_band(&body_sec, 0..body_sec.row_count, nbx, &col_widths, pad);
                 self.current.island_y = self.current.cursor_y + 10.0;
                 self.current.cursor_y = saved_y;
                 return;
@@ -431,10 +432,10 @@ impl Paginator<'_> {
             let saved_y = self.current.cursor_y;
             self.current.cursor_y = cur_y;
             if !hdr_sec.cells.is_empty() {
-                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, band_x, col_w, pad);
+                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, band_x, &col_widths, pad);
             }
             if !body_sec.cells.is_empty() {
-                self.emit_table_band(&body_sec, 0..body_sec.row_count, band_x, col_w, pad);
+                self.emit_table_band(&body_sec, 0..body_sec.row_count, band_x, &col_widths, pad);
             }
             self.current.island_y = self.current.cursor_y + 10.0;
             self.current.cursor_y = saved_y;

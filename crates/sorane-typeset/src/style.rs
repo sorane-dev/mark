@@ -515,6 +515,10 @@ pub struct ComputedStyle {
     pub background_color: Option<String>,
     /// Border color literal (`border-color` / `border`).
     pub border_color: Option<String>,
+    /// Text underline decoration (`text-decoration: underline`).
+    pub text_decoration_underline: bool,
+    /// Text strikethrough decoration (`text-decoration: line-through`).
+    pub text_decoration_line_through: bool,
 
     /// Inherited and declared CSS custom properties (`--*`).
     pub custom_properties: BTreeMap<String, String>,
@@ -578,6 +582,8 @@ impl Default for ComputedStyle {
             justify_content: JustifyContentStyle::Start,
             background_color: None,
             border_color: None,
+            text_decoration_underline: false,
+            text_decoration_line_through: false,
             custom_properties: BTreeMap::new(),
         }
     }
@@ -604,6 +610,8 @@ impl ComputedStyle {
             text_indent: parent.text_indent,
             white_space: parent.white_space.clone(),
             color: parent.color.clone(),
+            text_decoration_underline: parent.text_decoration_underline,
+            text_decoration_line_through: parent.text_decoration_line_through,
             orphans: parent.orphans,
             widows: parent.widows,
             custom_properties: parent.custom_properties.clone(),
@@ -674,7 +682,12 @@ pre { white-space: pre; font-family: monospace; }
 code, kbd, samp { font-family: monospace; }
 strong, b, th { font-weight: 700; }
 em, i { font-style: italic; }
-sup, sub { font-size: 0.75em; }
+u, ins { text-decoration: underline; }
+del, s { text-decoration: line-through; }
+mark { background-color: #fff3a3; }
+ins { background-color: #e6f6e6; }
+del { color: #9a2c2c; }
+sup, sub { font-size: 0.72em; }
 small { font-size: 0.833em; }
 ",
     )
@@ -1227,6 +1240,34 @@ fn apply_property(
                 "justify" => TextAlignLast::Justify,
                 _ => TextAlignLast::Auto,
             };
+        }
+        "text-decoration" | "text-decoration-line" => {
+            let mut underline = false;
+            let mut line_through = false;
+            let mut reset = false;
+            for tok in trimmed.split_ascii_whitespace() {
+                match tok.to_ascii_lowercase().as_str() {
+                    "none" => {
+                        reset = true;
+                        underline = false;
+                        line_through = false;
+                    }
+                    "underline" => underline = true,
+                    "line-through" => line_through = true,
+                    _ => {}
+                }
+            }
+            if reset {
+                style.text_decoration_underline = false;
+                style.text_decoration_line_through = false;
+            } else {
+                if underline {
+                    style.text_decoration_underline = true;
+                }
+                if line_through {
+                    style.text_decoration_line_through = true;
+                }
+            }
         }
         "text-indent" => style.text_indent = parse_length_percentage(trimmed),
         "white-space" => style.white_space = trimmed.to_ascii_lowercase(),

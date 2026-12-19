@@ -11,7 +11,8 @@ use crate::{
         values::{ContentItem, ContentValue},
     },
     inline::{
-        ColorRgba, InlineSpan, PaintColor, ShapedLine, layout_inline_spans, parse_css_paint_color,
+        ColorRgba, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
+        layout_inline_spans_with_last, parse_css_paint_color,
     },
     style::{BreakInside, FootnotePolicy, TextAlign},
 };
@@ -20,9 +21,25 @@ use super::{
     Paginator,
     types::{
         DrawItem, ImageFormat, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, resolve_target_id, strip_xml_tags,
+        collect_plain_text, detect_raster_dimensions, push_decorated_run, resolve_target_id,
+        strip_xml_tags,
     },
 };
+
+#[derive(Clone, Default)]
+struct InlineStyleCtx {
+    bold: bool,
+    italic: bool,
+    mono: bool,
+    in_pre: bool,
+    href: Option<String>,
+    superscript: bool,
+    subscript: bool,
+    underline: bool,
+    line_through: bool,
+    inline_bg: Option<PaintColor>,
+    inline_border: Option<PaintColor>,
+}
 
 impl Paginator<'_> {
     pub(super) fn collect_inline_spans(
@@ -33,6 +50,22 @@ impl Paginator<'_> {
         mono: bool,
         href: Option<String>,
         superscript: bool,
+    ) {
+        let ctx = InlineStyleCtx {
+            bold,
+            mono,
+            href,
+            superscript,
+            ..Default::default()
+        };
+        self.collect_inline_spans_styled(box_id, out, &ctx);
+    }
+
+    fn collect_inline_spans_styled(
+        &mut self,
+        box_id: BoxId,
+        out: &mut Vec<InlineSpan>,
+        ctx: &InlineStyleCtx,
     ) {
         let b = self.tree.get(box_id).clone();
         if matches!(b.kind, BoxKind::Footnote) {
@@ -45,12 +78,18 @@ impl Paginator<'_> {
                 text: call_text,
                 font_size_pt: (b.style.font_size_pt * 0.72).max(6.5),
                 bold: false,
+                italic: false,
                 mono: false,
                 color: ColorRgba::rgb(60, 60, 120),
                 paint: None,
                 href: None,
                 preserve_whitespace: false,
                 superscript: true,
+                subscript: false,
+                underline: false,
+                line_through: false,
+                inline_bg: None,
+                inline_border: None,
                 footnote_call: Some((seq, box_id)),
                 leader_pattern: None,
             });
@@ -60,13 +99,19 @@ impl Paginator<'_> {
             out.push(InlineSpan {
                 text: "\n".to_owned(),
                 font_size_pt: b.style.font_size_pt,
-                bold,
-                mono,
+                bold: ctx.bold,
+                italic: ctx.italic,
+                mono: ctx.mono,
                 color: ColorRgba::BLACK,
                 paint: None,
-                href,
+                href: ctx.href.clone(),
                 preserve_whitespace: true,
-                superscript,
+                superscript: ctx.superscript,
+                subscript: ctx.subscript,
+                underline: false,
+                line_through: false,
+                inline_bg: None,
+                inline_border: None,
                 footnote_call: None,
                 leader_pattern: None,
             });
@@ -78,13 +123,19 @@ impl Paginator<'_> {
                 out.push(InlineSpan {
                     text: text.trim().to_owned(),
                     font_size_pt: b.style.font_size_pt.clamp(6.5, 24.0),
-                    bold,
+                    bold: ctx.bold,
+                    italic: ctx.italic,
                     mono: true,
                     color: ColorRgba::rgb(25, 45, 70),
                     paint: None,
-                    href,
+                    href: ctx.href.clone(),
                     preserve_whitespace: false,
-                    superscript,
+                    superscript: ctx.superscript,
+                    subscript: ctx.subscript,
+                    underline: ctx.underline,
+                    line_through: ctx.line_through,
+                    inline_bg: ctx.inline_bg.clone(),
+                    inline_border: ctx.inline_border.clone(),
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -97,7 +148,15 @@ impl Paginator<'_> {
         } = b.kind
         {
             if matches!(pseudo, PseudoElement::Before | PseudoElement::After) {
-                self.collect_generated_spans(&b, content, out, bold, mono, href, superscript);
+                self.collect_generated_spans(
+                    &b,
+                    content,
+                    out,
+                    ctx.bold,
+                    ctx.mono,
+                    ctx.href.clone(),
+                    ctx.superscript,
+                );
             }
             return;
         }
@@ -113,36 +172,93 @@ impl Paginator<'_> {
             out.push(InlineSpan {
                 text: t.clone(),
                 font_size_pt: b.style.font_size_pt.clamp(6.0, 48.0),
-                bold,
-                mono,
+                bold: ctx.bold,
+                italic: ctx.italic,
+                mono: ctx.mono,
                 color,
                 paint: Some(paint),
-                href,
+                href: ctx.href.clone(),
                 preserve_whitespace: preserve,
-                superscript,
+                superscript: ctx.superscript,
+                subscript: ctx.subscript,
+                underline: ctx.underline,
+                line_through: ctx.line_through,
+                inline_bg: ctx.inline_bg.clone(),
+                inline_border: ctx.inline_border.clone(),
                 footnote_call: None,
                 leader_pattern: None,
             });
             return;
         }
-        let next_bold = bold
-            || b.style.font_weight >= 600
-            || matches!(b.tag.as_deref(), Some("strong" | "b" | "th"));
-        let next_mono = mono
-            || matches!(b.tag.as_deref(), Some("code" | "kbd" | "samp" | "pre"))
-            || b.style
-                .font_family
-                .as_deref()
-                .is_some_and(|f| f.to_ascii_lowercase().contains("mono"));
-        let next_sup = superscript || b.tag.as_deref() == Some("sup");
-        let next_href = if b.tag.as_deref() == Some("a") {
-            b.dom_node
-                .and_then(|nid| self.doc.dom.attr(nid, "href"))
-                .map(str::to_owned)
-                .or(href)
+
+        let tag = b.tag.as_deref().unwrap_or("");
+        let next_in_pre = ctx.in_pre || tag == "pre";
+        let (chip_bg, chip_border) = if !next_in_pre && tag == "code" {
+            (
+                Some(PaintColor::rgb(241, 243, 246)),
+                Some(PaintColor::rgb(212, 218, 226)),
+            )
+        } else if tag == "kbd" {
+            (
+                Some(PaintColor::rgb(245, 246, 248)),
+                Some(PaintColor::rgb(175, 182, 194)),
+            )
         } else {
-            href
+            (None, None)
         };
+        let explicit_bg = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock) {
+            b.style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+        } else {
+            None
+        };
+        let explicit_border = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock)
+            && b.style.border_width.block_start > 0.0
+        {
+            b.style
+                .border_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+        } else {
+            None
+        };
+
+        let next_ctx = InlineStyleCtx {
+            bold: ctx.bold || b.style.font_weight >= 600 || matches!(tag, "strong" | "b" | "th"),
+            italic: ctx.italic
+                || matches!(b.style.font_style.as_str(), "italic" | "oblique")
+                || matches!(tag, "em" | "i"),
+            mono: ctx.mono
+                || matches!(tag, "code" | "kbd" | "samp" | "pre")
+                || b.style
+                    .font_family
+                    .as_deref()
+                    .is_some_and(|f| f.to_ascii_lowercase().contains("mono")),
+            in_pre: next_in_pre,
+            href: if tag == "a" {
+                b.dom_node
+                    .and_then(|nid| self.doc.dom.attr(nid, "href"))
+                    .map(str::to_owned)
+                    .or_else(|| ctx.href.clone())
+            } else {
+                ctx.href.clone()
+            },
+            superscript: ctx.superscript || tag == "sup",
+            subscript: ctx.subscript || tag == "sub",
+            underline: ctx.underline
+                || b.style.text_decoration_underline
+                || matches!(tag, "u" | "ins"),
+            line_through: ctx.line_through
+                || b.style.text_decoration_line_through
+                || matches!(tag, "del" | "s"),
+            inline_bg: explicit_bg.or(chip_bg).or_else(|| ctx.inline_bg.clone()),
+            inline_border: explicit_border
+                .or(chip_border)
+                .or_else(|| ctx.inline_border.clone()),
+        };
+
         if matches!(b.kind, BoxKind::Ruby) {
             // In horizontal mode, emit ruby base text followed by `(rt)`.
             let mut base_text = String::new();
@@ -158,13 +274,19 @@ impl Paginator<'_> {
                 out.push(InlineSpan {
                     text: base_text,
                     font_size_pt: b.style.font_size_pt,
-                    bold: next_bold,
-                    mono: next_mono,
+                    bold: next_ctx.bold,
+                    italic: next_ctx.italic,
+                    mono: next_ctx.mono,
                     color: ColorRgba::BLACK,
                     paint: None,
-                    href: next_href.clone(),
+                    href: next_ctx.href.clone(),
                     preserve_whitespace: false,
-                    superscript: next_sup,
+                    superscript: next_ctx.superscript,
+                    subscript: next_ctx.subscript,
+                    underline: next_ctx.underline,
+                    line_through: next_ctx.line_through,
+                    inline_bg: next_ctx.inline_bg.clone(),
+                    inline_border: next_ctx.inline_border.clone(),
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -174,12 +296,18 @@ impl Paginator<'_> {
                     text: format!("({rt_text})"),
                     font_size_pt: (b.style.font_size_pt * 0.6).max(6.0),
                     bold: false,
+                    italic: false,
                     mono: false,
                     color: ColorRgba::rgb(90, 90, 90),
                     paint: None,
-                    href: next_href,
+                    href: next_ctx.href,
                     preserve_whitespace: false,
-                    superscript: next_sup,
+                    superscript: next_ctx.superscript,
+                    subscript: next_ctx.subscript,
+                    underline: false,
+                    line_through: false,
+                    inline_bg: None,
+                    inline_border: None,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -187,7 +315,7 @@ impl Paginator<'_> {
             return;
         }
         for &cid in &b.children {
-            self.collect_inline_spans(cid, out, next_bold, next_mono, next_href.clone(), next_sup);
+            self.collect_inline_spans_styled(cid, out, &next_ctx);
         }
     }
 
@@ -228,12 +356,18 @@ impl Paginator<'_> {
                             text: t.clone(),
                             font_size_pt: fs,
                             bold: gen_bold,
+                            italic: false,
                             mono: gen_mono,
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
                             preserve_whitespace: false,
                             superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -249,12 +383,18 @@ impl Paginator<'_> {
                             text: val.to_owned(),
                             font_size_pt: fs,
                             bold: gen_bold,
+                            italic: false,
                             mono: gen_mono,
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
                             preserve_whitespace: false,
                             superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -271,12 +411,18 @@ impl Paginator<'_> {
                         text: String::new(),
                         font_size_pt: fs,
                         bold: false,
+                        italic: false,
                         mono: false,
                         color: leader_paint.to_rgba_fallback(),
                         paint: Some(leader_paint),
                         href: None,
                         preserve_whitespace: false,
                         superscript: false,
+                        subscript: false,
+                        underline: false,
+                        line_through: false,
+                        inline_bg: None,
+                        inline_border: None,
                         footnote_call: None,
                         leader_pattern: Some(pattern.clone()),
                     });
@@ -295,12 +441,18 @@ impl Paginator<'_> {
                             text,
                             font_size_pt: fs,
                             bold: gen_bold,
+                            italic: false,
                             mono: false,
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
                             preserve_whitespace: false,
                             superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -320,12 +472,18 @@ impl Paginator<'_> {
                             text: t,
                             font_size_pt: fs,
                             bold: gen_bold,
+                            italic: false,
                             mono: false,
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
                             preserve_whitespace: false,
                             superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -406,12 +564,18 @@ impl Paginator<'_> {
                     text: "\n".to_owned(),
                     font_size_pt: fn_font_size,
                     bold: false,
+                    italic: false,
                     mono: false,
                     color: ColorRgba::BLACK,
                     paint: None,
                     href: None,
                     preserve_whitespace: true,
                     superscript: false,
+                    subscript: false,
+                    underline: false,
+                    line_through: false,
+                    inline_bg: None,
+                    inline_border: None,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -447,21 +611,7 @@ impl Paginator<'_> {
     pub(super) fn emit_shaped_line(&mut self, line: &ShapedLine, x_origin: f32, tag: &SemanticTag) {
         let baseline_y = self.current.cursor_y + line.ascent_pt;
         for run in &line.runs {
-            self.current.items.push(TaggedDrawItem {
-                tag: tag.clone(),
-                item: DrawItem::TextRun {
-                    x: x_origin + run.inline_offset_pt,
-                    baseline_y: baseline_y + run.baseline_shift_pt,
-                    font_id: run.font_id,
-                    font_size_pt: run.font_size_pt,
-                    color: run.effective_paint(),
-                    text: run.text.clone(),
-                    glyphs: run.glyphs.clone(),
-                    advance_pt: run.advance_pt,
-                    rotation_deg: 0.0,
-                    href: run.href.clone(),
-                },
-            });
+            push_decorated_run(&mut self.current.items, run, x_origin, baseline_y, tag);
         }
         self.current.cursor_y += line.line_height_pt;
         self.current.has_content = true;
@@ -564,6 +714,7 @@ impl Paginator<'_> {
             .iter()
             .all(|s| s.text.trim().is_empty() && s.leader_pattern.is_none())
         {
+            self.emit_nested_visual_replaced(b.id, indent_pt);
             return;
         }
         let bg_fill = b
@@ -572,7 +723,14 @@ impl Paginator<'_> {
             .as_deref()
             .and_then(parse_css_paint_color);
         let max_w = (self.current.content_w() - indent_pt).max(72.0);
-        let lines = layout_inline_spans(&spans, max_w, b.style.text_align, Some(1.45), self.fonts);
+        let lines = layout_inline_spans_with_last(
+            &spans,
+            max_w,
+            b.style.text_align,
+            b.style.text_align_last,
+            Some(1.45),
+            self.fonts,
+        );
         if lines.is_empty() {
             return;
         }
@@ -607,6 +765,7 @@ impl Paginator<'_> {
             b.style.widows,
             b.style.break_inside,
         );
+        self.emit_nested_visual_replaced(b.id, indent_pt);
         self.current.cursor_y += 5.0;
         self.current.mark_col_progress();
     }
@@ -756,6 +915,26 @@ impl Paginator<'_> {
                         self.deferred_footnotes.push(note);
                     }
                 }
+            }
+        }
+    }
+
+    /// Emit non-MathML replaced descendants (`img`, `svg`) nested inside a paragraph or anonymous block.
+    fn emit_nested_visual_replaced(&mut self, box_id: BoxId, indent_pt: f32) {
+        let children = self.tree.get(box_id).children.clone();
+        for cid in children {
+            let child = self.tree.get(cid).clone();
+            match &child.kind {
+                BoxKind::Replaced(
+                    kind @ (ReplacedKind::Image { .. } | ReplacedKind::Svg { .. }),
+                ) => {
+                    self.layout_replaced(&child, kind, indent_pt);
+                }
+                BoxKind::Replaced(ReplacedKind::MathMl { .. }) => {}
+                k if !k.is_block_level() => {
+                    self.emit_nested_visual_replaced(cid, indent_pt);
+                }
+                _ => {}
             }
         }
     }
@@ -1123,8 +1302,16 @@ impl Paginator<'_> {
         max_h: f32,
         indent_pt: f32,
     ) {
-        let w = max_w.min(320.0);
-        let h = (w * 0.6).min(max_h);
+        let (w, h) = if let Some((pw, ph)) = detect_raster_dimensions(&data, format) {
+            let iw = (pw as f32) * 0.75;
+            let ih = (ph as f32) * 0.75;
+            let scale = (max_w / iw).min(max_h / ih).min(1.0);
+            ((iw * scale).max(1.0), (ih * scale).max(1.0))
+        } else {
+            let w = max_w.min(320.0);
+            let h = (w * 0.6).min(max_h);
+            (w, h)
+        };
         if h > self.current.remaining_h() && self.current.has_content {
             self.advance_column_or_page();
         }
@@ -1154,21 +1341,7 @@ impl Paginator<'_> {
     ) {
         let baseline_y = top_y + line.ascent_pt;
         for run in &line.runs {
-            self.current.items.push(TaggedDrawItem {
-                tag: tag.clone(),
-                item: DrawItem::TextRun {
-                    x: x_origin + run.inline_offset_pt,
-                    baseline_y: baseline_y + run.baseline_shift_pt,
-                    font_id: run.font_id,
-                    font_size_pt: run.font_size_pt,
-                    color: run.effective_paint(),
-                    text: run.text.clone(),
-                    glyphs: run.glyphs.clone(),
-                    advance_pt: run.advance_pt,
-                    rotation_deg: 0.0,
-                    href: run.href.clone(),
-                },
-            });
+            push_decorated_run(&mut self.current.items, run, x_origin, baseline_y, tag);
         }
         self.current.has_content = true;
     }

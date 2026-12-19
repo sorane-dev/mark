@@ -73,11 +73,88 @@ impl Paginator<'_> {
         (placed, max_cols)
     }
 
+    pub(super) fn compute_table_column_widths(
+        &mut self,
+        total_cols: usize,
+        table_w: f32,
+        pad: f32,
+        sections: &[&[RawTableCell]],
+    ) -> Vec<f32> {
+        let mut min_w = vec![32.0_f32; total_cols];
+        let mut pref_w = vec![32.0_f32; total_cols];
+        let max_single = (table_w * 0.65).max(48.0);
+
+        for section in sections {
+            for rc in *section {
+                let text = collect_plain_text(self.tree, rc.box_id);
+                let trimmed = text.trim();
+                let mut natural_w = pad * 2.0 + 16.0;
+                if !trimmed.is_empty() {
+                    let fid = self
+                        .fonts
+                        .select_font_for_char(
+                            trimmed.chars().next().unwrap_or(' '),
+                            rc.is_header,
+                            false,
+                        )
+                        .unwrap_or(crate::font::FontId(0));
+                    let mut unwrapped = 0.0_f32;
+                    for ch in trimmed.chars() {
+                        let c_fid = self
+                            .fonts
+                            .select_font_for_char(ch, rc.is_header, false)
+                            .unwrap_or(fid);
+                        let mut buf = [0u8; 4];
+                        let s = ch.encode_utf8(&mut buf);
+                        unwrapped += self.fonts.shape_run(c_fid, s, 9.0).advance_pt;
+                    }
+                    natural_w = (unwrapped + pad * 2.0 + 4.0).min(max_single);
+                }
+
+                let span = rc.colspan.max(1);
+                let share = natural_w / span as f32;
+                let end = (rc.col + span).min(total_cols);
+                for w in &mut pref_w[rc.col..end] {
+                    *w = w.max(share);
+                }
+                let min_share = (natural_w.min(48.0) / span as f32).max(24.0);
+                for w in &mut min_w[rc.col..end] {
+                    *w = w.max(min_share);
+                }
+            }
+        }
+
+        let sum_pref: f32 = pref_w.iter().sum();
+        if sum_pref <= table_w && sum_pref > 0.0 {
+            let slack = table_w - sum_pref;
+            return pref_w.iter().map(|&p| p + slack * (p / sum_pref)).collect();
+        }
+        let sum_min: f32 = min_w.iter().sum();
+        if sum_min >= table_w && sum_min > 0.0 {
+            let scale = table_w / sum_min;
+            return min_w.iter().map(|&m| m * scale).collect();
+        }
+        let extra_need: f32 = pref_w
+            .iter()
+            .zip(min_w.iter())
+            .map(|(p, m)| (p - m).max(0.0))
+            .sum();
+        if extra_need <= 0.001 {
+            return min_w;
+        }
+        let avail_extra = table_w - sum_min;
+        pref_w
+            .iter()
+            .zip(min_w.iter())
+            .map(|(p, m)| m + avail_extra * ((p - m).max(0.0) / extra_need))
+            .collect()
+    }
+
     pub(super) fn measure_table_section(
         &mut self,
         row_count: usize,
         raw_cells: Vec<RawTableCell>,
-        col_w: f32,
+        col_widths: &[f32],
         pad: f32,
     ) -> MeasuredTableSection {
         let mut row_heights = vec![16.0_f32; row_count];
@@ -85,7 +162,12 @@ impl Paginator<'_> {
         let mut min_heights = Vec::with_capacity(raw_cells.len());
 
         for rc in raw_cells {
-            let cell_w = col_w * rc.colspan as f32;
+            let end_col = (rc.col + rc.colspan).min(col_widths.len());
+            let cell_w: f32 = col_widths[rc.col..end_col].iter().sum();
+            let cell_align = match self.tree.get(rc.box_id).style.text_align {
+                TextAlign::Start => TextAlign::Left,
+                other => other,
+            };
             let mut spans = Vec::new();
             self.collect_inline_spans(rc.box_id, &mut spans, rc.is_header, false, None, false);
             if spans.is_empty() {
@@ -111,7 +193,7 @@ impl Paginator<'_> {
             let lines = layout_inline_spans(
                 &spans,
                 (cell_w - pad * 2.0).max(16.0),
-                TextAlign::Left,
+                cell_align,
                 Some(1.3),
                 self.fonts,
             );
@@ -159,12 +241,20 @@ impl Paginator<'_> {
         section: &MeasuredTableSection,
         rows: std::ops::Range<usize>,
         base_x: f32,
-        col_w: f32,
+        col_widths: &[f32],
         pad: f32,
     ) {
         if rows.is_empty() {
             return;
         }
+        let mut col_offsets = Vec::with_capacity(col_widths.len() + 1);
+        let mut x_acc = 0.0_f32;
+        for &cw in col_widths {
+            col_offsets.push(x_acc);
+            x_acc += cw;
+        }
+        col_offsets.push(x_acc);
+
         let band_start_y = self.current.cursor_y;
         let mut y_offsets = Vec::with_capacity(rows.len() + 1);
         let mut acc = 0.0_f32;
@@ -178,8 +268,9 @@ impl Paginator<'_> {
             if !rows.contains(&cell.row) {
                 continue;
             }
-            let cell_x = base_x + cell.col as f32 * col_w;
-            let cell_w = cell.colspan as f32 * col_w;
+            let end_col = (cell.col + cell.colspan).min(col_widths.len());
+            let cell_x = base_x + col_offsets[cell.col];
+            let cell_w: f32 = col_widths[cell.col..end_col].iter().sum();
             let cell_y = band_start_y + y_offsets[cell.row - rows.start];
             let end_row = (cell.row + cell.rowspan).min(rows.end);
             let cell_h: f32 = section.row_heights[cell.row..end_row].iter().sum();
@@ -191,7 +282,12 @@ impl Paginator<'_> {
                 self.current.cursor_y = saved_y;
             }
 
-            let fill = cell.is_header.then(|| PaintColor::rgb(240, 243, 248));
+            let fill = cell_box
+                .style
+                .background_color
+                .as_deref()
+                .and_then(crate::inline::parse_css_paint_color)
+                .or_else(|| cell.is_header.then(|| PaintColor::rgb(240, 243, 248)));
             self.current.items.push(TaggedDrawItem {
                 tag: SemanticTag::Artifact,
                 item: DrawItem::Rect {
@@ -265,12 +361,17 @@ impl Paginator<'_> {
         let total_cols = hdr_cols.max(body_cols).max(ftr_cols).max(1);
 
         let table_w = (self.current.content_w() - indent_pt).max(48.0);
-        let col_w = table_w / total_cols as f32;
         let pad = 4.0_f32;
+        let col_widths = self.compute_table_column_widths(
+            total_cols,
+            table_w,
+            pad,
+            &[&raw_hdr, &raw_body, &raw_ftr],
+        );
 
-        let hdr_sec = self.measure_table_section(header_rows.len(), raw_hdr, col_w, pad);
-        let body_sec = self.measure_table_section(body_rows.len(), raw_body, col_w, pad);
-        let ftr_sec = self.measure_table_section(footer_rows.len(), raw_ftr, col_w, pad);
+        let hdr_sec = self.measure_table_section(header_rows.len(), raw_hdr, &col_widths, pad);
+        let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
+        let ftr_sec = self.measure_table_section(footer_rows.len(), raw_ftr, &col_widths, pad);
 
         let body_groups = compute_row_groups(body_sec.row_count, &body_sec.cells);
         let header_h: f32 = hdr_sec.row_heights.iter().sum();
@@ -302,7 +403,7 @@ impl Paginator<'_> {
 
         if !hdr_sec.cells.is_empty() {
             let base_x = self.current.content_x() + indent_pt;
-            self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, col_w, pad);
+            self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
         }
 
         let repeat_hdr = !hdr_sec.cells.is_empty();
@@ -312,11 +413,11 @@ impl Paginator<'_> {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
                     let base_x = self.current.content_x() + indent_pt;
-                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, col_w, pad);
+                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
                 }
             }
             let base_x = self.current.content_x() + indent_pt;
-            self.emit_table_band(&body_sec, group, base_x, col_w, pad);
+            self.emit_table_band(&body_sec, group, base_x, &col_widths, pad);
         }
 
         if !ftr_sec.cells.is_empty() {
@@ -324,11 +425,11 @@ impl Paginator<'_> {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
                     let base_x = self.current.content_x() + indent_pt;
-                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, col_w, pad);
+                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
                 }
             }
             let base_x = self.current.content_x() + indent_pt;
-            self.emit_table_band(&ftr_sec, 0..ftr_sec.row_count, base_x, col_w, pad);
+            self.emit_table_band(&ftr_sec, 0..ftr_sec.row_count, base_x, &col_widths, pad);
         }
         self.current.cursor_y += 6.0;
         self.current.mark_col_progress();

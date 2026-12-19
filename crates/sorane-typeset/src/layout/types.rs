@@ -477,3 +477,160 @@ pub(super) fn strip_xml_tags(xml: &str) -> String {
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+
+/// Emit a positioned run with optional inline background/border chip and underline/line-through lines.
+pub(super) fn push_decorated_run(
+    items: &mut Vec<TaggedDrawItem>,
+    run: &crate::inline::PositionedRun,
+    x_origin: f32,
+    baseline_y: f32,
+    tag: &SemanticTag,
+) {
+    let x = x_origin + run.inline_offset_pt;
+    let by = baseline_y + run.baseline_shift_pt;
+    let fs = run.font_size_pt;
+    let paint = run.effective_paint();
+
+    if (run.inline_bg.is_some() || run.inline_border.is_some()) && run.advance_pt > 0.0 {
+        items.push(TaggedDrawItem {
+            tag: SemanticTag::Artifact,
+            item: DrawItem::Rect {
+                rect: RectPt {
+                    x: x - 1.2,
+                    y: by - fs * 0.88,
+                    w: run.advance_pt + 2.4,
+                    h: fs * 1.18,
+                },
+                fill: run.inline_bg.clone(),
+                stroke: run.inline_border.clone().map(|c| (c, 0.5)),
+            },
+        });
+    }
+
+    items.push(TaggedDrawItem {
+        tag: tag.clone(),
+        item: DrawItem::TextRun {
+            x,
+            baseline_y: by,
+            font_id: run.font_id,
+            font_size_pt: fs,
+            color: paint.clone(),
+            text: run.text.clone(),
+            glyphs: run.glyphs.clone(),
+            advance_pt: run.advance_pt,
+            rotation_deg: 0.0,
+            href: run.href.clone(),
+        },
+    });
+
+    if run.advance_pt > 0.0 {
+        let stroke_w = (fs * 0.065).clamp(0.45, 1.2);
+        if run.underline {
+            let y = by + (fs * 0.14).max(1.2);
+            items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: x,
+                    y1: y,
+                    x2: x + run.advance_pt,
+                    y2: y,
+                    color: paint.clone(),
+                    width_pt: stroke_w,
+                },
+            });
+        }
+        if run.line_through {
+            let y = by - fs * 0.30;
+            items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: x,
+                    y1: y,
+                    x2: x + run.advance_pt,
+                    y2: y,
+                    color: paint,
+                    width_pt: stroke_w,
+                },
+            });
+        }
+    }
+}
+
+/// Extract intrinsic pixel `(width, height)` from PNG, JPEG, or WebP headers without extra crates.
+pub(super) fn detect_raster_dimensions(data: &[u8], format: ImageFormat) -> Option<(u32, u32)> {
+    match format {
+        ImageFormat::Png => {
+            const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+            if data.len() < 24 || &data[0..8] != SIG {
+                return None;
+            }
+            let w = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+            let h = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+            (w > 0 && h > 0).then_some((w, h))
+        }
+        ImageFormat::Jpeg => {
+            if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+                return None;
+            }
+            let mut pos = 2usize;
+            while pos + 4 < data.len() {
+                if data[pos] != 0xFF {
+                    pos += 1;
+                    continue;
+                }
+                while pos < data.len() && data[pos] == 0xFF {
+                    pos += 1;
+                }
+                if pos >= data.len() {
+                    break;
+                }
+                let marker = data[pos];
+                pos += 1;
+                if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+                    continue;
+                }
+                if pos + 2 > data.len() {
+                    break;
+                }
+                let seg_len = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
+                if seg_len < 2 || pos + seg_len > data.len() {
+                    break;
+                }
+                if matches!(marker, 0xC0..=0xC2) && pos + 7 <= data.len() {
+                    let h = u16::from_be_bytes([data[pos + 3], data[pos + 4]]) as u32;
+                    let w = u16::from_be_bytes([data[pos + 5], data[pos + 6]]) as u32;
+                    return (w > 0 && h > 0).then_some((w, h));
+                }
+                pos += seg_len;
+            }
+            None
+        }
+        ImageFormat::Webp => {
+            if data.len() < 30 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
+                return None;
+            }
+            match &data[12..16] {
+                b"VP8X" if data.len() >= 30 => {
+                    let w = 1 + u32::from_le_bytes([data[24], data[25], data[26], 0]);
+                    let h = 1 + u32::from_le_bytes([data[27], data[28], data[29], 0]);
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                b"VP8L" if data.len() >= 25 && data[20] == 0x2F => {
+                    let b0 = u32::from(data[21]);
+                    let b1 = u32::from(data[22]);
+                    let b2 = u32::from(data[23]);
+                    let b3 = u32::from(data[24]);
+                    let w = 1 + (((b1 & 0x3F) << 8) | b0);
+                    let h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                b"VP8 " if data.len() >= 30 => {
+                    let w = (u16::from_le_bytes([data[26], data[27]]) & 0x3FFF) as u32;
+                    let h = (u16::from_le_bytes([data[28], data[29]]) & 0x3FFF) as u32;
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                _ => None,
+            }
+        }
+    }
+}
