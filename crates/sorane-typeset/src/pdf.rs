@@ -30,6 +30,7 @@ use krilla::{
     tagging::{Artifact, ArtifactType, ContentTag, TableHeaderScope, Tag, TagGroup, TagTree},
     text::{Font, GlyphId, KrillaGlyph},
 };
+#[cfg(feature = "svg")]
 use krilla_svg::{SurfaceExt as _, SvgSettings};
 
 use crate::{
@@ -391,7 +392,19 @@ pub fn render_pdf(
             "failed to register one or more font faces with krilla".to_owned(),
         ));
     }
+    #[cfg(not(feature = "svg"))]
+    if tree.pages.iter().any(|p| {
+        p.items
+            .iter()
+            .any(|ti| matches!(ti.item, DrawItem::Svg { .. }))
+    }) {
+        return Err(TypesetError::SvgDecode(
+            "SVG embedding requires the `svg` feature".to_owned(),
+        ));
+    }
+    #[cfg(feature = "svg")]
     let usvg_fontdb = fonts.build_usvg_fontdb();
+    #[cfg(feature = "svg")]
     let svg_settings = SvgSettings {
         embed_text: true,
         filter_scale: 2.0,
@@ -577,6 +590,7 @@ pub fn render_pdf(
                         }
                     }
                 }
+                #[cfg(feature = "svg")]
                 DrawItem::Svg { rect, svg_bytes } => {
                     let opts = usvg::Options {
                         fontdb: usvg_fontdb.clone(),
@@ -590,6 +604,8 @@ pub fn render_pdf(
                         surface.pop();
                     }
                 }
+                #[cfg(not(feature = "svg"))]
+                DrawItem::Svg { .. } => {}
                 DrawItem::RasterImage { rect, data, format } => {
                     let img = match format {
                         ImageFormat::Png => Image::from_png(data.clone().into(), true),

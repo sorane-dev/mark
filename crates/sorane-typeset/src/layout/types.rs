@@ -634,3 +634,37 @@ pub(super) fn detect_raster_dimensions(data: &[u8], format: ImageFormat) -> Opti
         }
     }
 }
+
+/// Shared SVG font database handle (`()` when built without the `svg` feature).
+#[cfg(feature = "svg")]
+pub(super) type SvgFontDb = std::sync::Arc<usvg::fontdb::Database>;
+
+/// Shared SVG font database handle (`()` when built without the `svg` feature).
+#[cfg(not(feature = "svg"))]
+pub(super) type SvgFontDb = ();
+
+/// Measure intrinsic `(width, height)` of an SVG document in `pt`.
+#[cfg(feature = "svg")]
+pub(super) fn measure_svg_intrinsic_size(
+    bytes: &[u8],
+    fontdb: &SvgFontDb,
+    fallback: (f32, f32),
+) -> (f32, f32) {
+    let opts = usvg::Options {
+        fontdb: fontdb.clone(),
+        ..Default::default()
+    };
+    usvg::Tree::from_data(bytes, &opts)
+        .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
+        .unwrap_or(fallback)
+}
+
+/// Measure intrinsic `(width, height)` of an SVG document in `pt` (no-`svg` fallback).
+#[cfg(not(feature = "svg"))]
+pub(super) fn measure_svg_intrinsic_size(
+    _bytes: &[u8],
+    _fontdb: &SvgFontDb,
+    fallback: (f32, f32),
+) -> (f32, f32) {
+    fallback
+}

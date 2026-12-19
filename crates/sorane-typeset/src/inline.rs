@@ -931,7 +931,10 @@ pub fn layout_inline_spans_with_last(
             fonts,
         );
     }
+    #[cfg(feature = "sea-line-break")]
     let segmenter = LineSegmenter::new_auto(Default::default());
+    #[cfg(not(feature = "sea-line-break"))]
+    let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
     let mut lines = Vec::new();
     let mut forced_break_indices = Vec::new();
     let mut cur = PendingLine::new();

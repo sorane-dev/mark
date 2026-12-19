@@ -18,8 +18,8 @@ use crate::{
 use super::{
     Paginator,
     types::{
-        DomClassExt, DrawItem, RectPt, SemanticTag, TaggedDrawItem, collect_plain_text,
-        contains_replaced,
+        DomClassExt, DrawItem, RectPt, SemanticTag, SvgFontDb, TaggedDrawItem, collect_plain_text,
+        contains_replaced, measure_svg_intrinsic_size,
     },
 };
 
@@ -249,13 +249,7 @@ impl Paginator<'_> {
         }
         if let BoxKind::Replaced(ReplacedKind::Svg { ref xml }) = b.kind {
             let bytes = xml.as_bytes();
-            let opts = usvg::Options {
-                fontdb: self.usvg_fontdb.clone(),
-                ..Default::default()
-            };
-            let (iw, ih) = usvg::Tree::from_data(bytes, &opts)
-                .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-                .unwrap_or((120.0, 60.0));
+            let (iw, ih) = measure_svg_intrinsic_size(bytes, &self.usvg_fontdb, (120.0, 60.0));
             let scale = (max_w / iw).min(1.0);
             let w = (iw * scale).max(1.0);
             let h = (ih * scale).max(1.0);
@@ -273,13 +267,7 @@ impl Paginator<'_> {
             if let Some(b64) = src.strip_prefix("data:image/svg+xml;base64,")
                 && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
             {
-                let opts = usvg::Options {
-                    fontdb: self.usvg_fontdb.clone(),
-                    ..Default::default()
-                };
-                let (iw, ih) = usvg::Tree::from_data(&bytes, &opts)
-                    .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-                    .unwrap_or((180.0, 60.0));
+                let (iw, ih) = measure_svg_intrinsic_size(&bytes, &self.usvg_fontdb, (180.0, 60.0));
                 let scale = (max_w / iw).min(1.0);
                 let w = (iw * scale).max(1.0);
                 let h = (ih * scale).max(1.0);
@@ -462,7 +450,7 @@ pub(super) fn measure_box_in_width(
     box_id: BoxId,
     max_w: f32,
     fonts: &FontBundle,
-    usvg_fontdb: &std::sync::Arc<usvg::fontdb::Database>,
+    usvg_fontdb: &SvgFontDb,
 ) -> f32 {
     let b = tree.get(box_id);
     let is_card = b.style.border_width.block_start > 0.0 || b.style.background_color.is_some();
@@ -477,7 +465,7 @@ pub(super) fn measure_subtree_height(
     box_id: BoxId,
     max_w: f32,
     fonts: &FontBundle,
-    usvg_fontdb: &std::sync::Arc<usvg::fontdb::Database>,
+    usvg_fontdb: &SvgFontDb,
 ) -> f32 {
     let b = tree.get(box_id);
     if matches!(b.kind, BoxKind::Text(_)) {
@@ -487,13 +475,7 @@ pub(super) fn measure_subtree_height(
         return lines.iter().map(|l| l.line_height_pt).sum();
     }
     if let BoxKind::Replaced(ReplacedKind::Svg { ref xml }) = b.kind {
-        let opts = usvg::Options {
-            fontdb: usvg_fontdb.clone(),
-            ..Default::default()
-        };
-        let (iw, ih) = usvg::Tree::from_data(xml.as_bytes(), &opts)
-            .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-            .unwrap_or((120.0, 60.0));
+        let (iw, ih) = measure_svg_intrinsic_size(xml.as_bytes(), usvg_fontdb, (120.0, 60.0));
         let scale = (max_w / iw).min(1.0);
         return (ih * scale).max(1.0) + 4.0;
     }
