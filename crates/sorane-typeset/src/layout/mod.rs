@@ -582,7 +582,7 @@ impl<'a> Paginator<'a> {
         self.record_anchor(&b);
 
         if self.doc.reading_progression.is_vertical() {
-            self.layout_vertical_box(&b);
+            self.layout_vertical_box(&b, indent_pt);
             if matches!(
                 b.style.break_after,
                 BreakValue::Page | BreakValue::Right | BreakValue::Left
@@ -803,8 +803,18 @@ impl<'a> Paginator<'a> {
                                 self.current.col_top_y = self.current.cursor_y;
                                 self.current.col_max_y = self.current.cursor_y;
                             }
-                            for &cid in &b.children {
-                                self.layout_box(cid, indent_pt);
+                            let has_explicit_box_style = b.style.background_color.is_some()
+                                || b.style.border_radius_pt > 0.0
+                                || b.style.border_width.block_start > 0.0
+                                || b.style.border_width.block_end > 0.0
+                                || b.style.border_width.inline_start > 0.0
+                                || b.style.border_width.inline_end > 0.0;
+                            if enter_cols.is_none() && has_explicit_box_style {
+                                self.layout_styled_block_container(&b, indent_pt);
+                            } else {
+                                for &cid in &b.children {
+                                    self.layout_box(cid, indent_pt);
+                                }
                             }
                             if enter_cols.is_some() {
                                 self.current.mark_col_progress();

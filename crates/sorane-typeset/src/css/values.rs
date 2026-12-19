@@ -642,7 +642,7 @@ pub fn parse_counter_ops(raw: &str, default_value: i32) -> Vec<CounterOp> {
 
 /// Expand CSS `var(--name[, fallback])` references using `custom_props` (depth limit 16).
 pub fn resolve_vars(raw: &str, custom_props: &BTreeMap<String, String>) -> String {
-    if !raw.contains("var(") && !raw.contains("VAR(") {
+    if raw.windows_ignore_ascii_case_find("var(").is_none() {
         return raw.to_owned();
     }
     resolve_vars_depth(raw, custom_props, 0)

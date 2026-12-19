@@ -11,8 +11,8 @@ use crate::{
         values::{ContentItem, ContentValue},
     },
     inline::{
-        ColorRgba, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
-        layout_inline_spans_with_last, parse_css_paint_color,
+        ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
+        layout_inline_spans_with_options, parse_css_paint_color,
     },
     style::{BreakInside, FootnotePolicy, TextAlign},
 };
@@ -21,8 +21,8 @@ use super::{
     Paginator,
     types::{
         DrawItem, ImageFormat, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, detect_raster_dimensions, measure_svg_intrinsic_size,
-        push_decorated_run, resolve_target_id, strip_xml_tags,
+        collect_plain_text, detect_raster_dimensions, make_rect_item, measure_svg_intrinsic_size,
+        push_decorated_run, resolve_line_height_mult, resolve_target_id, strip_xml_tags,
     },
 };
 
@@ -39,6 +39,7 @@ struct InlineStyleCtx {
     line_through: bool,
     inline_bg: Option<PaintColor>,
     inline_border: Option<PaintColor>,
+    letter_spacing_pt: f32,
 }
 
 impl Paginator<'_> {
@@ -90,6 +91,7 @@ impl Paginator<'_> {
                 line_through: false,
                 inline_bg: None,
                 inline_border: None,
+                letter_spacing_pt: 0.0,
                 footnote_call: Some((seq, box_id)),
                 leader_pattern: None,
             });
@@ -112,6 +114,7 @@ impl Paginator<'_> {
                 line_through: false,
                 inline_bg: None,
                 inline_border: None,
+                letter_spacing_pt: 0.0,
                 footnote_call: None,
                 leader_pattern: None,
             });
@@ -136,6 +139,7 @@ impl Paginator<'_> {
                     line_through: ctx.line_through,
                     inline_bg: ctx.inline_bg.clone(),
                     inline_border: ctx.inline_border.clone(),
+                    letter_spacing_pt: ctx.letter_spacing_pt,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -185,6 +189,7 @@ impl Paginator<'_> {
                 line_through: ctx.line_through,
                 inline_bg: ctx.inline_bg.clone(),
                 inline_border: ctx.inline_border.clone(),
+                letter_spacing_pt: ctx.letter_spacing_pt,
                 footnote_call: None,
                 leader_pattern: None,
             });
@@ -257,6 +262,11 @@ impl Paginator<'_> {
             inline_border: explicit_border
                 .or(chip_border)
                 .or_else(|| ctx.inline_border.clone()),
+            letter_spacing_pt: if b.style.letter_spacing_pt.abs() > 0.001 {
+                b.style.letter_spacing_pt
+            } else {
+                ctx.letter_spacing_pt
+            },
         };
 
         if matches!(b.kind, BoxKind::Ruby) {
@@ -287,6 +297,7 @@ impl Paginator<'_> {
                     line_through: next_ctx.line_through,
                     inline_bg: next_ctx.inline_bg.clone(),
                     inline_border: next_ctx.inline_border.clone(),
+                    letter_spacing_pt: next_ctx.letter_spacing_pt,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -308,6 +319,7 @@ impl Paginator<'_> {
                     line_through: false,
                     inline_bg: None,
                     inline_border: None,
+                    letter_spacing_pt: 0.0,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -368,6 +380,7 @@ impl Paginator<'_> {
                             line_through: false,
                             inline_bg: None,
                             inline_border: None,
+                            letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -395,6 +408,7 @@ impl Paginator<'_> {
                             line_through: false,
                             inline_bg: None,
                             inline_border: None,
+                            letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -423,6 +437,7 @@ impl Paginator<'_> {
                         line_through: false,
                         inline_bg: None,
                         inline_border: None,
+                        letter_spacing_pt: 0.0,
                         footnote_call: None,
                         leader_pattern: Some(pattern.clone()),
                     });
@@ -453,6 +468,7 @@ impl Paginator<'_> {
                             line_through: false,
                             inline_bg: None,
                             inline_border: None,
+                            letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -484,6 +500,7 @@ impl Paginator<'_> {
                             line_through: false,
                             inline_bg: None,
                             inline_border: None,
+                            letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
                         });
@@ -576,6 +593,7 @@ impl Paginator<'_> {
                     line_through: false,
                     inline_bg: None,
                     inline_border: None,
+                    letter_spacing_pt: 0.0,
                     footnote_call: None,
                     leader_pattern: None,
                 });
@@ -722,17 +740,44 @@ impl Paginator<'_> {
             .background_color
             .as_deref()
             .and_then(parse_css_paint_color);
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
         let max_w = (self.current.content_w() - indent_pt).max(72.0);
-        let lines = layout_inline_spans_with_last(
+        let line_height_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.45);
+        let first_line_indent_pt = b
+            .style
+            .text_indent
+            .and_then(|l| l.to_pt(fs, 12.0, Some(max_w)))
+            .unwrap_or(0.0);
+        let lines = layout_inline_spans_with_options(
             &spans,
             max_w,
-            b.style.text_align,
-            b.style.text_align_last,
-            Some(1.45),
+            InlineLayoutOptions {
+                align: b.style.text_align,
+                align_last: b.style.text_align_last,
+                line_height_override: Some(line_height_mult),
+                first_line_indent_pt,
+            },
             self.fonts,
         );
         if lines.is_empty() {
             return;
+        }
+        let mt = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mb = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        if mt > 0.0 && self.current.has_content {
+            self.current.cursor_y += mt;
         }
         let total_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
         if keep_with_next && self.current.has_content && self.current.remaining_h() < total_h + 18.0
@@ -745,16 +790,17 @@ impl Paginator<'_> {
             let y = self.current.cursor_y;
             self.current.items.push(TaggedDrawItem {
                 tag: SemanticTag::Artifact,
-                item: DrawItem::Rect {
-                    rect: RectPt {
+                item: make_rect_item(
+                    RectPt {
                         x,
                         y,
                         w: max_w,
                         h: total_h,
                     },
-                    fill: Some(fill),
-                    stroke: None,
-                },
+                    b.style.border_radius_pt,
+                    Some(fill),
+                    None,
+                ),
             });
         }
         self.emit_lines_paginated(
@@ -766,7 +812,7 @@ impl Paginator<'_> {
             b.style.break_inside,
         );
         self.emit_nested_visual_replaced(b.id, indent_pt);
-        self.current.cursor_y += 5.0;
+        self.current.cursor_y += if mb > 0.0 { mb } else { 5.0 };
         self.current.mark_col_progress();
     }
 
@@ -971,13 +1017,31 @@ impl Paginator<'_> {
             w: (self.current.content_w() - indent_pt).max(48.0),
             h: box_h.min(self.current.remaining_h().max(box_h)),
         };
+        let fill = b
+            .style
+            .background_color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .unwrap_or_else(|| PaintColor::rgb(245, 247, 250));
+        let stroke_color = b
+            .style
+            .border_color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .unwrap_or_else(|| PaintColor::rgb(210, 216, 224));
+        let stroke_w = if b.style.border_width.block_start > 0.0 {
+            b.style.border_width.block_start.clamp(0.4, 4.0)
+        } else {
+            0.5
+        };
+        let radius = if b.style.border_radius_pt > 0.0 {
+            b.style.border_radius_pt
+        } else {
+            2.5
+        };
         self.current.items.push(TaggedDrawItem {
             tag: SemanticTag::Artifact,
-            item: DrawItem::Rect {
-                rect,
-                fill: Some(PaintColor::rgb(245, 247, 250)),
-                stroke: Some((PaintColor::rgb(210, 216, 224), 0.5)),
-            },
+            item: make_rect_item(rect, radius, Some(fill), Some((stroke_color, stroke_w))),
         });
         self.current.cursor_y += pad;
         for line in &lines {
@@ -1001,71 +1065,270 @@ impl Paginator<'_> {
         indent_pt: f32,
         is_quote: bool,
     ) {
-        let pad = 8.0_f32;
-        let inner_indent = indent_pt + pad + 4.0;
-        let start_y = self.current.cursor_y;
-        let start_page = self.current.page_number;
-        let start_col = self.current.col_index;
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+        let pad_top = b
+            .style
+            .padding
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let pad_bot = b
+            .style
+            .padding
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let pad_left = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let eff_pad_top = if pad_top > 0.0 { pad_top } else { 4.8 };
+        let eff_pad_bot = if pad_bot > 0.0 { pad_bot } else { 2.4 };
+        let eff_pad_left = if pad_left > 0.0 { pad_left } else { 12.0 };
+        let inner_indent = indent_pt + eff_pad_left;
+
+        let mt = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mb = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        if mt > 0.0 && self.current.has_content {
+            self.current.cursor_y += mt;
+        }
 
         if self.current.has_content && self.current.remaining_h() < 36.0 {
             self.advance_column_or_page();
         }
-        let draw_start_y =
-            if self.current.page_number == start_page && self.current.col_index == start_col {
-                start_y
-            } else {
-                self.current.cursor_y
-            };
+        let draw_start_y = self.current.cursor_y;
         let draw_page = self.current.page_number;
         let draw_col = self.current.col_index;
+        let bg_insert_idx = self.current.items.len();
 
-        self.current.cursor_y += pad * 0.6;
+        self.current.cursor_y += eff_pad_top;
         for &cid in &b.children {
             self.layout_box(cid, inner_indent);
         }
-        self.current.cursor_y += pad * 0.3;
+        self.current.cursor_y += eff_pad_bot;
 
         if self.current.page_number == draw_page && self.current.col_index == draw_col {
             let h = (self.current.cursor_y - draw_start_y).max(16.0);
             let bar_x = self.current.content_x() + indent_pt;
-            let bar_color = if is_quote {
-                PaintColor::rgb(160, 170, 185)
+            let bar_color = b
+                .style
+                .border_inline_start_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or_else(|| {
+                    if is_quote {
+                        PaintColor::rgb(160, 170, 185)
+                    } else {
+                        PaintColor::rgb(66, 133, 244)
+                    }
+                });
+            let bar_w = if b.style.border_width.inline_start > 0.0 {
+                b.style.border_width.inline_start.clamp(1.0, 8.0)
             } else {
-                PaintColor::rgb(66, 133, 244)
+                2.5
+            };
+            let bg_fill = b
+                .style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or_else(|| {
+                    if is_quote {
+                        PaintColor::rgb(250, 250, 252)
+                    } else {
+                        PaintColor::rgb(242, 246, 253)
+                    }
+                });
+            let outer_stroke = if b.style.border_width.block_start > 0.0
+                && b.style.border_width.block_end > 0.0
+                && b.style.border_width.inline_end > 0.0
+            {
+                let sc = b
+                    .style
+                    .border_color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or_else(|| PaintColor::rgb(205, 212, 224));
+                Some((sc, b.style.border_width.block_start.clamp(0.4, 4.0)))
+            } else {
+                None
             };
             self.current.items.insert(
-                0,
+                bg_insert_idx,
                 TaggedDrawItem {
                     tag: SemanticTag::Artifact,
-                    item: DrawItem::Rect {
-                        rect: RectPt {
+                    item: make_rect_item(
+                        RectPt {
                             x: bar_x,
                             y: draw_start_y,
                             w: (self.current.content_w() - indent_pt).max(48.0),
                             h,
                         },
-                        fill: Some(if is_quote {
-                            PaintColor::rgb(250, 250, 252)
-                        } else {
-                            PaintColor::rgb(242, 246, 253)
-                        }),
-                        stroke: None,
-                    },
+                        b.style.border_radius_pt,
+                        Some(bg_fill),
+                        outer_stroke,
+                    ),
                 },
             );
             self.current.items.push(TaggedDrawItem {
                 tag,
                 item: DrawItem::Line {
-                    x1: bar_x + 1.5,
+                    x1: bar_x + bar_w * 0.5,
                     y1: draw_start_y,
-                    x2: bar_x + 1.5,
+                    x2: bar_x + bar_w * 0.5,
                     y2: draw_start_y + h,
                     color: bar_color,
-                    width_pt: 2.5,
+                    width_pt: bar_w,
                 },
             });
         }
-        self.current.cursor_y += 5.0;
+        self.current.cursor_y += if mb > 0.0 { mb } else { 5.0 };
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_styled_block_container(&mut self, b: &LayoutBox, indent_pt: f32) {
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+        let mt = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mb = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_top = b
+            .style
+            .padding
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_bot = b
+            .style
+            .padding
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_left = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let has_accent_bar =
+            b.style.border_width.inline_start > b.style.border_width.block_start + 0.5;
+        let inner_indent = indent_pt + pad_left.max(if has_accent_bar { 6.0 } else { 0.0 });
+
+        if mt > 0.0 && self.current.has_content {
+            self.current.cursor_y += mt;
+        }
+        if b.style.break_inside == BreakInside::Avoid
+            && self.current.has_content
+            && self.current.remaining_h() < (pad_top + pad_bot + 36.0)
+        {
+            self.advance_column_or_page();
+        }
+        self.update_anchor(b);
+
+        let draw_start_y = self.current.cursor_y;
+        let draw_page = self.current.page_number;
+        let draw_col = self.current.col_index;
+        let bg_insert_idx = self.current.items.len();
+
+        self.current.cursor_y += pad_top;
+        for &cid in &b.children {
+            self.layout_box(cid, inner_indent);
+        }
+        self.current.cursor_y += pad_bot;
+
+        if self.current.page_number == draw_page && self.current.col_index == draw_col {
+            let h = (self.current.cursor_y - draw_start_y).max(12.0);
+            let x = self.current.content_x() + indent_pt;
+            let w = (self.current.content_w() - indent_pt).max(32.0);
+            let fill = b
+                .style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_paint_color);
+            let outer_bw = b
+                .style
+                .border_width
+                .block_start
+                .min(b.style.border_width.block_end)
+                .min(b.style.border_width.inline_end);
+            let stroke = (outer_bw > 0.0).then(|| {
+                let sc = b
+                    .style
+                    .border_color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or_else(|| PaintColor::rgb(200, 208, 220));
+                (sc, outer_bw.clamp(0.4, 4.0))
+            });
+            if fill.is_some() || stroke.is_some() {
+                self.current.items.insert(
+                    bg_insert_idx,
+                    TaggedDrawItem {
+                        tag: SemanticTag::Artifact,
+                        item: make_rect_item(
+                            RectPt {
+                                x,
+                                y: draw_start_y,
+                                w,
+                                h,
+                            },
+                            b.style.border_radius_pt,
+                            fill,
+                            stroke,
+                        ),
+                    },
+                );
+            }
+            if has_accent_bar {
+                let bar_w = b.style.border_width.inline_start.clamp(1.0, 10.0);
+                let bar_color = b
+                    .style
+                    .border_inline_start_color
+                    .as_deref()
+                    .or(b.style.border_color.as_deref())
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or_else(|| PaintColor::rgb(66, 133, 244));
+                self.current.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: x + bar_w * 0.5,
+                        y1: draw_start_y,
+                        x2: x + bar_w * 0.5,
+                        y2: draw_start_y + h,
+                        color: bar_color,
+                        width_pt: bar_w,
+                    },
+                });
+            }
+        }
+        self.current.cursor_y += if mb > 0.0 { mb } else { 4.0 };
         self.current.mark_col_progress();
     }
 

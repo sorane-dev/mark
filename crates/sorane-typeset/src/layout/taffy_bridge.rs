@@ -214,11 +214,12 @@ impl Paginator<'_> {
                 .unwrap_or_else(|| PaintColor::rgb(205, 212, 224));
             self.current.items.push(TaggedDrawItem {
                 tag: SemanticTag::Artifact,
-                item: DrawItem::Rect {
+                item: super::types::make_rect_item(
                     rect,
+                    b.style.border_radius_pt,
                     fill,
-                    stroke: Some((stroke_color, stroke_w)),
-                },
+                    Some((stroke_color, stroke_w)),
+                ),
             });
         }
 

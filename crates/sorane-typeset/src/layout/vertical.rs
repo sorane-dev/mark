@@ -10,19 +10,32 @@ use crate::{
     inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans, parse_css_color},
     ja::parse_emphasis_mark,
     style::{TextAlign, TextCombineUpright, WritingMode},
-    vertical::{VerticalInlineItem, VerticalShapedLine, layout_vertical_items},
+    vertical::{VerticalInlineItem, VerticalShapedLine, layout_vertical_items_with_indent},
 };
 
 use super::{
     Paginator,
     types::{
         DrawItem, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, contains_replaced, measure_svg_intrinsic_size, strip_xml_tags,
+        collect_plain_text, contains_replaced, make_rect_item, measure_svg_intrinsic_size,
+        resolve_line_height_mult, strip_xml_tags,
     },
 };
 
+#[derive(Clone, Default)]
+struct VerticalStyleCtx {
+    bold: bool,
+    mono: bool,
+    emphasis: Option<char>,
+    href: Option<String>,
+    underline: bool,
+    line_through: bool,
+    inline_bg: Option<ColorRgba>,
+    letter_spacing_pt: f32,
+}
+
 impl Paginator<'_> {
-    pub(super) fn layout_vertical_box(&mut self, b: &LayoutBox) {
+    pub(super) fn layout_vertical_box(&mut self, b: &LayoutBox, top_indent_pt: f32) {
         if b.style.writing_mode == WritingMode::HorizontalTb {
             self.layout_horizontal_island(b);
             return;
@@ -38,7 +51,16 @@ impl Paginator<'_> {
             _ => match tag {
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     let level = tag[1..].parse::<u8>().unwrap_or(1);
-                    self.layout_vertical_heading(b, level);
+                    self.layout_vertical_heading(b, level, top_indent_pt);
+                }
+                "blockquote" | "aside" => {
+                    let is_quote = tag == "blockquote";
+                    let sem = if is_quote {
+                        SemanticTag::BlockQuote
+                    } else {
+                        SemanticTag::Section
+                    };
+                    self.layout_vertical_chrome_container(b, sem, is_quote, top_indent_pt);
                 }
                 "pre" => {
                     self.layout_horizontal_island(b);
@@ -58,21 +80,31 @@ impl Paginator<'_> {
                     } else {
                         SemanticTag::Paragraph
                     };
-                    self.layout_vertical_paragraph(b, sem, tag == "dt");
+                    self.layout_vertical_paragraph(b, sem, tag == "dt", top_indent_pt);
                 }
                 _ => {
                     if matches!(b.kind, BoxKind::AnonymousBlock | BoxKind::Text(_)) {
-                        self.layout_vertical_paragraph(b, SemanticTag::Paragraph, false);
+                        self.layout_vertical_paragraph(
+                            b,
+                            SemanticTag::Paragraph,
+                            false,
+                            top_indent_pt,
+                        );
                     } else {
                         let has_block_or_replaced = b.children.iter().any(|&cid| {
                             let child = self.tree.get(cid);
                             child.kind.is_block_level() || contains_replaced(self.tree, cid)
                         });
                         if !has_block_or_replaced && !b.children.is_empty() {
-                            self.layout_vertical_paragraph(b, SemanticTag::Paragraph, false);
+                            self.layout_vertical_paragraph(
+                                b,
+                                SemanticTag::Paragraph,
+                                false,
+                                top_indent_pt,
+                            );
                         } else {
                             for &cid in &b.children {
-                                self.layout_box(cid, 0.0);
+                                self.layout_box(cid, top_indent_pt);
                             }
                         }
                     }
@@ -81,7 +113,94 @@ impl Paginator<'_> {
         }
     }
 
-    pub(super) fn layout_vertical_heading(&mut self, b: &LayoutBox, level: u8) {
+    fn layout_vertical_chrome_container(
+        &mut self,
+        b: &LayoutBox,
+        tag: SemanticTag,
+        is_quote: bool,
+        outer_top_indent_pt: f32,
+    ) {
+        self.current.island_x = None;
+        let pad_right = 8.0_f32;
+        let pad_left = 6.0_f32;
+        let inner_top_indent = outer_top_indent_pt + 12.0;
+
+        let start_x = self.current.cursor_x;
+        let start_page = self.current.page_number;
+        let bg_insert_idx = self.current.items.len();
+
+        self.current.cursor_x -= pad_right;
+        for &cid in &b.children {
+            self.layout_box(cid, inner_top_indent);
+        }
+        self.current.cursor_x -= pad_left;
+
+        if self.current.page_number == start_page {
+            let w = (start_x - self.current.cursor_x).max(16.0);
+            let x = start_x - w;
+            let y = self.current.content_y() + outer_top_indent_pt;
+            let h = (self.current.vertical_inline_h() - outer_top_indent_pt).max(24.0);
+            let bg_fill = b
+                .style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_color)
+                .map(PaintColor::Rgba)
+                .unwrap_or_else(|| {
+                    if is_quote {
+                        PaintColor::rgb(250, 250, 252)
+                    } else {
+                        PaintColor::rgb(242, 246, 253)
+                    }
+                });
+            let bar_color = b
+                .style
+                .border_inline_start_color
+                .as_deref()
+                .or(b.style.border_color.as_deref())
+                .and_then(parse_css_color)
+                .map(PaintColor::Rgba)
+                .unwrap_or_else(|| {
+                    if is_quote {
+                        PaintColor::rgb(160, 170, 185)
+                    } else {
+                        PaintColor::rgb(66, 133, 244)
+                    }
+                });
+            let bar_w = if b.style.border_width.block_start > 0.0 {
+                b.style.border_width.block_start.clamp(1.0, 8.0)
+            } else {
+                2.5
+            };
+            self.current.items.insert(
+                bg_insert_idx,
+                TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: make_rect_item(
+                        RectPt { x, y, w, h },
+                        b.style.border_radius_pt,
+                        Some(bg_fill),
+                        None,
+                    ),
+                },
+            );
+            // Right-edge (logical block-start in vertical-rl) accent bar.
+            self.current.items.push(TaggedDrawItem {
+                tag,
+                item: DrawItem::Line {
+                    x1: start_x - bar_w * 0.5,
+                    y1: y,
+                    x2: start_x - bar_w * 0.5,
+                    y2: y + h,
+                    color: bar_color,
+                    width_pt: bar_w,
+                },
+            });
+        }
+        self.current.cursor_x -= 8.0;
+    }
+
+    pub(super) fn layout_vertical_heading(&mut self, b: &LayoutBox, level: u8, top_indent_pt: f32) {
         self.current.island_x = None;
         let plain_title = collect_plain_text(self.tree, b.id).trim().to_owned();
         if plain_title.is_empty() {
@@ -103,14 +222,20 @@ impl Paginator<'_> {
             emphasis: None,
             href: None,
             footnote_call: None,
+            underline: false,
+            line_through: false,
+            inline_bg: None,
+            letter_spacing_pt: b.style.letter_spacing_pt,
         };
-        let max_h = self.current.vertical_inline_h();
-        let lines = layout_vertical_items(
+        let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.65);
+        let lines = layout_vertical_items_with_indent(
             &[item],
             max_h,
             b.style.line_break,
             b.style.hanging_punctuation,
-            1.65,
+            lh_mult,
+            0.0,
             self.fonts,
         );
         let needed_w: f32 = lines.iter().map(|l| l.line_pitch_pt).sum();
@@ -131,12 +256,12 @@ impl Paginator<'_> {
             level,
             title: plain_title,
             page_index: self.current.page_number - 1,
-            y_pt: self.current.content_y(),
+            y_pt: self.current.content_y() + top_indent_pt,
             html_id: b.html_id.clone(),
         });
 
         let tag = SemanticTag::Heading(level);
-        self.emit_vertical_lines_paginated(&lines, &tag);
+        self.emit_vertical_lines_paginated(&lines, &tag, top_indent_pt);
         self.current.cursor_x -= match level {
             1 => 12.0,
             2 => 8.0,
@@ -149,62 +274,72 @@ impl Paginator<'_> {
         b: &LayoutBox,
         tag: SemanticTag,
         bold: bool,
+        top_indent_pt: f32,
     ) {
         self.current.island_x = None;
         let mut items = Vec::new();
-        self.collect_vertical_items(b.id, &mut items, bold, false, None, None);
+        let ctx = VerticalStyleCtx {
+            bold,
+            ..Default::default()
+        };
+        self.collect_vertical_items(b.id, &mut items, &ctx);
         if items.is_empty() {
             return;
         }
-        let max_h = self.current.vertical_inline_h();
-        let lines = layout_vertical_items(
+        let fs = b.style.font_size_pt.clamp(6.0, 36.0);
+        let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.75);
+        let first_indent = b
+            .style
+            .text_indent
+            .and_then(|l| l.to_pt(fs, 12.0, Some(max_h)))
+            .unwrap_or(0.0);
+        let lines = layout_vertical_items_with_indent(
             &items,
             max_h,
             b.style.line_break,
             b.style.hanging_punctuation,
-            1.75,
+            lh_mult,
+            first_indent,
             self.fonts,
         );
         if lines.is_empty() {
             return;
         }
         self.update_anchor(b);
-        self.emit_vertical_lines_paginated(&lines, &tag);
+        self.emit_vertical_lines_paginated(&lines, &tag, top_indent_pt);
         self.current.cursor_x -= 6.0;
     }
 
-    pub(super) fn collect_vertical_items(
+    fn collect_vertical_items(
         &mut self,
         box_id: BoxId,
         out: &mut Vec<VerticalInlineItem>,
-        bold: bool,
-        mono: bool,
-        emphasis: Option<char>,
-        href: Option<String>,
+        ctx: &VerticalStyleCtx,
     ) {
         let b = self.tree.get(box_id).clone();
+        let tag = b.tag.as_deref().unwrap_or("");
         let cur_emph = b
             .style
             .text_emphasis
             .as_deref()
             .and_then(parse_emphasis_mark)
-            .or(emphasis);
-        let next_bold = bold
-            || b.style.font_weight >= 600
-            || matches!(b.tag.as_deref(), Some("strong" | "b" | "th"));
-        let next_mono = mono
-            || matches!(b.tag.as_deref(), Some("code" | "kbd" | "samp" | "pre"))
+            .or(ctx.emphasis);
+        let next_bold =
+            ctx.bold || b.style.font_weight >= 600 || matches!(tag, "strong" | "b" | "th");
+        let next_mono = ctx.mono
+            || matches!(tag, "code" | "kbd" | "samp" | "pre")
             || b.style
                 .font_family
                 .as_deref()
                 .is_some_and(|f| f.to_ascii_lowercase().contains("mono"));
-        let next_href = if b.tag.as_deref() == Some("a") {
+        let next_href = if tag == "a" {
             b.dom_node
                 .and_then(|nid| self.doc.dom.attr(nid, "href"))
                 .map(str::to_owned)
-                .or(href)
+                .or_else(|| ctx.href.clone())
         } else {
-            href
+            ctx.href.clone()
         };
         let color = b
             .style
@@ -212,6 +347,41 @@ impl Paginator<'_> {
             .as_deref()
             .and_then(parse_css_color)
             .unwrap_or(ColorRgba::BLACK);
+        let explicit_bg = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock) {
+            b.style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_color)
+        } else {
+            None
+        };
+        let chip_bg = if tag == "mark" {
+            Some(ColorRgba::rgb(255, 243, 163))
+        } else if tag == "code" || tag == "kbd" {
+            Some(ColorRgba::rgb(241, 243, 246))
+        } else if tag == "ins" {
+            Some(ColorRgba::rgb(230, 246, 230))
+        } else {
+            None
+        };
+        let next_ctx = VerticalStyleCtx {
+            bold: next_bold,
+            mono: next_mono,
+            emphasis: cur_emph,
+            href: next_href.clone(),
+            underline: ctx.underline
+                || b.style.text_decoration_underline
+                || matches!(tag, "u" | "ins"),
+            line_through: ctx.line_through
+                || b.style.text_decoration_line_through
+                || matches!(tag, "del" | "s"),
+            inline_bg: explicit_bg.or(chip_bg).or(ctx.inline_bg),
+            letter_spacing_pt: if b.style.letter_spacing_pt.abs() > 0.001 {
+                b.style.letter_spacing_pt
+            } else {
+                ctx.letter_spacing_pt
+            },
+        };
 
         if matches!(b.kind, BoxKind::Footnote) {
             self.footnote_seq += 1;
@@ -229,6 +399,10 @@ impl Paginator<'_> {
                 emphasis: None,
                 href: None,
                 footnote_call: Some((seq, box_id)),
+                underline: false,
+                line_through: false,
+                inline_bg: None,
+                letter_spacing_pt: 0.0,
             });
             return;
         }
@@ -282,26 +456,23 @@ impl Paginator<'_> {
                 out.push(VerticalInlineItem::Text {
                     text: t.clone(),
                     font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
-                    bold: next_bold,
-                    mono: next_mono,
+                    bold: next_ctx.bold,
+                    mono: next_ctx.mono,
                     color,
                     orientation: b.style.text_orientation,
-                    emphasis: cur_emph,
-                    href: next_href,
+                    emphasis: next_ctx.emphasis,
+                    href: next_ctx.href.clone(),
                     footnote_call: None,
+                    underline: next_ctx.underline,
+                    line_through: next_ctx.line_through,
+                    inline_bg: next_ctx.inline_bg,
+                    letter_spacing_pt: next_ctx.letter_spacing_pt,
                 });
             }
             return;
         }
         for &cid in &b.children {
-            self.collect_vertical_items(
-                cid,
-                out,
-                next_bold,
-                next_mono,
-                cur_emph,
-                next_href.clone(),
-            );
+            self.collect_vertical_items(cid, out, &next_ctx);
         }
     }
 
@@ -309,6 +480,7 @@ impl Paginator<'_> {
         &mut self,
         lines: &[VerticalShapedLine],
         tag: &SemanticTag,
+        top_indent_pt: f32,
     ) {
         for line in lines {
             if line.line_pitch_pt > self.current.remaining_block_w() && self.current.has_content {
@@ -337,15 +509,35 @@ impl Paginator<'_> {
                 }
             }
             let col_center_x = self.current.cursor_x - line.line_pitch_pt * 0.5;
-            let top_y = self.current.content_y();
+            let top_y = self.current.content_y() + top_indent_pt;
             for run in &line.runs {
+                let rx = col_center_x + run.cross_offset_pt;
+                let ry = top_y + run.inline_offset_pt;
+                let fs = run.font_size_pt;
+                if let Some(bg) = run.inline_bg
+                    && run.advance_pt > 0.0
+                {
+                    self.current.items.push(TaggedDrawItem {
+                        tag: SemanticTag::Artifact,
+                        item: DrawItem::Rect {
+                            rect: RectPt {
+                                x: col_center_x - fs * 0.54,
+                                y: ry - 0.8,
+                                w: fs * 1.08,
+                                h: run.advance_pt + 1.6,
+                            },
+                            fill: Some(PaintColor::Rgba(bg)),
+                            stroke: None,
+                        },
+                    });
+                }
                 self.current.items.push(TaggedDrawItem {
                     tag: tag.clone(),
                     item: DrawItem::TextRun {
-                        x: col_center_x + run.cross_offset_pt,
-                        baseline_y: top_y + run.inline_offset_pt,
+                        x: rx,
+                        baseline_y: ry,
                         font_id: run.font_id,
-                        font_size_pt: run.font_size_pt,
+                        font_size_pt: fs,
                         color: PaintColor::Rgba(run.color),
                         text: run.text.clone(),
                         glyphs: run.glyphs.clone(),
@@ -354,6 +546,37 @@ impl Paginator<'_> {
                         href: run.href.clone(),
                     },
                 });
+                if run.advance_pt > 0.0 {
+                    let stroke_w = (fs * 0.065).clamp(0.45, 1.2);
+                    if run.underline {
+                        // Right-side vertical line (傍線) in vertical-rl.
+                        let lx = col_center_x + fs * 0.56;
+                        self.current.items.push(TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: DrawItem::Line {
+                                x1: lx,
+                                y1: ry,
+                                x2: lx,
+                                y2: ry + run.advance_pt,
+                                color: PaintColor::Rgba(run.color),
+                                width_pt: stroke_w,
+                            },
+                        });
+                    }
+                    if run.line_through {
+                        self.current.items.push(TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: DrawItem::Line {
+                                x1: col_center_x,
+                                y1: ry,
+                                x2: col_center_x,
+                                y2: ry + run.advance_pt,
+                                color: PaintColor::Rgba(run.color),
+                                width_pt: stroke_w,
+                            },
+                        });
+                    }
+                }
             }
             self.current.cursor_x -= line.line_pitch_pt;
             self.current.has_content = true;
