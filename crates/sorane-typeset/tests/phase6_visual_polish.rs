@@ -202,7 +202,10 @@ fn inline_decorations_italic_subscript_and_chips() {
         .items
         .iter()
         .filter_map(|ti| match &ti.item {
-            DrawItem::Rect { rect, fill, stroke } => Some((rect, fill, stroke)),
+            DrawItem::Rect { rect, fill, stroke }
+            | DrawItem::RoundedRect {
+                rect, fill, stroke, ..
+            } => Some((rect, fill, stroke)),
             _ => None,
         })
         .collect();

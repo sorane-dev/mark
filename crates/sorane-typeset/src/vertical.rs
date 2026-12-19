@@ -40,6 +40,14 @@ pub enum VerticalInlineItem {
         href: Option<String>,
         /// Optional footnote call reference `(seq_num, footnote_box_id)`.
         footnote_call: Option<(usize, BoxId)>,
+        /// Draw vertical side line (傍線 / underline).
+        underline: bool,
+        /// Draw vertical strikethrough line through column center.
+        line_through: bool,
+        /// Optional highlight background behind the vertical run.
+        inline_bg: Option<ColorRgba>,
+        /// Extra vertical tracking added per glyph (`letter-spacing`).
+        letter_spacing_pt: f32,
     },
     /// Atomic tate-chu-yoko (`text-combine-upright: all`) run laid out horizontally inside 1em.
     TateChuYoko {
@@ -103,6 +111,12 @@ pub struct VerticalPositionedRun {
     pub rotation_deg: f32,
     /// Optional hyperlink target URL.
     pub href: Option<String>,
+    /// Draw vertical side line (傍線 / underline).
+    pub underline: bool,
+    /// Draw vertical strikethrough line through column center.
+    pub line_through: bool,
+    /// Optional highlight background behind the vertical run.
+    pub inline_bg: Option<ColorRgba>,
 }
 
 /// One laid-out vertical line (column) running top-to-bottom.
@@ -130,6 +144,10 @@ enum VAtomKind {
         emphasis: Option<char>,
         href: Option<String>,
         footnote_call: Option<(usize, BoxId)>,
+        underline: bool,
+        line_through: bool,
+        inline_bg: Option<ColorRgba>,
+        letter_spacing_pt: f32,
     },
     Rotated {
         text: String,
@@ -139,6 +157,9 @@ enum VAtomKind {
         glyphs: Vec<ShapedGlyph>,
         href: Option<String>,
         footnote_call: Option<(usize, BoxId)>,
+        underline: bool,
+        line_through: bool,
+        inline_bg: Option<ColorRgba>,
     },
     TateChuYoko {
         text: String,
@@ -186,10 +207,32 @@ pub fn layout_vertical_items(
     line_height_mult: f32,
     fonts: &FontBundle,
 ) -> Vec<VerticalShapedLine> {
+    layout_vertical_items_with_indent(
+        items,
+        max_inline_pt,
+        line_break,
+        hanging,
+        line_height_mult,
+        0.0,
+        fonts,
+    )
+}
+
+/// Lay out vertical inline items with optional first-line downward indentation (`text-indent`).
+pub fn layout_vertical_items_with_indent(
+    items: &[VerticalInlineItem],
+    max_inline_pt: f32,
+    line_break: LineBreak,
+    hanging: HangingPunctuation,
+    line_height_mult: f32,
+    first_line_indent_pt: f32,
+    fonts: &FontBundle,
+) -> Vec<VerticalShapedLine> {
     if fonts.is_empty() || items.is_empty() {
         return Vec::new();
     }
     let max_h = max_inline_pt.max(24.0);
+    let indent = first_line_indent_pt.clamp(0.0, max_h * 0.5);
     let atoms = atomize_items(items, fonts);
     if atoms.is_empty() {
         return Vec::new();
@@ -197,11 +240,17 @@ pub fn layout_vertical_items(
 
     let mut lines = Vec::new();
     let mut cur: Vec<VAtom> = Vec::new();
-    let mut cursor_y = 0.0_f32;
+    let mut cursor_y = indent;
 
     for atom in atoms {
         if matches!(atom.kind, VAtomKind::Break) {
-            lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+            let line_indent = if lines.is_empty() { indent } else { 0.0 };
+            lines.push(finish_vertical_line(
+                &cur,
+                line_height_mult,
+                line_indent,
+                fonts,
+            ));
             cur.clear();
             cursor_y = 0.0;
             continue;
@@ -228,7 +277,13 @@ pub fn layout_vertical_items(
             && cursor_y + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
         {
             cur.push(atom);
-            lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+            let line_indent = if lines.is_empty() { indent } else { 0.0 };
+            lines.push(finish_vertical_line(
+                &cur,
+                line_height_mult,
+                line_indent,
+                fonts,
+            ));
             cur.clear();
             cursor_y = 0.0;
             continue;
@@ -251,7 +306,13 @@ pub fn layout_vertical_items(
         }
         carried.reverse();
 
-        lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+        let line_indent = if lines.is_empty() { indent } else { 0.0 };
+        lines.push(finish_vertical_line(
+            &cur,
+            line_height_mult,
+            line_indent,
+            fonts,
+        ));
         cur.clear();
         cursor_y = 0.0;
 
@@ -271,7 +332,13 @@ pub fn layout_vertical_items(
     }
 
     if !cur.is_empty() {
-        lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+        let line_indent = if lines.is_empty() { indent } else { 0.0 };
+        lines.push(finish_vertical_line(
+            &cur,
+            line_height_mult,
+            line_indent,
+            fonts,
+        ));
     }
     lines
 }
@@ -432,6 +499,10 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                 emphasis,
                 href,
                 footnote_call,
+                underline,
+                line_through,
+                inline_bg,
+                letter_spacing_pt,
             } => {
                 let clusters = iter_ivs_clusters(text);
                 let mut i = 0usize;
@@ -471,6 +542,9 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                                     glyphs: shaped.glyphs,
                                     href: href.clone(),
                                     footnote_call: *footnote_call,
+                                    underline: *underline,
+                                    line_through: *line_through,
+                                    inline_bg: *inline_bg,
                                 },
                                 first_char: ' ',
                                 last_char: ' ',
@@ -523,6 +597,9 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                                 glyphs: shaped.glyphs,
                                 href: href.clone(),
                                 footnote_call: *footnote_call,
+                                underline: *underline,
+                                line_through: *line_through,
+                                inline_bg: *inline_bg,
                             },
                             first_char: first_ch,
                             last_char: last_ch,
@@ -537,6 +614,11 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                             .select_font_for_cluster(c.base, c.selector, *bold, *mono)
                             .unwrap_or(FontId(0));
                         let shaped = fonts.shape_run_vertical(fid, c.slice, *font_size_pt);
+                        let adv = if letter_spacing_pt.abs() > 0.001 {
+                            (shaped.advance_pt + *letter_spacing_pt).max(0.0)
+                        } else {
+                            shaped.advance_pt
+                        };
                         out.push(VAtom {
                             kind: VAtomKind::Upright {
                                 text: c.slice.to_owned(),
@@ -546,10 +628,14 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                                 emphasis: *emphasis,
                                 href: href.clone(),
                                 footnote_call: *footnote_call,
+                                underline: *underline,
+                                line_through: *line_through,
+                                inline_bg: *inline_bg,
+                                letter_spacing_pt: *letter_spacing_pt,
                             },
                             first_char: c.base,
                             last_char: c.base,
-                            advance_pt: shaped.advance_pt,
+                            advance_pt: adv,
                             font_size_pt: *font_size_pt,
                             is_single_char: true,
                             has_side_annotation: emphasis.is_some(),
@@ -567,11 +653,12 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
 fn finish_vertical_line(
     atoms: &[VAtom],
     line_height_mult: f32,
+    first_line_indent_pt: f32,
     fonts: &FontBundle,
 ) -> VerticalShapedLine {
     let mut runs: Vec<VerticalPositionedRun> = Vec::new();
     let mut footnote_calls: Vec<(usize, BoxId)> = Vec::new();
-    let mut cursor_y = 0.0_f32;
+    let mut cursor_y = first_line_indent_pt;
     let mut max_fs = 10.0_f32;
     let mut has_side = false;
     let mut has_ruby = false;
@@ -592,6 +679,10 @@ fn finish_vertical_line(
                 emphasis,
                 href,
                 footnote_call,
+                underline,
+                line_through,
+                inline_bg,
+                letter_spacing_pt,
             } => {
                 // Coalesce consecutive upright atoms sharing style so `vert` GSUB runs smoothly.
                 let mut combined = text.clone();
@@ -616,12 +707,20 @@ fn finish_vertical_line(
                         emphasis: ne,
                         href: nhref,
                         footnote_call: nfc,
+                        underline: nu,
+                        line_through: nlt,
+                        inline_bg: nbg,
+                        letter_spacing_pt: nls,
                     } = &atoms[j].kind
                         && *nfid == *font_id
                         && (*nfs - *font_size_pt).abs() < 0.001
                         && *nc == *color
                         && *nhref == *href
                         && *nfc == *footnote_call
+                        && *nu == *underline
+                        && *nlt == *line_through
+                        && *nbg == *inline_bg
+                        && (*nls - *letter_spacing_pt).abs() < 0.001
                     {
                         if let Some(m) = *ne {
                             emph_marks.push((local_y, m));
@@ -633,7 +732,15 @@ fn finish_vertical_line(
                         break;
                     }
                 }
-                let shaped = fonts.shape_run_vertical(*font_id, &combined, *font_size_pt);
+                let mut shaped = fonts.shape_run_vertical(*font_id, &combined, *font_size_pt);
+                let mut eff_adv = shaped.advance_pt;
+                if letter_spacing_pt.abs() > 0.001 {
+                    for g in &mut shaped.glyphs {
+                        let next_y = (g.y_advance_pt - *letter_spacing_pt).min(0.0);
+                        eff_adv += g.y_advance_pt - next_y;
+                        g.y_advance_pt = next_y;
+                    }
+                }
                 let cross_offset_pt = if footnote_call.is_some() {
                     *font_size_pt * 0.45
                 } else {
@@ -647,9 +754,12 @@ fn finish_vertical_line(
                     glyphs: shaped.glyphs,
                     inline_offset_pt: start_y,
                     cross_offset_pt,
-                    advance_pt: shaped.advance_pt,
+                    advance_pt: eff_adv,
                     rotation_deg: 0.0,
                     href: href.clone(),
+                    underline: *underline,
+                    line_through: *line_through,
+                    inline_bg: *inline_bg,
                 });
 
                 // Emit emphasis marks (圏点) on the right side of each emphasized character.
@@ -675,11 +785,14 @@ fn finish_vertical_line(
                             advance_pt: m_shaped.advance_pt,
                             rotation_deg: 0.0,
                             href: None,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
                         });
                     }
                 }
 
-                cursor_y = start_y + shaped.advance_pt.max(local_y - start_y);
+                cursor_y = start_y + eff_adv.max(local_y - start_y);
                 i = j;
                 continue;
             }
@@ -691,6 +804,9 @@ fn finish_vertical_line(
                 glyphs,
                 href,
                 footnote_call,
+                underline,
+                line_through,
+                inline_bg,
             } => {
                 if let Some(fc) = *footnote_call
                     && !footnote_calls.contains(&fc)
@@ -708,6 +824,9 @@ fn finish_vertical_line(
                     advance_pt: atom.advance_pt,
                     rotation_deg: 90.0,
                     href: href.clone(),
+                    underline: *underline,
+                    line_through: *line_through,
+                    inline_bg: *inline_bg,
                 });
                 cursor_y += atom.advance_pt;
             }
@@ -733,6 +852,9 @@ fn finish_vertical_line(
                     advance_pt: *horiz_advance_pt,
                     rotation_deg: 0.0,
                     href: href.clone(),
+                    underline: false,
+                    line_through: false,
+                    inline_bg: None,
                 });
                 if let Some(m_ch) = *emphasis {
                     let em_fs = (*base_font_size_pt * 0.5).max(5.0);
@@ -754,6 +876,9 @@ fn finish_vertical_line(
                         advance_pt: m_shaped.advance_pt,
                         rotation_deg: 0.0,
                         href: None,
+                        underline: false,
+                        line_through: false,
+                        inline_bg: None,
                     });
                 }
                 cursor_y += atom.advance_pt;
@@ -784,6 +909,9 @@ fn finish_vertical_line(
                         advance_pt: *adv,
                         rotation_deg: 0.0,
                         href: href.clone(),
+                        underline: false,
+                        line_through: false,
+                        inline_bg: None,
                     });
                     by += *adv;
                 }
@@ -812,6 +940,9 @@ fn finish_vertical_line(
                         advance_pt: *adv,
                         rotation_deg: 0.0,
                         href: href.clone(),
+                        underline: false,
+                        line_through: false,
+                        inline_bg: None,
                     });
                     ry += *adv;
                 }

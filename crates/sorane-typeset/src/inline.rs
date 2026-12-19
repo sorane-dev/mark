@@ -356,6 +356,8 @@ pub struct InlineSpan {
     pub inline_bg: Option<PaintColor>,
     /// Optional inline chip border stroke (`code`, `kbd`, styled inline spans).
     pub inline_border: Option<PaintColor>,
+    /// Additional horizontal glyph tracking in points (`letter-spacing`).
+    pub letter_spacing_pt: f32,
     /// Footnote call attachment `(sequence_number, footnote_box_id)`.
     pub footnote_call: Option<(usize, BoxId)>,
     /// CSS `leader(pattern)` filler marker when `Some`.
@@ -387,6 +389,7 @@ impl InlineSpan {
             line_through: false,
             inline_bg: None,
             inline_border: None,
+            letter_spacing_pt: 0.0,
             footnote_call: None,
             leader_pattern: None,
         }
@@ -417,6 +420,7 @@ impl InlineSpan {
             line_through: false,
             inline_bg: None,
             inline_border: None,
+            letter_spacing_pt: 0.0,
             footnote_call: None,
             leader_pattern: None,
         }
@@ -454,6 +458,8 @@ pub struct PositionedRun {
     pub inline_bg: Option<PaintColor>,
     /// Optional inline chip border stroke.
     pub inline_border: Option<PaintColor>,
+    /// Additional horizontal glyph tracking in points (`letter-spacing`).
+    pub letter_spacing_pt: f32,
 }
 
 impl PositionedRun {
@@ -656,6 +662,23 @@ struct PendingLine {
     line_height_pt: f32,
 }
 
+fn apply_letter_spacing(
+    glyphs: &mut [ShapedGlyph],
+    base_advance: f32,
+    letter_spacing_pt: f32,
+) -> f32 {
+    if letter_spacing_pt.abs() <= 0.001 || glyphs.is_empty() {
+        return base_advance;
+    }
+    let mut adv = base_advance;
+    for g in glyphs.iter_mut() {
+        let next = (g.x_advance_pt + letter_spacing_pt).max(0.0);
+        adv += next - g.x_advance_pt;
+        g.x_advance_pt = next;
+    }
+    adv.max(0.0)
+}
+
 impl PendingLine {
     fn new() -> Self {
         Self {
@@ -685,7 +708,12 @@ impl PendingLine {
         {
             self.footnote_calls.push(fc);
         }
-        let shaped = fonts.shape_run(font_id, run_text, span.font_size_pt);
+        let mut shaped = fonts.shape_run(font_id, run_text, span.font_size_pt);
+        let adv = apply_letter_spacing(
+            &mut shaped.glyphs,
+            shaped.advance_pt,
+            span.letter_spacing_pt,
+        );
         let m = fonts.metrics(font_id, span.font_size_pt);
         self.ascent_pt = self.ascent_pt.max(m.ascent_pt);
         self.descent_pt = self.descent_pt.max(m.descent_pt);
@@ -695,7 +723,6 @@ impl PendingLine {
             .max(m.ascent_pt + m.descent_pt);
         self.line_height_pt = self.line_height_pt.max(lh);
 
-        let adv = shaped.advance_pt;
         let baseline_shift_pt = if span.superscript {
             -(span.font_size_pt * 0.35)
         } else if span.subscript {
@@ -718,6 +745,7 @@ impl PendingLine {
             line_through: span.line_through,
             inline_bg: span.inline_bg.clone(),
             inline_border: span.inline_border.clone(),
+            letter_spacing_pt: span.letter_spacing_pt,
         });
         self.cursor_x += adv;
     }
@@ -745,6 +773,7 @@ impl PendingLine {
                 && last.font_id == run.font_id
                 && (last.font_size_pt - run.font_size_pt).abs() < 0.001
                 && (last.baseline_shift_pt - run.baseline_shift_pt).abs() < 0.01
+                && (last.letter_spacing_pt - run.letter_spacing_pt).abs() < 0.001
                 && last.color == run.color
                 && last.paint == run.paint
                 && last.href == run.href
@@ -754,9 +783,13 @@ impl PendingLine {
                 && last.inline_border == run.inline_border
             {
                 last.text.push_str(&run.text);
-                let shaped = fonts.shape_run(last.font_id, &last.text, last.font_size_pt);
+                let mut shaped = fonts.shape_run(last.font_id, &last.text, last.font_size_pt);
+                last.advance_pt = apply_letter_spacing(
+                    &mut shaped.glyphs,
+                    shaped.advance_pt,
+                    last.letter_spacing_pt,
+                );
                 last.glyphs = shaped.glyphs;
-                last.advance_pt = shaped.advance_pt;
             } else {
                 merged.push(run);
             }
@@ -870,6 +903,7 @@ fn layout_leader_spans(
             line_through: false,
             inline_bg: None,
             inline_border: None,
+            letter_spacing_pt: 0.0,
         });
     }
 
@@ -908,6 +942,19 @@ pub fn layout_inline_spans(
     )
 }
 
+/// Extended layout options for horizontal inline flow.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InlineLayoutOptions {
+    /// Primary line alignment (`text-align`).
+    pub align: TextAlign,
+    /// Last-line alignment (`text-align-last`).
+    pub align_last: TextAlignLast,
+    /// Optional line-height multiplier override relative to font size.
+    pub line_height_override: Option<f32>,
+    /// First-line indentation along the inline axis in points (`text-indent`).
+    pub first_line_indent_pt: f32,
+}
+
 /// Lay out horizontal [`InlineSpan`] items with explicit `text-align-last` control for justification.
 pub fn layout_inline_spans_with_last(
     spans: &[InlineSpan],
@@ -917,10 +964,36 @@ pub fn layout_inline_spans_with_last(
     line_height_override: Option<f32>,
     fonts: &FontBundle,
 ) -> Vec<ShapedLine> {
+    layout_inline_spans_with_options(
+        spans,
+        max_inline_pt,
+        InlineLayoutOptions {
+            align,
+            align_last,
+            line_height_override,
+            first_line_indent_pt: 0.0,
+        },
+        fonts,
+    )
+}
+
+/// Lay out horizontal [`InlineSpan`] items with full alignment, line-height, and first-line indent options.
+pub fn layout_inline_spans_with_options(
+    spans: &[InlineSpan],
+    max_inline_pt: f32,
+    opts: InlineLayoutOptions,
+    fonts: &FontBundle,
+) -> Vec<ShapedLine> {
     if fonts.is_empty() || spans.is_empty() {
         return Vec::new();
     }
     let max_w = max_inline_pt.max(12.0);
+    let indent = opts.first_line_indent_pt.clamp(0.0, max_w * 0.5);
+    let first_max_w = (max_w - indent).max(12.0);
+    let align = opts.align;
+    let align_last = opts.align_last;
+    let line_height_override = opts.line_height_override;
+
     if let Some(leader_idx) = spans.iter().position(|s| s.leader_pattern.is_some()) {
         return layout_leader_spans(
             &spans[..leader_idx],
@@ -962,6 +1035,7 @@ pub fn layout_inline_spans_with_last(
                         seg,
                         span,
                         max_w,
+                        first_max_w,
                         line_height_override,
                         fonts,
                         &segmenter,
@@ -1004,6 +1078,7 @@ pub fn layout_inline_spans_with_last(
                     seg_text,
                     span,
                     max_w,
+                    first_max_w,
                     line_height_override,
                     fonts,
                     &segmenter,
@@ -1026,9 +1101,30 @@ pub fn layout_inline_spans_with_last(
             align
         };
         let force_justify = is_last && align_last == TextAlignLast::Justify;
-        apply_line_alignment(line, max_w, eff_align, force_justify);
+        let line_indent = if idx == 0 { indent } else { 0.0 };
+        let avail_w = (max_w - line_indent).max(12.0);
+        apply_line_alignment(line, avail_w, eff_align, force_justify);
+        if line_indent > 0.0 {
+            for r in &mut line.runs {
+                r.inline_offset_pt += line_indent;
+            }
+            line.inline_size_pt += line_indent;
+        }
     }
     lines
+}
+
+fn measure_run_width(fid: FontId, text: &str, span: &InlineSpan, fonts: &FontBundle) -> f32 {
+    let shaped = fonts.shape_run(fid, text, span.font_size_pt);
+    if span.letter_spacing_pt.abs() <= 0.001 || shaped.glyphs.is_empty() {
+        shaped.advance_pt
+    } else {
+        shaped
+            .glyphs
+            .iter()
+            .map(|g| (g.x_advance_pt + span.letter_spacing_pt).max(0.0))
+            .sum()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1036,6 +1132,7 @@ fn place_text_chunk(
     text: &str,
     span: &InlineSpan,
     max_w: f32,
+    first_max_w: f32,
     line_height_override: Option<f32>,
     fonts: &FontBundle,
     segmenter: &icu_segmenter::LineSegmenterBorrowed<'_>,
@@ -1056,13 +1153,14 @@ fn place_text_chunk(
             }
         }
 
+        let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
         let piece_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
         let piece_w: f32 = piece_runs
             .iter()
-            .map(|(fid, s)| fonts.shape_run(*fid, s, span.font_size_pt).advance_pt)
+            .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
             .sum();
 
-        if cur.cursor_x + piece_w <= max_w {
+        if cur.cursor_x + piece_w <= cur_max_w {
             for (fid, s) in piece_runs {
                 cur.push_run(s, fid, span, fonts, line_height_override);
             }
@@ -1081,13 +1179,14 @@ fn place_text_chunk(
             }
         }
 
+        let retry_max_w = if lines.is_empty() { first_max_w } else { max_w };
         let retry_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
         let retry_w: f32 = retry_runs
             .iter()
-            .map(|(fid, s)| fonts.shape_run(*fid, s, span.font_size_pt).advance_pt)
+            .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
             .sum();
 
-        if retry_w <= max_w {
+        if retry_w <= retry_max_w {
             for (fid, s) in retry_runs {
                 cur.push_run(s, fid, span, fonts, line_height_override);
             }
@@ -1096,12 +1195,11 @@ fn place_text_chunk(
             for (fid, s) in retry_runs {
                 let mut chunk_start = 0usize;
                 for (ci, ch) in s.char_indices() {
+                    let next_max_w = if lines.is_empty() { first_max_w } else { max_w };
                     let next_end = ci + ch.len_utf8();
                     let candidate = &s[chunk_start..next_end];
-                    let cand_w = fonts
-                        .shape_run(fid, candidate, span.font_size_pt)
-                        .advance_pt;
-                    if cur.cursor_x + cand_w > max_w && (ci > chunk_start || !cur.is_empty()) {
+                    let cand_w = measure_run_width(fid, candidate, span, fonts);
+                    if cur.cursor_x + cand_w > next_max_w && (ci > chunk_start || !cur.is_empty()) {
                         if ci > chunk_start {
                             cur.push_run(
                                 &s[chunk_start..ci],

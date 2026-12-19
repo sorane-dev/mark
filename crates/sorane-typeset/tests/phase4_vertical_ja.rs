@@ -436,6 +436,10 @@ fn phase4_jlreq_kinsoku_and_hanging_punctuation() {
         emphasis: None,
         href: None,
         footnote_call: None,
+        underline: false,
+        line_through: false,
+        inline_bg: None,
+        letter_spacing_pt: 0.0,
     }];
 
     // Force narrow vertical line height (120pt = 10em) with strict kinsoku + hanging punctuation.

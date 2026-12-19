@@ -237,6 +237,33 @@ fn push_circle_path(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
     pb.close();
 }
 
+fn push_rounded_rect_path(pb: &mut PathBuilder, rect: crate::layout::RectPt, radius_pt: f32) {
+    let r = radius_pt.max(0.0).min(rect.w * 0.5).min(rect.h * 0.5);
+    if r <= 0.05 {
+        if let Some(rr) = Rect::from_xywh(rect.x, rect.y, rect.w, rect.h) {
+            pb.push_rect(rr);
+        }
+        return;
+    }
+    const K: f32 = 0.552_284_8;
+    let kr = K * r;
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.w;
+    let y1 = rect.y + rect.h;
+
+    pb.move_to(x0 + r, y0);
+    pb.line_to(x1 - r, y0);
+    pb.cubic_to(x1 - r + kr, y0, x1, y0 + r - kr, x1, y0 + r);
+    pb.line_to(x1, y1 - r);
+    pb.cubic_to(x1, y1 - r + kr, x1 - r + kr, y1, x1 - r, y1);
+    pb.line_to(x0 + r, y1);
+    pb.cubic_to(x0 + r - kr, y1, x0, y1 - r + kr, x0, y1 - r);
+    pb.line_to(x0, y0 + r);
+    pb.cubic_to(x0, y0 + r - kr, x0 + r - kr, y0, x0 + r, y0);
+    pb.close();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_print_marks(
     surface: &mut Surface<'_>,
@@ -474,6 +501,23 @@ pub fn render_pdf(
                                 );
                                 surface.draw_path(&path);
                             }
+                        }
+                    }
+                }
+                DrawItem::RoundedRect {
+                    rect,
+                    radius_pt,
+                    fill,
+                    stroke,
+                } => {
+                    if rect.w > 0.0 && rect.h > 0.0 {
+                        let mut pb = PathBuilder::new();
+                        push_rounded_rect_path(&mut pb, *rect, *radius_pt);
+                        if let Some(path) = pb.finish() {
+                            surface.set_fill(fill.as_ref().map(to_krilla_fill));
+                            surface
+                                .set_stroke(stroke.as_ref().map(|(c, w)| to_krilla_stroke(c, *w)));
+                            surface.draw_path(&path);
                         }
                     }
                 }

@@ -515,6 +515,12 @@ pub struct ComputedStyle {
     pub background_color: Option<String>,
     /// Border color literal (`border-color` / `border`).
     pub border_color: Option<String>,
+    /// Logical inline-start accent border color (`border-inline-start` / `border-left`).
+    pub border_inline_start_color: Option<String>,
+    /// Uniform corner radius in points (`border-radius`).
+    pub border_radius_pt: f32,
+    /// Additional horizontal/vertical glyph tracking in points (`letter-spacing`).
+    pub letter_spacing_pt: f32,
     /// Text underline decoration (`text-decoration: underline`).
     pub text_decoration_underline: bool,
     /// Text strikethrough decoration (`text-decoration: line-through`).
@@ -582,6 +588,9 @@ impl Default for ComputedStyle {
             justify_content: JustifyContentStyle::Start,
             background_color: None,
             border_color: None,
+            border_inline_start_color: None,
+            border_radius_pt: 0.0,
+            letter_spacing_pt: 0.0,
             text_decoration_underline: false,
             text_decoration_line_through: false,
             custom_properties: BTreeMap::new(),
@@ -610,6 +619,7 @@ impl ComputedStyle {
             text_indent: parent.text_indent,
             white_space: parent.white_space.clone(),
             color: parent.color.clone(),
+            letter_spacing_pt: parent.letter_spacing_pt,
             text_decoration_underline: parent.text_decoration_underline,
             text_decoration_line_through: parent.text_decoration_line_through,
             orphans: parent.orphans,
@@ -1019,6 +1029,15 @@ fn is_shorthand(name: &str) -> bool {
             | "padding-inline"
             | "border"
             | "border-width"
+            | "border-color"
+            | "border-top"
+            | "border-right"
+            | "border-bottom"
+            | "border-left"
+            | "border-block-start"
+            | "border-block-end"
+            | "border-inline-start"
+            | "border-inline-end"
             | "text-emphasis"
             | "-webkit-text-emphasis"
             | "gap"
@@ -1270,6 +1289,15 @@ fn apply_property(
             }
         }
         "text-indent" => style.text_indent = parse_length_percentage(trimmed),
+        "letter-spacing" => {
+            if trimmed.eq_ignore_ascii_case("normal") {
+                style.letter_spacing_pt = 0.0;
+            } else if let Some(pt) =
+                parse_length_percentage(trimmed).and_then(|l| l.to_pt(fs, root_fs, None))
+            {
+                style.letter_spacing_pt = pt.clamp(-fs * 0.25, fs * 2.0);
+            }
+        }
         "white-space" => style.white_space = trimmed.to_ascii_lowercase(),
         "color" => style.color = Some(trimmed.to_owned()),
 
@@ -1447,7 +1475,7 @@ fn apply_property(
             }
         }
 
-        // Border widths and color
+        // Border widths, radius, and colors
         "border" => {
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
                 style.border_width = LogicalEdges::uniform(pt);
@@ -1456,7 +1484,51 @@ fn apply_property(
                 style.border_color = Some(col);
             }
         }
+        "border-radius" => {
+            if let Some(first) = trimmed.split_ascii_whitespace().next()
+                && let Some(pt) =
+                    parse_length_percentage(first).and_then(|l| l.to_pt(fs, root_fs, None))
+            {
+                style.border_radius_pt = pt.max(0.0);
+            }
+        }
         "border-color" => {
+            style.border_color = Some(trimmed.to_owned());
+        }
+        "border-inline-start-color" => {
+            let col = trimmed.to_owned();
+            if style.border_color.is_none() {
+                style.border_color = Some(col.clone());
+            }
+            style.border_inline_start_color = Some(col);
+        }
+        "border-left-color" => {
+            let col = trimmed.to_owned();
+            if !wm.is_vertical() {
+                if style.border_color.is_none() {
+                    style.border_color = Some(col.clone());
+                }
+                style.border_inline_start_color = Some(col);
+            } else {
+                style.border_color = Some(col);
+            }
+        }
+        "border-top-color" => {
+            let col = trimmed.to_owned();
+            if wm.is_vertical() {
+                if style.border_color.is_none() {
+                    style.border_color = Some(col.clone());
+                }
+                style.border_inline_start_color = Some(col);
+            } else {
+                style.border_color = Some(col);
+            }
+        }
+        "border-right-color"
+        | "border-bottom-color"
+        | "border-block-start-color"
+        | "border-block-end-color"
+        | "border-inline-end-color" => {
             style.border_color = Some(trimmed.to_owned());
         }
         "background-color" => {
@@ -1489,25 +1561,53 @@ fn apply_property(
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
                 style.border_width.block_start = pt;
             }
+            if let Some(col) = extract_color_token(trimmed) {
+                style.border_color = Some(col);
+            }
         }
         "border-block-end" => {
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
                 style.border_width.block_end = pt;
+            }
+            if let Some(col) = extract_color_token(trimmed) {
+                style.border_color = Some(col);
             }
         }
         "border-inline-start" => {
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
                 style.border_width.inline_start = pt;
             }
+            if let Some(col) = extract_color_token(trimmed) {
+                if style.border_color.is_none() {
+                    style.border_color = Some(col.clone());
+                }
+                style.border_inline_start_color = Some(col);
+            }
         }
         "border-inline-end" => {
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
                 style.border_width.inline_end = pt;
             }
+            if let Some(col) = extract_color_token(trimmed) {
+                style.border_color = Some(col);
+            }
         }
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let side = &name["border-".len()..];
             if let Some(pt) = parse_border_width_pt(trimmed, fs, root_fs) {
-                set_physical_edge(wm, &mut style.border_width, &name["border-".len()..], pt);
+                set_physical_edge(wm, &mut style.border_width, side, pt);
+            }
+            if let Some(col) = extract_color_token(trimmed) {
+                let is_inline_start =
+                    (!wm.is_vertical() && side == "left") || (wm.is_vertical() && side == "top");
+                if is_inline_start {
+                    if style.border_color.is_none() {
+                        style.border_color = Some(col.clone());
+                    }
+                    style.border_inline_start_color = Some(col);
+                } else {
+                    style.border_color = Some(col);
+                }
             }
         }
 

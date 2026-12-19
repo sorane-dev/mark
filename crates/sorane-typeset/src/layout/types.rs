@@ -87,6 +87,17 @@ pub enum DrawItem {
         /// Optional `(color, width_pt)` stroke.
         stroke: Option<(PaintColor, f32)>,
     },
+    /// Filled and/or stroked axis-aligned rectangle with uniform rounded corners.
+    RoundedRect {
+        /// Rectangle bounds in points (`pt`).
+        rect: RectPt,
+        /// Corner radius in points (`pt`), clamped to `min(w, h) / 2`.
+        radius_pt: f32,
+        /// Optional fill color.
+        fill: Option<PaintColor>,
+        /// Optional `(color, width_pt)` stroke.
+        stroke: Option<(PaintColor, f32)>,
+    },
     /// Stroked straight line segment.
     Line {
         /// Start X (`pt`).
@@ -242,6 +253,7 @@ pub(super) fn shift_draw_items_y(items: &mut [TaggedDrawItem], dy: f32) {
     for ti in items {
         match &mut ti.item {
             DrawItem::Rect { rect, .. }
+            | DrawItem::RoundedRect { rect, .. }
             | DrawItem::Svg { rect, .. }
             | DrawItem::RasterImage { rect, .. } => rect.y += dy,
             DrawItem::Line { y1, y2, .. } => {
@@ -478,6 +490,54 @@ pub(super) fn strip_xml_tags(xml: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Build a [`DrawItem::RoundedRect`] when `radius_pt > 0.05`, otherwise [`DrawItem::Rect`].
+pub(super) fn make_rect_item(
+    rect: RectPt,
+    radius_pt: f32,
+    fill: Option<PaintColor>,
+    stroke: Option<(PaintColor, f32)>,
+) -> DrawItem {
+    if radius_pt > 0.05 {
+        DrawItem::RoundedRect {
+            rect,
+            radius_pt,
+            fill,
+            stroke,
+        }
+    } else {
+        DrawItem::Rect { rect, fill, stroke }
+    }
+}
+
+/// Resolve a CSS `line-height` string into a multiplier relative to `font_size_pt`.
+pub(super) fn resolve_line_height_mult(
+    raw: Option<&str>,
+    font_size_pt: f32,
+    default_mult: f32,
+) -> f32 {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return default_mult;
+    };
+    if val.eq_ignore_ascii_case("normal") {
+        return default_mult;
+    }
+    let fs = font_size_pt.max(1.0);
+    if let Ok(unitless) = val.parse::<f32>()
+        && unitless.is_finite()
+        && unitless > 0.0
+    {
+        return unitless.clamp(0.95, 3.5);
+    }
+    if let Some(lp) = parse_length_percentage(val)
+        && let Some(pt) = lp.to_pt(fs, 12.0, Some(fs))
+        && pt.is_finite()
+        && pt > 0.0
+    {
+        return (pt / fs).clamp(0.95, 3.5);
+    }
+    default_mult
+}
+
 /// Emit a positioned run with optional inline background/border chip and underline/line-through lines.
 pub(super) fn push_decorated_run(
     items: &mut Vec<TaggedDrawItem>,
@@ -492,18 +552,24 @@ pub(super) fn push_decorated_run(
     let paint = run.effective_paint();
 
     if (run.inline_bg.is_some() || run.inline_border.is_some()) && run.advance_pt > 0.0 {
+        let radius = if run.inline_border.is_some() {
+            2.0
+        } else {
+            0.0
+        };
         items.push(TaggedDrawItem {
             tag: SemanticTag::Artifact,
-            item: DrawItem::Rect {
-                rect: RectPt {
+            item: make_rect_item(
+                RectPt {
                     x: x - 1.2,
                     y: by - fs * 0.88,
                     w: run.advance_pt + 2.4,
                     h: fs * 1.18,
                 },
-                fill: run.inline_bg.clone(),
-                stroke: run.inline_border.clone().map(|c| (c, 0.5)),
-            },
+                radius,
+                run.inline_bg.clone(),
+                run.inline_border.clone().map(|c| (c, 0.5)),
+            ),
         });
     }
 
