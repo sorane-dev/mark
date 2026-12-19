@@ -185,6 +185,12 @@ struct StandaloneOptionsPatch {
     stylesheets: Option<Vec<String>>,
     include_title_page: Option<bool>,
     paged_footnotes_css: Option<bool>,
+    columns: Option<u8>,
+    column_separator: Option<bool>,
+    header: Option<String>,
+    footer: Option<String>,
+    watermark: Option<String>,
+    classification: Option<String>,
 }
 
 impl StandaloneOptionsPatch {
@@ -237,6 +243,24 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = self.paged_footnotes_css {
             merged.paged_footnotes_css = v;
+        }
+        if let Some(v) = self.columns {
+            merged.columns = Some(v);
+        }
+        if let Some(v) = self.column_separator {
+            merged.column_separator = v;
+        }
+        if let Some(v) = &self.header {
+            merged.header = Some(v.clone());
+        }
+        if let Some(v) = &self.footer {
+            merged.footer = Some(v.clone());
+        }
+        if let Some(v) = &self.watermark {
+            merged.watermark = Some(v.clone());
+        }
+        if let Some(v) = &self.classification {
+            merged.classification = Some(v.clone());
         }
         merged
     }
@@ -714,6 +738,22 @@ fn merge_standalone_options(
     }
     merged.include_title_page |= overlay.include_title_page;
     merged.paged_footnotes_css |= overlay.paged_footnotes_css;
+    if overlay.columns.is_some() {
+        merged.columns = overlay.columns;
+    }
+    merged.column_separator |= overlay.column_separator;
+    if overlay.header.is_some() {
+        merged.header = overlay.header.clone();
+    }
+    if overlay.footer.is_some() {
+        merged.footer = overlay.footer.clone();
+    }
+    if overlay.watermark.is_some() {
+        merged.watermark = overlay.watermark.clone();
+    }
+    if overlay.classification.is_some() {
+        merged.classification = overlay.classification.clone();
+    }
     merged
 }
 

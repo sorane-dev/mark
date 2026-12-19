@@ -53,7 +53,7 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
-        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|em)\}",
+        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|emphasis|em)\}",
         r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
