@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     box_tree::BoxId,
     font::{FontBundle, FontId, ShapedGlyph},
-    style::TextAlign,
+    style::{TextAlign, TextAlignLast},
 };
 
 /// 8-bit sRGBA color literal.
@@ -332,6 +332,8 @@ pub struct InlineSpan {
     pub font_size_pt: f32,
     /// Bold weight preference.
     pub bold: bool,
+    /// Italic/oblique style preference.
+    pub italic: bool,
     /// Monospace family preference.
     pub mono: bool,
     /// Foreground sRGBA color fallback.
@@ -344,6 +346,16 @@ pub struct InlineSpan {
     pub preserve_whitespace: bool,
     /// Raise run above baseline (used for `sup` and footnote call markers).
     pub superscript: bool,
+    /// Lower run below baseline (used for `sub`).
+    pub subscript: bool,
+    /// Draw underline beneath this run (`u`, `ins`, `text-decoration: underline`).
+    pub underline: bool,
+    /// Draw strikethrough through this run (`del`, `s`, `text-decoration: line-through`).
+    pub line_through: bool,
+    /// Optional inline highlight/chip background fill (`mark`, `ins`, `code`, `kbd`).
+    pub inline_bg: Option<PaintColor>,
+    /// Optional inline chip border stroke (`code`, `kbd`, styled inline spans).
+    pub inline_border: Option<PaintColor>,
     /// Footnote call attachment `(sequence_number, footnote_box_id)`.
     pub footnote_call: Option<(usize, BoxId)>,
     /// CSS `leader(pattern)` filler marker when `Some`.
@@ -363,12 +375,18 @@ impl InlineSpan {
             text,
             font_size_pt,
             bold,
+            italic: false,
             mono,
             color,
             paint: None,
             href: None,
             preserve_whitespace: false,
             superscript: false,
+            subscript: false,
+            underline: false,
+            line_through: false,
+            inline_bg: None,
+            inline_border: None,
             footnote_call: None,
             leader_pattern: None,
         }
@@ -387,12 +405,18 @@ impl InlineSpan {
             text,
             font_size_pt,
             bold,
+            italic: false,
             mono,
             color,
             paint: Some(paint),
             href: None,
             preserve_whitespace: false,
             superscript: false,
+            subscript: false,
+            underline: false,
+            line_through: false,
+            inline_bg: None,
+            inline_border: None,
             footnote_call: None,
             leader_pattern: None,
         }
@@ -422,6 +446,14 @@ pub struct PositionedRun {
     pub baseline_shift_pt: f32,
     /// Optional hyperlink target URL.
     pub href: Option<String>,
+    /// Draw underline beneath this run.
+    pub underline: bool,
+    /// Draw strikethrough through this run.
+    pub line_through: bool,
+    /// Optional inline highlight/chip background fill.
+    pub inline_bg: Option<PaintColor>,
+    /// Optional inline chip border stroke.
+    pub inline_border: Option<PaintColor>,
 }
 
 impl PositionedRun {
@@ -466,11 +498,12 @@ fn collapse_whitespace(raw: &str) -> String {
     out
 }
 
-/// Split `text` into font-homogeneous slices using [`FontBundle::select_font_for_cluster`],
+/// Split `text` into font-homogeneous slices using [`FontBundle::select_font_for_cluster_styled`],
 /// keeping IVS variation-selector clusters intact.
 fn split_by_font<'a>(
     text: &'a str,
     bold: bool,
+    italic: bool,
     mono: bool,
     fonts: &FontBundle,
 ) -> Vec<(FontId, &'a str)> {
@@ -479,14 +512,15 @@ fn split_by_font<'a>(
     let Some(first) = clusters.first() else {
         return out;
     };
-    let Some(mut cur_font) = fonts.select_font_for_cluster(first.base, first.selector, bold, mono)
+    let Some(mut cur_font) =
+        fonts.select_font_for_cluster_styled(first.base, first.selector, bold, italic, mono)
     else {
         return out;
     };
     let mut start = first.byte_start;
     for c in &clusters[1..] {
         let next_font = fonts
-            .select_font_for_cluster(c.base, c.selector, bold, mono)
+            .select_font_for_cluster_styled(c.base, c.selector, bold, italic, mono)
             .unwrap_or(cur_font);
         if next_font != cur_font {
             out.push((cur_font, &text[start..c.byte_start]));
@@ -496,6 +530,121 @@ fn split_by_font<'a>(
     }
     out.push((cur_font, &text[start..]));
     out
+}
+
+fn resolve_last_line_align(align: TextAlign, align_last: TextAlignLast) -> TextAlign {
+    match align_last {
+        TextAlignLast::Auto => {
+            if align == TextAlign::Justify {
+                TextAlign::Start
+            } else {
+                align
+            }
+        }
+        TextAlignLast::Start => TextAlign::Start,
+        TextAlignLast::End => TextAlign::End,
+        TextAlignLast::Left => TextAlign::Left,
+        TextAlignLast::Right => TextAlign::Right,
+        TextAlignLast::Center => TextAlign::Center,
+        TextAlignLast::Justify => TextAlign::Justify,
+    }
+}
+
+fn is_space_glyph(run: &PositionedRun, glyph: &ShapedGlyph) -> bool {
+    let idx = glyph.cluster as usize;
+    run.text
+        .get(idx..)
+        .and_then(|s| s.chars().next())
+        .is_some_and(|ch| ch == ' ')
+}
+
+/// Distribute horizontal slack across ASCII word spaces (Latin) or inter-glyph gaps (CJK).
+fn justify_line_runs(runs: &mut [PositionedRun], max_inline_pt: f32, force_justify: bool) -> f32 {
+    let width: f32 = runs.iter().map(|r| r.advance_pt).sum();
+    let slack = max_inline_pt - width;
+    let max_slack_ratio = if force_justify { 0.85 } else { 0.70 };
+    if slack <= 0.5 || slack >= max_inline_pt * max_slack_ratio || width <= 0.0 {
+        return width;
+    }
+
+    let total_glyphs: usize = runs.iter().map(|r| r.glyphs.len()).sum();
+    if total_glyphs < 2 {
+        return width;
+    }
+
+    // Count non-final ASCII space glyphs.
+    let mut seen = 0usize;
+    let mut space_positions = Vec::new();
+    for (ri, run) in runs.iter().enumerate() {
+        for (gi, glyph) in run.glyphs.iter().enumerate() {
+            let is_last = seen + 1 == total_glyphs;
+            if !is_last && is_space_glyph(run, glyph) {
+                space_positions.push((ri, gi));
+            }
+            seen += 1;
+        }
+    }
+
+    if !space_positions.is_empty() {
+        let extra = slack / space_positions.len() as f32;
+        for (ri, gi) in space_positions {
+            runs[ri].glyphs[gi].x_advance_pt += extra;
+            runs[ri].advance_pt += extra;
+        }
+    } else {
+        let total_gaps = total_glyphs - 1;
+        if total_gaps >= 2 {
+            let extra = slack / total_gaps as f32;
+            let mut idx = 0usize;
+            for run in runs.iter_mut() {
+                for glyph in &mut run.glyphs {
+                    if idx + 1 < total_glyphs {
+                        glyph.x_advance_pt += extra;
+                        run.advance_pt += extra;
+                    }
+                    idx += 1;
+                }
+            }
+        }
+    }
+
+    let mut cur_x = 0.0_f32;
+    for r in runs.iter_mut() {
+        r.inline_offset_pt = cur_x;
+        cur_x += r.advance_pt;
+    }
+    cur_x
+}
+
+fn apply_line_alignment(
+    line: &mut ShapedLine,
+    max_inline_pt: f32,
+    align: TextAlign,
+    force_justify: bool,
+) {
+    let width = line.inline_size_pt;
+    match align {
+        TextAlign::Justify => {
+            line.inline_size_pt = justify_line_runs(&mut line.runs, max_inline_pt, force_justify);
+        }
+        TextAlign::Center => {
+            let offset = ((max_inline_pt - width) * 0.5).max(0.0);
+            if offset > 0.0 {
+                for r in &mut line.runs {
+                    r.inline_offset_pt += offset;
+                }
+            }
+        }
+        TextAlign::Right | TextAlign::End => {
+            let offset = (max_inline_pt - width).max(0.0);
+            if offset > 0.0 {
+                for r in &mut line.runs {
+                    r.inline_offset_pt += offset;
+                }
+            }
+        }
+        TextAlign::Start | TextAlign::Left => {}
+    }
 }
 
 struct PendingLine {
@@ -549,6 +698,8 @@ impl PendingLine {
         let adv = shaped.advance_pt;
         let baseline_shift_pt = if span.superscript {
             -(span.font_size_pt * 0.35)
+        } else if span.subscript {
+            span.font_size_pt * 0.22
         } else {
             0.0
         };
@@ -563,6 +714,10 @@ impl PendingLine {
             advance_pt: adv,
             baseline_shift_pt,
             href: span.href.clone(),
+            underline: span.underline,
+            line_through: span.line_through,
+            inline_bg: span.inline_bg.clone(),
+            inline_border: span.inline_border.clone(),
         });
         self.cursor_x += adv;
     }
@@ -578,18 +733,12 @@ impl PendingLine {
         }
     }
 
-    fn finish(
-        mut self,
-        max_inline_pt: f32,
-        align: TextAlign,
-        trim_end: bool,
-        fonts: &FontBundle,
-    ) -> ShapedLine {
+    fn finish(mut self, trim_end: bool, fonts: &FontBundle) -> ShapedLine {
         if trim_end {
             self.trim_trailing_space();
         }
-        // Coalesce contiguous runs sharing (font, size, color, shift, href) so CJK/Latin words
-        // stay intact as single TextRuns with proper shaping & clean PDF text extraction.
+        // Coalesce contiguous runs sharing style metadata so CJK/Latin words stay intact as
+        // single TextRuns with proper shaping & clean PDF text extraction.
         let mut merged: Vec<PositionedRun> = Vec::with_capacity(self.runs.len());
         for run in self.runs.drain(..) {
             if let Some(last) = merged.last_mut()
@@ -599,6 +748,10 @@ impl PendingLine {
                 && last.color == run.color
                 && last.paint == run.paint
                 && last.href == run.href
+                && last.underline == run.underline
+                && last.line_through == run.line_through
+                && last.inline_bg == run.inline_bg
+                && last.inline_border == run.inline_border
             {
                 last.text.push_str(&run.text);
                 let shaped = fonts.shape_run(last.font_id, &last.text, last.font_size_pt);
@@ -613,20 +766,9 @@ impl PendingLine {
             r.inline_offset_pt = cur_x;
             cur_x += r.advance_pt;
         }
-        let width = cur_x;
-        let offset = match align {
-            TextAlign::Center => ((max_inline_pt - width) * 0.5).max(0.0),
-            TextAlign::Right | TextAlign::End => (max_inline_pt - width).max(0.0),
-            TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
-        };
-        if offset > 0.0 {
-            for r in &mut merged {
-                r.inline_offset_pt += offset;
-            }
-        }
         ShapedLine {
             runs: merged,
-            inline_size_pt: width,
+            inline_size_pt: cur_x,
             ascent_pt: self.ascent_pt,
             descent_pt: self.descent_pt,
             line_height_pt: self.line_height_pt,
@@ -724,6 +866,10 @@ fn layout_leader_spans(
             advance_pt: shaped.advance_pt,
             baseline_shift_pt: 0.0,
             href: None,
+            underline: false,
+            line_through: false,
+            inline_bg: None,
+            inline_border: None,
         });
     }
 
@@ -752,6 +898,25 @@ pub fn layout_inline_spans(
     line_height_override: Option<f32>,
     fonts: &FontBundle,
 ) -> Vec<ShapedLine> {
+    layout_inline_spans_with_last(
+        spans,
+        max_inline_pt,
+        align,
+        TextAlignLast::Auto,
+        line_height_override,
+        fonts,
+    )
+}
+
+/// Lay out horizontal [`InlineSpan`] items with explicit `text-align-last` control for justification.
+pub fn layout_inline_spans_with_last(
+    spans: &[InlineSpan],
+    max_inline_pt: f32,
+    align: TextAlign,
+    align_last: TextAlignLast,
+    line_height_override: Option<f32>,
+    fonts: &FontBundle,
+) -> Vec<ShapedLine> {
     if fonts.is_empty() || spans.is_empty() {
         return Vec::new();
     }
@@ -768,12 +933,20 @@ pub fn layout_inline_spans(
     }
     let segmenter = LineSegmenter::new_auto(Default::default());
     let mut lines = Vec::new();
+    let mut forced_break_indices = Vec::new();
     let mut cur = PendingLine::new();
 
-    let flush_line = |cur: &mut PendingLine, lines: &mut Vec<ShapedLine>, trim_end: bool| {
+    let flush_line = |cur: &mut PendingLine,
+                      lines: &mut Vec<ShapedLine>,
+                      forced: &mut Vec<usize>,
+                      trim_end: bool,
+                      is_hard_break: bool| {
         if !cur.is_empty() {
             let finished = std::mem::replace(cur, PendingLine::new());
-            lines.push(finished.finish(max_w, align, trim_end, fonts));
+            if is_hard_break {
+                forced.push(lines.len());
+            }
+            lines.push(finished.finish(trim_end, fonts));
         }
     };
 
@@ -786,7 +959,6 @@ pub fn layout_inline_spans(
                         seg,
                         span,
                         max_w,
-                        align,
                         line_height_override,
                         fonts,
                         &segmenter,
@@ -798,12 +970,13 @@ pub fn layout_inline_spans(
                 if segments.peek().is_some() {
                     if cur.is_empty() {
                         let fid = fonts
-                            .select_font_for_char(' ', span.bold, span.mono)
+                            .select_font_for_char_styled(' ', span.bold, span.italic, span.mono)
                             .unwrap_or(FontId(0));
                         let m = fonts.metrics(fid, span.font_size_pt);
                         let lh = line_height_override
                             .map(|mult| span.font_size_pt * mult)
                             .unwrap_or(m.line_height_pt);
+                        forced_break_indices.push(lines.len());
                         lines.push(ShapedLine {
                             runs: Vec::new(),
                             inline_size_pt: 0.0,
@@ -813,7 +986,7 @@ pub fn layout_inline_spans(
                             footnote_calls: Vec::new(),
                         });
                     } else {
-                        flush_line(&mut cur, &mut lines, false);
+                        flush_line(&mut cur, &mut lines, &mut forced_break_indices, false, true);
                     }
                 }
             }
@@ -828,7 +1001,6 @@ pub fn layout_inline_spans(
                     seg_text,
                     span,
                     max_w,
-                    align,
                     line_height_override,
                     fonts,
                     &segmenter,
@@ -840,7 +1012,19 @@ pub fn layout_inline_spans(
         }
     }
 
-    flush_line(&mut cur, &mut lines, true);
+    flush_line(&mut cur, &mut lines, &mut forced_break_indices, true, true);
+
+    let last_idx = lines.len().saturating_sub(1);
+    for (idx, line) in lines.iter_mut().enumerate() {
+        let is_last = idx == last_idx || forced_break_indices.contains(&idx);
+        let eff_align = if is_last {
+            resolve_last_line_align(align, align_last)
+        } else {
+            align
+        };
+        let force_justify = is_last && align_last == TextAlignLast::Justify;
+        apply_line_alignment(line, max_w, eff_align, force_justify);
+    }
     lines
 }
 
@@ -849,7 +1033,6 @@ fn place_text_chunk(
     text: &str,
     span: &InlineSpan,
     max_w: f32,
-    align: TextAlign,
     line_height_override: Option<f32>,
     fonts: &FontBundle,
     segmenter: &icu_segmenter::LineSegmenterBorrowed<'_>,
@@ -870,7 +1053,7 @@ fn place_text_chunk(
             }
         }
 
-        let piece_runs = split_by_font(piece, span.bold, span.mono, fonts);
+        let piece_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
         let piece_w: f32 = piece_runs
             .iter()
             .map(|(fid, s)| fonts.shape_run(*fid, s, span.font_size_pt).advance_pt)
@@ -886,7 +1069,7 @@ fn place_text_chunk(
         // Piece does not fit on the current line.
         if !cur.is_empty() {
             let finished = std::mem::replace(cur, PendingLine::new());
-            lines.push(finished.finish(max_w, align, !preserve_ws, fonts));
+            lines.push(finished.finish(!preserve_ws, fonts));
             if !preserve_ws {
                 piece = piece.trim_start_matches(' ');
                 if piece.is_empty() {
@@ -895,7 +1078,7 @@ fn place_text_chunk(
             }
         }
 
-        let retry_runs = split_by_font(piece, span.bold, span.mono, fonts);
+        let retry_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
         let retry_w: f32 = retry_runs
             .iter()
             .map(|(fid, s)| fonts.shape_run(*fid, s, span.font_size_pt).advance_pt)
@@ -927,7 +1110,7 @@ fn place_text_chunk(
                             chunk_start = ci;
                         }
                         let finished = std::mem::replace(cur, PendingLine::new());
-                        lines.push(finished.finish(max_w, align, false, fonts));
+                        lines.push(finished.finish(false, fonts));
                     }
                 }
                 if chunk_start < s.len() {

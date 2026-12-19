@@ -1,0 +1,1348 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Horizontal inline collection, heading/paragraph/code/list/chrome/replaced layout, and footnotes.
+
+use base64::Engine as _;
+
+use crate::{
+    box_tree::{BoxId, BoxKind, LayoutBox, ReplacedKind},
+    css::{
+        selector::PseudoElement,
+        values::{ContentItem, ContentValue},
+    },
+    inline::{
+        ColorRgba, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
+        layout_inline_spans_with_last, parse_css_paint_color,
+    },
+    style::{BreakInside, FootnotePolicy, TextAlign},
+};
+
+use super::{
+    Paginator,
+    types::{
+        DrawItem, ImageFormat, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
+        collect_plain_text, detect_raster_dimensions, push_decorated_run, resolve_target_id,
+        strip_xml_tags,
+    },
+};
+
+#[derive(Clone, Default)]
+struct InlineStyleCtx {
+    bold: bool,
+    italic: bool,
+    mono: bool,
+    in_pre: bool,
+    href: Option<String>,
+    superscript: bool,
+    subscript: bool,
+    underline: bool,
+    line_through: bool,
+    inline_bg: Option<PaintColor>,
+    inline_border: Option<PaintColor>,
+}
+
+impl Paginator<'_> {
+    pub(super) fn collect_inline_spans(
+        &mut self,
+        box_id: BoxId,
+        out: &mut Vec<InlineSpan>,
+        bold: bool,
+        mono: bool,
+        href: Option<String>,
+        superscript: bool,
+    ) {
+        let ctx = InlineStyleCtx {
+            bold,
+            mono,
+            href,
+            superscript,
+            ..Default::default()
+        };
+        self.collect_inline_spans_styled(box_id, out, &ctx);
+    }
+
+    fn collect_inline_spans_styled(
+        &mut self,
+        box_id: BoxId,
+        out: &mut Vec<InlineSpan>,
+        ctx: &InlineStyleCtx,
+    ) {
+        let b = self.tree.get(box_id).clone();
+        if matches!(b.kind, BoxKind::Footnote) {
+            self.footnote_seq += 1;
+            let seq = self.footnote_seq;
+            let call_text = self
+                .find_footnote_pseudo_text(&b, PseudoElement::FootnoteCall, seq)
+                .unwrap_or_else(|| format!("[{seq}]"));
+            out.push(InlineSpan {
+                text: call_text,
+                font_size_pt: (b.style.font_size_pt * 0.72).max(6.5),
+                bold: false,
+                italic: false,
+                mono: false,
+                color: ColorRgba::rgb(60, 60, 120),
+                paint: None,
+                href: None,
+                preserve_whitespace: false,
+                superscript: true,
+                subscript: false,
+                underline: false,
+                line_through: false,
+                inline_bg: None,
+                inline_border: None,
+                footnote_call: Some((seq, box_id)),
+                leader_pattern: None,
+            });
+            return;
+        }
+        if matches!(b.kind, BoxKind::LineBreak) {
+            out.push(InlineSpan {
+                text: "\n".to_owned(),
+                font_size_pt: b.style.font_size_pt,
+                bold: ctx.bold,
+                italic: ctx.italic,
+                mono: ctx.mono,
+                color: ColorRgba::BLACK,
+                paint: None,
+                href: ctx.href.clone(),
+                preserve_whitespace: true,
+                superscript: ctx.superscript,
+                subscript: ctx.subscript,
+                underline: false,
+                line_through: false,
+                inline_bg: None,
+                inline_border: None,
+                footnote_call: None,
+                leader_pattern: None,
+            });
+            return;
+        }
+        if let BoxKind::Replaced(ReplacedKind::MathMl { ref xml }) = b.kind {
+            let text = strip_xml_tags(xml);
+            if !text.trim().is_empty() {
+                out.push(InlineSpan {
+                    text: text.trim().to_owned(),
+                    font_size_pt: b.style.font_size_pt.clamp(6.5, 24.0),
+                    bold: ctx.bold,
+                    italic: ctx.italic,
+                    mono: true,
+                    color: ColorRgba::rgb(25, 45, 70),
+                    paint: None,
+                    href: ctx.href.clone(),
+                    preserve_whitespace: false,
+                    superscript: ctx.superscript,
+                    subscript: ctx.subscript,
+                    underline: ctx.underline,
+                    line_through: ctx.line_through,
+                    inline_bg: ctx.inline_bg.clone(),
+                    inline_border: ctx.inline_border.clone(),
+                    footnote_call: None,
+                    leader_pattern: None,
+                });
+            }
+            return;
+        }
+        if let BoxKind::Generated {
+            pseudo,
+            ref content,
+        } = b.kind
+        {
+            if matches!(pseudo, PseudoElement::Before | PseudoElement::After) {
+                self.collect_generated_spans(
+                    &b,
+                    content,
+                    out,
+                    ctx.bold,
+                    ctx.mono,
+                    ctx.href.clone(),
+                    ctx.superscript,
+                );
+            }
+            return;
+        }
+        if let BoxKind::Text(ref t) = b.kind {
+            let paint = b
+                .style
+                .color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or(PaintColor::BLACK);
+            let color = paint.to_rgba_fallback();
+            let preserve = matches!(b.style.white_space.as_str(), "pre" | "pre-wrap");
+            out.push(InlineSpan {
+                text: t.clone(),
+                font_size_pt: b.style.font_size_pt.clamp(6.0, 48.0),
+                bold: ctx.bold,
+                italic: ctx.italic,
+                mono: ctx.mono,
+                color,
+                paint: Some(paint),
+                href: ctx.href.clone(),
+                preserve_whitespace: preserve,
+                superscript: ctx.superscript,
+                subscript: ctx.subscript,
+                underline: ctx.underline,
+                line_through: ctx.line_through,
+                inline_bg: ctx.inline_bg.clone(),
+                inline_border: ctx.inline_border.clone(),
+                footnote_call: None,
+                leader_pattern: None,
+            });
+            return;
+        }
+
+        let tag = b.tag.as_deref().unwrap_or("");
+        let next_in_pre = ctx.in_pre || tag == "pre";
+        let (chip_bg, chip_border) = if !next_in_pre && tag == "code" {
+            (
+                Some(PaintColor::rgb(241, 243, 246)),
+                Some(PaintColor::rgb(212, 218, 226)),
+            )
+        } else if tag == "kbd" {
+            (
+                Some(PaintColor::rgb(245, 246, 248)),
+                Some(PaintColor::rgb(175, 182, 194)),
+            )
+        } else {
+            (None, None)
+        };
+        let explicit_bg = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock) {
+            b.style
+                .background_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+        } else {
+            None
+        };
+        let explicit_border = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock)
+            && b.style.border_width.block_start > 0.0
+        {
+            b.style
+                .border_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+        } else {
+            None
+        };
+
+        let next_ctx = InlineStyleCtx {
+            bold: ctx.bold || b.style.font_weight >= 600 || matches!(tag, "strong" | "b" | "th"),
+            italic: ctx.italic
+                || matches!(b.style.font_style.as_str(), "italic" | "oblique")
+                || matches!(tag, "em" | "i"),
+            mono: ctx.mono
+                || matches!(tag, "code" | "kbd" | "samp" | "pre")
+                || b.style
+                    .font_family
+                    .as_deref()
+                    .is_some_and(|f| f.to_ascii_lowercase().contains("mono")),
+            in_pre: next_in_pre,
+            href: if tag == "a" {
+                b.dom_node
+                    .and_then(|nid| self.doc.dom.attr(nid, "href"))
+                    .map(str::to_owned)
+                    .or_else(|| ctx.href.clone())
+            } else {
+                ctx.href.clone()
+            },
+            superscript: ctx.superscript || tag == "sup",
+            subscript: ctx.subscript || tag == "sub",
+            underline: ctx.underline
+                || b.style.text_decoration_underline
+                || matches!(tag, "u" | "ins"),
+            line_through: ctx.line_through
+                || b.style.text_decoration_line_through
+                || matches!(tag, "del" | "s"),
+            inline_bg: explicit_bg.or(chip_bg).or_else(|| ctx.inline_bg.clone()),
+            inline_border: explicit_border
+                .or(chip_border)
+                .or_else(|| ctx.inline_border.clone()),
+        };
+
+        if matches!(b.kind, BoxKind::Ruby) {
+            // In horizontal mode, emit ruby base text followed by `(rt)`.
+            let mut base_text = String::new();
+            let mut rt_text = String::new();
+            for &cid in &b.children {
+                let child = self.tree.get(cid);
+                match child.kind {
+                    BoxKind::RubyText => rt_text.push_str(&collect_plain_text(self.tree, cid)),
+                    _ => base_text.push_str(&collect_plain_text(self.tree, cid)),
+                }
+            }
+            if !base_text.is_empty() {
+                out.push(InlineSpan {
+                    text: base_text,
+                    font_size_pt: b.style.font_size_pt,
+                    bold: next_ctx.bold,
+                    italic: next_ctx.italic,
+                    mono: next_ctx.mono,
+                    color: ColorRgba::BLACK,
+                    paint: None,
+                    href: next_ctx.href.clone(),
+                    preserve_whitespace: false,
+                    superscript: next_ctx.superscript,
+                    subscript: next_ctx.subscript,
+                    underline: next_ctx.underline,
+                    line_through: next_ctx.line_through,
+                    inline_bg: next_ctx.inline_bg.clone(),
+                    inline_border: next_ctx.inline_border.clone(),
+                    footnote_call: None,
+                    leader_pattern: None,
+                });
+            }
+            if !rt_text.is_empty() {
+                out.push(InlineSpan {
+                    text: format!("({rt_text})"),
+                    font_size_pt: (b.style.font_size_pt * 0.6).max(6.0),
+                    bold: false,
+                    italic: false,
+                    mono: false,
+                    color: ColorRgba::rgb(90, 90, 90),
+                    paint: None,
+                    href: next_ctx.href,
+                    preserve_whitespace: false,
+                    superscript: next_ctx.superscript,
+                    subscript: next_ctx.subscript,
+                    underline: false,
+                    line_through: false,
+                    inline_bg: None,
+                    inline_border: None,
+                    footnote_call: None,
+                    leader_pattern: None,
+                });
+            }
+            return;
+        }
+        for &cid in &b.children {
+            self.collect_inline_spans_styled(cid, out, &next_ctx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn collect_generated_spans(
+        &mut self,
+        b: &LayoutBox,
+        content: &ContentValue,
+        out: &mut Vec<InlineSpan>,
+        bold: bool,
+        mono: bool,
+        href: Option<String>,
+        superscript: bool,
+    ) {
+        let ContentValue::Items(items) = content else {
+            return;
+        };
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+        let gen_bold = bold || b.style.font_weight >= 600;
+        let gen_mono = mono
+            || b.style
+                .font_family
+                .as_deref()
+                .is_some_and(|f| f.to_ascii_lowercase().contains("mono"));
+        let paint = b
+            .style
+            .color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .unwrap_or(PaintColor::BLACK);
+        let color = paint.to_rgba_fallback();
+
+        for item in items {
+            match item {
+                ContentItem::Text(t) => {
+                    if !t.is_empty() {
+                        out.push(InlineSpan {
+                            text: t.clone(),
+                            font_size_pt: fs,
+                            bold: gen_bold,
+                            italic: false,
+                            mono: gen_mono,
+                            color,
+                            paint: Some(paint.clone()),
+                            href: href.clone(),
+                            preserve_whitespace: false,
+                            superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
+                            footnote_call: None,
+                            leader_pattern: None,
+                        });
+                    }
+                }
+                ContentItem::Attr { name, .. } => {
+                    if let Some(val) = b
+                        .dom_node
+                        .and_then(|nid| self.doc.dom.attr(nid, name))
+                        .filter(|v| !v.is_empty())
+                    {
+                        out.push(InlineSpan {
+                            text: val.to_owned(),
+                            font_size_pt: fs,
+                            bold: gen_bold,
+                            italic: false,
+                            mono: gen_mono,
+                            color,
+                            paint: Some(paint.clone()),
+                            href: href.clone(),
+                            preserve_whitespace: false,
+                            superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
+                            footnote_call: None,
+                            leader_pattern: None,
+                        });
+                    }
+                }
+                ContentItem::Leader { pattern } => {
+                    let leader_paint = b
+                        .style
+                        .color
+                        .as_deref()
+                        .and_then(parse_css_paint_color)
+                        .unwrap_or_else(|| PaintColor::rgb(120, 120, 120));
+                    out.push(InlineSpan {
+                        text: String::new(),
+                        font_size_pt: fs,
+                        bold: false,
+                        italic: false,
+                        mono: false,
+                        color: leader_paint.to_rgba_fallback(),
+                        paint: Some(leader_paint),
+                        href: None,
+                        preserve_whitespace: false,
+                        superscript: false,
+                        subscript: false,
+                        underline: false,
+                        line_through: false,
+                        inline_bg: None,
+                        inline_border: None,
+                        footnote_call: None,
+                        leader_pattern: Some(pattern.clone()),
+                    });
+                }
+                ContentItem::TargetCounter {
+                    target, counter, ..
+                } => {
+                    self.used_forward_refs = true;
+                    if counter.eq_ignore_ascii_case("page") {
+                        let text =
+                            resolve_target_id(target, b.dom_node, href.as_deref(), &self.doc.dom)
+                                .and_then(|id| self.anchor_pages.get(&id).copied())
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|| "0".to_owned());
+                        out.push(InlineSpan {
+                            text,
+                            font_size_pt: fs,
+                            bold: gen_bold,
+                            italic: false,
+                            mono: false,
+                            color,
+                            paint: Some(paint.clone()),
+                            href: href.clone(),
+                            preserve_whitespace: false,
+                            superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
+                            footnote_call: None,
+                            leader_pattern: None,
+                        });
+                    }
+                }
+                ContentItem::Counter { name, .. } => {
+                    let text = match name.as_str() {
+                        "page" => Some(self.current.display_page_number.to_string()),
+                        "pages" => {
+                            self.used_forward_refs = true;
+                            Some(self.prev_total_pages.max(1).to_string())
+                        }
+                        _ => None,
+                    };
+                    if let Some(t) = text {
+                        out.push(InlineSpan {
+                            text: t,
+                            font_size_pt: fs,
+                            bold: gen_bold,
+                            italic: false,
+                            mono: false,
+                            color,
+                            paint: Some(paint.clone()),
+                            href: href.clone(),
+                            preserve_whitespace: false,
+                            superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
+                            footnote_call: None,
+                            leader_pattern: None,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn find_footnote_pseudo_text(
+        &self,
+        b: &LayoutBox,
+        target_pseudo: PseudoElement,
+        seq: usize,
+    ) -> Option<String> {
+        for &cid in &b.children {
+            let child = self.tree.get(cid);
+            if let BoxKind::Generated {
+                pseudo,
+                ref content,
+            } = child.kind
+                && pseudo == target_pseudo
+                && let ContentValue::Items(items) = content
+            {
+                let mut out = String::new();
+                for item in items {
+                    match item {
+                        ContentItem::Text(t) => out.push_str(t),
+                        ContentItem::Counter { name, .. }
+                            if name.eq_ignore_ascii_case("footnote") =>
+                        {
+                            out.push_str(&seq.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                if !out.is_empty() {
+                    return Some(out);
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) fn prepare_footnote(
+        &mut self,
+        seq: usize,
+        box_id: BoxId,
+        max_w: f32,
+    ) -> PreparedFootnote {
+        let b = self.tree.get(box_id).clone();
+        let fn_font_size = b.style.font_size_pt.clamp(7.5, 9.5);
+        let marker = self
+            .find_footnote_pseudo_text(&b, PseudoElement::FootnoteMarker, seq)
+            .unwrap_or_else(|| format!("{seq}. "));
+        let mut spans = vec![InlineSpan::plain(
+            marker,
+            fn_font_size,
+            false,
+            false,
+            ColorRgba::rgb(40, 40, 40),
+        )];
+        let mut body_spans = Vec::new();
+        for &cid in &b.children {
+            let child = self.tree.get(cid);
+            if matches!(
+                child.kind,
+                BoxKind::Generated {
+                    pseudo: PseudoElement::FootnoteCall | PseudoElement::FootnoteMarker,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            if child.kind.is_block_level() && !body_spans.is_empty() {
+                body_spans.push(InlineSpan {
+                    text: "\n".to_owned(),
+                    font_size_pt: fn_font_size,
+                    bold: false,
+                    italic: false,
+                    mono: false,
+                    color: ColorRgba::BLACK,
+                    paint: None,
+                    href: None,
+                    preserve_whitespace: true,
+                    superscript: false,
+                    subscript: false,
+                    underline: false,
+                    line_through: false,
+                    inline_bg: None,
+                    inline_border: None,
+                    footnote_call: None,
+                    leader_pattern: None,
+                });
+            }
+            self.collect_inline_spans(cid, &mut body_spans, false, false, None, false);
+        }
+        for s in &mut body_spans {
+            s.font_size_pt = s.font_size_pt.min(fn_font_size);
+        }
+        spans.extend(body_spans);
+        let lines = layout_inline_spans(
+            &spans,
+            max_w.max(48.0),
+            TextAlign::Left,
+            Some(1.35),
+            self.fonts,
+        );
+        let height_pt = lines
+            .iter()
+            .map(|l| l.line_height_pt)
+            .sum::<f32>()
+            .max(10.0)
+            + 2.0;
+        PreparedFootnote {
+            seq,
+            box_id,
+            policy: b.style.footnote_policy,
+            lines,
+            height_pt,
+        }
+    }
+
+    pub(super) fn emit_shaped_line(&mut self, line: &ShapedLine, x_origin: f32, tag: &SemanticTag) {
+        let baseline_y = self.current.cursor_y + line.ascent_pt;
+        for run in &line.runs {
+            push_decorated_run(&mut self.current.items, run, x_origin, baseline_y, tag);
+        }
+        self.current.cursor_y += line.line_height_pt;
+        self.current.has_content = true;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_heading(&mut self, b: &LayoutBox, level: u8, indent_pt: f32) {
+        let plain_title = collect_plain_text(self.tree, b.id).trim().to_owned();
+        if plain_title.is_empty() {
+            return;
+        }
+        let font_size = match level {
+            1 => 20.0_f32,
+            2 => 15.0,
+            3 => 12.5,
+            4 => 11.0,
+            _ => 10.0,
+        };
+        let paint = b
+            .style
+            .color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .unwrap_or(PaintColor::BLACK);
+        let span = InlineSpan::plain_paint(plain_title.clone(), font_size, true, false, paint);
+        let max_w = (self.current.content_w() - indent_pt).max(72.0);
+        let lines = layout_inline_spans(&[span], max_w, b.style.text_align, Some(1.3), self.fonts);
+        let block_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
+        let top_gap = if self.current.has_content {
+            match level {
+                1 => 14.0,
+                2 => 11.0,
+                _ => 8.0,
+            }
+        } else {
+            0.0
+        };
+        // Keep heading with at least ~28pt of following body text.
+        if self.current.has_content && self.current.remaining_h() < top_gap + block_h + 28.0 {
+            self.advance_column_or_page();
+        } else {
+            self.current.cursor_y += top_gap;
+        }
+        self.update_anchor(b);
+
+        // Update running strings (e.g. `h1 { string-set: doc-title content(text); }`).
+        for entry in &b.style.string_set {
+            self.running_strings
+                .insert(entry.name.clone(), plain_title.clone());
+            self.current
+                .running_strings
+                .insert(entry.name.clone(), plain_title.clone());
+        }
+
+        let outline_y = self.current.cursor_y;
+        self.outlines.push(OutlineEntry {
+            level,
+            title: plain_title,
+            page_index: self.current.page_number - 1,
+            y_pt: outline_y,
+            html_id: b.html_id.clone(),
+        });
+
+        let x_origin = self.current.content_x() + indent_pt;
+        let tag = SemanticTag::Heading(level);
+        for line in &lines {
+            self.emit_shaped_line(line, x_origin, &tag);
+        }
+        if level == 1 {
+            let y = self.current.cursor_y + 1.5;
+            self.current.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: x_origin,
+                    y1: y,
+                    x2: x_origin + max_w,
+                    y2: y,
+                    color: PaintColor::rgb(180, 180, 180),
+                    width_pt: 0.75,
+                },
+            });
+            self.current.cursor_y += 6.0;
+        } else {
+            self.current.cursor_y += 3.0;
+        }
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_paragraph_box(
+        &mut self,
+        b: &LayoutBox,
+        tag: SemanticTag,
+        indent_pt: f32,
+        bold: bool,
+        keep_with_next: bool,
+    ) {
+        let mut spans = Vec::new();
+        self.collect_inline_spans(b.id, &mut spans, bold, false, None, false);
+        if spans
+            .iter()
+            .all(|s| s.text.trim().is_empty() && s.leader_pattern.is_none())
+        {
+            self.emit_nested_visual_replaced(b.id, indent_pt);
+            return;
+        }
+        let bg_fill = b
+            .style
+            .background_color
+            .as_deref()
+            .and_then(parse_css_paint_color);
+        let max_w = (self.current.content_w() - indent_pt).max(72.0);
+        let lines = layout_inline_spans_with_last(
+            &spans,
+            max_w,
+            b.style.text_align,
+            b.style.text_align_last,
+            Some(1.45),
+            self.fonts,
+        );
+        if lines.is_empty() {
+            return;
+        }
+        let total_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
+        if keep_with_next && self.current.has_content && self.current.remaining_h() < total_h + 18.0
+        {
+            self.advance_column_or_page();
+        }
+        self.update_anchor(b);
+        if let Some(fill) = bg_fill {
+            let x = self.current.content_x() + indent_pt;
+            let y = self.current.cursor_y;
+            self.current.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Rect {
+                    rect: RectPt {
+                        x,
+                        y,
+                        w: max_w,
+                        h: total_h,
+                    },
+                    fill: Some(fill),
+                    stroke: None,
+                },
+            });
+        }
+        self.emit_lines_paginated(
+            &lines,
+            indent_pt,
+            &tag,
+            b.style.orphans,
+            b.style.widows,
+            b.style.break_inside,
+        );
+        self.emit_nested_visual_replaced(b.id, indent_pt);
+        self.current.cursor_y += 5.0;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn emit_lines_paginated(
+        &mut self,
+        lines: &[ShapedLine],
+        indent_pt: f32,
+        tag: &SemanticTag,
+        orphans: u16,
+        widows: u16,
+        break_inside: BreakInside,
+    ) {
+        let has_footnotes = lines.iter().any(|l| !l.footnote_calls.is_empty());
+        if !has_footnotes {
+            let total_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
+            if break_inside == BreakInside::Avoid
+                && self.current.has_content
+                && total_h <= self.current.content_h()
+                && total_h > self.current.remaining_h()
+            {
+                self.advance_column_or_page();
+            }
+
+            let orphans_n = orphans.max(1) as usize;
+            let widows_n = widows.max(1) as usize;
+            let mut idx = 0usize;
+            while idx < lines.len() {
+                let line = &lines[idx];
+                if line.line_height_pt > self.current.remaining_h() && self.current.has_content {
+                    self.advance_column_or_page();
+                }
+                let mut fit = 0usize;
+                let mut used = 0.0_f32;
+                while idx + fit < lines.len()
+                    && used + lines[idx + fit].line_height_pt <= self.current.remaining_h()
+                {
+                    used += lines[idx + fit].line_height_pt;
+                    fit += 1;
+                }
+                if fit == 0 {
+                    fit = 1;
+                }
+                let remaining_after = lines.len() - (idx + fit);
+                if remaining_after > 0 && self.current.has_content {
+                    if fit < orphans_n {
+                        self.advance_column_or_page();
+                        continue;
+                    }
+                    if remaining_after < widows_n && fit > orphans_n {
+                        fit = fit.saturating_sub(widows_n - remaining_after).max(1);
+                    }
+                }
+
+                let x_origin = self.current.content_x() + indent_pt;
+                for l in &lines[idx..idx + fit] {
+                    self.emit_shaped_line(l, x_origin, tag);
+                }
+                idx += fit;
+                if idx < lines.len() {
+                    self.advance_column_or_page();
+                }
+            }
+            return;
+        }
+
+        // Line-by-line placement when the block contains footnote calls (`float: footnote`).
+        if break_inside == BreakInside::Avoid && self.current.has_content {
+            let total_body_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
+            if total_body_h <= self.current.content_h() && total_body_h > self.current.remaining_h()
+            {
+                self.advance_column_or_page();
+            }
+        }
+        for line in lines {
+            if line.footnote_calls.is_empty() {
+                if line.line_height_pt > self.current.remaining_h() && self.current.has_content {
+                    self.advance_column_or_page();
+                }
+                let x_origin = self.current.content_x() + indent_pt;
+                self.emit_shaped_line(line, x_origin, tag);
+                continue;
+            }
+
+            let notes: Vec<PreparedFootnote> = line
+                .footnote_calls
+                .iter()
+                .map(|&(seq, fid)| self.prepare_footnote(seq, fid, self.current.page_content_w()))
+                .collect();
+            let chrome = if self.current.footnotes.is_empty() {
+                self.current.footnote_area_chrome_h()
+            } else {
+                0.0
+            };
+            let delta_fn_h = chrome + notes.iter().map(|n| n.height_pt).sum::<f32>();
+            let any_line_policy = notes
+                .iter()
+                .any(|n| matches!(n.policy, FootnotePolicy::Line | FootnotePolicy::Block));
+
+            if line.line_height_pt + delta_fn_h <= self.current.remaining_h() {
+                let x_origin = self.current.content_x() + indent_pt;
+                self.emit_shaped_line(line, x_origin, tag);
+                for note in notes {
+                    self.current.push_footnote(note);
+                }
+            } else if any_line_policy {
+                if self.current.has_content {
+                    let prev_w = self.current.page_content_w();
+                    self.advance_column_or_page();
+                    let new_w = self.current.page_content_w();
+                    let placed_notes = if (new_w - prev_w).abs() > 1.0 {
+                        notes
+                            .iter()
+                            .map(|n| self.prepare_footnote(n.seq, n.box_id, new_w))
+                            .collect()
+                    } else {
+                        notes
+                    };
+                    for note in placed_notes {
+                        self.current.push_footnote(note);
+                    }
+                    let x_origin = self.current.content_x() + indent_pt;
+                    self.emit_shaped_line(line, x_origin, tag);
+                } else {
+                    // Empty page: place both to guarantee termination.
+                    let x_origin = self.current.content_x() + indent_pt;
+                    self.emit_shaped_line(line, x_origin, tag);
+                    for note in notes {
+                        self.current.push_footnote(note);
+                    }
+                }
+            } else if line.line_height_pt <= self.current.remaining_h() {
+                // `footnote-policy: auto`: keep body line here, defer notes to next page.
+                let x_origin = self.current.content_x() + indent_pt;
+                self.emit_shaped_line(line, x_origin, tag);
+                self.deferred_footnotes.extend(notes);
+            } else {
+                if self.current.has_content {
+                    self.advance_column_or_page();
+                }
+                let x_origin = self.current.content_x() + indent_pt;
+                self.emit_shaped_line(line, x_origin, tag);
+                for note in notes {
+                    if note.height_pt <= self.current.remaining_h() {
+                        self.current.push_footnote(note);
+                    } else {
+                        self.deferred_footnotes.push(note);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Emit non-MathML replaced descendants (`img`, `svg`) nested inside a paragraph or anonymous block.
+    fn emit_nested_visual_replaced(&mut self, box_id: BoxId, indent_pt: f32) {
+        let children = self.tree.get(box_id).children.clone();
+        for cid in children {
+            let child = self.tree.get(cid).clone();
+            match &child.kind {
+                BoxKind::Replaced(
+                    kind @ (ReplacedKind::Image { .. } | ReplacedKind::Svg { .. }),
+                ) => {
+                    self.layout_replaced(&child, kind, indent_pt);
+                }
+                BoxKind::Replaced(ReplacedKind::MathMl { .. }) => {}
+                k if !k.is_block_level() => {
+                    self.emit_nested_visual_replaced(cid, indent_pt);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn layout_pre_block(&mut self, b: &LayoutBox, indent_pt: f32) {
+        let raw = collect_plain_text(self.tree, b.id);
+        let text = raw.trim_end_matches('\n');
+        if text.is_empty() {
+            return;
+        }
+        let pad = 6.0_f32;
+        let max_w = (self.current.content_w() - indent_pt - pad * 2.0).max(48.0);
+        let mut span = InlineSpan::plain(
+            text.to_owned(),
+            8.5,
+            false,
+            true,
+            ColorRgba::rgb(30, 35, 45),
+        );
+        span.preserve_whitespace = true;
+        let lines = layout_inline_spans(&[span], max_w, TextAlign::Left, Some(1.35), self.fonts);
+        let box_h: f32 = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
+
+        if self.current.has_content
+            && box_h <= self.current.content_h()
+            && box_h > self.current.remaining_h()
+        {
+            self.advance_column_or_page();
+        }
+
+        let rect = RectPt {
+            x: self.current.content_x() + indent_pt,
+            y: self.current.cursor_y,
+            w: (self.current.content_w() - indent_pt).max(48.0),
+            h: box_h.min(self.current.remaining_h().max(box_h)),
+        };
+        self.current.items.push(TaggedDrawItem {
+            tag: SemanticTag::Artifact,
+            item: DrawItem::Rect {
+                rect,
+                fill: Some(PaintColor::rgb(245, 247, 250)),
+                stroke: Some((PaintColor::rgb(210, 216, 224), 0.5)),
+            },
+        });
+        self.current.cursor_y += pad;
+        for line in &lines {
+            if line.line_height_pt > self.current.remaining_h() && self.current.has_content {
+                self.advance_column_or_page();
+            }
+            self.emit_shaped_line(
+                line,
+                self.current.content_x() + indent_pt + pad,
+                &SemanticTag::Code,
+            );
+        }
+        self.current.cursor_y += pad + 5.0;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_chrome_container(
+        &mut self,
+        b: &LayoutBox,
+        tag: SemanticTag,
+        indent_pt: f32,
+        is_quote: bool,
+    ) {
+        let pad = 8.0_f32;
+        let inner_indent = indent_pt + pad + 4.0;
+        let start_y = self.current.cursor_y;
+        let start_page = self.current.page_number;
+        let start_col = self.current.col_index;
+
+        if self.current.has_content && self.current.remaining_h() < 36.0 {
+            self.advance_column_or_page();
+        }
+        let draw_start_y =
+            if self.current.page_number == start_page && self.current.col_index == start_col {
+                start_y
+            } else {
+                self.current.cursor_y
+            };
+        let draw_page = self.current.page_number;
+        let draw_col = self.current.col_index;
+
+        self.current.cursor_y += pad * 0.6;
+        for &cid in &b.children {
+            self.layout_box(cid, inner_indent);
+        }
+        self.current.cursor_y += pad * 0.3;
+
+        if self.current.page_number == draw_page && self.current.col_index == draw_col {
+            let h = (self.current.cursor_y - draw_start_y).max(16.0);
+            let bar_x = self.current.content_x() + indent_pt;
+            let bar_color = if is_quote {
+                PaintColor::rgb(160, 170, 185)
+            } else {
+                PaintColor::rgb(66, 133, 244)
+            };
+            self.current.items.insert(
+                0,
+                TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Rect {
+                        rect: RectPt {
+                            x: bar_x,
+                            y: draw_start_y,
+                            w: (self.current.content_w() - indent_pt).max(48.0),
+                            h,
+                        },
+                        fill: Some(if is_quote {
+                            PaintColor::rgb(250, 250, 252)
+                        } else {
+                            PaintColor::rgb(242, 246, 253)
+                        }),
+                        stroke: None,
+                    },
+                },
+            );
+            self.current.items.push(TaggedDrawItem {
+                tag,
+                item: DrawItem::Line {
+                    x1: bar_x + 1.5,
+                    y1: draw_start_y,
+                    x2: bar_x + 1.5,
+                    y2: draw_start_y + h,
+                    color: bar_color,
+                    width_pt: 2.5,
+                },
+            });
+        }
+        self.current.cursor_y += 5.0;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_list_item(
+        &mut self,
+        b: &LayoutBox,
+        ordered: bool,
+        index: usize,
+        indent_pt: f32,
+    ) {
+        let bullet = if ordered {
+            format!("{index}.")
+        } else {
+            "•".to_owned()
+        };
+        let marker_w = 16.0_f32;
+        let marker_span = InlineSpan::plain(
+            bullet,
+            b.style.font_size_pt.clamp(8.0, 14.0),
+            false,
+            false,
+            ColorRgba::BLACK,
+        );
+        let marker_lines = layout_inline_spans(
+            &[marker_span],
+            marker_w,
+            TextAlign::Left,
+            Some(1.45),
+            self.fonts,
+        );
+        let mut spans = Vec::new();
+        let mut nested_blocks = Vec::new();
+        for &cid in &b.children {
+            let child = self.tree.get(cid);
+            if matches!(child.tag.as_deref(), Some("ul" | "ol")) {
+                nested_blocks.push(cid);
+            } else {
+                self.collect_inline_spans(cid, &mut spans, false, false, None, false);
+            }
+        }
+        let body_indent = indent_pt + marker_w;
+        let max_w = (self.current.content_w() - body_indent).max(48.0);
+        let body_lines =
+            layout_inline_spans(&spans, max_w, TextAlign::Left, Some(1.45), self.fonts);
+
+        if let Some(first_body) = body_lines.first()
+            && first_body.line_height_pt > self.current.remaining_h()
+            && self.current.has_content
+        {
+            self.advance_column_or_page();
+        }
+
+        let start_y = self.current.cursor_y;
+        if let Some(ml) = marker_lines.first() {
+            let saved_y = self.current.cursor_y;
+            self.current.cursor_y = start_y;
+            self.emit_shaped_line(
+                ml,
+                self.current.content_x() + indent_pt + 2.0,
+                &SemanticTag::ListItem,
+            );
+            self.current.cursor_y = saved_y;
+        }
+        self.emit_lines_paginated(
+            &body_lines,
+            body_indent,
+            &SemanticTag::ListItem,
+            1,
+            1,
+            BreakInside::Auto,
+        );
+        self.current.cursor_y += 2.0;
+        self.current.mark_col_progress();
+        for nested in nested_blocks {
+            self.layout_box(nested, body_indent);
+        }
+    }
+
+    pub(super) fn layout_hr(&mut self, b: &LayoutBox, indent_pt: f32) {
+        if b.dom_node.is_some_and(|nid| {
+            self.doc.dom.has_class(nid, "sorane-pagebreak")
+                || self.doc.dom.has_class(nid, "sorane-columnbreak")
+        }) {
+            return;
+        }
+        if self.current.remaining_h() < 12.0 && self.current.has_content {
+            self.advance_column_or_page();
+        }
+        let y = self.current.cursor_y + 5.0;
+        let x = self.current.content_x() + indent_pt;
+        self.current.items.push(TaggedDrawItem {
+            tag: SemanticTag::Artifact,
+            item: DrawItem::Line {
+                x1: x,
+                y1: y,
+                x2: x + (self.current.content_w() - indent_pt).max(32.0),
+                y2: y,
+                color: PaintColor::rgb(200, 200, 200),
+                width_pt: 0.75,
+            },
+        });
+        self.current.cursor_y += 10.0;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn layout_replaced(&mut self, b: &LayoutBox, kind: &ReplacedKind, indent_pt: f32) {
+        let max_w = (self.current.content_w() - indent_pt).max(32.0);
+        let max_h = (self.current.content_h() * 0.6).max(32.0);
+
+        match kind {
+            ReplacedKind::Svg { xml } => {
+                self.place_svg_bytes(xml.as_bytes(), "", max_w, max_h, indent_pt);
+            }
+            ReplacedKind::Image { src, alt } => {
+                if let Some(b64) = src.strip_prefix("data:image/svg+xml;base64,") {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
+                    {
+                        self.place_svg_bytes(&bytes, alt, max_w, max_h, indent_pt);
+                    }
+                } else if let Some(b64) = src.strip_prefix("data:image/png;base64,") {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
+                    {
+                        self.place_raster_bytes(
+                            bytes,
+                            ImageFormat::Png,
+                            alt,
+                            max_w,
+                            max_h,
+                            indent_pt,
+                        );
+                    }
+                } else if let Some(b64) = src
+                    .strip_prefix("data:image/jpeg;base64,")
+                    .or_else(|| src.strip_prefix("data:image/jpg;base64,"))
+                    && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
+                {
+                    self.place_raster_bytes(bytes, ImageFormat::Jpeg, alt, max_w, max_h, indent_pt);
+                }
+            }
+            ReplacedKind::MathMl { xml } => {
+                let text = strip_xml_tags(xml);
+                if text.trim().is_empty() {
+                    return;
+                }
+                let pad = 6.0_f32;
+                let span = InlineSpan::plain(
+                    text.trim().to_owned(),
+                    b.style.font_size_pt.clamp(9.0, 14.0),
+                    false,
+                    true,
+                    ColorRgba::rgb(25, 45, 70),
+                );
+                let lines = layout_inline_spans(
+                    &[span],
+                    (max_w - pad * 2.0).max(32.0),
+                    TextAlign::Center,
+                    Some(1.4),
+                    self.fonts,
+                );
+                let box_h = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
+                if box_h > self.current.remaining_h() && self.current.has_content {
+                    self.advance_column_or_page();
+                }
+                self.update_anchor(b);
+                let x = self.current.content_x() + indent_pt;
+                let y = self.current.cursor_y;
+                self.current.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Rect {
+                        rect: RectPt {
+                            x,
+                            y,
+                            w: max_w,
+                            h: box_h,
+                        },
+                        fill: Some(PaintColor::rgb(248, 250, 252)),
+                        stroke: None,
+                    },
+                });
+                self.current.cursor_y += pad;
+                for line in &lines {
+                    self.emit_shaped_line(line, x + pad, &SemanticTag::Paragraph);
+                }
+                self.current.cursor_y += pad + 4.0;
+                self.current.mark_col_progress();
+            }
+        }
+    }
+
+    pub(super) fn place_svg_bytes(
+        &mut self,
+        bytes: &[u8],
+        alt: &str,
+        max_w: f32,
+        max_h: f32,
+        indent_pt: f32,
+    ) {
+        let opts = usvg::Options {
+            fontdb: self.usvg_fontdb.clone(),
+            ..Default::default()
+        };
+        let (iw, ih) = usvg::Tree::from_data(bytes, &opts)
+            .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
+            .unwrap_or((240.0, 120.0));
+        let scale = (max_w / iw).min(max_h / ih).min(1.0);
+        let w = (iw * scale).max(1.0);
+        let h = (ih * scale).max(1.0);
+
+        if h > self.current.remaining_h() && self.current.has_content {
+            self.advance_column_or_page();
+        }
+        let x = self.current.content_x() + indent_pt + ((max_w - w) * 0.5).max(0.0);
+        let y = self.current.cursor_y;
+        self.current.items.push(TaggedDrawItem {
+            tag: SemanticTag::Figure {
+                alt: alt.to_owned(),
+            },
+            item: DrawItem::Svg {
+                rect: RectPt { x, y, w, h },
+                svg_bytes: bytes.to_vec(),
+            },
+        });
+        self.current.cursor_y += h + 6.0;
+        self.current.has_content = true;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn place_raster_bytes(
+        &mut self,
+        data: Vec<u8>,
+        format: ImageFormat,
+        alt: &str,
+        max_w: f32,
+        max_h: f32,
+        indent_pt: f32,
+    ) {
+        let (w, h) = if let Some((pw, ph)) = detect_raster_dimensions(&data, format) {
+            let iw = (pw as f32) * 0.75;
+            let ih = (ph as f32) * 0.75;
+            let scale = (max_w / iw).min(max_h / ih).min(1.0);
+            ((iw * scale).max(1.0), (ih * scale).max(1.0))
+        } else {
+            let w = max_w.min(320.0);
+            let h = (w * 0.6).min(max_h);
+            (w, h)
+        };
+        if h > self.current.remaining_h() && self.current.has_content {
+            self.advance_column_or_page();
+        }
+        let x = self.current.content_x() + indent_pt + ((max_w - w) * 0.5).max(0.0);
+        let y = self.current.cursor_y;
+        self.current.items.push(TaggedDrawItem {
+            tag: SemanticTag::Figure {
+                alt: alt.to_owned(),
+            },
+            item: DrawItem::RasterImage {
+                rect: RectPt { x, y, w, h },
+                data,
+                format,
+            },
+        });
+        self.current.cursor_y += h + 6.0;
+        self.current.has_content = true;
+        self.current.mark_col_progress();
+    }
+
+    pub(super) fn emit_line_at(
+        &mut self,
+        line: &ShapedLine,
+        x_origin: f32,
+        top_y: f32,
+        tag: &SemanticTag,
+    ) {
+        let baseline_y = top_y + line.ascent_pt;
+        for run in &line.runs {
+            push_decorated_run(&mut self.current.items, run, x_origin, baseline_y, tag);
+        }
+        self.current.has_content = true;
+    }
+}

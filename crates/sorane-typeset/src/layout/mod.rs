@@ -1,0 +1,1099 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Fragmentation-first paginator transforming a [`TypesetDocument`] into a [`FragmentTree`].
+
+mod horizontal;
+mod table;
+mod taffy_bridge;
+mod types;
+mod vertical;
+
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+
+use crate::{
+    TypesetDocument, TypesetError,
+    box_tree::{BoxId, BoxKind, LayoutBox, LogicalBoxTree},
+    css::MarginBoxType,
+    font::FontBundle,
+    inline::{InlineSpan, PaintColor, layout_inline_spans, parse_css_paint_color},
+    style::{
+        BreakInside, BreakValue, ColumnSpan, FloatValue, PageMasterSet, ResolvedPageMaster,
+        TextAlign, WritingMode,
+    },
+};
+
+use taffy_bridge::can_delegate_to_taffy;
+pub use types::{
+    AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, ImageFormat, OutlineEntry, PageFragment,
+    RectPt, SemanticTag, TaggedDrawItem,
+};
+use types::{
+    PreparedFootnote, PreparedPageFloat, SavedColumnState, contains_replaced,
+    eval_margin_box_content, parse_column_rule, shift_draw_items_y,
+};
+
+struct ActivePage {
+    page_number: usize,
+    display_page_number: usize,
+    page_name: Option<String>,
+    master: ResolvedPageMaster,
+    cursor_y: f32,
+    cursor_x: f32,
+    island_x: Option<f32>,
+    island_w: f32,
+    island_y: f32,
+    col_count: u8,
+    col_index: u8,
+    col_gap_pt: f32,
+    col_rule: Option<(PaintColor, f32)>,
+    col_top_y: f32,
+    col_max_y: f32,
+    col_used_max_index: u8,
+    items: Vec<TaggedDrawItem>,
+    running_strings: BTreeMap<String, String>,
+    footnotes: Vec<PreparedFootnote>,
+    footnote_area_h: f32,
+    bottom_floats: Vec<PreparedPageFloat>,
+    bottom_float_h: f32,
+    has_content: bool,
+}
+
+impl ActivePage {
+    fn page_content_x(&self) -> f32 {
+        self.master.margin_pt.left
+    }
+
+    fn page_content_w(&self) -> f32 {
+        (self.master.size.width_pt - self.master.margin_pt.left - self.master.margin_pt.right)
+            .max(72.0)
+    }
+
+    fn content_x(&self) -> f32 {
+        if self.col_count > 1 {
+            self.page_content_x() + f32::from(self.col_index) * (self.content_w() + self.col_gap_pt)
+        } else {
+            self.page_content_x()
+        }
+    }
+
+    fn content_y(&self) -> f32 {
+        self.master.margin_pt.top
+    }
+
+    fn content_w(&self) -> f32 {
+        if self.col_count > 1 {
+            let n = f32::from(self.col_count);
+            ((self.page_content_w() - self.col_gap_pt * (n - 1.0)) / n).max(48.0)
+        } else {
+            self.page_content_w()
+        }
+    }
+
+    fn content_h(&self) -> f32 {
+        (self.master.size.height_pt - self.master.margin_pt.top - self.master.margin_pt.bottom)
+            .max(72.0)
+    }
+
+    fn mark_col_progress(&mut self) {
+        if self.col_count > 1 {
+            self.col_used_max_index = self.col_used_max_index.max(self.col_index);
+            self.col_max_y = self.col_max_y.max(self.cursor_y);
+        }
+    }
+
+    fn emit_column_rules(&mut self) {
+        if self.col_count <= 1 || self.col_used_max_index == 0 {
+            return;
+        }
+        let Some((ref color, width_pt)) = self.col_rule else {
+            return;
+        };
+        let bottom_y = self.col_max_y.max(self.cursor_y);
+        if bottom_y <= self.col_top_y + 1.0 {
+            return;
+        }
+        let col_w = self.content_w();
+        let base_x = self.page_content_x();
+        for i in 0..self.col_used_max_index {
+            let rule_x = base_x + f32::from(i + 1) * col_w + (f32::from(i) + 0.5) * self.col_gap_pt;
+            self.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: rule_x,
+                    y1: self.col_top_y,
+                    x2: rule_x,
+                    y2: bottom_y,
+                    color: color.clone(),
+                    width_pt,
+                },
+            });
+        }
+    }
+
+    fn footnote_area_chrome_h(&self) -> f32 {
+        let area = self.master.resolved_footnote_area();
+        area.margin_top_pt + area.border_top_width_pt + area.padding_top_pt
+    }
+
+    fn remaining_h(&self) -> f32 {
+        (self.content_y() + self.content_h()
+            - self.footnote_area_h
+            - self.bottom_float_h
+            - self.cursor_y)
+            .max(0.0)
+    }
+
+    fn remaining_block_w(&self) -> f32 {
+        (self.cursor_x - self.page_content_x()).max(0.0)
+    }
+
+    fn vertical_inline_h(&self) -> f32 {
+        (self.content_h() - self.footnote_area_h - self.bottom_float_h).max(48.0)
+    }
+
+    fn push_footnote(&mut self, note: PreparedFootnote) {
+        if self.footnotes.is_empty() {
+            self.footnote_area_h += self.footnote_area_chrome_h();
+        }
+        self.footnote_area_h += note.height_pt;
+        self.footnotes.push(note);
+        self.has_content = true;
+    }
+
+    fn finish(mut self) -> (PageFragment, ResolvedPageMaster, BTreeMap<String, String>) {
+        self.emit_column_rules();
+
+        if !self.bottom_floats.is_empty() {
+            let mut y =
+                self.content_y() + self.content_h() - self.footnote_area_h - self.bottom_float_h
+                    + 6.0;
+            for mut fl in std::mem::take(&mut self.bottom_floats) {
+                shift_draw_items_y(&mut fl.items, y);
+                self.items.extend(fl.items);
+                y += fl.height_pt + 6.0;
+            }
+        }
+
+        if !self.footnotes.is_empty() {
+            let area = self.master.resolved_footnote_area();
+            let content_x = self.page_content_x();
+            let content_w = self.page_content_w();
+            let area_top_y =
+                self.content_y() + self.content_h() - self.footnote_area_h + area.margin_top_pt;
+            if area.border_top_width_pt > 0.0 {
+                let rule_color = area
+                    .border_top_color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or_else(|| PaintColor::rgb(136, 136, 136));
+                self.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: content_x,
+                        y1: area_top_y,
+                        x2: content_x + content_w,
+                        y2: area_top_y,
+                        color: rule_color,
+                        width_pt: area.border_top_width_pt,
+                    },
+                });
+            }
+            let mut y = area_top_y + area.border_top_width_pt + area.padding_top_pt;
+            for note in &self.footnotes {
+                for line in &note.lines {
+                    let baseline_y = y + line.ascent_pt;
+                    for run in &line.runs {
+                        self.items.push(TaggedDrawItem {
+                            tag: SemanticTag::Footnote,
+                            item: DrawItem::TextRun {
+                                x: content_x + run.inline_offset_pt,
+                                baseline_y: baseline_y + run.baseline_shift_pt,
+                                font_id: run.font_id,
+                                font_size_pt: run.font_size_pt,
+                                color: run.effective_paint(),
+                                text: run.text.clone(),
+                                glyphs: run.glyphs.clone(),
+                                advance_pt: run.advance_pt,
+                                rotation_deg: 0.0,
+                                href: run.href.clone(),
+                            },
+                        });
+                    }
+                    y += line.line_height_pt;
+                }
+                y += 2.0;
+            }
+        }
+        let frag = PageFragment {
+            page_number: self.page_number,
+            display_page_number: self.display_page_number,
+            page_name: self.page_name,
+            size: self.master.size,
+            margin_pt: self.master.margin_pt,
+            bleed_pt: self.master.bleed_pt,
+            marks: self.master.marks,
+            items: self.items,
+        };
+        (frag, self.master, self.running_strings)
+    }
+}
+
+struct Paginator<'a> {
+    doc: &'a TypesetDocument,
+    tree: &'a LogicalBoxTree,
+    masters: &'a PageMasterSet,
+    fonts: &'a FontBundle,
+    usvg_fontdb: std::sync::Arc<usvg::fontdb::Database>,
+    rtl_progression: bool,
+    completed: Vec<(PageFragment, ResolvedPageMaster, BTreeMap<String, String>)>,
+    current: ActivePage,
+    running_strings: BTreeMap<String, String>,
+    outlines: Vec<OutlineEntry>,
+    anchors: BTreeMap<String, AnchorTarget>,
+    anchor_pages: &'a BTreeMap<String, usize>,
+    prev_total_pages: usize,
+    used_forward_refs: bool,
+    pending_break: Option<BreakValue>,
+    footnote_seq: usize,
+    deferred_footnotes: Vec<PreparedFootnote>,
+    deferred_top_floats: Vec<PreparedPageFloat>,
+    deferred_bottom_floats: Vec<PreparedPageFloat>,
+}
+
+impl<'a> Paginator<'a> {
+    fn new(
+        doc: &'a TypesetDocument,
+        fonts: &'a FontBundle,
+        anchor_pages: &'a BTreeMap<String, usize>,
+        prev_total_pages: usize,
+    ) -> Self {
+        let rtl_progression = doc.reading_progression == WritingMode::VerticalRl;
+        let master = doc.page_masters.resolve(None, 1, false, rtl_progression);
+        let cursor_y = master.margin_pt.top;
+        let cursor_x = master.size.width_pt - master.margin_pt.right;
+        Self {
+            doc,
+            tree: &doc.box_tree,
+            masters: &doc.page_masters,
+            fonts,
+            usvg_fontdb: fonts.build_usvg_fontdb(),
+            rtl_progression,
+            completed: Vec::new(),
+            current: ActivePage {
+                page_number: 1,
+                display_page_number: 1,
+                page_name: None,
+                master,
+                cursor_y,
+                cursor_x,
+                island_x: None,
+                island_w: 0.0,
+                island_y: cursor_y,
+                col_count: 1,
+                col_index: 0,
+                col_gap_pt: 18.0,
+                col_rule: None,
+                col_top_y: cursor_y,
+                col_max_y: cursor_y,
+                col_used_max_index: 0,
+                items: Vec::new(),
+                running_strings: BTreeMap::new(),
+                footnotes: Vec::new(),
+                footnote_area_h: 0.0,
+                bottom_floats: Vec::new(),
+                bottom_float_h: 0.0,
+                has_content: false,
+            },
+            running_strings: BTreeMap::new(),
+            outlines: Vec::new(),
+            anchors: BTreeMap::new(),
+            anchor_pages,
+            prev_total_pages,
+            used_forward_refs: false,
+            pending_break: None,
+            footnote_seq: 0,
+            deferred_footnotes: Vec::new(),
+            deferred_top_floats: Vec::new(),
+            deferred_bottom_floats: Vec::new(),
+        }
+    }
+
+    fn start_new_page(&mut self, next_page_name: Option<String>, is_blank: bool) {
+        let next_phys = self.current.page_number + 1;
+        let next_disp = self.current.display_page_number + 1;
+        let next_master = self.masters.resolve(
+            next_page_name.as_deref(),
+            next_phys,
+            is_blank,
+            self.rtl_progression,
+        );
+        let next_y = next_master.margin_pt.top;
+        let next_x = next_master.size.width_pt - next_master.margin_pt.right;
+
+        let mut prev = std::mem::replace(
+            &mut self.current,
+            ActivePage {
+                page_number: next_phys,
+                display_page_number: next_disp,
+                page_name: next_page_name,
+                master: next_master,
+                cursor_y: next_y,
+                cursor_x: next_x,
+                island_x: None,
+                island_w: 0.0,
+                island_y: next_y,
+                col_count: 1,
+                col_index: 0,
+                col_gap_pt: 18.0,
+                col_rule: None,
+                col_top_y: next_y,
+                col_max_y: next_y,
+                col_used_max_index: 0,
+                items: Vec::new(),
+                running_strings: self.running_strings.clone(),
+                footnotes: Vec::new(),
+                footnote_area_h: 0.0,
+                bottom_floats: Vec::new(),
+                bottom_float_h: 0.0,
+                has_content: false,
+            },
+        );
+        if prev.running_strings.is_empty() {
+            prev.running_strings = self.running_strings.clone();
+        }
+        self.completed.push(prev.finish());
+
+        // Drain deferred bottom floats first so they reserve space at the bottom of the fresh page.
+        if !self.deferred_bottom_floats.is_empty() {
+            let max_bf_h = self.current.content_h() * 0.5;
+            let pending = std::mem::take(&mut self.deferred_bottom_floats);
+            for fl in pending {
+                let extra = fl.height_pt + 6.0;
+                if !self.current.bottom_floats.is_empty()
+                    && self.current.bottom_float_h + extra > max_bf_h
+                {
+                    self.deferred_bottom_floats.push(fl);
+                } else {
+                    self.current.bottom_float_h += extra;
+                    self.current.bottom_floats.push(fl);
+                    self.current.has_content = true;
+                }
+            }
+        }
+
+        // Place deferred top floats at the top of this fresh page before body flow.
+        if !self.deferred_top_floats.is_empty() {
+            let max_tf_h = self.current.content_h() * 0.5;
+            let mut placed_any = false;
+            let pending = std::mem::take(&mut self.deferred_top_floats);
+            for mut fl in pending {
+                let extra = fl.height_pt + 8.0;
+                if placed_any && self.current.cursor_y - self.current.content_y() + extra > max_tf_h
+                {
+                    self.deferred_top_floats.push(fl);
+                } else {
+                    shift_draw_items_y(&mut fl.items, self.current.cursor_y);
+                    self.current.items.extend(fl.items);
+                    self.current.cursor_y += extra;
+                    self.current.col_top_y = self.current.cursor_y;
+                    self.current.col_max_y = self.current.cursor_y;
+                    self.current.has_content = true;
+                    placed_any = true;
+                }
+            }
+        }
+
+        // Place deferred footnotes (from `footnote-policy: auto` on prior page) at the bottom of this fresh page.
+        if !self.deferred_footnotes.is_empty() {
+            let max_fn_h = self.current.content_h() * 0.6;
+            let pending = std::mem::take(&mut self.deferred_footnotes);
+            for note in pending {
+                let extra = if self.current.footnotes.is_empty() {
+                    self.current.footnote_area_chrome_h() + note.height_pt
+                } else {
+                    note.height_pt
+                };
+                if !self.current.footnotes.is_empty()
+                    && self.current.footnote_area_h + extra > max_fn_h
+                {
+                    self.deferred_footnotes.push(note);
+                } else {
+                    self.current.push_footnote(note);
+                }
+            }
+        }
+    }
+
+    fn advance_column_or_page(&mut self) {
+        if self.current.col_count > 1 && self.current.col_index + 1 < self.current.col_count {
+            self.current.col_max_y = self.current.col_max_y.max(self.current.cursor_y);
+            self.current.col_index += 1;
+            self.current.cursor_y = self.current.col_top_y;
+        } else {
+            let col_count = self.current.col_count;
+            let col_gap_pt = self.current.col_gap_pt;
+            let col_rule = self.current.col_rule.clone();
+            let pn = self.current.page_name.clone();
+            self.start_new_page(pn, false);
+            if col_count > 1 {
+                self.current.col_count = col_count;
+                self.current.col_gap_pt = col_gap_pt;
+                self.current.col_rule = col_rule;
+                self.current.col_index = 0;
+                self.current.col_used_max_index = 0;
+                self.current.col_top_y = self.current.cursor_y;
+                self.current.col_max_y = self.current.cursor_y;
+            }
+        }
+    }
+
+    fn apply_break(&mut self, brk: BreakValue, target_page_name: Option<String>) {
+        let need_new_page = matches!(brk, BreakValue::Page | BreakValue::Right | BreakValue::Left);
+        if !need_new_page {
+            return;
+        }
+        if self.current.has_content {
+            self.start_new_page(target_page_name.clone(), false);
+        } else if target_page_name != self.current.page_name {
+            let master = self.masters.resolve(
+                target_page_name.as_deref(),
+                self.current.page_number,
+                false,
+                self.rtl_progression,
+            );
+            self.current.page_name = target_page_name.clone();
+            self.current.cursor_y = master.margin_pt.top;
+            self.current.cursor_x = master.size.width_pt - master.margin_pt.right;
+            self.current.col_top_y = master.margin_pt.top;
+            self.current.col_max_y = master.margin_pt.top;
+            self.current.island_x = None;
+            self.current.master = master;
+        }
+        // Satisfy LTR (:right = odd, :left = even) or RTL (:left = odd, :right = even) parity.
+        let is_right_page = if self.rtl_progression {
+            self.current.page_number.is_multiple_of(2)
+        } else {
+            !self.current.page_number.is_multiple_of(2)
+        };
+        if (brk == BreakValue::Right && !is_right_page)
+            || (brk == BreakValue::Left && is_right_page)
+        {
+            self.start_new_page(target_page_name, true);
+        }
+    }
+
+    fn flush_pending_break(&mut self) {
+        if let Some(brk) = self.pending_break.take() {
+            let cur_name = self.current.page_name.clone();
+            self.apply_break(brk, cur_name);
+        }
+    }
+
+    fn switch_page_name(&mut self, next_name: Option<String>) {
+        if self.current.page_name == next_name {
+            return;
+        }
+        if self.current.has_content {
+            self.start_new_page(next_name, false);
+        } else {
+            let master = self.masters.resolve(
+                next_name.as_deref(),
+                self.current.page_number,
+                false,
+                self.rtl_progression,
+            );
+            self.current.page_name = next_name;
+            self.current.cursor_y = master.margin_pt.top;
+            self.current.cursor_x = master.size.width_pt - master.margin_pt.right;
+            self.current.col_top_y = master.margin_pt.top;
+            self.current.col_max_y = master.margin_pt.top;
+            self.current.island_x = None;
+            self.current.master = master;
+        }
+    }
+
+    fn record_anchor(&mut self, b: &LayoutBox) {
+        if let Some(ref id) = b.html_id {
+            self.anchors.entry(id.clone()).or_insert(AnchorTarget {
+                page_index: self.current.page_number - 1,
+                display_page_number: self.current.display_page_number,
+                y_pt: self.current.cursor_y,
+            });
+        }
+    }
+
+    fn update_anchor(&mut self, b: &LayoutBox) {
+        if let Some(ref id) = b.html_id {
+            self.anchors.insert(
+                id.clone(),
+                AnchorTarget {
+                    page_index: self.current.page_number - 1,
+                    display_page_number: self.current.display_page_number,
+                    y_pt: self.current.cursor_y,
+                },
+            );
+        }
+    }
+
+    fn layout_box(&mut self, box_id: BoxId, indent_pt: f32) {
+        let b = self.tree.get(box_id).clone();
+
+        // Check counter-reset: page N
+        for op in &b.style.counter_reset {
+            if op.name.eq_ignore_ascii_case("page") && op.value >= 1 {
+                self.current.display_page_number = op.value as usize;
+            }
+        }
+
+        // Handle explicit break-before / pending break-after
+        if let Some(pending) = self.pending_break.take() {
+            let target = b
+                .style
+                .page
+                .clone()
+                .or_else(|| self.current.page_name.clone());
+            self.apply_break(pending, target);
+        }
+        if matches!(
+            b.style.break_before,
+            BreakValue::Page | BreakValue::Right | BreakValue::Left
+        ) {
+            let target = b
+                .style
+                .page
+                .clone()
+                .or_else(|| self.current.page_name.clone());
+            self.apply_break(b.style.break_before, target);
+        }
+
+        // Named page scope switch
+        let prev_page_name = self.current.page_name.clone();
+        let changed_page_name = b.style.page.is_some() && b.style.page != prev_page_name;
+        if changed_page_name {
+            self.switch_page_name(b.style.page.clone());
+        }
+
+        self.record_anchor(&b);
+
+        if self.doc.reading_progression.is_vertical() {
+            self.layout_vertical_box(&b);
+            if matches!(
+                b.style.break_after,
+                BreakValue::Page | BreakValue::Right | BreakValue::Left
+            ) {
+                self.pending_break = Some(b.style.break_after);
+            }
+            if changed_page_name {
+                self.switch_page_name(prev_page_name);
+            }
+            return;
+        }
+
+        // Handle explicit column break (`break-before: column`, e.g. `<hr class="sorane-columnbreak">`).
+        if b.style.break_before == BreakValue::Column {
+            if self.current.col_count > 1 {
+                self.advance_column_or_page();
+            }
+            if b.tag.as_deref() == Some("hr") {
+                if changed_page_name {
+                    self.switch_page_name(prev_page_name);
+                }
+                return;
+            }
+        }
+
+        // Handle page floats (`float: top | bottom | block-start | block-end`).
+        if matches!(
+            b.style.float,
+            FloatValue::Top | FloatValue::BlockStart | FloatValue::Bottom | FloatValue::BlockEnd
+        ) {
+            let is_top = matches!(b.style.float, FloatValue::Top | FloatValue::BlockStart);
+            let mut fl = self.prepare_page_float(&b);
+            if is_top {
+                let extra = fl.height_pt + 8.0;
+                if (!self.current.has_content
+                    || self.current.cursor_y <= self.current.content_y() + 1.0)
+                    && self.current.remaining_h() >= fl.height_pt
+                {
+                    shift_draw_items_y(&mut fl.items, self.current.cursor_y);
+                    self.current.items.extend(fl.items);
+                    self.current.cursor_y += extra;
+                    self.current.col_top_y = self.current.cursor_y;
+                    self.current.col_max_y = self.current.cursor_y;
+                    self.current.has_content = true;
+                } else {
+                    self.deferred_top_floats.push(fl);
+                }
+            } else {
+                let extra = fl.height_pt + 6.0;
+                if self.current.remaining_h() >= extra {
+                    self.current.bottom_float_h += extra;
+                    self.current.bottom_floats.push(fl);
+                    self.current.has_content = true;
+                } else {
+                    self.deferred_bottom_floats.push(fl);
+                }
+            }
+            if changed_page_name {
+                self.switch_page_name(prev_page_name);
+            }
+            return;
+        }
+
+        // Handle `column-span: all` inside an active multi-column context.
+        let saved_cols_for_span =
+            if self.current.col_count > 1 && b.style.column_span == ColumnSpan::All {
+                let saved = (
+                    self.current.col_count,
+                    self.current.col_gap_pt,
+                    self.current.col_rule.clone(),
+                );
+                self.current.emit_column_rules();
+                self.current.cursor_y = self.current.col_max_y.max(self.current.cursor_y);
+                self.current.col_count = 1;
+                self.current.col_index = 0;
+                self.current.col_used_max_index = 0;
+                self.current.col_rule = None;
+                Some(saved)
+            } else {
+                None
+            };
+
+        if matches!(b.kind, BoxKind::FlexContainer | BoxKind::GridContainer)
+            && can_delegate_to_taffy(self.tree, b.id)
+        {
+            self.layout_taffy_container(&b, indent_pt);
+            self.restore_columns_after_span(saved_cols_for_span);
+            if matches!(
+                b.style.break_after,
+                BreakValue::Page | BreakValue::Right | BreakValue::Left
+            ) {
+                self.pending_break = Some(b.style.break_after);
+            }
+            if changed_page_name {
+                self.switch_page_name(prev_page_name);
+            }
+            return;
+        }
+
+        let tag = b.tag.as_deref().unwrap_or("");
+        match &b.kind {
+            BoxKind::Replaced(kind) => {
+                self.layout_replaced(&b, kind, indent_pt);
+            }
+            BoxKind::Table => {
+                self.layout_table(&b, indent_pt);
+            }
+            _ => match tag {
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    let level = tag[1..].parse::<u8>().unwrap_or(1);
+                    self.layout_heading(&b, level, indent_pt);
+                }
+                "pre" => {
+                    self.layout_pre_block(&b, indent_pt);
+                }
+                "hr" => {
+                    self.layout_hr(&b, indent_pt);
+                }
+                "ul" | "ol" => {
+                    let ordered = tag == "ol";
+                    let mut idx = 1usize;
+                    for &cid in &b.children {
+                        let child = self.tree.get(cid);
+                        if child.tag.as_deref() == Some("li") {
+                            self.layout_list_item(child, ordered, idx, indent_pt);
+                            idx += 1;
+                        } else {
+                            self.layout_box(cid, indent_pt);
+                        }
+                    }
+                    self.current.cursor_y += 4.0;
+                    self.current.mark_col_progress();
+                }
+                "dl" => {
+                    for &cid in &b.children {
+                        let child = self.tree.get(cid);
+                        match child.tag.as_deref() {
+                            Some("dt") => self.layout_paragraph_box(
+                                child,
+                                SemanticTag::Paragraph,
+                                indent_pt,
+                                true,
+                                true,
+                            ),
+                            Some("dd") => self.layout_paragraph_box(
+                                child,
+                                SemanticTag::Paragraph,
+                                indent_pt + 16.0,
+                                false,
+                                false,
+                            ),
+                            _ => self.layout_box(cid, indent_pt),
+                        }
+                    }
+                }
+                "blockquote" => {
+                    self.layout_chrome_container(&b, SemanticTag::BlockQuote, indent_pt, true);
+                }
+                "aside" | "details" => {
+                    self.layout_chrome_container(&b, SemanticTag::Section, indent_pt, false);
+                }
+                "p" | "dt" | "dd" | "figcaption" | "summary" => {
+                    let is_dt = tag == "dt";
+                    self.layout_paragraph_box(&b, SemanticTag::Paragraph, indent_pt, is_dt, is_dt);
+                }
+                "li" => {
+                    self.layout_list_item(&b, false, 1, indent_pt);
+                }
+                _ => {
+                    if matches!(b.kind, BoxKind::AnonymousBlock) {
+                        self.layout_paragraph_box(
+                            &b,
+                            SemanticTag::Paragraph,
+                            indent_pt,
+                            false,
+                            false,
+                        );
+                    } else if matches!(
+                        b.kind,
+                        BoxKind::Block | BoxKind::FlexContainer | BoxKind::GridContainer
+                    ) {
+                        // Emit direct inline/text children as a paragraph only if there are no block or replaced children.
+                        let has_block_or_replaced = b.children.iter().any(|&cid| {
+                            let child = self.tree.get(cid);
+                            child.kind.is_block_level() || contains_replaced(self.tree, cid)
+                        });
+                        if !has_block_or_replaced && !b.children.is_empty() {
+                            self.layout_paragraph_box(
+                                &b,
+                                SemanticTag::Paragraph,
+                                indent_pt,
+                                false,
+                                false,
+                            );
+                        } else {
+                            // Subtle card/requirement/tab chrome
+                            let has_chrome = b.tag.as_deref() == Some("section")
+                                && b.role.is_none()
+                                && b.style.border_width.block_start > 0.0;
+                            if has_chrome
+                                && b.style.break_inside == BreakInside::Avoid
+                                && self.current.has_content
+                                && self.current.remaining_h() < 80.0
+                            {
+                                self.advance_column_or_page();
+                            }
+                            let enter_cols = b
+                                .style
+                                .column_count
+                                .filter(|&c| c >= 2 && self.current.col_count == 1);
+                            if let Some(cols) = enter_cols {
+                                self.current.col_count = cols.min(6);
+                                self.current.col_gap_pt = b.style.column_gap_pt.unwrap_or(18.0);
+                                self.current.col_rule =
+                                    b.style.column_rule.as_deref().and_then(parse_column_rule);
+                                self.current.col_index = 0;
+                                self.current.col_used_max_index = 0;
+                                self.current.col_top_y = self.current.cursor_y;
+                                self.current.col_max_y = self.current.cursor_y;
+                            }
+                            for &cid in &b.children {
+                                self.layout_box(cid, indent_pt);
+                            }
+                            if enter_cols.is_some() {
+                                self.current.mark_col_progress();
+                                self.current.emit_column_rules();
+                                self.current.cursor_y =
+                                    self.current.col_max_y.max(self.current.cursor_y);
+                                self.current.col_count = 1;
+                                self.current.col_index = 0;
+                                self.current.col_used_max_index = 0;
+                                self.current.col_rule = None;
+                            }
+                        }
+                    } else if matches!(b.kind, BoxKind::Text(_)) {
+                        self.layout_paragraph_box(
+                            &b,
+                            SemanticTag::Paragraph,
+                            indent_pt,
+                            false,
+                            false,
+                        );
+                    }
+                }
+            },
+        }
+
+        self.restore_columns_after_span(saved_cols_for_span);
+
+        if matches!(
+            b.style.break_after,
+            BreakValue::Page | BreakValue::Right | BreakValue::Left
+        ) {
+            self.pending_break = Some(b.style.break_after);
+        }
+
+        if changed_page_name {
+            self.switch_page_name(prev_page_name);
+        }
+    }
+
+    fn restore_columns_after_span(&mut self, saved: Option<SavedColumnState>) {
+        if let Some((col_count, col_gap_pt, col_rule)) = saved {
+            self.current.col_count = col_count;
+            self.current.col_gap_pt = col_gap_pt;
+            self.current.col_rule = col_rule;
+            self.current.col_index = 0;
+            self.current.col_used_max_index = 0;
+            self.current.col_top_y = self.current.cursor_y;
+            self.current.col_max_y = self.current.cursor_y;
+        }
+    }
+
+    fn prepare_page_float(&mut self, b: &LayoutBox) -> PreparedPageFloat {
+        let saved_items = std::mem::take(&mut self.current.items);
+        let saved_has_content = self.current.has_content;
+        let x = self.current.page_content_x();
+        let max_w = self.current.page_content_w();
+        let fill = b
+            .style
+            .background_color
+            .as_deref()
+            .and_then(parse_css_paint_color);
+        let stroke = if b.style.border_width.block_start > 0.0 {
+            let sc = b
+                .style
+                .border_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or_else(|| PaintColor::rgb(180, 188, 200));
+            Some((sc, b.style.border_width.block_start.clamp(0.5, 3.0)))
+        } else {
+            None
+        };
+        let pad = if fill.is_some() || stroke.is_some() {
+            6.0_f32
+        } else {
+            0.0_f32
+        };
+        let mut cur_y = pad;
+        self.render_subtree_in_column(b.id, x + pad, (max_w - pad * 2.0).max(24.0), &mut cur_y);
+        let mut items = std::mem::replace(&mut self.current.items, saved_items);
+        self.current.has_content = saved_has_content;
+        let height_pt = (cur_y + pad).max(12.0);
+        if fill.is_some() || stroke.is_some() {
+            items.insert(
+                0,
+                TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Rect {
+                        rect: RectPt {
+                            x,
+                            y: 0.0,
+                            w: max_w,
+                            h: height_pt,
+                        },
+                        fill,
+                        stroke,
+                    },
+                },
+            );
+        }
+        PreparedPageFloat { height_pt, items }
+    }
+
+    fn finalize(mut self) -> (FragmentTree, bool) {
+        self.flush_pending_break();
+        let mut guard = 0usize;
+        while (!self.deferred_footnotes.is_empty()
+            || !self.deferred_top_floats.is_empty()
+            || !self.deferred_bottom_floats.is_empty())
+            && guard < 16
+        {
+            let pn = self.current.page_name.clone();
+            self.start_new_page(pn, false);
+            guard += 1;
+        }
+        let last = self.current.finish();
+        self.completed.push(last);
+        let total_pages = self.completed.len();
+
+        let mut pages = Vec::with_capacity(total_pages);
+        for (mut page, master, running_strings) in self.completed {
+            let mut prefix_items = Vec::new();
+            // 1. Watermark SVG behind page content.
+            if let Some(bg) = master.background_image.as_deref()
+                && let Some(b64_start) = bg.find("data:image/svg+xml;base64,")
+            {
+                let rest = &bg[b64_start + "data:image/svg+xml;base64,".len()..];
+                let end = rest.find(['"', '\'', ')']).unwrap_or(rest.len());
+                if let Ok(svg_bytes) =
+                    base64::engine::general_purpose::STANDARD.decode(rest[..end].trim())
+                {
+                    let wm_size = page.size.width_pt.min(page.size.height_pt) * 0.72;
+                    let wm_rect = RectPt {
+                        x: (page.size.width_pt - wm_size) * 0.5,
+                        y: (page.size.height_pt - wm_size) * 0.5,
+                        w: wm_size,
+                        h: wm_size,
+                    };
+                    prefix_items.push(TaggedDrawItem {
+                        tag: SemanticTag::Artifact,
+                        item: DrawItem::Svg {
+                            rect: wm_rect,
+                            svg_bytes,
+                        },
+                    });
+                }
+            }
+            if !prefix_items.is_empty() {
+                prefix_items.extend(page.items);
+                page.items = prefix_items;
+            }
+
+            // 2. Evaluate running header / footer margin boxes.
+            let content_w =
+                (page.size.width_pt - page.margin_pt.left - page.margin_pt.right).max(72.0);
+            for (box_type, mb) in &master.margin_boxes {
+                let text = eval_margin_box_content(
+                    &mb.content,
+                    &running_strings,
+                    page.display_page_number,
+                    total_pages,
+                );
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let (is_top, align) = match box_type {
+                    MarginBoxType::TopLeft => (true, TextAlign::Left),
+                    MarginBoxType::TopCenter => (true, TextAlign::Center),
+                    MarginBoxType::TopRight => (true, TextAlign::Right),
+                    MarginBoxType::BottomLeft => (false, TextAlign::Left),
+                    MarginBoxType::BottomCenter => (false, TextAlign::Center),
+                    MarginBoxType::BottomRight => (false, TextAlign::Right),
+                    _ => continue,
+                };
+                let font_size_pt = mb.font_size_pt.unwrap_or(9.0);
+                let paint = mb
+                    .color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or_else(|| PaintColor::rgb(85, 85, 85));
+                let span = InlineSpan::plain_paint(
+                    text,
+                    font_size_pt,
+                    matches!(box_type, MarginBoxType::TopCenter),
+                    false,
+                    paint,
+                );
+                let lines = layout_inline_spans(&[span], content_w, align, Some(1.2), self.fonts);
+                if let Some(line) = lines.first() {
+                    let baseline_y = if is_top {
+                        (page.margin_pt.top * 0.55).max(font_size_pt + 2.0)
+                    } else {
+                        page.size.height_pt - (page.margin_pt.bottom * 0.45).max(10.0)
+                    };
+                    for run in &line.runs {
+                        page.items.push(TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: DrawItem::TextRun {
+                                x: page.margin_pt.left + run.inline_offset_pt,
+                                baseline_y: baseline_y + run.baseline_shift_pt,
+                                font_id: run.font_id,
+                                font_size_pt: run.font_size_pt,
+                                color: run.effective_paint(),
+                                text: run.text.clone(),
+                                glyphs: run.glyphs.clone(),
+                                advance_pt: run.advance_pt,
+                                rotation_deg: 0.0,
+                                href: None,
+                            },
+                        });
+                    }
+                }
+            }
+
+            pages.push(page);
+        }
+
+        let used_forward_refs = self.used_forward_refs;
+        (
+            FragmentTree {
+                pages,
+                outlines: self.outlines,
+                anchors: self.anchors,
+                convergence: ConvergenceInfo::default(),
+            },
+            used_forward_refs,
+        )
+    }
+}
+
+fn run_single_pass(
+    doc: &TypesetDocument,
+    fonts: &FontBundle,
+    anchor_pages: &BTreeMap<String, usize>,
+    prev_total_pages: usize,
+) -> (FragmentTree, bool) {
+    let mut paginator = Paginator::new(doc, fonts, anchor_pages, prev_total_pages);
+    let root_id = doc.box_tree.root;
+    let root_children = doc.box_tree.get(root_id).children.clone();
+    if root_children.is_empty() {
+        paginator.layout_box(root_id, 0.0);
+    } else {
+        for cid in root_children {
+            paginator.layout_box(cid, 0.0);
+        }
+    }
+    paginator.finalize()
+}
+
+/// Paginate a [`TypesetDocument`] into a horizontal [`FragmentTree`] with multi-pass convergence.
+pub fn paginate_document(
+    doc: &TypesetDocument,
+    fonts: &FontBundle,
+) -> Result<FragmentTree, TypesetError> {
+    if fonts.is_empty() {
+        return Err(TypesetError::NoFontsLoaded);
+    }
+    const MAX_PASSES: usize = 5;
+    let mut anchor_pages: BTreeMap<String, usize> = BTreeMap::new();
+    let mut prev_total_pages = 0usize;
+    let mut final_tree: Option<FragmentTree> = None;
+    let mut passes_run = 0usize;
+    let mut converged = false;
+
+    for pass in 1..=MAX_PASSES {
+        passes_run = pass;
+        let (tree, used_forward_refs) =
+            run_single_pass(doc, fonts, &anchor_pages, prev_total_pages);
+        let next_total_pages = tree.pages.len();
+        let next_anchor_pages: BTreeMap<String, usize> = tree
+            .anchors
+            .iter()
+            .map(|(k, v)| (k.clone(), v.display_page_number))
+            .collect();
+
+        if !used_forward_refs
+            || (pass >= 2
+                && next_total_pages == prev_total_pages
+                && next_anchor_pages == anchor_pages)
+        {
+            converged = true;
+            final_tree = Some(tree);
+            break;
+        }
+        anchor_pages = next_anchor_pages;
+        prev_total_pages = next_total_pages;
+        final_tree = Some(tree);
+    }
+
+    let mut tree = final_tree.expect("at least one pagination pass runs");
+    tree.convergence = ConvergenceInfo {
+        passes: passes_run,
+        converged,
+    };
+    Ok(tree)
+}

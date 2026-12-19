@@ -169,17 +169,21 @@ table {{ break-inside: avoid; }}
         );
     }
 
-    // 2. Verify colspan=2 rect width ~= 2 * normal col width.
+    // 2. Verify colspan=2 rect width ~= width(col 1) + width(col 2) under content-driven widths.
     let p1 = &tree_a.pages[0];
-    let (hdr_x, hdr_y, _) = find_text_pos(p1, "項目").expect("missing 項目 header");
-    let (_, _, col_w, single_hdr_h) =
-        find_enclosing_rect(p1, hdr_x, hdr_y).expect("missing th rect");
+    let (hdr0_x, hdr0_y, _) = find_text_pos(p1, "項目").expect("missing 項目 header");
+    let (_, _, _, single_hdr_h) =
+        find_enclosing_rect(p1, hdr0_x, hdr0_y).expect("missing th0 rect");
+    let (hdr1_x, hdr1_y, _) = find_text_pos(p1, "仕様").expect("missing 仕様 header");
+    let (_, _, col1_w, _) = find_enclosing_rect(p1, hdr1_x, hdr1_y).expect("missing th1 rect");
+    let (hdr2_x, hdr2_y, _) = find_text_pos(p1, "備考").expect("missing 備考 header");
+    let (_, _, col2_w, _) = find_enclosing_rect(p1, hdr2_x, hdr2_y).expect("missing th2 rect");
     let (cs_x, cs_y, _) = find_text_pos(p1, "MergedTwoCols").expect("missing colspan cell");
     let (_, _, cs_w, _) = find_enclosing_rect(p1, cs_x, cs_y).expect("missing colspan rect");
+    let expected_cs_w = col1_w + col2_w;
     assert!(
-        (cs_w - col_w * 2.0).abs() < 2.0,
-        "expected colspan=2 width ~= {}, got {cs_w}",
-        col_w * 2.0
+        (cs_w - expected_cs_w).abs() < 2.0,
+        "expected colspan=2 width ~= {expected_cs_w}, got {cs_w}"
     );
 
     // 3. Verify rowspan=2 rect height > single row height and both spanned rows stay on page 1.

@@ -25,6 +25,8 @@ pub enum FontRole {
     Bold,
     /// Italic/oblique face.
     Italic,
+    /// Bold italic/oblique face.
+    BoldItalic,
     /// Monospace face for code blocks and inline code.
     Mono,
     /// CJK fallback face for Japanese/East Asian glyphs.
@@ -91,6 +93,26 @@ pub struct FontFaceEntry {
 #[derive(Clone, Default)]
 pub struct FontBundle {
     faces: Vec<FontFaceEntry>,
+}
+
+fn styled_role_priority(bold: bool, italic: bool, mono: bool) -> &'static [FontRole] {
+    if mono {
+        &[FontRole::Mono, FontRole::Regular, FontRole::CjkFallback]
+    } else if bold && italic {
+        &[
+            FontRole::BoldItalic,
+            FontRole::Bold,
+            FontRole::Italic,
+            FontRole::Regular,
+            FontRole::CjkFallback,
+        ]
+    } else if bold {
+        &[FontRole::Bold, FontRole::Regular, FontRole::CjkFallback]
+    } else if italic {
+        &[FontRole::Italic, FontRole::Regular, FontRole::CjkFallback]
+    } else {
+        &[FontRole::Regular, FontRole::CjkFallback]
+    }
 }
 
 impl FontBundle {
@@ -160,36 +182,33 @@ impl FontBundle {
         bold: bool,
         mono: bool,
     ) -> Option<FontId> {
+        self.select_font_for_cluster_styled(base, selector, bold, false, mono)
+    }
+
+    /// Select the best bundled font face for a `(base, optional variation_selector)` cluster,
+    /// honoring `bold`, `italic`, and `mono` preferences.
+    pub fn select_font_for_cluster_styled(
+        &self,
+        base: char,
+        selector: Option<char>,
+        bold: bool,
+        italic: bool,
+        mono: bool,
+    ) -> Option<FontId> {
         if self.faces.is_empty() {
             return None;
         }
         if let Some(vs) = selector {
-            let preferred_role = if mono {
-                FontRole::Mono
-            } else if bold {
-                FontRole::Bold
-            } else {
-                FontRole::Regular
-            };
-            if let Some((idx, _)) = self
-                .faces
-                .iter()
-                .enumerate()
-                .find(|(i, f)| f.role == preferred_role && self.face_covers_ivs(*i, base, vs))
-            {
-                return Some(FontId(idx));
-            }
-            if preferred_role != FontRole::Regular
-                && let Some((idx, _)) = self.faces.iter().enumerate().find(|(i, f)| {
-                    f.role == FontRole::Regular && self.face_covers_ivs(*i, base, vs)
-                })
-            {
-                return Some(FontId(idx));
-            }
-            if let Some((idx, _)) = self.faces.iter().enumerate().find(|(i, f)| {
-                f.role == FontRole::CjkFallback && self.face_covers_ivs(*i, base, vs)
-            }) {
-                return Some(FontId(idx));
+            let role_order = styled_role_priority(bold, italic, mono);
+            for role in role_order {
+                if let Some((idx, _)) = self
+                    .faces
+                    .iter()
+                    .enumerate()
+                    .find(|(i, f)| f.role == *role && self.face_covers_ivs(*i, base, vs))
+                {
+                    return Some(FontId(idx));
+                }
             }
             if let Some((idx, _)) = self
                 .faces
@@ -200,7 +219,7 @@ impl FontBundle {
                 return Some(FontId(idx));
             }
         }
-        self.select_font_for_char(base, bold, mono)
+        self.select_font_for_char_styled(base, bold, italic, mono)
     }
 
     /// Return whether the font face at `id` has a glyph mapping for `ch`.
@@ -212,49 +231,33 @@ impl FontBundle {
 
     /// Select the best bundled font face for `ch` given bold/monospace preferences.
     pub fn select_font_for_char(&self, ch: char, bold: bool, mono: bool) -> Option<FontId> {
+        self.select_font_for_char_styled(ch, bold, false, mono)
+    }
+
+    /// Select the best bundled font face for `ch` honoring `bold`, `italic`, and `mono` preferences.
+    pub fn select_font_for_char_styled(
+        &self,
+        ch: char,
+        bold: bool,
+        italic: bool,
+        mono: bool,
+    ) -> Option<FontId> {
         if self.faces.is_empty() {
             return None;
         }
-        let preferred_role = if mono {
-            FontRole::Mono
-        } else if bold {
-            FontRole::Bold
-        } else {
-            FontRole::Regular
-        };
-
-        // 1. Preferred role if it covers `ch`.
-        if let Some((idx, _)) = self
-            .faces
-            .iter()
-            .enumerate()
-            .find(|(i, f)| f.role == preferred_role && self.face_covers_char(*i, ch))
-        {
-            return Some(FontId(idx));
-        }
-
-        // 2. Regular face fallback for bold/mono if preferred face is absent or missing glyph.
-        if preferred_role != FontRole::Regular
-            && let Some((idx, _)) = self
+        let priorities = styled_role_priority(bold, italic, mono);
+        for role in priorities {
+            if let Some((idx, _)) = self
                 .faces
                 .iter()
                 .enumerate()
-                .find(|(i, f)| f.role == FontRole::Regular && self.face_covers_char(*i, ch))
-        {
-            return Some(FontId(idx));
+                .find(|(i, f)| f.role == *role && self.face_covers_char(*i, ch))
+            {
+                return Some(FontId(idx));
+            }
         }
 
-        // 3. Dedicated CJK fallback role.
-        if let Some((idx, _)) = self
-            .faces
-            .iter()
-            .enumerate()
-            .find(|(i, f)| f.role == FontRole::CjkFallback && self.face_covers_char(*i, ch))
-        {
-            return Some(FontId(idx));
-        }
-
-        // 4. Any other bundled face covering `ch`.
+        // Any other bundled face covering `ch`.
         if let Some((idx, _)) = self
             .faces
             .iter()
@@ -264,7 +267,8 @@ impl FontBundle {
             return Some(FontId(idx));
         }
 
-        // 5. Fallback to preferred role or first registered face so `.notdef` renders deterministically.
+        // Fallback to preferred role or first registered face so `.notdef` renders deterministically.
+        let preferred_role = priorities[0];
         self.faces
             .iter()
             .position(|f| f.role == preferred_role)
