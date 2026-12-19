@@ -76,7 +76,7 @@ jobs:
       - name: Install deterministic test fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk
       - name: Install Rust toolchain
         run: |
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
