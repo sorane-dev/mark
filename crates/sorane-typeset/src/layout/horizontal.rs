@@ -21,8 +21,8 @@ use super::{
     Paginator,
     types::{
         DrawItem, ImageFormat, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, detect_raster_dimensions, push_decorated_run, resolve_target_id,
-        strip_xml_tags,
+        collect_plain_text, detect_raster_dimensions, measure_svg_intrinsic_size,
+        push_decorated_run, resolve_target_id, strip_xml_tags,
     },
 };
 
@@ -1263,13 +1263,7 @@ impl Paginator<'_> {
         max_h: f32,
         indent_pt: f32,
     ) {
-        let opts = usvg::Options {
-            fontdb: self.usvg_fontdb.clone(),
-            ..Default::default()
-        };
-        let (iw, ih) = usvg::Tree::from_data(bytes, &opts)
-            .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-            .unwrap_or((240.0, 120.0));
+        let (iw, ih) = measure_svg_intrinsic_size(bytes, &self.usvg_fontdb, (240.0, 120.0));
         let scale = (max_w / iw).min(max_h / ih).min(1.0);
         let w = (iw * scale).max(1.0);
         let h = (ih * scale).max(1.0);

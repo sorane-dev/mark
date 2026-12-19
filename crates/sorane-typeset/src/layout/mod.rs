@@ -30,7 +30,7 @@ pub use types::{
     RectPt, SemanticTag, TaggedDrawItem,
 };
 use types::{
-    PreparedFootnote, PreparedPageFloat, SavedColumnState, contains_replaced,
+    PreparedFootnote, PreparedPageFloat, SavedColumnState, SvgFontDb, contains_replaced,
     eval_margin_box_content, parse_column_rule, shift_draw_items_y,
 };
 
@@ -245,7 +245,7 @@ struct Paginator<'a> {
     tree: &'a LogicalBoxTree,
     masters: &'a PageMasterSet,
     fonts: &'a FontBundle,
-    usvg_fontdb: std::sync::Arc<usvg::fontdb::Database>,
+    usvg_fontdb: SvgFontDb,
     rtl_progression: bool,
     completed: Vec<(PageFragment, ResolvedPageMaster, BTreeMap<String, String>)>,
     current: ActivePage,
@@ -273,12 +273,16 @@ impl<'a> Paginator<'a> {
         let master = doc.page_masters.resolve(None, 1, false, rtl_progression);
         let cursor_y = master.margin_pt.top;
         let cursor_x = master.size.width_pt - master.margin_pt.right;
+        #[cfg(feature = "svg")]
+        let usvg_fontdb = fonts.build_usvg_fontdb();
+        #[cfg(not(feature = "svg"))]
+        let usvg_fontdb = ();
         Self {
             doc,
             tree: &doc.box_tree,
             masters: &doc.page_masters,
             fonts,
-            usvg_fontdb: fonts.build_usvg_fontdb(),
+            usvg_fontdb,
             rtl_progression,
             completed: Vec::new(),
             current: ActivePage {

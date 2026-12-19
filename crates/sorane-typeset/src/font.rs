@@ -406,6 +406,7 @@ impl FontBundle {
     /// Build a deterministic `usvg::fontdb::Database` containing ONLY fonts from this bundle.
     ///
     /// Never calls `load_system_fonts()`, guaranteeing cross-machine SVG/PDF determinism.
+    #[cfg(feature = "svg")]
     pub fn build_usvg_fontdb(&self) -> Arc<usvg::fontdb::Database> {
         let mut db = usvg::fontdb::Database::new();
         for entry in &self.faces {

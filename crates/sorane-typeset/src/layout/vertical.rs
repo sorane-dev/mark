@@ -17,7 +17,7 @@ use super::{
     Paginator,
     types::{
         DrawItem, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, contains_replaced, strip_xml_tags,
+        collect_plain_text, contains_replaced, measure_svg_intrinsic_size, strip_xml_tags,
     },
 };
 
@@ -506,13 +506,7 @@ impl Paginator<'_> {
         match kind {
             ReplacedKind::Svg { xml } => {
                 let bytes = xml.as_bytes();
-                let opts = usvg::Options {
-                    fontdb: self.usvg_fontdb.clone(),
-                    ..Default::default()
-                };
-                let (iw, ih) = usvg::Tree::from_data(bytes, &opts)
-                    .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-                    .unwrap_or((180.0, 60.0));
+                let (iw, ih) = measure_svg_intrinsic_size(bytes, &self.usvg_fontdb, (180.0, 60.0));
                 let scale = (band_w / iw).min(1.0);
                 let w = (iw * scale).max(1.0);
                 let h = (ih * scale).max(1.0);
@@ -535,13 +529,8 @@ impl Paginator<'_> {
                 if let Some(b64) = src.strip_prefix("data:image/svg+xml;base64,")
                     && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
                 {
-                    let opts = usvg::Options {
-                        fontdb: self.usvg_fontdb.clone(),
-                        ..Default::default()
-                    };
-                    let (iw, ih) = usvg::Tree::from_data(&bytes, &opts)
-                        .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
-                        .unwrap_or((180.0, 60.0));
+                    let (iw, ih) =
+                        measure_svg_intrinsic_size(&bytes, &self.usvg_fontdb, (180.0, 60.0));
                     let scale = (band_w / iw).min(1.0);
                     let w = (iw * scale).max(1.0);
                     let h = (ih * scale).max(1.0);
