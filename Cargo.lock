@@ -3000,6 +3000,7 @@ dependencies = [
  "taffy",
  "tendril",
  "usvg 0.47.0",
+ "wasm-bindgen",
 ]
 
 [[package]]

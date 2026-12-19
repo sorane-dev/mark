@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Standalone Pure Rust CSS Paged Media CLI (`sorane-typeset`).
+//!
+//! Converts Markdown (`.md` / `.markdown`), HTML5 (`.html` / `.htm`), or W3C / Vivliostyle
+//! Web Publications (`publication.json` / directory) directly into deterministic PDF bytes
+//! without a browser engine.
+
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use sorane_mark::{
+    FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode, render_standalone,
+};
+use sorane_typeset::{
+    font::{FontBundle, FontRole},
+    layout::paginate_document,
+    pdf::{PdfOptions, render_pdf},
+    prepare_document,
+    wasm::parse_pdf_standard,
+    webpub::render_webpub_directory_to_pdf,
+};
+
+const USAGE: &str = "\
+Usage: sorane-typeset [OPTIONS] [INPUT]
+
+INPUT may be a Markdown file (.md/.markdown), HTML file (.html/.htm),
+a publication.json manifest, a WebPub directory, or '-' for stdin (default: '-').
+
+Mode & Output:
+      --from markdown|html|webpub   Override input format detection
+      --webpub                      Alias for --from webpub
+  -o, --out FILE                    Write PDF to FILE (or '-' for stdout; default: '-')
+      --dump-ir FILE                Write paginated FragmentTree JSON to FILE
+
+Fonts (explicit by default for deterministic output):
+      --font-regular PATH[:INDEX]
+      --font-bold PATH[:INDEX]
+      --font-italic PATH[:INDEX]
+      --font-bold-italic PATH[:INDEX]
+      --font-mono PATH[:INDEX]
+      --font-cjk PATH[:INDEX]
+      --auto-fonts                  Probe common Linux/macOS font paths at CLI boundary
+
+Markdown / Standalone options:
+      --page-size SIZE              CSS @page size (e.g. A4, A5, B5)
+      --page-margin MARGIN          CSS @page margin (e.g. '18mm 16mm')
+      --writing-mode horizontal|vertical
+      --spread                      Enable left/right spread CSS
+      --title-page                  Generate a title page from front matter / H1
+      --inline-footnotes            Render paged footnotes inline
+      --sectionize                  Wrap heading sections in <section>
+      --target-counter-pages        Emit target-counter(..., pages) CSS rules
+      --highlight                   Enable syntax highlighting in code blocks
+      --no-print-styles             Omit print stylesheets in standalone HTML
+
+CSS & PDF options:
+      --extra-css FILE              Append extra stylesheet (repeatable)
+      --title TEXT                  PDF metadata title
+      --lang LANG                   PDF metadata RFC 3066 language tag
+      --no-tagged                   Disable Tagged PDF (/StructTreeRoot)
+      --no-links                    Disable clickable PDF link annotations
+      --pdf-standard default|pdf-a2b|pdf-ua1|pdf-a2b-ua1
+  -h, --help                        Print this help message
+  -V, --version                     Print version
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputMode {
+    Markdown,
+    Html,
+    WebPub,
+}
+
+#[derive(Debug, Clone)]
+struct FontArg {
+    role: FontRole,
+    spec: String,
+}
+
+#[derive(Debug)]
+struct CliConfig {
+    input: String,
+    mode: Option<InputMode>,
+    out: String,
+    dump_ir: Option<PathBuf>,
+    fonts: Vec<FontArg>,
+    auto_fonts: bool,
+    extra_css: Vec<PathBuf>,
+    page_size: Option<String>,
+    page_margin: Option<String>,
+    writing_mode: WritingMode,
+    spread: bool,
+    title_page: bool,
+    inline_footnotes: bool,
+    sectionize: bool,
+    target_counter_pages: bool,
+    highlight: bool,
+    no_print_styles: bool,
+    pdf: PdfOptions,
+}
+
+impl Default for CliConfig {
+    fn default() -> Self {
+        Self {
+            input: "-".to_owned(),
+            mode: None,
+            out: "-".to_owned(),
+            dump_ir: None,
+            fonts: Vec::new(),
+            auto_fonts: false,
+            extra_css: Vec::new(),
+            page_size: None,
+            page_margin: None,
+            writing_mode: WritingMode::Horizontal,
+            spread: false,
+            title_page: false,
+            inline_footnotes: false,
+            sectionize: false,
+            target_counter_pages: false,
+            highlight: false,
+            no_print_styles: false,
+            pdf: PdfOptions::default(),
+        }
+    }
+}
+
+fn next_value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<String, String> {
+    let raw = args
+        .next()
+        .ok_or_else(|| format!("{flag} requires a value"))?;
+    raw.into_string()
+        .map_err(|_| format!("{flag} value must be valid UTF-8"))
+}
+
+fn parse_mode(raw: &str) -> Result<InputMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "markdown" | "md" => Ok(InputMode::Markdown),
+        "html" | "htm" => Ok(InputMode::Html),
+        "webpub" | "publication" => Ok(InputMode::WebPub),
+        other => Err(format!(
+            "unknown --from mode {other:?}; expected markdown, html, or webpub"
+        )),
+    }
+}
+
+fn parse_writing_mode(raw: &str) -> Result<WritingMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "horizontal" | "horizontal-tb" => Ok(WritingMode::Horizontal),
+        "vertical" | "vertical-rl" => Ok(WritingMode::Vertical),
+        other => Err(format!(
+            "unknown --writing-mode {other:?}; expected horizontal or vertical"
+        )),
+    }
+}
+
+fn parse_args<I>(iter: I) -> Result<Option<CliConfig>, String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut cfg = CliConfig::default();
+    let mut saw_input = false;
+    let mut args = iter.into_iter().peekable();
+    let mut positional_only = false;
+
+    while let Some(raw) = args.next() {
+        let s = raw
+            .to_str()
+            .ok_or_else(|| format!("argument is not valid UTF-8: {}", raw.to_string_lossy()))?;
+
+        if positional_only || (!s.starts_with('-') || s == "-") {
+            if saw_input {
+                return Err(format!("unexpected extra positional argument: {s}"));
+            }
+            cfg.input = s.to_owned();
+            saw_input = true;
+            continue;
+        }
+
+        match s {
+            "--" => positional_only = true,
+            "-h" | "--help" => {
+                print!("{USAGE}");
+                return Ok(None);
+            }
+            "-V" | "--version" => {
+                println!("sorane-typeset {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--from" => {
+                let val = next_value(&mut args, "--from")?;
+                cfg.mode = Some(parse_mode(&val)?);
+            }
+            "--webpub" => cfg.mode = Some(InputMode::WebPub),
+            "-o" | "--out" => {
+                cfg.out = next_value(&mut args, s)?;
+            }
+            "--dump-ir" => {
+                cfg.dump_ir = Some(PathBuf::from(next_value(&mut args, "--dump-ir")?));
+            }
+            "--font-regular" => cfg.fonts.push(FontArg {
+                role: FontRole::Regular,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--font-bold" => cfg.fonts.push(FontArg {
+                role: FontRole::Bold,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--font-italic" => cfg.fonts.push(FontArg {
+                role: FontRole::Italic,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--font-bold-italic" => cfg.fonts.push(FontArg {
+                role: FontRole::BoldItalic,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--font-mono" => cfg.fonts.push(FontArg {
+                role: FontRole::Mono,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--font-cjk" => cfg.fonts.push(FontArg {
+                role: FontRole::CjkFallback,
+                spec: next_value(&mut args, s)?,
+            }),
+            "--auto-fonts" => cfg.auto_fonts = true,
+            "--extra-css" => {
+                cfg.extra_css
+                    .push(PathBuf::from(next_value(&mut args, "--extra-css")?));
+            }
+            "--page-size" => cfg.page_size = Some(next_value(&mut args, "--page-size")?),
+            "--page-margin" => cfg.page_margin = Some(next_value(&mut args, "--page-margin")?),
+            "--writing-mode" => {
+                let val = next_value(&mut args, "--writing-mode")?;
+                cfg.writing_mode = parse_writing_mode(&val)?;
+            }
+            "--spread" => cfg.spread = true,
+            "--title-page" => cfg.title_page = true,
+            "--inline-footnotes" => cfg.inline_footnotes = true,
+            "--sectionize" => cfg.sectionize = true,
+            "--target-counter-pages" => cfg.target_counter_pages = true,
+            "--highlight" => cfg.highlight = true,
+            "--no-print-styles" => cfg.no_print_styles = true,
+            "--title" => cfg.pdf.title = Some(next_value(&mut args, "--title")?),
+            "--lang" => cfg.pdf.lang = Some(next_value(&mut args, "--lang")?),
+            "--no-tagged" => cfg.pdf.tagged = false,
+            "--no-links" => cfg.pdf.enable_links = false,
+            "--pdf-standard" => {
+                let val = next_value(&mut args, "--pdf-standard")?;
+                cfg.pdf.standard = parse_pdf_standard(&val)?;
+            }
+            other => return Err(format!("unknown option: {other}\n\n{USAGE}")),
+        }
+    }
+
+    Ok(Some(cfg))
+}
+
+fn parse_font_spec(spec: &str) -> Result<(PathBuf, u32), String> {
+    if let Some((path, idx_str)) = spec.rsplit_once(':')
+        && !path.is_empty()
+        && !idx_str.is_empty()
+        && idx_str.chars().all(|c| c.is_ascii_digit())
+    {
+        let idx = idx_str
+            .parse::<u32>()
+            .map_err(|e| format!("invalid font face index in {spec:?}: {e}"))?;
+        return Ok((PathBuf::from(path), idx));
+    }
+    Ok((PathBuf::from(spec), 0))
+}
+
+fn load_auto_fonts(bundle: &mut FontBundle) {
+    let candidates: &[(FontRole, &[(&str, u32)])] = &[
+        (
+            FontRole::Regular,
+            &[
+                ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+                (
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                    0,
+                ),
+                ("/System/Library/Fonts/Helvetica.ttc", 0),
+            ],
+        ),
+        (
+            FontRole::Bold,
+            &[
+                ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+                (
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                    0,
+                ),
+                ("/System/Library/Fonts/Helvetica.ttc", 1),
+            ],
+        ),
+        (
+            FontRole::Italic,
+            &[
+                (
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+                    0,
+                ),
+                (
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+                    0,
+                ),
+            ],
+        ),
+        (
+            FontRole::BoldItalic,
+            &[
+                (
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+                    0,
+                ),
+                (
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+                    0,
+                ),
+            ],
+        ),
+        (
+            FontRole::Mono,
+            &[
+                ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0),
+                (
+                    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                    0,
+                ),
+                ("/System/Library/Fonts/Menlo.ttc", 0),
+            ],
+        ),
+        (
+            FontRole::CjkFallback,
+            &[
+                ("/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf", 0),
+                ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc", 0),
+                ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+                ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+            ],
+        ),
+    ];
+
+    for (role, paths) in candidates {
+        for (path, face_index) in *paths {
+            let p = Path::new(path);
+            if p.is_file()
+                && let Ok(bytes) = fs::read(p)
+                && bundle.add_font(*role, bytes, *face_index).is_ok()
+            {
+                break;
+            }
+        }
+    }
+}
+
+fn load_fonts(cfg: &CliConfig) -> Result<FontBundle, String> {
+    let mut bundle = FontBundle::new();
+    for entry in &cfg.fonts {
+        let (path, face_index) = parse_font_spec(&entry.spec)?;
+        let bytes =
+            fs::read(&path).map_err(|e| format!("failed to read font {}: {e}", path.display()))?;
+        bundle
+            .add_font(entry.role, bytes, face_index)
+            .map_err(|e| format!("failed to load font {}:{face_index}: {e}", path.display()))?;
+    }
+    if cfg.auto_fonts && bundle.is_empty() {
+        load_auto_fonts(&mut bundle);
+    }
+    if bundle.is_empty() {
+        return Err(
+            "no fonts loaded; pass explicit --font-regular/--font-bold/--font-cjk flags (or opt into --auto-fonts)"
+                .to_owned(),
+        );
+    }
+    Ok(bundle)
+}
+
+fn detect_mode(input: &str, explicit: Option<InputMode>) -> InputMode {
+    if let Some(m) = explicit {
+        return m;
+    }
+    if input == "-" {
+        return InputMode::Markdown;
+    }
+    let path = Path::new(input);
+    if path.is_dir() {
+        return InputMode::WebPub;
+    }
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("publication.json"))
+    {
+        return InputMode::WebPub;
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html" | "htm" | "xhtml") => InputMode::Html,
+        Some("json") => InputMode::WebPub,
+        _ => InputMode::Markdown,
+    }
+}
+
+fn read_input_text(input: &str) -> Result<String, String> {
+    if input == "-" {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("failed to read stdin: {e}"))?;
+        Ok(buf)
+    } else {
+        fs::read_to_string(input).map_err(|e| format!("failed to read input {input}: {e}"))
+    }
+}
+
+fn write_output(out: &str, bytes: &[u8]) -> Result<(), String> {
+    if out == "-" {
+        let mut stdout = io::stdout().lock();
+        stdout
+            .write_all(bytes)
+            .map_err(|e| format!("failed to write PDF to stdout: {e}"))?;
+        stdout
+            .flush()
+            .map_err(|e| format!("failed to flush stdout: {e}"))
+    } else {
+        fs::write(out, bytes).map_err(|e| format!("failed to write PDF to {out}: {e}"))
+    }
+}
+
+fn run() -> Result<(), String> {
+    let Some(cfg) = parse_args(env::args_os().skip(1))? else {
+        return Ok(());
+    };
+    let fonts = load_fonts(&cfg)?;
+
+    let mut owned_css: Vec<String> = Vec::with_capacity(cfg.extra_css.len());
+    for css_path in &cfg.extra_css {
+        let text = fs::read_to_string(css_path)
+            .map_err(|e| format!("failed to read CSS {}: {e}", css_path.display()))?;
+        owned_css.push(text);
+    }
+    let css_refs: Vec<&str> = owned_css.iter().map(String::as_str).collect();
+
+    let mode = detect_mode(&cfg.input, cfg.mode);
+    let (tree, pdf_bytes) = match mode {
+        InputMode::WebPub => {
+            let input_path = Path::new(&cfg.input);
+            let dir = if input_path.is_dir() {
+                input_path
+            } else {
+                input_path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."))
+            };
+            render_webpub_directory_to_pdf(dir, &css_refs, &fonts, &cfg.pdf)
+                .map_err(|e| e.to_string())?
+        }
+        InputMode::Html => {
+            let html = read_input_text(&cfg.input)?;
+            let doc = prepare_document(&html, &css_refs);
+            let tree = paginate_document(&doc, &fonts).map_err(|e| e.to_string())?;
+            let mut effective_pdf = cfg.pdf.clone();
+            if effective_pdf.lang.is_none() {
+                effective_pdf.lang = doc.lang.clone();
+            }
+            let pdf_bytes = render_pdf(&tree, &fonts, &effective_pdf).map_err(|e| e.to_string())?;
+            (tree, pdf_bytes)
+        }
+        InputMode::Markdown => {
+            let source = read_input_text(&cfg.input)?;
+            let render_opts = RenderOptions {
+                heading_ids: HeadingIds::Docs,
+                footnotes: if cfg.inline_footnotes {
+                    FootnoteMode::InlinePaged
+                } else {
+                    FootnoteMode::Endnotes
+                },
+                sectionize: cfg.sectionize,
+                highlight_code: cfg.highlight,
+                ..RenderOptions::default()
+            };
+            let standalone_opts = StandaloneOptions {
+                print_styles: !cfg.no_print_styles,
+                page_size: cfg.page_size.clone(),
+                page_margin: cfg.page_margin.clone(),
+                writing_mode: cfg.writing_mode,
+                spread: cfg.spread,
+                target_counter_pages: cfg.target_counter_pages,
+                paged_footnotes_css: cfg.inline_footnotes,
+                include_title_page: cfg.title_page,
+                ..StandaloneOptions::default()
+            };
+            let html = render_standalone(&source, &render_opts, None, &standalone_opts)
+                .map_err(|e| format!("failed to render Markdown: {e}"))?;
+            let doc = prepare_document(&html, &css_refs);
+            let tree = paginate_document(&doc, &fonts).map_err(|e| e.to_string())?;
+            let mut effective_pdf = cfg.pdf.clone();
+            if effective_pdf.lang.is_none() {
+                effective_pdf.lang = doc.lang.clone();
+            }
+            let pdf_bytes = render_pdf(&tree, &fonts, &effective_pdf).map_err(|e| e.to_string())?;
+            (tree, pdf_bytes)
+        }
+    };
+
+    if let Some(ir_path) = &cfg.dump_ir {
+        let json = serde_json::to_string_pretty(&tree)
+            .map_err(|e| format!("failed to serialize FragmentTree JSON: {e}"))?;
+        fs::write(ir_path, json)
+            .map_err(|e| format!("failed to write IR to {}: {e}", ir_path.display()))?;
+    }
+
+    write_output(&cfg.out, &pdf_bytes)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}

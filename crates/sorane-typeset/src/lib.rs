@@ -12,6 +12,7 @@
 //! 6. [`layout`]: Horizontal & `vertical-rl` Fragmentation-First paginator with multi-column, page floats, and footnotes producing a [`layout::FragmentTree`].
 //! 7. [`pdf`]: `krilla` + `krilla-svg` Tagged PDF backend with commercial print boxes/marks (`bleed`/`marks`), CMYK/spot colors, clickable links, and PDF/A-2b / PDF/UA-1 validators.
 //! 8. [`webpub`]: Multi-chapter W3C / Vivliostyle Web Publication Manifest (`publication.json`) concatenation.
+//! 9. [`wasm`]: `wasm-bindgen` bindings and option parsers for browser/edge execution.
 
 pub mod box_tree;
 pub mod css;
@@ -23,6 +24,7 @@ pub mod layout;
 pub mod pdf;
 pub mod style;
 pub mod vertical;
+pub mod wasm;
 pub mod webpub;
 
 use std::fmt;
