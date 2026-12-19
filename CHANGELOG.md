@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-19
 
 - **Added (Editor ecosystem):** Opt-in source-line mapping (`RenderOptions.emit_source_lines`, `--source-lines`) emitting `data-source-line` attributes on block HTML elements; `sorane-lsp` Semantic Tokens (`textDocument/semanticTokens/full`), CodeLens (`textDocument/codeLens` for policy/entity reference counts and FEEL decision verification), `source.fixAll` / `source.fixAll.soraneMark` code actions, `workspace/executeCommand` (`sorane.fixAll`, `sorane.setProfile`, `sorane.verifyDecisions`, `sorane.specGraph`), custom requests (`sorane/renderPreview`, `sorane/setProfile`, `sorane/listProfiles`, `sorane/specGraph`), and `workspace/didChangeWatchedFiles`; `sorane-preview` SSE (`GET /events`) and workspace-confined editor sync (`POST /sync`, `--editor-sync`, `--workspace`).
 - **Added (Schemas & Editor extensions):** Draft 2020-12 JSON Schema generation (`SchemaTarget`, `json_schema`, `sorane-render --schema config|options|lint`) with committed schemas in `schemas/` and parity tests (`tests/schemas.rs`); Zed extension and tasks (`editors/zed/`, `.zed/tasks.json`); VS Code extension with TextMate grammar, bundled schemas, LSP client, and synchronized preview panel (`editors/vscode/`).
