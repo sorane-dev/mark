@@ -8,6 +8,15 @@ use crate::inline::{SpannedEvent, html};
 
 pub(crate) const NOTE_PREFIX: &str = "sorane-fn-";
 pub(crate) const REFERENCE_PREFIX: &str = "sorane-fnref-";
+pub(crate) const ENDNOTE_PREFIX: &str = "sorane-en-";
+pub(crate) const ENDNOTE_REF_PREFIX: &str = "sorane-enref-";
+
+fn is_endnote_label(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    lower
+        .strip_prefix("en-")
+        .is_some_and(|rest| !rest.is_empty())
+}
 
 #[derive(Default)]
 struct Note {
@@ -15,18 +24,45 @@ struct Note {
     emitted: usize,
     ref_count: usize,
     defined: bool,
+    endnote: bool,
 }
 
 pub(crate) struct Footnotes {
     list: HashMap<String, Note>,
-    definitions: Vec<Option<String>>,
+    definitions: Vec<(Option<String>, bool)>,
     backlinks: Vec<(usize, String)>,
     paged_inline: bool,
 }
 
 impl Footnotes {
     pub(crate) fn new(events: &[SpannedEvent<'_>]) -> Self {
-        let mut list = HashMap::new();
+        fn allocate<'a>(
+            map: &'a mut HashMap<String, Note>,
+            fn_count: &mut usize,
+            en_count: &mut usize,
+            label: &str,
+        ) -> &'a mut Note {
+            let key = label.to_lowercase();
+            let endnote = is_endnote_label(&key);
+            map.entry(key).or_insert_with(|| {
+                let number = if endnote {
+                    *en_count += 1;
+                    *en_count
+                } else {
+                    *fn_count += 1;
+                    *fn_count
+                };
+                Note {
+                    number,
+                    endnote,
+                    ..Note::default()
+                }
+            })
+        }
+
+        let mut list: HashMap<String, Note> = HashMap::new();
+        let mut fn_count = 0usize;
+        let mut en_count = 0usize;
         // Number the notes by their first reference even when definitions
         // precede the body. Preserve definitions that are never referenced.
         let mut images = 0;
@@ -39,21 +75,13 @@ impl Footnotes {
             if let Event::FootnoteReference(label) = event
                 && images == 0
             {
-                let next = list.len() + 1;
-                let entry = list.entry(label.to_lowercase()).or_insert_with(|| Note {
-                    number: next,
-                    ..Note::default()
-                });
+                let entry = allocate(&mut list, &mut fn_count, &mut en_count, label);
                 entry.ref_count += 1;
             }
         }
         for (event, _) in events {
             if let Event::Start(Tag::FootnoteDefinition(label)) = event {
-                let next = list.len() + 1;
-                list.entry(label.to_lowercase()).or_insert_with(|| Note {
-                    number: next,
-                    ..Note::default()
-                });
+                let _ = allocate(&mut list, &mut fn_count, &mut en_count, label);
             }
         }
         Self {
@@ -74,12 +102,17 @@ impl Footnotes {
 
     pub(crate) fn anchor_ids(&self) -> Vec<String> {
         let mut notes: Vec<&Note> = self.list.values().collect();
-        notes.sort_unstable_by_key(|note| note.number);
+        notes.sort_unstable_by_key(|note| (note.endnote, note.number));
         let mut ids = Vec::new();
         for note in notes {
-            ids.push(format!("{NOTE_PREFIX}{}", note.number));
+            let (prefix, ref_prefix) = if note.endnote {
+                (ENDNOTE_PREFIX, ENDNOTE_REF_PREFIX)
+            } else {
+                (NOTE_PREFIX, REFERENCE_PREFIX)
+            };
+            ids.push(format!("{prefix}{}", note.number));
             for r in 1..=note.ref_count {
-                ids.push(format!("{REFERENCE_PREFIX}{}-{r}", note.number));
+                ids.push(format!("{ref_prefix}{}-{r}", note.number));
             }
         }
         ids
@@ -92,8 +125,16 @@ impl Footnotes {
             .expect("indexed reference");
         note.emitted += 1;
         let Note {
-            number, emitted, ..
+            number,
+            emitted,
+            endnote,
+            ..
         } = *note;
+        if endnote {
+            return html(format!(
+                "<sup class=\"endnote-reference\"><a href=\"#{ENDNOTE_PREFIX}{number}\" id=\"{ENDNOTE_REF_PREFIX}{number}-{emitted}\" role=\"doc-noteref\">{number}</a></sup>"
+            ));
+        }
         if self.paged_inline {
             return html(format!("<!--sorane-fnref-inline:{number}:{emitted}-->"));
         }
@@ -105,14 +146,17 @@ impl Footnotes {
     pub(crate) fn start_definition(&mut self, label: &str) -> (Event<'static>, bool) {
         let key = label.to_lowercase();
         let note = self.list.get_mut(&key).expect("indexed definition");
+        let endnote = note.endnote;
         if note.defined {
             let number = note.number;
-            self.definitions.push(None);
+            self.definitions.push((None, endnote));
             if self.paged_inline {
-                return (
-                    html(format!("<!--sorane-fndef-start:{number}:dup-->")),
-                    true,
-                );
+                let tag = if endnote {
+                    "sorane-endef-start"
+                } else {
+                    "sorane-fndef-start"
+                };
+                return (html(format!("<!--{tag}:{number}:dup-->")), true);
             }
             return (
                 html("<div class=\"footnote-definition-duplicate\">\n".into()),
@@ -121,7 +165,18 @@ impl Footnotes {
         }
         note.defined = true;
         let number = note.number;
-        self.definitions.push(Some(key));
+        self.definitions.push((Some(key), endnote));
+        if endnote {
+            if self.paged_inline {
+                return (html(format!("<!--sorane-endef-start:{number}-->")), false);
+            }
+            return (
+                html(format!(
+                    "<div class=\"endnote-definition\" id=\"{ENDNOTE_PREFIX}{number}\" role=\"doc-endnote\"><sup class=\"endnote-definition-label\">{number}</sup>"
+                )),
+                false,
+            );
+        }
         if self.paged_inline {
             return (html(format!("<!--sorane-fndef-start:{number}-->")), false);
         }
@@ -134,9 +189,14 @@ impl Footnotes {
     }
 
     pub(crate) fn end_definition(&mut self, output_index: usize) -> Event<'static> {
-        let popped = self.definitions.pop().expect("balanced footnotes");
+        let (popped, endnote) = self.definitions.pop().expect("balanced footnotes");
         if self.paged_inline {
-            return html("<!--sorane-fndef-end-->".into());
+            let marker = if endnote {
+                "<!--sorane-endef-end-->"
+            } else {
+                "<!--sorane-fndef-end-->"
+            };
+            return html(marker.into());
         }
         if let Some(key) = popped {
             self.backlinks.push((output_index, key));
@@ -148,11 +208,19 @@ impl Footnotes {
         // At this point the renderer has encountered every visible reference.
         for (index, key) in &self.backlinks {
             let Note {
-                number, emitted, ..
+                number,
+                emitted,
+                endnote,
+                ..
             } = self.list[key];
+            let ref_prefix = if endnote {
+                ENDNOTE_REF_PREFIX
+            } else {
+                REFERENCE_PREFIX
+            };
             let mut closing = String::new();
             for reference in 1..=emitted {
-                write!(closing, "<a class=\"footnote-backref\" href=\"#{REFERENCE_PREFIX}{number}-{reference}\" aria-label=\"Back to reference {number}.{reference}\">↩</a>").expect("write to String");
+                write!(closing, "<a class=\"footnote-backref\" href=\"#{ref_prefix}{number}-{reference}\" aria-label=\"Back to reference {number}.{reference}\">↩</a>").expect("write to String");
                 if reference != emitted {
                     closing.push(' ');
                 }
@@ -166,10 +234,11 @@ impl Footnotes {
         const PREFIX: &str = "<!--sorane-fnref-inline:";
         const SUFFIX: &str = "-->";
 
-        // Pass 1: extract inner events between paired start/end definition markers.
+        // Pass 1: extract inner events between paired footnote/endnote definition markers.
         let mut def_html: HashMap<usize, String> = HashMap::new();
+        let mut endnote_defs: Vec<(usize, String)> = Vec::new();
         let mut kept: Vec<Event<'_>> = Vec::with_capacity(output.len());
-        let mut active: Option<(usize, bool, Vec<Event<'_>>)> = None;
+        let mut active: Option<(usize, bool, bool, Vec<Event<'_>>)> = None;
 
         for ev in std::mem::take(output) {
             if let Event::Html(ref raw) | Event::InlineHtml(ref raw) = ev {
@@ -183,33 +252,56 @@ impl Footnotes {
                         .and_then(|s| s.parse::<usize>().ok())
                         .unwrap_or(0);
                     let dup = parts.next() == Some("dup");
-                    active = Some((num, dup, Vec::new()));
+                    active = Some((num, dup, false, Vec::new()));
                     continue;
                 }
-                if raw.as_ref() == "<!--sorane-fndef-end-->" {
-                    if let Some((num, dup, inner)) = active.take()
+                if let Some(rest) = raw
+                    .strip_prefix("<!--sorane-endef-start:")
+                    .and_then(|s| s.strip_suffix(SUFFIX))
+                {
+                    let mut parts = rest.split(':');
+                    let num = parts
+                        .next()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let dup = parts.next() == Some("dup");
+                    active = Some((num, dup, true, Vec::new()));
+                    continue;
+                }
+                if raw.as_ref() == "<!--sorane-fndef-end-->"
+                    || raw.as_ref() == "<!--sorane-endef-end-->"
+                {
+                    if let Some((num, dup, endnote, inner)) = active.take()
                         && !dup
                     {
                         let mut rendered = String::new();
                         pulldown_cmark::html::push_html(&mut rendered, inner.into_iter());
-                        let inline_body = flatten_footnote_to_phrasing(&rendered);
-                        def_html.insert(num, inline_body);
+                        if endnote {
+                            endnote_defs.push((num, rendered));
+                        } else {
+                            let inline_body = flatten_footnote_to_phrasing(&rendered);
+                            def_html.insert(num, inline_body);
+                        }
                     }
                     continue;
                 }
             }
-            if let Some((_, _, ref mut buf)) = active {
+            if let Some((_, _, _, ref mut buf)) = active {
                 buf.push(ev);
             } else {
                 kept.push(ev);
             }
         }
-        if let Some((num, dup, inner)) = active.take()
+        if let Some((num, dup, endnote, inner)) = active.take()
             && !dup
         {
             let mut rendered = String::new();
             pulldown_cmark::html::push_html(&mut rendered, inner.into_iter());
-            def_html.insert(num, flatten_footnote_to_phrasing(&rendered));
+            if endnote {
+                endnote_defs.push((num, rendered));
+            } else {
+                def_html.insert(num, flatten_footnote_to_phrasing(&rendered));
+            }
         }
 
         // Pass 2: substitute inline footnote references.
@@ -244,6 +336,39 @@ impl Footnotes {
                     ));
                 }
             }
+        }
+
+        if !endnote_defs.is_empty() {
+            endnote_defs.sort_unstable_by_key(|(num, _)| *num);
+            let emitted_by_num: HashMap<usize, usize> = self
+                .list
+                .values()
+                .filter(|note| note.endnote)
+                .map(|note| (note.number, note.emitted))
+                .collect();
+            let mut section =
+                String::from("<section class=\"sorane-endnotes\" role=\"doc-endnotes\">\n");
+            for (number, body) in endnote_defs {
+                write!(
+                    section,
+                    "<div class=\"endnote-definition\" id=\"{ENDNOTE_PREFIX}{number}\" role=\"doc-endnote\"><sup class=\"endnote-definition-label\">{number}</sup>\n{body}"
+                )
+                .expect("write to String");
+                let emitted = emitted_by_num.get(&number).copied().unwrap_or(0);
+                for reference in 1..=emitted {
+                    write!(
+                        section,
+                        "<a class=\"footnote-backref\" href=\"#{ENDNOTE_REF_PREFIX}{number}-{reference}\" aria-label=\"Back to reference {number}.{reference}\">↩</a>"
+                    )
+                    .expect("write to String");
+                    if reference != emitted {
+                        section.push(' ');
+                    }
+                }
+                section.push_str("</div>\n");
+            }
+            section.push_str("</section>\n");
+            kept.push(html(section));
         }
 
         *output = kept;

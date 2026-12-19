@@ -4,6 +4,7 @@
 
 ## Reference
 
+- [Pure Rust CSS Paged Media 組版サブセット仕様（Phase 0）](css-typesetting-spec.md): ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、および Phase 0 Conformance 検証契約。
 - [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md): Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
 - [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
 - [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.

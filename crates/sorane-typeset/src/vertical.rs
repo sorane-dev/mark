@@ -1,0 +1,852 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Vertical (`vertical-rl`) inline layout engine with UAX #50 orientation, OpenType `vert` GSUB,
+//! ruby annotations, tate-chu-yoko (`text-combine-upright: all`), emphasis marks (圏点),
+//! JLREQ kinsoku shori, hanging punctuation, and IVS cluster preservation.
+
+use serde::Serialize;
+
+use crate::{
+    box_tree::BoxId,
+    font::{FontBundle, FontId, ShapedGlyph},
+    inline::ColorRgba,
+    ja::{
+        VerticalOrientation, is_hanging_punctuation_end, is_inseparable_pair, is_kinsoku_no_end,
+        is_kinsoku_no_start, iter_ivs_clusters, vertical_orientation,
+    },
+    style::{HangingPunctuation, LineBreak, RubyAlign, RubyPosition, TextOrientation},
+};
+
+/// Input inline item fed into the vertical (`vertical-rl`) line breaker.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum VerticalInlineItem {
+    /// Normal styled text run.
+    Text {
+        /// UTF-8 text (IVS sequences preserved verbatim).
+        text: String,
+        /// Font size in points (`pt`).
+        font_size_pt: f32,
+        /// Bold weight preference.
+        bold: bool,
+        /// Monospace family preference.
+        mono: bool,
+        /// Foreground color.
+        color: ColorRgba,
+        /// UAX #50 / CSS `text-orientation` mode.
+        orientation: TextOrientation,
+        /// Optional emphasis mark character (`text-emphasis`).
+        emphasis: Option<char>,
+        /// Optional hyperlink target URL.
+        href: Option<String>,
+        /// Optional footnote call reference `(seq_num, footnote_box_id)`.
+        footnote_call: Option<(usize, BoxId)>,
+    },
+    /// Atomic tate-chu-yoko (`text-combine-upright: all`) run laid out horizontally inside 1em.
+    TateChuYoko {
+        /// Short text combined horizontally upright.
+        text: String,
+        /// Base font size in points (`pt`).
+        font_size_pt: f32,
+        /// Bold weight preference.
+        bold: bool,
+        /// Foreground color.
+        color: ColorRgba,
+        /// Optional emphasis mark character.
+        emphasis: Option<char>,
+        /// Optional hyperlink target URL.
+        href: Option<String>,
+    },
+    /// Atomic ruby annotation unit (`<ruby>base<rt>annotation</rt></ruby>`).
+    Ruby {
+        /// Base characters.
+        base: String,
+        /// Ruby annotation text.
+        ruby_text: String,
+        /// Base font size in points (`pt`).
+        font_size_pt: f32,
+        /// Bold weight preference.
+        bold: bool,
+        /// Foreground color.
+        color: ColorRgba,
+        /// Annotation placement (`Over` = right side in `vertical-rl`, `Under` = left side).
+        ruby_position: RubyPosition,
+        /// Alignment along the base run.
+        ruby_align: RubyAlign,
+        /// Optional hyperlink target URL.
+        href: Option<String>,
+    },
+    /// Explicit line break (`<br>`).
+    LineBreak,
+}
+
+/// A positioned glyph run within a [`VerticalShapedLine`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VerticalPositionedRun {
+    /// Font face identifier inside [`FontBundle`].
+    pub font_id: FontId,
+    /// Effective font size in points (`pt`).
+    pub font_size_pt: f32,
+    /// Foreground fill color.
+    pub color: ColorRgba,
+    /// Original UTF-8 text covered by this run.
+    pub text: String,
+    /// Shaped glyph sequence.
+    pub glyphs: Vec<ShapedGlyph>,
+    /// Downward offset from the top of the vertical line in points (`pt`).
+    pub inline_offset_pt: f32,
+    /// Horizontal offset from the column centerline (`col_center_x`) in points (`pt`).
+    /// Positive shifts rightward (ruby/emphasis marks); negative shifts leftward (TCY centering / `under` ruby).
+    pub cross_offset_pt: f32,
+    /// Vertical inline span consumed along the column (`pt`), or horizontal width for TCY/rotated runs.
+    pub advance_pt: f32,
+    /// Clockwise rotation angle in degrees (`0.0` for upright/TCY/ruby/emphasis, `90.0` for sideways runs).
+    pub rotation_deg: f32,
+    /// Optional hyperlink target URL.
+    pub href: Option<String>,
+}
+
+/// One laid-out vertical line (column) running top-to-bottom.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VerticalShapedLine {
+    /// Ordered positioned runs inside this vertical line.
+    pub runs: Vec<VerticalPositionedRun>,
+    /// Total vertical length consumed along the column (`pt`).
+    pub inline_size_pt: f32,
+    /// Horizontal width allocated to this vertical line (`pt`), widening automatically for ruby/emphasis.
+    pub line_pitch_pt: f32,
+    /// Whether this line carries ruby annotations.
+    pub has_ruby: bool,
+    /// Footnote calls referenced on this specific vertical line `(seq_num, footnote_box_id)`.
+    pub footnote_calls: Vec<(usize, BoxId)>,
+}
+
+#[derive(Debug, Clone)]
+enum VAtomKind {
+    Upright {
+        text: String,
+        font_id: FontId,
+        font_size_pt: f32,
+        color: ColorRgba,
+        emphasis: Option<char>,
+        href: Option<String>,
+        footnote_call: Option<(usize, BoxId)>,
+    },
+    Rotated {
+        text: String,
+        font_id: FontId,
+        font_size_pt: f32,
+        color: ColorRgba,
+        glyphs: Vec<ShapedGlyph>,
+        href: Option<String>,
+        footnote_call: Option<(usize, BoxId)>,
+    },
+    TateChuYoko {
+        text: String,
+        font_id: FontId,
+        eff_font_size_pt: f32,
+        base_font_size_pt: f32,
+        color: ColorRgba,
+        glyphs: Vec<ShapedGlyph>,
+        horiz_advance_pt: f32,
+        emphasis: Option<char>,
+        href: Option<String>,
+    },
+    Ruby {
+        base_font_size_pt: f32,
+        color: ColorRgba,
+        ruby_position: RubyPosition,
+        ruby_align: RubyAlign,
+        href: Option<String>,
+        base_runs: Vec<(FontId, String, Vec<ShapedGlyph>, f32)>,
+        ruby_runs: Vec<(FontId, String, Vec<ShapedGlyph>, f32)>,
+        base_h: f32,
+        ruby_h: f32,
+    },
+    Break,
+}
+
+#[derive(Debug, Clone)]
+struct VAtom {
+    kind: VAtomKind,
+    first_char: char,
+    last_char: char,
+    advance_pt: f32,
+    font_size_pt: f32,
+    is_single_char: bool,
+    has_side_annotation: bool,
+    has_ruby: bool,
+}
+
+/// Lay out a sequence of [`VerticalInlineItem`] values into top-to-bottom [`VerticalShapedLine`] columns.
+pub fn layout_vertical_items(
+    items: &[VerticalInlineItem],
+    max_inline_pt: f32,
+    line_break: LineBreak,
+    hanging: HangingPunctuation,
+    line_height_mult: f32,
+    fonts: &FontBundle,
+) -> Vec<VerticalShapedLine> {
+    if fonts.is_empty() || items.is_empty() {
+        return Vec::new();
+    }
+    let max_h = max_inline_pt.max(24.0);
+    let atoms = atomize_items(items, fonts);
+    if atoms.is_empty() {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    let mut cur: Vec<VAtom> = Vec::new();
+    let mut cursor_y = 0.0_f32;
+
+    for atom in atoms {
+        if matches!(atom.kind, VAtomKind::Break) {
+            lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+            cur.clear();
+            cursor_y = 0.0;
+            continue;
+        }
+
+        // Skip ASCII space at the very start of a vertical line.
+        if cur.is_empty()
+            && atom.is_single_char
+            && atom.first_char == ' '
+            && matches!(atom.kind, VAtomKind::Rotated { .. })
+        {
+            continue;
+        }
+
+        if cursor_y + atom.advance_pt <= max_h || cur.is_empty() {
+            cursor_y += atom.advance_pt;
+            cur.push(atom);
+            continue;
+        }
+
+        // Hanging punctuation (ぶら下がり組) at the bottom edge of a vertical column.
+        if atom.is_single_char
+            && is_hanging_punctuation_end(atom.first_char, hanging)
+            && cursor_y + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
+        {
+            cur.push(atom);
+            lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+            cur.clear();
+            cursor_y = 0.0;
+            continue;
+        }
+
+        // JLREQ kinsoku push-out (追い出し): move trailing prohibited characters with `atom` to the next column.
+        let mut carried: Vec<VAtom> = Vec::new();
+        let mut next_first = atom.first_char;
+        while cur.len() > 1 {
+            let prev = cur.last().unwrap();
+            let must_carry = is_kinsoku_no_start(next_first, line_break)
+                || is_kinsoku_no_end(prev.last_char)
+                || is_inseparable_pair(prev.last_char, next_first);
+            if !must_carry {
+                break;
+            }
+            let popped = cur.pop().unwrap();
+            next_first = popped.first_char;
+            carried.push(popped);
+        }
+        carried.reverse();
+
+        lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+        cur.clear();
+        cursor_y = 0.0;
+
+        for c in carried {
+            cursor_y += c.advance_pt;
+            cur.push(c);
+        }
+        // Trim leading ASCII space after wrap.
+        if !(cur.is_empty()
+            && atom.is_single_char
+            && atom.first_char == ' '
+            && matches!(atom.kind, VAtomKind::Rotated { .. }))
+        {
+            cursor_y += atom.advance_pt;
+            cur.push(atom);
+        }
+    }
+
+    if !cur.is_empty() {
+        lines.push(finish_vertical_line(&cur, line_height_mult, fonts));
+    }
+    lines
+}
+
+type ShapedVerticalSegment = (FontId, String, Vec<ShapedGlyph>, f32);
+
+fn shape_vertical_segmented(
+    text: &str,
+    font_size_pt: f32,
+    bold: bool,
+    mono: bool,
+    fonts: &FontBundle,
+) -> (Vec<ShapedVerticalSegment>, f32) {
+    let clusters = iter_ivs_clusters(text);
+    if clusters.is_empty() {
+        return (Vec::new(), 0.0);
+    }
+    let mut runs = Vec::new();
+    let mut total_h = 0.0_f32;
+    let first = clusters[0];
+    let mut cur_font = fonts
+        .select_font_for_cluster(first.base, first.selector, bold, mono)
+        .unwrap_or(FontId(0));
+    let mut start = first.byte_start;
+    for c in &clusters[1..] {
+        let next_font = fonts
+            .select_font_for_cluster(c.base, c.selector, bold, mono)
+            .unwrap_or(cur_font);
+        if next_font != cur_font {
+            let slice = &text[start..c.byte_start];
+            let shaped = fonts.shape_run_vertical(cur_font, slice, font_size_pt);
+            total_h += shaped.advance_pt;
+            runs.push((cur_font, slice.to_owned(), shaped.glyphs, shaped.advance_pt));
+            cur_font = next_font;
+            start = c.byte_start;
+        }
+    }
+    let tail = &text[start..];
+    if !tail.is_empty() {
+        let shaped = fonts.shape_run_vertical(cur_font, tail, font_size_pt);
+        total_h += shaped.advance_pt;
+        runs.push((cur_font, tail.to_owned(), shaped.glyphs, shaped.advance_pt));
+    }
+    (runs, total_h)
+}
+
+fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            VerticalInlineItem::LineBreak => {
+                out.push(VAtom {
+                    kind: VAtomKind::Break,
+                    first_char: '\n',
+                    last_char: '\n',
+                    advance_pt: 0.0,
+                    font_size_pt: 0.0,
+                    is_single_char: true,
+                    has_side_annotation: false,
+                    has_ruby: false,
+                });
+            }
+            VerticalInlineItem::TateChuYoko {
+                text,
+                font_size_pt,
+                bold,
+                color,
+                emphasis,
+                href,
+            } => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let first_ch = trimmed.chars().next().unwrap_or('0');
+                let last_ch = trimmed.chars().last().unwrap_or('0');
+                let fid = fonts
+                    .select_font_for_char(first_ch, *bold, false)
+                    .unwrap_or(FontId(0));
+                let raw_shaped = fonts.shape_run(fid, trimmed, *font_size_pt);
+                let max_w = *font_size_pt * 1.08;
+                let (eff_fs, shaped) =
+                    if raw_shaped.advance_pt > max_w && raw_shaped.advance_pt > 0.0 {
+                        let scaled = (*font_size_pt * (max_w / raw_shaped.advance_pt))
+                            .max(*font_size_pt * 0.42);
+                        (scaled, fonts.shape_run(fid, trimmed, scaled))
+                    } else {
+                        (*font_size_pt, raw_shaped)
+                    };
+                out.push(VAtom {
+                    kind: VAtomKind::TateChuYoko {
+                        text: trimmed.to_owned(),
+                        font_id: fid,
+                        eff_font_size_pt: eff_fs,
+                        base_font_size_pt: *font_size_pt,
+                        color: *color,
+                        glyphs: shaped.glyphs,
+                        horiz_advance_pt: shaped.advance_pt,
+                        emphasis: *emphasis,
+                        href: href.clone(),
+                    },
+                    first_char: first_ch,
+                    last_char: last_ch,
+                    advance_pt: *font_size_pt,
+                    font_size_pt: *font_size_pt,
+                    is_single_char: false,
+                    has_side_annotation: emphasis.is_some(),
+                    has_ruby: false,
+                });
+            }
+            VerticalInlineItem::Ruby {
+                base,
+                ruby_text,
+                font_size_pt,
+                bold,
+                color,
+                ruby_position,
+                ruby_align,
+                href,
+            } => {
+                if base.is_empty() {
+                    continue;
+                }
+                let ruby_fs = (*font_size_pt * 0.5).max(5.5);
+                let (base_runs, base_h) =
+                    shape_vertical_segmented(base, *font_size_pt, *bold, false, fonts);
+                let (ruby_runs, ruby_h) =
+                    shape_vertical_segmented(ruby_text, ruby_fs, false, false, fonts);
+                let slot_h = base_h.max(ruby_h).max(*font_size_pt * 0.5);
+                out.push(VAtom {
+                    kind: VAtomKind::Ruby {
+                        base_font_size_pt: *font_size_pt,
+                        color: *color,
+                        ruby_position: *ruby_position,
+                        ruby_align: *ruby_align,
+                        href: href.clone(),
+                        base_runs,
+                        ruby_runs,
+                        base_h,
+                        ruby_h,
+                    },
+                    first_char: base.chars().next().unwrap_or(' '),
+                    last_char: base.chars().last().unwrap_or(' '),
+                    advance_pt: slot_h,
+                    font_size_pt: *font_size_pt,
+                    is_single_char: false,
+                    has_side_annotation: true,
+                    has_ruby: true,
+                });
+            }
+            VerticalInlineItem::Text {
+                text,
+                font_size_pt,
+                bold,
+                mono,
+                color,
+                orientation,
+                emphasis,
+                href,
+                footnote_call,
+            } => {
+                let clusters = iter_ivs_clusters(text);
+                let mut i = 0usize;
+                while i < clusters.len() {
+                    let c = clusters[i];
+                    if c.base == '\n' {
+                        out.push(VAtom {
+                            kind: VAtomKind::Break,
+                            first_char: '\n',
+                            last_char: '\n',
+                            advance_pt: 0.0,
+                            font_size_pt: *font_size_pt,
+                            is_single_char: true,
+                            has_side_annotation: false,
+                            has_ruby: false,
+                        });
+                        i += 1;
+                        continue;
+                    }
+                    if c.base == '\r' {
+                        i += 1;
+                        continue;
+                    }
+                    let orient = vertical_orientation(c.base, *orientation);
+                    if orient == VerticalOrientation::Rotated {
+                        if c.base.is_ascii_whitespace() {
+                            let fid = fonts
+                                .select_font_for_char(' ', *bold, *mono)
+                                .unwrap_or(FontId(0));
+                            let shaped = fonts.shape_run(fid, " ", *font_size_pt);
+                            out.push(VAtom {
+                                kind: VAtomKind::Rotated {
+                                    text: " ".to_owned(),
+                                    font_id: fid,
+                                    font_size_pt: *font_size_pt,
+                                    color: *color,
+                                    glyphs: shaped.glyphs,
+                                    href: href.clone(),
+                                    footnote_call: *footnote_call,
+                                },
+                                first_char: ' ',
+                                last_char: ' ',
+                                advance_pt: shaped.advance_pt.max(*font_size_pt * 0.25),
+                                font_size_pt: *font_size_pt,
+                                is_single_char: true,
+                                has_side_annotation: false,
+                                has_ruby: false,
+                            });
+                            i += 1;
+                            continue;
+                        }
+                        // Group contiguous non-whitespace rotated runs sharing the same font.
+                        let fid = fonts
+                            .select_font_for_cluster(c.base, c.selector, *bold, *mono)
+                            .unwrap_or(FontId(0));
+                        let start = c.byte_start;
+                        let mut end = c.byte_end;
+                        let first_ch = c.base;
+                        let mut last_ch = c.base;
+                        i += 1;
+                        while i < clusters.len() {
+                            let nc = clusters[i];
+                            if nc.base.is_ascii_whitespace()
+                                || nc.base == '\n'
+                                || nc.base == '\r'
+                                || vertical_orientation(nc.base, *orientation)
+                                    != VerticalOrientation::Rotated
+                            {
+                                break;
+                            }
+                            let nfid = fonts
+                                .select_font_for_cluster(nc.base, nc.selector, *bold, *mono)
+                                .unwrap_or(fid);
+                            if nfid != fid {
+                                break;
+                            }
+                            end = nc.byte_end;
+                            last_ch = nc.base;
+                            i += 1;
+                        }
+                        let slice = &text[start..end];
+                        let shaped = fonts.shape_run(fid, slice, *font_size_pt);
+                        out.push(VAtom {
+                            kind: VAtomKind::Rotated {
+                                text: slice.to_owned(),
+                                font_id: fid,
+                                font_size_pt: *font_size_pt,
+                                color: *color,
+                                glyphs: shaped.glyphs,
+                                href: href.clone(),
+                                footnote_call: *footnote_call,
+                            },
+                            first_char: first_ch,
+                            last_char: last_ch,
+                            advance_pt: shaped.advance_pt,
+                            font_size_pt: *font_size_pt,
+                            is_single_char: slice.chars().count() == 1,
+                            has_side_annotation: false,
+                            has_ruby: false,
+                        });
+                    } else {
+                        let fid = fonts
+                            .select_font_for_cluster(c.base, c.selector, *bold, *mono)
+                            .unwrap_or(FontId(0));
+                        let shaped = fonts.shape_run_vertical(fid, c.slice, *font_size_pt);
+                        out.push(VAtom {
+                            kind: VAtomKind::Upright {
+                                text: c.slice.to_owned(),
+                                font_id: fid,
+                                font_size_pt: *font_size_pt,
+                                color: *color,
+                                emphasis: *emphasis,
+                                href: href.clone(),
+                                footnote_call: *footnote_call,
+                            },
+                            first_char: c.base,
+                            last_char: c.base,
+                            advance_pt: shaped.advance_pt,
+                            font_size_pt: *font_size_pt,
+                            is_single_char: true,
+                            has_side_annotation: emphasis.is_some(),
+                            has_ruby: false,
+                        });
+                        i += 1;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn finish_vertical_line(
+    atoms: &[VAtom],
+    line_height_mult: f32,
+    fonts: &FontBundle,
+) -> VerticalShapedLine {
+    let mut runs: Vec<VerticalPositionedRun> = Vec::new();
+    let mut footnote_calls: Vec<(usize, BoxId)> = Vec::new();
+    let mut cursor_y = 0.0_f32;
+    let mut max_fs = 10.0_f32;
+    let mut has_side = false;
+    let mut has_ruby = false;
+
+    let mut i = 0usize;
+    while i < atoms.len() {
+        let atom = &atoms[i];
+        max_fs = max_fs.max(atom.font_size_pt);
+        has_side |= atom.has_side_annotation;
+        has_ruby |= atom.has_ruby;
+
+        match &atom.kind {
+            VAtomKind::Upright {
+                text,
+                font_id,
+                font_size_pt,
+                color,
+                emphasis,
+                href,
+                footnote_call,
+            } => {
+                // Coalesce consecutive upright atoms sharing style so `vert` GSUB runs smoothly.
+                let mut combined = text.clone();
+                let mut emph_marks: Vec<(f32, char)> = Vec::new();
+                if let Some(fc) = *footnote_call
+                    && !footnote_calls.contains(&fc)
+                {
+                    footnote_calls.push(fc);
+                }
+                if let Some(m) = *emphasis {
+                    emph_marks.push((cursor_y, m));
+                }
+                let start_y = cursor_y;
+                let mut local_y = cursor_y + atom.advance_pt;
+                let mut j = i + 1;
+                while j < atoms.len() {
+                    if let VAtomKind::Upright {
+                        text: nt,
+                        font_id: nfid,
+                        font_size_pt: nfs,
+                        color: nc,
+                        emphasis: ne,
+                        href: nhref,
+                        footnote_call: nfc,
+                    } = &atoms[j].kind
+                        && *nfid == *font_id
+                        && (*nfs - *font_size_pt).abs() < 0.001
+                        && *nc == *color
+                        && *nhref == *href
+                        && *nfc == *footnote_call
+                    {
+                        if let Some(m) = *ne {
+                            emph_marks.push((local_y, m));
+                        }
+                        combined.push_str(nt);
+                        local_y += atoms[j].advance_pt;
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let shaped = fonts.shape_run_vertical(*font_id, &combined, *font_size_pt);
+                let cross_offset_pt = if footnote_call.is_some() {
+                    *font_size_pt * 0.45
+                } else {
+                    0.0
+                };
+                runs.push(VerticalPositionedRun {
+                    font_id: *font_id,
+                    font_size_pt: *font_size_pt,
+                    color: *color,
+                    text: combined,
+                    glyphs: shaped.glyphs,
+                    inline_offset_pt: start_y,
+                    cross_offset_pt,
+                    advance_pt: shaped.advance_pt,
+                    rotation_deg: 0.0,
+                    href: href.clone(),
+                });
+
+                // Emit emphasis marks (圏点) on the right side of each emphasized character.
+                if !emph_marks.is_empty() {
+                    let em_fs = (*font_size_pt * 0.5).max(5.0);
+                    let mark_cross = *font_size_pt * 0.5 + em_fs * 0.5 + 0.5;
+                    for (my, m_ch) in emph_marks {
+                        let resolved = resolve_emphasis_glyph(m_ch, fonts);
+                        let m_fid = fonts
+                            .select_font_for_char(resolved, false, false)
+                            .unwrap_or(FontId(0));
+                        let mut m_buf = [0u8; 4];
+                        let m_str = resolved.encode_utf8(&mut m_buf);
+                        let m_shaped = fonts.shape_run_vertical(m_fid, m_str, em_fs);
+                        runs.push(VerticalPositionedRun {
+                            font_id: m_fid,
+                            font_size_pt: em_fs,
+                            color: *color,
+                            text: m_str.to_owned(),
+                            glyphs: m_shaped.glyphs,
+                            inline_offset_pt: my + (*font_size_pt - em_fs) * 0.5,
+                            cross_offset_pt: mark_cross,
+                            advance_pt: m_shaped.advance_pt,
+                            rotation_deg: 0.0,
+                            href: None,
+                        });
+                    }
+                }
+
+                cursor_y = start_y + shaped.advance_pt.max(local_y - start_y);
+                i = j;
+                continue;
+            }
+            VAtomKind::Rotated {
+                text,
+                font_id,
+                font_size_pt,
+                color,
+                glyphs,
+                href,
+                footnote_call,
+            } => {
+                if let Some(fc) = *footnote_call
+                    && !footnote_calls.contains(&fc)
+                {
+                    footnote_calls.push(fc);
+                }
+                runs.push(VerticalPositionedRun {
+                    font_id: *font_id,
+                    font_size_pt: *font_size_pt,
+                    color: *color,
+                    text: text.clone(),
+                    glyphs: glyphs.clone(),
+                    inline_offset_pt: cursor_y,
+                    cross_offset_pt: -(*font_size_pt * 0.30),
+                    advance_pt: atom.advance_pt,
+                    rotation_deg: 90.0,
+                    href: href.clone(),
+                });
+                cursor_y += atom.advance_pt;
+            }
+            VAtomKind::TateChuYoko {
+                text,
+                font_id,
+                eff_font_size_pt,
+                base_font_size_pt,
+                color,
+                glyphs,
+                horiz_advance_pt,
+                emphasis,
+                href,
+            } => {
+                runs.push(VerticalPositionedRun {
+                    font_id: *font_id,
+                    font_size_pt: *eff_font_size_pt,
+                    color: *color,
+                    text: text.clone(),
+                    glyphs: glyphs.clone(),
+                    inline_offset_pt: cursor_y + base_font_size_pt * 0.85,
+                    cross_offset_pt: -(horiz_advance_pt * 0.5),
+                    advance_pt: *horiz_advance_pt,
+                    rotation_deg: 0.0,
+                    href: href.clone(),
+                });
+                if let Some(m_ch) = *emphasis {
+                    let em_fs = (*base_font_size_pt * 0.5).max(5.0);
+                    let resolved = resolve_emphasis_glyph(m_ch, fonts);
+                    let m_fid = fonts
+                        .select_font_for_char(resolved, false, false)
+                        .unwrap_or(FontId(0));
+                    let mut m_buf = [0u8; 4];
+                    let m_str = resolved.encode_utf8(&mut m_buf);
+                    let m_shaped = fonts.shape_run_vertical(m_fid, m_str, em_fs);
+                    runs.push(VerticalPositionedRun {
+                        font_id: m_fid,
+                        font_size_pt: em_fs,
+                        color: *color,
+                        text: m_str.to_owned(),
+                        glyphs: m_shaped.glyphs,
+                        inline_offset_pt: cursor_y + (*base_font_size_pt - em_fs) * 0.5,
+                        cross_offset_pt: *base_font_size_pt * 0.5 + em_fs * 0.5 + 0.5,
+                        advance_pt: m_shaped.advance_pt,
+                        rotation_deg: 0.0,
+                        href: None,
+                    });
+                }
+                cursor_y += atom.advance_pt;
+            }
+            VAtomKind::Ruby {
+                base_font_size_pt,
+                color,
+                ruby_position,
+                ruby_align,
+                href,
+                base_runs,
+                ruby_runs,
+                base_h,
+                ruby_h,
+                ..
+            } => {
+                let slot_h = atom.advance_pt;
+                let mut by = cursor_y + ((slot_h - *base_h) * 0.5).max(0.0);
+                for (fid, txt, glyphs, adv) in base_runs {
+                    runs.push(VerticalPositionedRun {
+                        font_id: *fid,
+                        font_size_pt: *base_font_size_pt,
+                        color: *color,
+                        text: txt.clone(),
+                        glyphs: glyphs.clone(),
+                        inline_offset_pt: by,
+                        cross_offset_pt: 0.0,
+                        advance_pt: *adv,
+                        rotation_deg: 0.0,
+                        href: href.clone(),
+                    });
+                    by += *adv;
+                }
+
+                let ruby_fs = (*base_font_size_pt * 0.5).max(5.5);
+                let ruby_cross = match ruby_position {
+                    RubyPosition::Over => *base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2,
+                    RubyPosition::Under => -(*base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2),
+                };
+                let mut ry = cursor_y
+                    + match ruby_align {
+                        RubyAlign::Start => 0.0,
+                        RubyAlign::Center | RubyAlign::SpaceAround | RubyAlign::SpaceBetween => {
+                            ((slot_h - *ruby_h) * 0.5).max(0.0)
+                        }
+                    };
+                for (fid, txt, glyphs, adv) in ruby_runs {
+                    runs.push(VerticalPositionedRun {
+                        font_id: *fid,
+                        font_size_pt: ruby_fs,
+                        color: *color,
+                        text: txt.clone(),
+                        glyphs: glyphs.clone(),
+                        inline_offset_pt: ry,
+                        cross_offset_pt: ruby_cross,
+                        advance_pt: *adv,
+                        rotation_deg: 0.0,
+                        href: href.clone(),
+                    });
+                    ry += *adv;
+                }
+                cursor_y += slot_h;
+            }
+            VAtomKind::Break => {}
+        }
+        i += 1;
+    }
+
+    let extra_side = if has_side { max_fs * 0.6 + 2.0 } else { 0.0 };
+    let line_pitch_pt =
+        (max_fs * line_height_mult).max(max_fs + extra_side + 2.0) + extra_side * 0.5;
+
+    VerticalShapedLine {
+        runs,
+        inline_size_pt: cursor_y,
+        line_pitch_pt,
+        has_ruby,
+        footnote_calls,
+    }
+}
+
+fn resolve_emphasis_glyph(ch: char, fonts: &FontBundle) -> char {
+    if let Some(fid) = fonts.select_font_for_char(ch, false, false)
+        && fonts.covers_char(fid, ch)
+    {
+        return ch;
+    }
+    for fallback in ['・', '•', '●', '.'] {
+        if let Some(fid) = fonts.select_font_for_char(fallback, false, false)
+            && fonts.covers_char(fid, fallback)
+        {
+            return fallback;
+        }
+    }
+    ch
+}
