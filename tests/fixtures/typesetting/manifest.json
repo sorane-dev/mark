@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "phase": 0,
+  "fixtures": [
+    {
+      "id": "horizontal-book",
+      "path": "01-horizontal-book.md",
+      "render": {
+        "heading_ids": "docs",
+        "footnotes": "inline_paged",
+        "sectionize": true,
+        "highlight_code": true
+      },
+      "standalone": {
+        "page_size": "A4",
+        "page_margin": "18mm 16mm",
+        "writing_mode": "horizontal",
+        "spread": true,
+        "target_counter_pages": true,
+        "paged_footnotes_css": true,
+        "include_title_page": true
+      },
+      "required_html": [
+        "role=\"doc-titlepage\"",
+        "role=\"doc-toc\"",
+        "class=\"sorane-xref\"",
+        "class=\"footnote\" role=\"doc-footnote\"",
+        "class=\"callout",
+        "sorane-tabs",
+        "sorane-steps",
+        "sorane-columns",
+        "sorane-cards",
+        "sorane-requirement",
+        "<math",
+        "data:image/svg+xml;base64,",
+        "colspan=\"2\"",
+        "rowspan=\"2\"",
+        "class=\"sorane-pagebreak\"",
+        "class=\"sorane-page sorane-page-landscape\"",
+        "class=\"sorane-page sorane-page-colophon\"",
+        "role=\"doc-colophon\""
+      ],
+      "required_html_with_references": [
+        "role=\"doc-bibliography\"",
+        "The TeXbook"
+      ],
+      "required_css": [
+        "@media print",
+        "size: A4;",
+        "margin: 18mm 16mm;",
+        "@page :first",
+        "@page :left",
+        "@page :right",
+        "@footnote",
+        "float: footnote;",
+        "::footnote-call",
+        "::footnote-marker",
+        "target-counter(attr(href url), page)",
+        "leader('.')",
+        "string-set: doc-title content(text);",
+        "counter(page)",
+        "counter(pages)"
+      ]
+    },
+    {
+      "id": "vertical-ja-book",
+      "path": "02-vertical-ja-book.md",
+      "render": {
+        "heading_ids": "docs",
+        "footnotes": "inline_paged",
+        "sectionize": true,
+        "highlight_code": false
+      },
+      "standalone": {
+        "page_size": "JIS-B5",
+        "page_margin": "20mm 18mm",
+        "writing_mode": "vertical",
+        "spread": true,
+        "target_counter_pages": false,
+        "paged_footnotes_css": true,
+        "include_title_page": false
+      },
+      "required_html": [
+        "class=\"sorane-vertical\"",
+        "<ruby>漢字<rt>かんじ</rt></ruby>",
+        "<ruby>東京駅<rt>とうきょうえき</rt></ruby>",
+        "<span class=\"sorane-emphasis\">重要</span>",
+        "<span class=\"sorane-emphasis\">傍点</span>",
+        "<span class=\"sorane-tcy\">25</span>",
+        "<span class=\"sorane-tcy\">令和7</span>",
+        "葛\uDB40\uDD00飾区",
+        "葛\uDB40\uDD01城市",
+        "渡邉\uDB40\uDD00",
+        "<span class=\"footnote\" id=\"sorane-fn-1\" role=\"doc-footnote\">",
+        "class=\"sorane-pagebreak sorane-pagebreak-right\"",
+        "class=\"sorane-pagebreak sorane-pagebreak-left\"",
+        "<pre>",
+        "<table",
+        "data:image/svg+xml;base64,"
+      ],
+      "required_html_with_references": [],
+      "required_css": [
+        "@media print",
+        "size: JIS-B5;",
+        "margin: 20mm 18mm;",
+        "writing-mode: vertical-rl;",
+        "text-orientation: mixed;",
+        "line-break: strict;",
+        "hanging-punctuation: allow-end;",
+        "text-combine-upright: all;",
+        "text-emphasis: filled dot;"
+      ]
+    },
+    {
+      "id": "soranedocs-compat",
+      "path": "03-soranedocs-compat.md",
+      "render": {
+        "heading_ids": "docs",
+        "footnotes": "inline_paged",
+        "sectionize": true,
+        "highlight_code": false
+      },
+      "standalone": {
+        "page_size": "A4",
+        "page_margin": "18mm 16mm",
+        "writing_mode": "horizontal",
+        "spread": false,
+        "target_counter_pages": true,
+        "paged_footnotes_css": false,
+        "include_title_page": false,
+        "from_metadata": true
+      },
+      "required_html": [
+        "soraneDocs 互換タグ検証",
+        "補足事項",
+        "role=\"doc-toc\"",
+        "callout-note",
+        "callout-tip",
+        "callout-warning",
+        "callout-caution",
+        "<details",
+        "<mark>ハイライト</mark>",
+        "<u>下線</u>",
+        "<sup>上付き</sup>",
+        "<sub>下付き</sub>",
+        "<del>取り消し線</del>",
+        "追加文",
+        "新表現",
+        "<kbd>[Ctrl]</kbd>",
+        "<kbd>[S]</kbd>",
+        "<span class=\"sorane-tcy\">99</span>",
+        "<span class=\"sorane-emphasis\">強調</span>",
+        "<span class=\"sorane-emphasis\">傍点エイリアス</span>",
+        "<ruby>組版<rt>くみはん</rt></ruby>",
+        "class=\"sorane-xref\"",
+        "<p id=\"p-centered\" class=\"sorane-align-center\">",
+        "<span class=\"footnote\" id=\"sorane-fn-1\" role=\"doc-footnote\">",
+        "role=\"doc-endnotes\"",
+        "class=\"endnote-definition\" id=\"sorane-en-1\" role=\"doc-endnote\"",
+        "<dl class=\"sorane-dl\">",
+        "<dt>",
+        "<dd>",
+        "colspan=\"2\"",
+        "class=\"sorane-columnbreak\"",
+        "class=\"sorane-pagebreak\"",
+        "data-sorane-section=\"sorane-sec-1\"",
+        "sorane-section-break-next-page",
+        "<meta name=\"sorane.classification\" content=\"社外秘\">"
+      ],
+      "required_html_with_references": [
+        "role=\"doc-bibliography\"",
+        "Pure Rust Typesetting"
+      ],
+      "required_css": [
+        "@media print",
+        "size: A4;",
+        "target-counter(attr(href url), page)",
+        "break-before: column;",
+        "text-align-last: justify;",
+        "@page sorane-sec-1",
+        "page: sorane-sec-1;",
+        "size: A4 landscape;",
+        "column-count: 2;",
+        "column-rule: 0.5pt solid #888;",
+        "background-image: url(\"data:image/svg+xml;base64,",
+        "@top-center",
+        "社外秘",
+        "極秘資料",
+        "@page :left",
+        "@page :right",
+        "counter-reset: page 1;"
+      ]
+    }
+  ],
+  "tracked_gaps": [
+    {
+      "id": "security-blocks",
+      "soranedocs_syntax": ":::finding-summary / :::ioc / :::timeline",
+      "target_phase": 1,
+      "expected_future_contract": "Render structured security tables and chronological timelines"
+    }
+  ]
+}

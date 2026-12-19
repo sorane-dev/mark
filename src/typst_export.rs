@@ -575,15 +575,26 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                         && let Some(marker) = self.normalized.normalized.layout_marker(range.start)
                         && let LayoutMarkerKind::Html(tag) = &marker.kind
                     {
-                        if tag.contains("sorane-pagebreak-right") {
+                        if tag.contains("sorane-pagebreak-right")
+                            || tag.contains("sorane-section-break-odd-page")
+                        {
                             self.ensure_blank_line();
                             self.out.push_str("#pagebreak(to: \"odd\")\n\n");
-                        } else if tag.contains("sorane-pagebreak-left") {
+                        } else if tag.contains("sorane-pagebreak-left")
+                            || tag.contains("sorane-section-break-even-page")
+                        {
                             self.ensure_blank_line();
                             self.out.push_str("#pagebreak(to: \"even\")\n\n");
-                        } else if tag.contains("sorane-pagebreak") {
+                        } else if tag.contains("sorane-pagebreak")
+                            || tag.contains("sorane-section-break-next-page")
+                        {
                             self.ensure_blank_line();
                             self.out.push_str("#pagebreak()\n\n");
+                        } else if tag.contains("sorane-columnbreak")
+                            || tag.contains("sorane-section-break-next-column")
+                        {
+                            self.ensure_blank_line();
+                            self.out.push_str("#colbreak()\n\n");
                         }
                     }
                     i += 1;

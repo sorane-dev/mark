@@ -19,6 +19,66 @@ static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+fn is_reserved_id(id: &str) -> bool {
+    id.starts_with(crate::notes::NOTE_PREFIX)
+        || id.starts_with(crate::notes::REFERENCE_PREFIX)
+        || id.starts_with(crate::notes::ENDNOTE_PREFIX)
+        || id.starts_with(crate::notes::ENDNOTE_REF_PREFIX)
+        || id.starts_with("sorane-bib-")
+}
+
+fn parse_paragraph_attrs(text: &str) -> Option<(usize, Option<&str>, Option<&'static str>)> {
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let body = trimmed.strip_suffix('}')?;
+    let open = body.rfind('{')?;
+    if open > 0 && body.as_bytes()[open - 1] == b'{' {
+        return None;
+    }
+    let inner = body[open + 1..].trim();
+    if inner.is_empty() || inner.starts_with(['+', '-', '~', '>', '=']) {
+        return None;
+    }
+    let mut id_out = None;
+    let mut align_out = None;
+    for token in inner.split_ascii_whitespace() {
+        if let Some(id) = token.strip_prefix('#') {
+            if id_out.is_some()
+                || id.is_empty()
+                || id.len() > 64
+                || !id.as_bytes()[0].is_ascii_alphabetic()
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                || is_reserved_id(id)
+            {
+                return None;
+            }
+            id_out = Some(id);
+        } else {
+            let val = token
+                .strip_prefix("align=")
+                .or_else(|| token.strip_prefix("text-align="))?;
+            if align_out.is_some() {
+                return None;
+            }
+            let mapped = match val.to_ascii_lowercase().as_str() {
+                "left" => "left",
+                "center" => "center",
+                "right" => "right",
+                "justify" | "both" => "justify",
+                "distribute" => "distribute",
+                _ => return None,
+            };
+            align_out = Some(mapped);
+        }
+    }
+    if id_out.is_none() && align_out.is_none() {
+        return None;
+    }
+    let strip_start = trimmed[..open].trim_end_matches([' ', '\t']).len();
+    Some((strip_start, id_out, align_out))
+}
+
 pub(crate) fn collect_numbered_labels(
     events: &[crate::inline::SpannedEvent<'_>],
     used_ids: &HashSet<String>,
@@ -44,9 +104,7 @@ pub(crate) fn collect_numbered_labels(
                     (paragraph, has_sequence, index.checked_sub(1))
                     && let Some((Event::Text(text), _)) = events.get(prev)
                     && let Some(label) = LABEL.captures(text)
-                    && !label[1].starts_with(crate::notes::NOTE_PREFIX)
-                    && !label[1].starts_with(crate::notes::REFERENCE_PREFIX)
-                    && !label[1].starts_with("sorane-bib-")
+                    && !is_reserved_id(&label[1])
                     && ids.insert(label[1].to_owned())
                 {
                     out.push((
@@ -90,9 +148,7 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, used_ids: &HashSet<String>) {
                     (paragraph, first, index.checked_sub(1))
                     && let Some(Event::Text(text)) = events.get(prev)
                     && let Some(label) = LABEL.captures(text)
-                    && !label[1].starts_with(crate::notes::NOTE_PREFIX)
-                    && !label[1].starts_with(crate::notes::REFERENCE_PREFIX)
-                    && !label[1].starts_with("sorane-bib-")
+                    && !is_reserved_id(&label[1])
                     && ids.insert(label[1].to_owned())
                 {
                     let id = &label[1];
@@ -104,6 +160,29 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, used_ids: &HashSet<String>) {
                     let content = text[..start].to_owned();
                     events[open] = html(format!("<p id=\"{id}\"{align}>"));
                     events[prev] = Event::Text(content.into());
+                } else if first.is_none()
+                    && let (Some(open), Some(prev)) = (paragraph, index.checked_sub(1))
+                    && matches!(events[open], Event::Start(Tag::Paragraph))
+                    && let Some(Event::Text(text)) = events.get(prev)
+                    && let Some((strip_start, opt_id, opt_align)) = parse_paragraph_attrs(text)
+                    && !(open + 1 == prev && text[..strip_start].trim().is_empty())
+                {
+                    let accepted_id = opt_id
+                        .filter(|id| ids.insert((*id).to_owned()))
+                        .map(str::to_owned);
+                    if accepted_id.is_some() || opt_align.is_some() {
+                        let mut open_tag = String::from("<p");
+                        if let Some(ref id) = accepted_id {
+                            open_tag.push_str(&format!(" id=\"{id}\""));
+                        }
+                        if let Some(align) = opt_align {
+                            open_tag.push_str(&format!(" class=\"sorane-align-{align}\""));
+                        }
+                        open_tag.push('>');
+                        let content = text[..strip_start].to_owned();
+                        events[open] = html(open_tag);
+                        events[prev] = Event::Text(content.into());
+                    }
                 }
                 paragraph = None;
             }

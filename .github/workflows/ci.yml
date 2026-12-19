@@ -66,6 +66,31 @@ jobs:
           cargo check --manifest-path fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/fuzz-target"
           rm -f fuzz/Cargo.lock
 
+  typeset:
+    name: Pure Rust CSS typesetting crate (sorane-typeset)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install deterministic test fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "typeset"
+      - name: Check formatting, lint, docs, and tests for sorane-typeset
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p sorane-typeset --all-features --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-typeset --no-deps
+          cargo test --locked -p sorane-typeset
+
   preview-browser:
     name: Preview UI and Chromium visual checks
     runs-on: ubuntu-latest

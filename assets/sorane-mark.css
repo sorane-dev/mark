@@ -833,6 +833,8 @@ pre.sorane-code code {
 .sorane-align-left { text-align: start; }
 .sorane-align-center { text-align: center; }
 .sorane-align-right { text-align: end; }
+.sorane-align-justify { text-align: justify; }
+.sorane-align-distribute { text-align: justify; text-align-last: justify; }
 .sorane-align-center > :is(table, figure, .diagram) { margin-inline: auto; }
 
 .sorane-code-block {
@@ -1002,6 +1004,25 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
 .sorane-pagebreak-left {
   break-before: left;
 }
+.sorane-columnbreak {
+  border: 0;
+  height: 0;
+  margin: 0;
+  break-before: column;
+}
+.sorane-section-break-next-page {
+  break-before: page;
+  page-break-before: always;
+}
+.sorane-section-break-odd-page {
+  break-before: right;
+}
+.sorane-section-break-even-page {
+  break-before: left;
+}
+.sorane-section-break-next-column {
+  break-before: column;
+}
 .sorane-page-landscape {
   page: landscape;
 }
@@ -1023,6 +1044,15 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
   break-after: page;
   text-align: center;
   padding-block: 4rem 2rem;
+}
+.sorane-titlepage-classification {
+  display: inline-block;
+  margin-block-end: 1rem;
+  padding: .2rem .75rem;
+  border: 1px solid #b00020;
+  color: #b00020;
+  font-weight: 700;
+  font-size: .9em;
 }
 .sorane-titlepage-subtitle {
   font-size: 1.2em;
@@ -1047,4 +1077,15 @@ html.sorane-vertical .sorane-sheet,
 html.sorane-vertical .sorane-code-block {
   writing-mode: horizontal-tb;
 }
-
+.sorane-endnotes {
+  margin-block-start: 2rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--sorane-rule);
+  font-size: .9em;
+}
+.endnote-definition {
+  margin-block-end: .5rem;
+}
+.endnote-definition-label {
+  margin-inline-end: .35em;
+}

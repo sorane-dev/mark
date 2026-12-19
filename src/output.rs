@@ -215,6 +215,267 @@ pub(crate) fn sanitize_css_page_value(raw: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+/// Escape and quote a literal string for CSS `content:` declarations, preventing `</style>` breakout.
+fn escape_css_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars().take(200) {
+        let ch = if ch.is_control() { ' ' } else { ch };
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '<' => out.push_str("\\3c "),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn escape_css_string(raw: &str) -> String {
+    escape_css_quoted(raw.trim())
+}
+
+fn build_watermark_svg_data_uri(raw: &str) -> Option<String> {
+    use base64::Engine as _;
+
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let capped: String = trimmed.chars().take(80).collect();
+    let xml_escaped = escape(&capped);
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 600 600\"><text x=\"300\" y=\"300\" text-anchor=\"middle\" dominant-baseline=\"central\" transform=\"rotate(-35 300 300)\" font-family=\"sans-serif\" font-size=\"64\" font-weight=\"700\" fill=\"#888888\" fill-opacity=\"0.14\">{xml_escaped}</text></svg>"
+    );
+    let b64 = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
+    Some(format!("data:image/svg+xml;base64,{b64}"))
+}
+
+fn format_footer_template_css(raw: &str) -> Option<String> {
+    if !raw.contains("{page}") && !raw.contains("{pages}") {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let next_page = rest.find("{page}");
+        let next_pages = rest.find("{pages}");
+        let hit = match (next_page, next_pages) {
+            (Some(a), Some(b)) => {
+                if a <= b {
+                    Some((a, "{page}", "counter(page)"))
+                } else {
+                    Some((b, "{pages}", "counter(pages)"))
+                }
+            }
+            (Some(a), None) => Some((a, "{page}", "counter(page)")),
+            (None, Some(b)) => Some((b, "{pages}", "counter(pages)")),
+            (None, None) => None,
+        };
+        if let Some((idx, token, counter_expr)) = hit {
+            let literal = &rest[..idx];
+            if !literal.is_empty() {
+                parts.push(escape_css_quoted(literal));
+            }
+            parts.push(counter_expr.to_owned());
+            rest = &rest[idx + token.len()..];
+        } else {
+            parts.push(escape_css_quoted(rest));
+            break;
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn unescape_html_attr(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        if let Some(tail) = after.strip_prefix("&amp;") {
+            out.push('&');
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix("&lt;") {
+            out.push('<');
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix("&gt;") {
+            out.push('>');
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix("&quot;") {
+            out.push('"');
+            rest = tail;
+        } else if let Some(tail) = after
+            .strip_prefix("&#39;")
+            .or_else(|| after.strip_prefix("&#x27;"))
+            .or_else(|| after.strip_prefix("&#X27;"))
+        {
+            out.push('\'');
+            rest = tail;
+        } else {
+            out.push('&');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn html_tag_attr(tag: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let mut search = tag;
+    while let Some(idx) = search.find(&needle) {
+        let valid_boundary = idx == 0
+            || search.as_bytes()[idx - 1].is_ascii_whitespace()
+            || search.as_bytes()[idx - 1] == b'<';
+        let after = &search[idx + needle.len()..];
+        if valid_boundary {
+            let end = after.find('"')?;
+            return Some(unescape_html_attr(&after[..end]));
+        }
+        search = after;
+    }
+    None
+}
+
+/// Emit dynamic `@page sorane-sec-N` and `.sorane-section-N` print CSS for `::: section` blocks.
+pub(crate) fn build_section_paged_media_css(html: &str) -> String {
+    if !html.contains("data-sorane-section=") {
+        return String::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut rules = String::new();
+    let mut rest = html;
+
+    while let Some(start) = rest.find("<section") {
+        let after = &rest[start..];
+        let boundary_ok = after
+            .as_bytes()
+            .get("<section".len())
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>');
+        let Some(gt) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..=gt];
+        rest = &after[gt + 1..];
+        if !boundary_ok {
+            continue;
+        }
+        let Some(page_name) = html_tag_attr(tag, "data-sorane-section") else {
+            continue;
+        };
+        let Some(seq) = page_name.strip_prefix("sorane-sec-") else {
+            continue;
+        };
+        if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if !seen.insert(seq.to_owned()) {
+            continue;
+        }
+
+        let sec_size = html_tag_attr(tag, "data-section-size");
+        let sec_orient = html_tag_attr(tag, "data-section-orientation");
+        let size_decl = match (
+            sec_size.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            sec_orient
+                .as_deref()
+                .map(str::trim)
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+        ) {
+            (Some(base), Some(orient @ ("landscape" | "portrait")))
+                if !base.to_ascii_lowercase().contains("landscape")
+                    && !base.to_ascii_lowercase().contains("portrait") =>
+            {
+                sanitize_css_page_value(&format!("{base} {orient}"))
+            }
+            (Some(base), _) => sanitize_css_page_value(base),
+            (None, Some(orient @ ("landscape" | "portrait"))) => sanitize_css_page_value(orient),
+            _ => None,
+        };
+        let margin_decl = html_tag_attr(tag, "data-section-margin")
+            .as_deref()
+            .and_then(sanitize_css_page_value);
+        let header_decl = html_tag_attr(tag, "data-section-header")
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let footer_decl = html_tag_attr(tag, "data-section-footer")
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        let has_page_rule = size_decl.is_some()
+            || margin_decl.is_some()
+            || header_decl.is_some()
+            || footer_decl.is_some();
+        if has_page_rule {
+            rules.push_str(&format!("  @page sorane-sec-{seq} {{\n"));
+            if let Some(s) = &size_decl {
+                rules.push_str(&format!("    size: {s};\n"));
+            }
+            if let Some(m) = &margin_decl {
+                rules.push_str(&format!("    margin: {m};\n"));
+            }
+            if let Some(h) = &header_decl {
+                rules.push_str(&format!(
+                    "    @top-left {{ content: {}; font-size: 9pt; color: #555; }}\n",
+                    escape_css_string(h)
+                ));
+            }
+            if let Some(f) = &footer_decl {
+                rules.push_str(&format!(
+                    "    @bottom-left {{ content: {}; font-size: 9pt; color: #555; }}\n",
+                    escape_css_string(f)
+                ));
+            }
+            rules.push_str("  }\n");
+        }
+
+        let mut sec_decls = Vec::new();
+        if has_page_rule {
+            sec_decls.push(format!("page: sorane-sec-{seq};"));
+        }
+        if let Some(cols_raw) = html_tag_attr(tag, "data-section-columns")
+            && let Ok(cols) = cols_raw.trim().parse::<u8>()
+        {
+            if (2..=6).contains(&cols) {
+                sec_decls.push(format!("column-count: {cols}; column-gap: 8mm;"));
+                if html_tag_attr(tag, "data-section-column-separator").as_deref() == Some("true") {
+                    sec_decls.push("column-rule: 0.5pt solid #888;".to_owned());
+                }
+            } else if cols == 1 {
+                sec_decls.push("column-count: 1;".to_owned());
+            }
+        }
+        if let Some(pn_raw) = html_tag_attr(tag, "data-section-page-number")
+            && let Ok(pn) = pn_raw.trim().parse::<u32>()
+            && pn >= 1
+        {
+            sec_decls.push(format!("counter-reset: page {pn};"));
+        }
+        if !sec_decls.is_empty() {
+            rules.push_str(&format!(
+                "  .sorane-section-{seq} {{ {} }}\n",
+                sec_decls.join(" ")
+            ));
+        }
+    }
+
+    if rules.is_empty() {
+        String::new()
+    } else {
+        format!("@media print {{\n{rules}}}\n")
+    }
+}
+
 /// Build `@media print` / CSS Paged Media rules for standalone HTML or shared publication stylesheets.
 pub fn build_paged_media_css(
     standalone: &StandaloneOptions,
@@ -227,7 +488,13 @@ pub fn build_paged_media_css(
         && standalone.print_link_urls
         && !standalone.target_counter_pages
         && !standalone.paged_footnotes_css
-        && !has_inline_footnotes;
+        && !has_inline_footnotes
+        && standalone.columns.is_none()
+        && !standalone.column_separator
+        && standalone.header.is_none()
+        && standalone.footer.is_none()
+        && standalone.watermark.is_none()
+        && standalone.classification.is_none();
     if is_default {
         return STANDALONE_PRINT_CSS.to_owned();
     }
@@ -243,12 +510,68 @@ pub fn build_paged_media_css(
         .as_deref()
         .and_then(sanitize_css_page_value)
         .unwrap_or_else(|| "18mm 16mm".to_owned());
+    let header_content = standalone
+        .header
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(escape_css_string)
+        .unwrap_or_else(|| "string(doc-title)".to_owned());
+    let footer_clean = standalone
+        .footer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let footer_template = footer_clean.and_then(format_footer_template_css);
+    let plain_footer = if footer_template.is_none() {
+        footer_clean
+    } else {
+        None
+    };
 
     let mut css = String::from("@media print {\n  @page {\n");
     css.push_str(&size_decl);
     css.push_str(&format!("    margin: {margin_val};\n"));
-    css.push_str("    @top-left { content: string(doc-title); font-size: 9pt; color: #555; }\n");
-    css.push_str("    @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n");
+    if let Some(uri) = standalone
+        .watermark
+        .as_deref()
+        .and_then(build_watermark_svg_data_uri)
+    {
+        css.push_str(&format!(
+            "    background-image: url(\"{uri}\");\n    background-repeat: no-repeat;\n    background-position: center;\n    background-size: 75%;\n"
+        ));
+    }
+    css.push_str(&format!(
+        "    @top-left {{ content: {header_content}; font-size: 9pt; color: #555; }}\n"
+    ));
+    if let Some(classif) = standalone
+        .classification
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        css.push_str(&format!(
+            "    @top-center {{ content: {}; font-size: 9pt; font-weight: 700; color: #b00020; }}\n",
+            escape_css_string(classif)
+        ));
+    }
+    if let Some(expr) = &footer_template {
+        css.push_str(&format!(
+            "    @bottom-center {{ content: {expr}; font-size: 9pt; color: #555; }}\n"
+        ));
+    } else if let Some(f) = plain_footer {
+        css.push_str(&format!(
+            "    @bottom-left {{ content: {}; font-size: 9pt; color: #555; }}\n",
+            escape_css_string(f)
+        ));
+        css.push_str(
+            "    @bottom-right { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n",
+        );
+    } else {
+        css.push_str(
+            "    @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n",
+        );
+    }
     if standalone.paged_footnotes_css || has_inline_footnotes {
         css.push_str(
             "    @footnote { border-top: 0.5pt solid #888; padding-top: 4pt; margin-top: 8pt; }\n",
@@ -259,12 +582,51 @@ pub fn build_paged_media_css(
     css.push_str("  @page landscape { size: landscape; }\n");
     css.push_str("  @page portrait { size: portrait; }\n");
     if standalone.spread {
-        css.push_str("  @page :left {\n    @top-left { content: string(doc-title); }\n    @top-right { content: none; }\n    @bottom-left { content: counter(page); font-size: 9pt; color: #555; }\n    @bottom-center { content: none; }\n  }\n");
-        css.push_str("  @page :right {\n    @top-left { content: none; }\n    @top-right { content: string(doc-title); }\n    @bottom-right { content: counter(page); font-size: 9pt; color: #555; }\n    @bottom-center { content: none; }\n  }\n");
+        css.push_str("  @page :left {\n");
+        css.push_str(&format!("    @top-left {{ content: {header_content}; }}\n"));
+        css.push_str("    @top-right { content: none; }\n");
+        css.push_str("    @bottom-left { content: counter(page); font-size: 9pt; color: #555; }\n");
+        if let Some(f) = plain_footer {
+            css.push_str(&format!(
+                "    @bottom-right {{ content: {}; font-size: 9pt; color: #555; }}\n",
+                escape_css_string(f)
+            ));
+        }
+        css.push_str("    @bottom-center { content: none; }\n");
+        css.push_str("  }\n");
+
+        css.push_str("  @page :right {\n");
+        css.push_str("    @top-left { content: none; }\n");
+        css.push_str(&format!(
+            "    @top-right {{ content: {header_content}; }}\n"
+        ));
+        if let Some(f) = plain_footer {
+            css.push_str(&format!(
+                "    @bottom-left {{ content: {}; font-size: 9pt; color: #555; }}\n",
+                escape_css_string(f)
+            ));
+        }
+        css.push_str(
+            "    @bottom-right { content: counter(page); font-size: 9pt; color: #555; }\n",
+        );
+        css.push_str("    @bottom-center { content: none; }\n");
+        css.push_str("  }\n");
     }
     css.push_str("  body { background: #fff; color: #000; }\n");
     css.push_str("  .sorane-skip-link { display: none; }\n");
     css.push_str("  .sorane-document { max-inline-size: none; padding: 0; margin: 0; }\n");
+    if let Some(cols) = standalone.columns.filter(|n| (2..=6).contains(n)) {
+        if standalone.column_separator {
+            css.push_str(&format!(
+                "  .sorane-document {{ column-count: {cols}; column-gap: 8mm; column-rule: 0.5pt solid #888; }}\n"
+            ));
+        } else {
+            css.push_str(&format!(
+                "  .sorane-document {{ column-count: {cols}; column-gap: 8mm; }}\n"
+            ));
+        }
+        css.push_str("  .sorane-document > h1, .sorane-titlepage { column-span: all; }\n");
+    }
     css.push_str("  h1 { string-set: doc-title content(text); }\n");
     css.push_str("  h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }\n");
     css.push_str("  p, li { orphans: 3; widows: 3; }\n");
@@ -342,6 +704,18 @@ pub struct StandaloneOptions {
     pub include_title_page: bool,
     /// Always emit CSS Paged Media `@footnote` / `float: footnote` rules even if no inline footnotes are detected.
     pub paged_footnotes_css: bool,
+    /// Multi-column layout count (`2..=6` emits `column-count` on `.sorane-document` in `@media print`).
+    pub columns: Option<u8>,
+    /// Emit `column-rule: 0.5pt solid #888;` when `columns >= 2`.
+    pub column_separator: bool,
+    /// Custom running header text for `@top-left` (and `@top-right` in spread mode).
+    pub header: Option<String>,
+    /// Custom running footer text (supports `{page}` / `{pages}` placeholders, or plain text with page counter).
+    pub footer: Option<String>,
+    /// Page watermark text rendered as a Base64 Data URI SVG on `@page` `background-image`.
+    pub watermark: Option<String>,
+    /// Sensitivity / classification label (`機密区分` / `sensitivity` / `tlp`).
+    pub classification: Option<String>,
 }
 
 impl Default for StandaloneOptions {
@@ -363,6 +737,12 @@ impl Default for StandaloneOptions {
             stylesheets: Vec::new(),
             include_title_page: false,
             paged_footnotes_css: false,
+            columns: None,
+            column_separator: false,
+            header: None,
+            footer: None,
+            watermark: None,
+            classification: None,
         }
     }
 }
@@ -382,59 +762,253 @@ pub(crate) fn extract_string_from_metadata(metadata: &Metadata, keys: &[&str]) -
     None
 }
 
+fn extract_nested_page_obj(
+    metadata: &Metadata,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    metadata.values.get("page").and_then(|v| v.as_object())
+}
+
+fn extract_str_from_value(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn extract_bool_from_keys(metadata: &Metadata, keys: &[&str]) -> Option<bool> {
+    for key in keys {
+        if let Some(val) = metadata.values.get(*key).and_then(|v| v.as_bool()) {
+            return Some(val);
+        }
+    }
+    None
+}
+
 pub(crate) fn extract_page_size_from_metadata(metadata: &Metadata) -> Option<String> {
-    let base = extract_string_from_metadata(metadata, &["size", "paper", "page"])?;
-    let orientation = extract_string_from_metadata(metadata, &["orientation"]);
-    let combined = match orientation
+    let page_obj = extract_nested_page_obj(metadata);
+    let base = extract_string_from_metadata(metadata, &["size", "paper", "page"]).or_else(|| {
+        page_obj.and_then(|obj| {
+            ["size", "paper"]
+                .iter()
+                .find_map(|k| obj.get(*k).and_then(extract_str_from_value))
+        })
+    });
+    let orientation = extract_string_from_metadata(metadata, &["orientation"]).or_else(|| {
+        page_obj.and_then(|obj| obj.get("orientation").and_then(extract_str_from_value))
+    });
+    let orient_lower = orientation
         .as_deref()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some(orient @ ("landscape" | "portrait"))
+        .map(|s| s.trim().to_ascii_lowercase());
+    let combined = match (base, orient_lower.as_deref()) {
+        (Some(base), Some(orient @ ("landscape" | "portrait")))
             if !base.to_ascii_lowercase().contains("landscape")
                 && !base.to_ascii_lowercase().contains("portrait") =>
         {
             format!("{base} {orient}")
         }
-        _ => base,
+        (Some(base), _) => base,
+        (None, Some(orient @ ("landscape" | "portrait"))) => orient.to_owned(),
+        (None, _) => return None,
     };
     sanitize_css_page_value(&combined)
 }
 
+fn extract_margin_value(value: &serde_json::Value) -> Option<String> {
+    if let Some(s) = value.as_str()
+        && let Some(clean) = sanitize_css_page_value(s)
+    {
+        return Some(clean);
+    }
+    if let Some(obj) = value.as_object() {
+        let pick = |side: &str, fallback: &str| -> Option<String> {
+            match obj.get(side) {
+                Some(v) => v.as_str().and_then(sanitize_css_page_value),
+                None => Some(fallback.to_owned()),
+            }
+        };
+        let has_any = ["top", "right", "bottom", "left"]
+            .iter()
+            .any(|side| obj.contains_key(*side));
+        if has_any
+            && let (Some(t), Some(r), Some(b), Some(l)) = (
+                pick("top", "18mm"),
+                pick("right", "16mm"),
+                pick("bottom", "18mm"),
+                pick("left", "16mm"),
+            )
+        {
+            let combined = format!("{t} {r} {b} {l}");
+            return sanitize_css_page_value(&combined);
+        }
+    }
+    None
+}
+
 pub(crate) fn extract_page_margin_from_metadata(metadata: &Metadata) -> Option<String> {
     for key in ["margins", "margin"] {
-        let Some(value) = metadata.values.get(key) else {
-            continue;
-        };
-        if let Some(s) = value.as_str()
-            && let Some(clean) = sanitize_css_page_value(s)
+        if let Some(value) = metadata.values.get(key)
+            && let Some(clean) = extract_margin_value(value)
         {
             return Some(clean);
         }
-        if let Some(obj) = value.as_object() {
-            let pick = |side: &str, fallback: &str| -> Option<String> {
-                match obj.get(side) {
-                    Some(v) => v.as_str().and_then(sanitize_css_page_value),
-                    None => Some(fallback.to_owned()),
-                }
-            };
-            let has_any = ["top", "right", "bottom", "left"]
-                .iter()
-                .any(|side| obj.contains_key(*side));
-            if has_any
-                && let (Some(t), Some(r), Some(b), Some(l)) = (
-                    pick("top", "18mm"),
-                    pick("right", "16mm"),
-                    pick("bottom", "18mm"),
-                    pick("left", "16mm"),
-                )
+    }
+    let page_obj = extract_nested_page_obj(metadata);
+    if let Some(obj) = page_obj {
+        for key in ["margins", "margin"] {
+            if let Some(value) = obj.get(key)
+                && let Some(clean) = extract_margin_value(value)
             {
-                let combined = format!("{t} {r} {b} {l}");
-                return sanitize_css_page_value(&combined);
+                return Some(clean);
+            }
+        }
+    }
+    let pick_split = |keys: &[&str], nested_key: &str| -> Option<String> {
+        for key in keys {
+            if let Some(v) = metadata.values.get(*key).and_then(|v| v.as_str())
+                && let Some(clean) = sanitize_css_page_value(v)
+            {
+                return Some(clean);
+            }
+        }
+        page_obj
+            .and_then(|obj| obj.get(nested_key))
+            .and_then(|v| v.as_str())
+            .and_then(sanitize_css_page_value)
+    };
+    let t = pick_split(&["margin_top", "margin-top"], "margin_top");
+    let r = pick_split(&["margin_right", "margin-right"], "margin_right");
+    let b = pick_split(&["margin_bottom", "margin-bottom"], "margin_bottom");
+    let l = pick_split(&["margin_left", "margin-left"], "margin_left");
+    if t.is_some() || r.is_some() || b.is_some() || l.is_some() {
+        let combined = format!(
+            "{} {} {} {}",
+            t.as_deref().unwrap_or("18mm"),
+            r.as_deref().unwrap_or("16mm"),
+            b.as_deref().unwrap_or("18mm"),
+            l.as_deref().unwrap_or("16mm"),
+        );
+        return sanitize_css_page_value(&combined);
+    }
+    None
+}
+
+fn parse_column_count_value(value: &serde_json::Value) -> Option<u8> {
+    let raw = if let Some(n) = value.as_u64() {
+        u8::try_from(n).ok()?
+    } else if let Some(s) = value.as_str() {
+        s.trim().parse::<u8>().ok()?
+    } else {
+        let obj = value.as_object()?;
+        return obj.get("count").and_then(parse_column_count_value);
+    };
+    (1..=6).contains(&raw).then_some(raw)
+}
+
+pub(crate) fn extract_columns_from_metadata(metadata: &Metadata) -> Option<u8> {
+    metadata
+        .values
+        .get("columns")
+        .and_then(parse_column_count_value)
+        .or_else(|| {
+            extract_nested_page_obj(metadata)
+                .and_then(|obj| obj.get("columns"))
+                .and_then(parse_column_count_value)
+        })
+}
+
+pub(crate) fn extract_column_separator_from_metadata(metadata: &Metadata) -> Option<bool> {
+    if let Some(b) = extract_bool_from_keys(
+        metadata,
+        &[
+            "column_separator",
+            "column-separator",
+            "column_rule",
+            "column-rule",
+        ],
+    ) {
+        return Some(b);
+    }
+    if let Some(obj) = extract_nested_page_obj(metadata) {
+        for key in [
+            "column_separator",
+            "column-separator",
+            "column_rule",
+            "column-rule",
+        ] {
+            if let Some(b) = obj.get(key).and_then(|v| v.as_bool()) {
+                return Some(b);
+            }
+        }
+    }
+    if let Some(obj) = metadata.values.get("columns").and_then(|v| v.as_object()) {
+        for key in ["separator", "rule"] {
+            if let Some(b) = obj.get(key).and_then(|v| v.as_bool()) {
+                return Some(b);
             }
         }
     }
     None
+}
+
+pub(crate) fn extract_header_from_metadata(metadata: &Metadata) -> Option<String> {
+    extract_string_from_metadata(metadata, &["header", "running_header"]).or_else(|| {
+        extract_nested_page_obj(metadata)
+            .and_then(|obj| obj.get("header"))
+            .and_then(extract_str_from_value)
+    })
+}
+
+pub(crate) fn extract_footer_from_metadata(metadata: &Metadata) -> Option<String> {
+    extract_string_from_metadata(metadata, &["footer", "running_footer"]).or_else(|| {
+        extract_nested_page_obj(metadata)
+            .and_then(|obj| obj.get("footer"))
+            .and_then(extract_str_from_value)
+    })
+}
+
+pub(crate) fn extract_watermark_from_metadata(metadata: &Metadata) -> Option<String> {
+    extract_string_from_metadata(metadata, &["watermark"]).or_else(|| {
+        extract_nested_page_obj(metadata)
+            .and_then(|obj| obj.get("watermark"))
+            .and_then(extract_str_from_value)
+    })
+}
+
+pub(crate) fn extract_classification_from_metadata(metadata: &Metadata) -> Option<String> {
+    if let Some(val) = extract_string_from_metadata(
+        metadata,
+        &[
+            "機密区分",
+            "sensitivity",
+            "classification",
+            "confidentiality",
+            "security_classification",
+        ],
+    ) {
+        return Some(val);
+    }
+    if let Some(tlp) = extract_string_from_metadata(metadata, &["tlp"]) {
+        let upper = tlp.to_ascii_uppercase();
+        if upper.starts_with("TLP:") {
+            return Some(upper);
+        }
+        return Some(format!("TLP:{upper}"));
+    }
+    None
+}
+
+pub(crate) fn extract_spread_from_metadata(metadata: &Metadata) -> Option<bool> {
+    extract_bool_from_keys(
+        metadata,
+        &[
+            "even_and_odd_headers",
+            "even-and-odd-headers",
+            "spread",
+            "facing_pages",
+            "different_odd_and_even",
+        ],
+    )
 }
 
 pub(crate) fn extract_writing_mode_from_metadata(metadata: &Metadata) -> Option<WritingMode> {
@@ -484,6 +1058,31 @@ impl StandaloneOptions {
             && let Some(mode) = extract_writing_mode_from_metadata(metadata)
         {
             self.writing_mode = mode;
+        }
+        if self.columns.is_none() {
+            self.columns = extract_columns_from_metadata(metadata);
+        }
+        if !self.column_separator
+            && let Some(sep) = extract_column_separator_from_metadata(metadata)
+        {
+            self.column_separator = sep;
+        }
+        if self.header.is_none() {
+            self.header = extract_header_from_metadata(metadata);
+        }
+        if self.footer.is_none() {
+            self.footer = extract_footer_from_metadata(metadata);
+        }
+        if self.watermark.is_none() {
+            self.watermark = extract_watermark_from_metadata(metadata);
+        }
+        if self.classification.is_none() {
+            self.classification = extract_classification_from_metadata(metadata);
+        }
+        if !self.spread
+            && let Some(spread) = extract_spread_from_metadata(metadata)
+        {
+            self.spread = spread;
         }
     }
 }
@@ -608,11 +1207,25 @@ pub(crate) fn standalone_html_parts(
     });
 
     let has_inline_footnotes = html.contains("class=\"footnote\"");
-    let print_css = if standalone.print_styles {
+    let mut print_css = if standalone.print_styles {
         build_paged_media_css(standalone, lang, has_inline_footnotes)
     } else {
         String::new()
     };
+    if standalone.print_styles {
+        let section_css = build_section_paged_media_css(html);
+        if !section_css.is_empty() {
+            print_css.push_str(&section_css);
+        }
+    }
+
+    let effective_classification = standalone
+        .classification
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| metadata.and_then(extract_classification_from_metadata));
 
     let mut css = String::with_capacity(
         if standalone.embed_base_css {
@@ -690,6 +1303,12 @@ pub(crate) fn standalone_html_parts(
         "<meta name=\"dcterms.language\" content=\"{}\">\n",
         escape(lang)
     );
+    if let Some(ref classif) = effective_classification {
+        meta_tags.push_str(&format!(
+            "<meta name=\"sorane.classification\" content=\"{}\">\n",
+            escape(classif)
+        ));
+    }
     if let Some(meta) = metadata {
         for (src_key, meta_name) in [
             ("description", "description"),
@@ -737,7 +1356,7 @@ pub(crate) fn standalone_html_parts(
         WritingMode::Vertical => " class=\"sorane-vertical\"",
     };
     let title_page_html = if standalone.include_title_page {
-        build_title_page_html(title, metadata)
+        build_title_page_html(title, metadata, effective_classification.as_deref())
     } else {
         String::new()
     };
@@ -761,8 +1380,18 @@ pub(crate) fn standalone_html_parts(
     )
 }
 
-fn build_title_page_html(title: &str, metadata: Option<&Metadata>) -> String {
+fn build_title_page_html(
+    title: &str,
+    metadata: Option<&Metadata>,
+    classification: Option<&str>,
+) -> String {
     let mut out = String::from("<section class=\"sorane-titlepage\" role=\"doc-titlepage\">\n");
+    if let Some(classif) = classification {
+        out.push_str(&format!(
+            "<p class=\"sorane-titlepage-classification\">{}</p>\n",
+            escape(classif)
+        ));
+    }
     out.push_str(&format!("<h1>{}</h1>\n", escape(title)));
     if let Some(meta) = metadata {
         if let Some(subtitle) = meta

@@ -19,6 +19,7 @@ pub(super) struct Output {
     pub(super) layout_markers: HashMap<usize, LayoutMarker>,
     pub(super) tab_group_seq: usize,
     pub(super) req_seq: usize,
+    pub(super) section_seq: usize,
     pub(super) requirements: Vec<super::ScannedRequirement>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
@@ -159,6 +160,100 @@ impl Output {
                 }
                 lines = rest;
                 continue;
+            }
+            if open.marker == b':' && is_columnbreak(open.info) {
+                self.changed = true;
+                if !self.ai_mode {
+                    self.push_layout_marker(
+                        prefix,
+                        line.offset,
+                        "<hr class=\"sorane-columnbreak\" aria-hidden=\"true\">\n".to_owned(),
+                        None,
+                    );
+                }
+                lines = rest;
+                continue;
+            }
+            if open.marker == b':'
+                && let Some(sec_dir) = parse_section_directive(open.info)
+            {
+                match sec_dir {
+                    SectionDirective::End => {
+                        self.changed = true;
+                        lines = rest;
+                        continue;
+                    }
+                    SectionDirective::Start(attrs) if depth < 8 => {
+                        let (body, consumed) = find_section_end(rest, &open);
+                        self.changed = true;
+                        if self.ai_mode {
+                            self.lines(body, prefix, depth + 1);
+                        } else {
+                            self.section_seq += 1;
+                            let seq = self.section_seq;
+                            let mut class_attr = format!("sorane-section sorane-section-{seq}");
+                            if let Some(brk) = attrs.break_kind {
+                                class_attr
+                                    .push_str(&format!(" sorane-section-break-{}", brk.as_str()));
+                            }
+                            let mut open_html = format!(
+                                "<section class=\"{class_attr}\" data-sorane-section=\"sorane-sec-{seq}\""
+                            );
+                            if let Some(brk) = attrs.break_kind {
+                                open_html
+                                    .push_str(&format!(" data-section-break=\"{}\"", brk.as_str()));
+                            }
+                            if let Some(ref size) = attrs.size {
+                                open_html
+                                    .push_str(&format!(" data-section-size=\"{}\"", escape(size)));
+                            }
+                            if let Some(orient) = attrs.orientation {
+                                open_html
+                                    .push_str(&format!(" data-section-orientation=\"{orient}\""));
+                            }
+                            if let Some(ref margin) = attrs.margin {
+                                open_html.push_str(&format!(
+                                    " data-section-margin=\"{}\"",
+                                    escape(margin)
+                                ));
+                            }
+                            if let Some(cols) = attrs.columns {
+                                open_html.push_str(&format!(" data-section-columns=\"{cols}\""));
+                            }
+                            if attrs.column_separator {
+                                open_html.push_str(" data-section-column-separator=\"true\"");
+                            }
+                            if let Some(pn) = attrs.page_number {
+                                open_html.push_str(&format!(" data-section-page-number=\"{pn}\""));
+                            }
+                            if let Some(ref header) = attrs.header {
+                                open_html.push_str(&format!(
+                                    " data-section-header=\"{}\"",
+                                    escape(header)
+                                ));
+                            }
+                            if let Some(ref footer) = attrs.footer {
+                                open_html.push_str(&format!(
+                                    " data-section-footer=\"{}\"",
+                                    escape(footer)
+                                ));
+                            }
+                            open_html.push_str(">\n");
+                            self.push_layout_marker(prefix, line.offset, open_html, None);
+                            self.lines(body, prefix, depth + 1);
+                            let close_offset = body.last().map_or(line.offset, |l| l.offset);
+                            self.push_layout_marker(
+                                prefix,
+                                close_offset,
+                                "</section>\n".to_owned(),
+                                None,
+                            );
+                        }
+                        lines = &rest[consumed..];
+                        continue;
+                    }
+                    SectionDirective::Start(_) => {}
+                }
             }
             if open.marker == b':' && parsed.is_none() {
                 self.push(prefix, line.offset, false);

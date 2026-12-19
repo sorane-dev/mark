@@ -404,6 +404,13 @@ pub(super) fn parse_pagebreak(info: &str) -> Option<PageBreakVariant> {
     }
 }
 
+pub(super) fn is_columnbreak(info: &str) -> bool {
+    let Some((name, tail)) = split_name_tail(info.trim()) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case("columnbreak") && tail.trim().is_empty()
+}
+
 pub(super) fn parse_page_name(argument: &str) -> Option<String> {
     let name = argument.trim().to_ascii_lowercase();
     if name.is_empty()
@@ -416,4 +423,196 @@ pub(super) fn parse_page_name(argument: &str) -> Option<String> {
         return None;
     }
     Some(name)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SectionBreak {
+    NextPage,
+    OddPage,
+    EvenPage,
+    Continuous,
+    NextColumn,
+}
+
+impl SectionBreak {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::NextPage => "next-page",
+            Self::OddPage => "odd-page",
+            Self::EvenPage => "even-page",
+            Self::Continuous => "continuous",
+            Self::NextColumn => "next-column",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SectionAttrs {
+    pub(super) break_kind: Option<SectionBreak>,
+    pub(super) size: Option<String>,
+    pub(super) orientation: Option<&'static str>,
+    pub(super) margin: Option<String>,
+    pub(super) columns: Option<u8>,
+    pub(super) column_separator: bool,
+    pub(super) page_number: Option<u32>,
+    pub(super) header: Option<String>,
+    pub(super) footer: Option<String>,
+}
+
+pub(super) enum SectionDirective {
+    Start(SectionAttrs),
+    End,
+}
+
+fn parse_section_break_value(raw: &str) -> Option<SectionBreak> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "next-page" | "nextpage" | "page" => Some(SectionBreak::NextPage),
+        "odd-page" | "oddpage" | "right" | "recto" => Some(SectionBreak::OddPage),
+        "even-page" | "evenpage" | "left" | "verso" => Some(SectionBreak::EvenPage),
+        "continuous" => Some(SectionBreak::Continuous),
+        "next-column" | "nextcolumn" | "column" => Some(SectionBreak::NextColumn),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_section_directive(info: &str) -> Option<SectionDirective> {
+    let trimmed = info.trim();
+    let (name, tail) = split_name_tail(trimmed)?;
+    if !name.eq_ignore_ascii_case("section") {
+        return None;
+    }
+    let tokens = split_attr_tokens(tail.trim());
+    if tokens.is_empty() {
+        return None;
+    }
+    if tokens.len() == 1 && tokens[0].eq_ignore_ascii_case("end") {
+        return Some(SectionDirective::End);
+    }
+
+    let mut attrs = SectionAttrs::default();
+    let mut recognized = false;
+    for token in tokens {
+        if let Some((raw_key, raw_val)) = token.split_once('=') {
+            let key = raw_key.trim().to_ascii_lowercase();
+            let val = strip_opt_quotes(raw_val.trim()).trim();
+            match key.as_str() {
+                "break" => {
+                    if let Some(brk) = parse_section_break_value(val) {
+                        attrs.break_kind = Some(brk);
+                        recognized = true;
+                    }
+                }
+                "size" | "paper" => {
+                    if let Some(clean) = crate::output::sanitize_css_page_value(val) {
+                        attrs.size = Some(clean);
+                        recognized = true;
+                    }
+                }
+                "orientation" => match val.to_ascii_lowercase().as_str() {
+                    "landscape" => {
+                        attrs.orientation = Some("landscape");
+                        recognized = true;
+                    }
+                    "portrait" => {
+                        attrs.orientation = Some("portrait");
+                        recognized = true;
+                    }
+                    _ => {}
+                },
+                "margin" | "margins" => {
+                    if let Some(clean) = crate::output::sanitize_css_page_value(val) {
+                        attrs.margin = Some(clean);
+                        recognized = true;
+                    }
+                }
+                "columns" | "cols" => {
+                    if let Ok(n) = val.parse::<u8>()
+                        && (1..=6).contains(&n)
+                    {
+                        attrs.columns = Some(n);
+                        recognized = true;
+                    }
+                }
+                "column_separator" | "column-separator" | "column_rule" | "column-rule" => {
+                    match val.to_ascii_lowercase().as_str() {
+                        "true" | "1" | "yes" | "on" => {
+                            attrs.column_separator = true;
+                            recognized = true;
+                        }
+                        "false" | "0" | "no" | "off" => {
+                            attrs.column_separator = false;
+                            recognized = true;
+                        }
+                        _ => {}
+                    }
+                }
+                "page_number" | "page-number" => {
+                    if let Ok(n) = val.parse::<u32>()
+                        && n >= 1
+                    {
+                        attrs.page_number = Some(n);
+                        recognized = true;
+                    }
+                }
+                "header" if !val.is_empty() => {
+                    attrs.header = Some(val.to_owned());
+                    recognized = true;
+                }
+                "footer" if !val.is_empty() => {
+                    attrs.footer = Some(val.to_owned());
+                    recognized = true;
+                }
+                _ => {}
+            }
+        } else if attrs.break_kind.is_none()
+            && let Some(brk) = parse_section_break_value(token)
+        {
+            attrs.break_kind = Some(brk);
+            recognized = true;
+        }
+    }
+
+    recognized.then_some(SectionDirective::Start(attrs))
+}
+
+pub(super) fn find_section_end<'a>(
+    rest: &'a [Line<'a>],
+    open: &Fence<'_>,
+) -> (&'a [Line<'a>], usize) {
+    let mut code = None::<(u8, usize)>;
+    let mut colons = Vec::<usize>::new();
+
+    for (idx, line) in rest.iter().enumerate() {
+        let Some(marker) = line.marker() else {
+            continue;
+        };
+        if let Some((kind, width)) = code {
+            if marker.marker == kind && marker.width >= width && marker.info.is_empty() {
+                code = None;
+            }
+        } else if marker.marker != b':' {
+            code = Some((marker.marker, marker.width));
+        } else if colons.is_empty() {
+            if marker.info.is_empty() && marker.width >= open.width {
+                return (&rest[..idx], idx + 1);
+            }
+            match parse_section_directive(marker.info) {
+                Some(SectionDirective::End) => return (&rest[..idx], idx + 1),
+                Some(SectionDirective::Start(_)) => return (&rest[..idx], idx),
+                None => {
+                    if container_name(marker.info).is_some() {
+                        colons.push(marker.width);
+                    }
+                }
+            }
+        } else if container_name(marker.info).is_some() {
+            colons.push(marker.width);
+        } else if marker.info.is_empty()
+            && colons.last().is_some_and(|&width| marker.width >= width)
+        {
+            colons.pop();
+        }
+    }
+
+    (rest, rest.len())
 }
