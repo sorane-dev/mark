@@ -367,6 +367,7 @@ fn run() -> CliResult<ExitCode> {
         let resolve_options = ResolveOptions {
             include_front_matter: args.keep_front_matter,
             normalize_blank_lines: true,
+            ..ResolveOptions::default()
         };
         print!("{}", resolve_markdown(&source, &options, &resolve_options)?);
     } else if args.typst {

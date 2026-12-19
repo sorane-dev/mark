@@ -52,6 +52,8 @@ pub struct ResolveOptions {
     pub include_front_matter: bool,
     /// Collapse runs of extra blank lines outside fenced code blocks.
     pub normalize_blank_lines: bool,
+    /// Expand `{{vars.*}}` placeholders inside prepended front matter (excluding `vars:` / `[vars]` definitions).
+    pub expand_front_matter_vars: bool,
 }
 
 impl Default for ResolveOptions {
@@ -59,6 +61,7 @@ impl Default for ResolveOptions {
         Self {
             include_front_matter: false,
             normalize_blank_lines: true,
+            expand_front_matter_vars: false,
         }
     }
 }
@@ -94,7 +97,20 @@ pub fn resolve_markdown(
         return Ok(body);
     }
 
-    prepend_front_matter(source, body)
+    if !resolve_options.expand_front_matter_vars {
+        return prepend_front_matter(source, body);
+    }
+
+    let fm_end = publication::front_matter_end(source)?;
+    if fm_end == 0 {
+        return Ok(body);
+    }
+    let fm = source[..fm_end]
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&source[..fm_end]);
+    let (metadata, _) = crate::metadata::front_matter(source)?;
+    let expanded = publication::expand_front_matter_text(fm, metadata.as_ref(), &options.vars);
+    Ok(join_front_matter(&expanded, body))
 }
 
 pub(crate) fn prepend_front_matter(source: &str, body: String) -> Result<String, MetadataError> {
@@ -105,8 +121,12 @@ pub(crate) fn prepend_front_matter(source: &str, body: String) -> Result<String,
     let fm = source[..fm_end]
         .strip_prefix('\u{feff}')
         .unwrap_or(&source[..fm_end]);
+    Ok(join_front_matter(fm, body))
+}
+
+fn join_front_matter(fm: &str, body: String) -> String {
     if body.is_empty() {
-        return Ok(fm.to_owned());
+        return fm.to_owned();
     }
     let mut out = String::with_capacity(fm.len() + body.len() + 2);
     out.push_str(fm);
@@ -117,7 +137,7 @@ pub(crate) fn prepend_front_matter(source: &str, body: String) -> Result<String,
         out.push('\n');
     }
     out.push_str(&body);
-    Ok(out)
+    out
 }
 
 pub(crate) fn normalize_blank_lines(input: &str) -> String {
@@ -343,6 +363,127 @@ impl Default for StandaloneOptions {
             stylesheets: Vec::new(),
             include_title_page: false,
             paged_footnotes_css: false,
+        }
+    }
+}
+
+pub(crate) fn extract_string_from_metadata(metadata: &Metadata, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(val) = metadata
+            .values
+            .get(*key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(val.to_owned());
+        }
+    }
+    None
+}
+
+pub(crate) fn extract_page_size_from_metadata(metadata: &Metadata) -> Option<String> {
+    let base = extract_string_from_metadata(metadata, &["size", "paper", "page"])?;
+    let orientation = extract_string_from_metadata(metadata, &["orientation"]);
+    let combined = match orientation
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some(orient @ ("landscape" | "portrait"))
+            if !base.to_ascii_lowercase().contains("landscape")
+                && !base.to_ascii_lowercase().contains("portrait") =>
+        {
+            format!("{base} {orient}")
+        }
+        _ => base,
+    };
+    sanitize_css_page_value(&combined)
+}
+
+pub(crate) fn extract_page_margin_from_metadata(metadata: &Metadata) -> Option<String> {
+    for key in ["margins", "margin"] {
+        let Some(value) = metadata.values.get(key) else {
+            continue;
+        };
+        if let Some(s) = value.as_str()
+            && let Some(clean) = sanitize_css_page_value(s)
+        {
+            return Some(clean);
+        }
+        if let Some(obj) = value.as_object() {
+            let pick = |side: &str, fallback: &str| -> Option<String> {
+                match obj.get(side) {
+                    Some(v) => v.as_str().and_then(sanitize_css_page_value),
+                    None => Some(fallback.to_owned()),
+                }
+            };
+            let has_any = ["top", "right", "bottom", "left"]
+                .iter()
+                .any(|side| obj.contains_key(*side));
+            if has_any
+                && let (Some(t), Some(r), Some(b), Some(l)) = (
+                    pick("top", "18mm"),
+                    pick("right", "16mm"),
+                    pick("bottom", "18mm"),
+                    pick("left", "16mm"),
+                )
+            {
+                let combined = format!("{t} {r} {b} {l}");
+                return sanitize_css_page_value(&combined);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn extract_writing_mode_from_metadata(metadata: &Metadata) -> Option<WritingMode> {
+    let raw = extract_string_from_metadata(
+        metadata,
+        &[
+            "writing_mode",
+            "writing-mode",
+            "direction",
+            "text_direction",
+        ],
+    )?;
+    match raw.to_ascii_lowercase().as_str() {
+        "vertical" | "vertical-rl" | "tategaki" | "rl" | "tb-rl" => Some(WritingMode::Vertical),
+        "horizontal" | "horizontal-tb" | "yokogaki" | "lr" | "lr-tb" => {
+            Some(WritingMode::Horizontal)
+        }
+        _ => None,
+    }
+}
+
+impl StandaloneOptions {
+    /// Build [`StandaloneOptions`] initialized from front matter [`Metadata`].
+    pub fn from_metadata(metadata: &Metadata) -> Self {
+        let mut options = Self::default();
+        options.apply_metadata(metadata);
+        options
+    }
+
+    /// Populate unset or default fields from document front matter [`Metadata`].
+    ///
+    /// Explicit values already set on `self` take precedence over front matter.
+    pub fn apply_metadata(&mut self, metadata: &Metadata) {
+        if self.title.is_none() {
+            self.title = extract_string_from_metadata(metadata, &["title"]);
+        }
+        if self.lang.is_none() {
+            self.lang = extract_string_from_metadata(metadata, &["lang"]);
+        }
+        if self.page_size.is_none() {
+            self.page_size = extract_page_size_from_metadata(metadata);
+        }
+        if self.page_margin.is_none() {
+            self.page_margin = extract_page_margin_from_metadata(metadata);
+        }
+        if self.writing_mode == WritingMode::Horizontal
+            && let Some(mode) = extract_writing_mode_from_metadata(metadata)
+        {
+            self.writing_mode = mode;
         }
     }
 }

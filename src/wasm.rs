@@ -559,6 +559,109 @@ mod bindings {
                 preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
         }
+
+        /// Return structured capability metadata for a fence info string, or `undefined` if unknown.
+        #[wasm_bindgen]
+        pub fn fence_capabilities_json(info: &str) -> Option<String> {
+            let caps = crate::fence_capabilities(info)?;
+            serde_json::to_string(&caps).ok()
+        }
+
+        /// Render a recognized built-in fence into structured blocks JSON, optionally using theme YAML.
+        #[wasm_bindgen]
+        pub fn render_fence_blocks_json(
+            source: &str,
+            info: &str,
+            theme_yaml: Option<String>,
+        ) -> Result<Option<String>, JsError> {
+            let rendered = match theme_yaml {
+                Some(yaml) => {
+                    let theme = Theme::from_yaml(&yaml)
+                        .map_err(|error| JsError::new(&error.to_string()))?;
+                    crate::render_fence_blocks_with_theme(source, info, &theme)
+                }
+                None => crate::render_fence_blocks(source, info),
+            };
+            match rendered {
+                None => Ok(None),
+                Some(Ok(doc)) => serde_json::to_string(&doc)
+                    .map(Some)
+                    .map_err(|error| JsError::new(&error.to_string())),
+                Some(Err(err)) => Err(JsError::new(&err.to_string())),
+            }
+        }
+
+        /// Detect the most appropriate lint profile name from source content and optional file path.
+        #[wasm_bindgen]
+        pub fn detect_lint_profile(source: &str, file_path: Option<String>) -> Option<String> {
+            crate::LintProfile::detect(source, file_path.as_deref())
+                .map(|profile| profile.as_str().to_owned())
+        }
+
+        /// Extract structured CriticMarkup changes from the selected document edition as JSON.
+        #[wasm_bindgen]
+        pub fn extract_critic_markup_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let changes = crate::extract_critic_markup(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&changes).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Return the block-level source map JSON for the selected document edition.
+        #[wasm_bindgen]
+        pub fn source_map_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let map = crate::source_map(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&map).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Export a soraneMark document as a pure-Rust Typst (`.typ`) source string.
+        #[wasm_bindgen]
+        pub fn export_typst(
+            source: &str,
+            options_json: Option<String>,
+            typst_options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let typst_options = match typst_options_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => crate::TypstExportOptions::default(),
+            };
+            crate::export_typst(source, &options(options_json)?, &typst_options)
+                .map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Build a W3C / Vivliostyle Web Publication Manifest (`publication.json`) as JSON.
+        #[wasm_bindgen]
+        pub fn generate_webpub_manifest_json(
+            config_json: &str,
+            entries_json: &str,
+            resources_json: &str,
+        ) -> Result<String, JsError> {
+            let config: crate::PublicationConfig = serde_json::from_str(config_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let entries: Vec<crate::PublicationEntry> = serde_json::from_str(entries_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let resources: Vec<String> = serde_json::from_str(resources_json)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            let manifest = crate::generate_webpub_manifest(&config, &entries, &resources);
+            serde_json::to_string(&manifest).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Return the Draft 2020-12 JSON Schema for `config`, `options`, or `lint`.
+        #[wasm_bindgen]
+        pub fn json_schema_json(target: &str) -> Result<String, JsError> {
+            let schema_target = crate::SchemaTarget::from_name(target)
+                .ok_or_else(|| JsError::new(&format!("unknown schema target {target}")))?;
+            let schema = crate::json_schema(schema_target);
+            serde_json::to_string(&schema).map_err(|error| JsError::new(&error.to_string()))
+        }
     }
 
     /// Render a single fence as HTML, or return no result for an unknown language.

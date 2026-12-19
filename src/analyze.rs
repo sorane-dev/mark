@@ -173,6 +173,10 @@ impl<'a> LineIndex<'a> {
         (idx + 1, column)
     }
 
+    pub(crate) fn source(&self) -> &'a str {
+        self.source
+    }
+
     pub(crate) fn span_of(&self, start: usize, end: usize) -> TextSpan {
         let start = self.source.floor_char_boundary(start);
         let end = self.source.floor_char_boundary(end.max(start));
@@ -221,6 +225,260 @@ pub(crate) struct AnalysisContext<'a> {
 /// ```
 pub fn analyze(source: &str, options: &RenderOptions) -> Result<DocumentAnalysis, MetadataError> {
     analyze_internal(source, options).map(|ctx| ctx.analysis)
+}
+
+/// Classification of a top-level Markdown block in [`DocumentSourceMap`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceBlockKind {
+    Heading,
+    Paragraph,
+    List,
+    Table,
+    BlockQuote,
+    CodeBlock,
+    Fence,
+    Rule,
+    FootnoteDefinition,
+    Html,
+    PageBreak,
+}
+
+/// One top-level block mapped back to its original UTF-8 byte/line/column span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceBlock {
+    pub index: usize,
+    pub kind: SourceBlockKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub span: TextSpan,
+}
+
+/// Block-level source map linking top-level parsed blocks to original source positions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentSourceMap {
+    pub blocks: Vec<SourceBlock>,
+    pub body_spans: Vec<crate::SourceSpan>,
+}
+
+/// Build a block-level source map for the selected edition of `source`.
+pub fn source_map(
+    source: &str,
+    options: &RenderOptions,
+) -> Result<DocumentSourceMap, MetadataError> {
+    let line_index = LineIndex::new(source);
+    let prepared_source = PreparedSource::prepare(source, options)?;
+    let normalized_source = prepared_source.normalize();
+    let doc = match PreparedDocument::build(
+        &normalized_source,
+        prepared_source.metadata.as_ref(),
+        &prepared_source.review,
+        options,
+        true,
+        |_| None,
+    ) {
+        PreparedOutcome::Ready(doc) => doc,
+        PreparedOutcome::ReviewSourceFallback { .. } => {
+            drop(normalized_source);
+            let PreparedSource { body, .. } = prepared_source;
+            return Ok(DocumentSourceMap {
+                blocks: Vec::new(),
+                body_spans: body.spans,
+            });
+        }
+    };
+
+    let events = &doc.events;
+    let mut blocks = Vec::new();
+    let mut depth = 0usize;
+    let mut open_block: Option<(SourceBlockKind, Option<String>, usize)> = None;
+    let mut idx = 0usize;
+
+    while idx < events.len() {
+        let (event, range) = &events[idx];
+        if depth == 0 {
+            match event {
+                Event::Start(Tag::CodeBlock(kind)) => {
+                    let end_idx = find_matching_code_block(events, idx + 1);
+                    let block_end = events[end_idx].1.end;
+                    let (block_kind, label) = match kind {
+                        CodeBlockKind::Fenced(info) => {
+                            let lang = fence::fence_info(info)
+                                .map(|(l, _)| l)
+                                .or_else(|| info.split_whitespace().next())
+                                .filter(|l| !l.is_empty())
+                                .map(str::to_owned);
+                            if fence::fence_capabilities(info).is_some() {
+                                (SourceBlockKind::Fence, lang)
+                            } else {
+                                (SourceBlockKind::CodeBlock, lang)
+                            }
+                        }
+                        CodeBlockKind::Indented => (SourceBlockKind::CodeBlock, None),
+                    };
+                    let span =
+                        map_range(&normalized_source, &(range.start..block_end), &line_index);
+                    blocks.push(SourceBlock {
+                        index: blocks.len(),
+                        kind: block_kind,
+                        label,
+                        span,
+                    });
+                    idx = end_idx + 1;
+                    continue;
+                }
+                Event::Start(Tag::HtmlBlock) => {
+                    let end_idx = find_matching_end(
+                        events,
+                        idx + 1,
+                        |e| matches!(e, Event::Start(Tag::HtmlBlock)),
+                        |e| matches!(e, Event::End(TagEnd::HtmlBlock)),
+                    );
+                    let block_end = events[end_idx].1.end;
+                    let mut raw = String::new();
+                    for (inner, _) in &events[idx + 1..end_idx] {
+                        if let Event::Html(h) = inner {
+                            raw.push_str(h);
+                        }
+                    }
+                    let kind = if raw.contains("sorane-pagebreak") {
+                        Some(SourceBlockKind::PageBreak)
+                    } else if raw.contains("<!--sorane-layout-->") {
+                        normalized_source
+                            .normalized
+                            .layout_marker(range.start)
+                            .and_then(|marker| match &marker.kind {
+                                myst::LayoutMarkerKind::Html(tag)
+                                    if tag.contains("sorane-pagebreak") =>
+                                {
+                                    Some(SourceBlockKind::PageBreak)
+                                }
+                                _ => None,
+                            })
+                    } else if raw.trim_start().starts_with("<!--sorane-layout") {
+                        None
+                    } else {
+                        Some(SourceBlockKind::Html)
+                    };
+                    if let Some(kind) = kind {
+                        let span =
+                            map_range(&normalized_source, &(range.start..block_end), &line_index);
+                        blocks.push(SourceBlock {
+                            index: blocks.len(),
+                            kind,
+                            label: None,
+                            span,
+                        });
+                    }
+                    idx = end_idx + 1;
+                    continue;
+                }
+                Event::Rule => {
+                    blocks.push(SourceBlock {
+                        index: blocks.len(),
+                        kind: SourceBlockKind::Rule,
+                        label: None,
+                        span: map_range(&normalized_source, range, &line_index),
+                    });
+                    idx += 1;
+                    continue;
+                }
+                Event::Html(raw) => {
+                    let kind = if raw.contains("sorane-pagebreak") {
+                        Some(SourceBlockKind::PageBreak)
+                    } else if raw.contains("<!--sorane-layout-->") {
+                        normalized_source
+                            .normalized
+                            .layout_marker(range.start)
+                            .and_then(|marker| match &marker.kind {
+                                myst::LayoutMarkerKind::Html(tag)
+                                    if tag.contains("sorane-pagebreak") =>
+                                {
+                                    Some(SourceBlockKind::PageBreak)
+                                }
+                                _ => None,
+                            })
+                    } else if raw.trim_start().starts_with("<!--sorane-layout") {
+                        None
+                    } else {
+                        Some(SourceBlockKind::Html)
+                    };
+                    if let Some(kind) = kind {
+                        blocks.push(SourceBlock {
+                            index: blocks.len(),
+                            kind,
+                            label: None,
+                            span: map_range(&normalized_source, range, &line_index),
+                        });
+                    }
+                    idx += 1;
+                    continue;
+                }
+                Event::Start(tag) => {
+                    let (kind, label) = match tag {
+                        Tag::Heading { .. } => {
+                            let label = doc.heading_at(range.start).map(|h| h.text.clone());
+                            (SourceBlockKind::Heading, label)
+                        }
+                        Tag::Paragraph => (SourceBlockKind::Paragraph, None),
+                        Tag::List(_) => (SourceBlockKind::List, None),
+                        Tag::Table(_) => (SourceBlockKind::Table, None),
+                        Tag::BlockQuote(_) => (SourceBlockKind::BlockQuote, None),
+                        Tag::FootnoteDefinition(label) => {
+                            (SourceBlockKind::FootnoteDefinition, Some(label.to_string()))
+                        }
+                        _ => (SourceBlockKind::Paragraph, None),
+                    };
+                    open_block = Some((kind, label, range.start));
+                    depth = 1;
+                    idx += 1;
+                    continue;
+                }
+                _ => {
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
+
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => {
+                depth -= 1;
+                if depth == 0
+                    && let Some((kind, label, start_off)) = open_block.take()
+                {
+                    let span = map_range(&normalized_source, &(start_off..range.end), &line_index);
+                    blocks.push(SourceBlock {
+                        index: blocks.len(),
+                        kind,
+                        label,
+                        span,
+                    });
+                }
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+
+    if let Some((kind, label, start_off)) = open_block.take() {
+        let eof_end = events.last().map_or(start_off, |(_, r)| r.end);
+        let span = map_range(&normalized_source, &(start_off..eof_end), &line_index);
+        blocks.push(SourceBlock {
+            index: blocks.len(),
+            kind,
+            label,
+            span,
+        });
+    }
+
+    drop(normalized_source);
+    let PreparedSource { body, .. } = prepared_source;
+    Ok(DocumentSourceMap {
+        blocks,
+        body_spans: body.spans,
+    })
 }
 
 pub(crate) fn analyze_internal<'a>(

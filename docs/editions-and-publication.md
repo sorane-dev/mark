@@ -74,6 +74,8 @@ must apply the same selection themselves.
 - **Includes (`:::include PATH`, `{{include:PATH}}`)**: embed reusable Markdown snippets loaded via `RenderOptions.includes`, CLI `--include-dir`, or `include_dir` in `sorane-mark.toml` (front matter in included files is stripped and nesting/cycles are bounded). Workspace linting (`lint_workspace`) validates cross-file include resolution and emits `circular-include` on dependency cycles.
 - **Policy catalogs and executive sheets**: define items in `policy` / `policy-list` fences, cite them with `@policy:ID` or `policy-refs` fences across one document or an entire workspace (`duplicate-policy-id`, `unresolved-policy-ref`), and lay out 2D grids with `sheet` / `overview-sheet` / `policy-sheet`, plus visual `era-timeline` and `annotated-image` fences.
 - **Named `[profiles.<name>]` in `sorane-mark.toml`**: declare per-edition overrides for `options`, `lint`, `theme`, `standalone`, `cache_dir`, `include_dir`, `vars_files`, `[chunks]`, and `[llms]`, and activate via `ProjectConfig::resolve_profile` or `--profile NAME`.
+- **Authoring container preservation (`EditionContainerMode::PreserveAuthoring`)**: set `RenderOptions::edition_containers` (or `edition_containers: "preserve-authoring"` in JSON/`sorane-mark.toml`) to retain visible edition container fences (`:::internal-only`, `:::redacted`, `:::answer`, `:::instructor-only`) for downstream authoring pipelines such as `soraneDocs`, while still omitting or redacting hidden containers.
+- **Host-agnostic asset loading (`AssetResolver`, `FsAssetResolver`, `discover_project_config`)**: resolve front matter `vars_file` / `vars_files` and recursive `:::include` / `{{include:...}}` snippets purely via `resolve_document_assets(source, &resolver)` (with `is_safe_relative_asset_path` normalization and traversal checks) or the confined native `FsAssetResolver` (symlink-escape guard and 2 MiB file cap). Use `discover_project_config(start_dir)` to find the nearest `sorane-mark.toml` stopping at `.git`, home, temp, or Unix UID boundaries.
 
 ### Tracked changes and comments
 
@@ -106,7 +108,12 @@ sorane-preview --options tests/fixtures/review-options.json --watch tests/fixtur
 Use `accept` or `reject` for publishing and indexing. Mark applies audience
 restrictions before selecting revisions and checks the resulting Markdown
 again for newly exposed restrictions. Only the selected text contributes to
-headings, citations, diagrams and search results.
+headings, citations, diagrams and search results. Hosts such as `soraneDocs`
+can also call `extract_critic_markup(source, &options)` (Wasm
+`extract_critic_markup_json`) to retrieve structured `CriticChange` records
+(kind, optional author, `TextSpan`, `old_text`, `new_text`, and nested
+`children`) from the selected edition without exposing changes inside hidden
+blocks.
 
 **Review output includes earlier text, authors and comments.** In this mode
 `select_body` returns the visible manuscript with its CriticMarkup intact.
@@ -126,6 +133,11 @@ fence bodies. Unknown keys and escaped placeholders stay literal. Values
 are inserted once as Markdown or fence source. Mark checks public-content
 restrictions again after expansion. Substituted bytes have no source span.
 An expansion that inserts more than 1 MiB produces an error.
+
+When calling `resolve_markdown` with `include_front_matter: true`, set
+`ResolveOptions::expand_front_matter_vars = true` to also expand
+`{{vars.*}}` placeholders in front matter fields (such as `title`) while
+leaving the top-level YAML `vars:` or TOML `[vars]` definition block intact.
 
 ## Heading IDs
 

@@ -167,3 +167,72 @@ fn lookup<'a>(vars: &'a Value, key: &str) -> Option<Cow<'a, str>> {
         _ => None,
     }
 }
+
+/// Expand `{{vars.*}}` / `{{key}}` placeholders inside front matter text while leaving
+/// top-level YAML `vars:` / TOML `[vars]` definition blocks untouched.
+pub(crate) fn expand_front_matter_text(
+    fm: &str,
+    metadata: Option<&Metadata>,
+    host_vars: &BTreeMap<String, Value>,
+) -> String {
+    if !fm.contains("{{") {
+        return fm.to_owned();
+    }
+    let fm_vars = metadata
+        .and_then(|m| m.values.get("vars"))
+        .filter(|vars| vars.is_object());
+    let Some(vars) = merge_vars(host_vars, fm_vars) else {
+        return fm.to_owned();
+    };
+    let is_toml = fm
+        .strip_prefix('\u{feff}')
+        .unwrap_or(fm)
+        .trim_start()
+        .starts_with("+++");
+    let mut out = String::with_capacity(fm.len());
+    let mut in_vars_section = false;
+    for line in fm.split_inclusive('\n') {
+        let stripped = line.trim_end_matches(['\r', '\n']);
+        let trimmed = stripped.trim();
+        if is_toml {
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                let header = trimmed[1..trimmed.len() - 1].trim();
+                in_vars_section = header == "vars" || header.starts_with("vars.");
+                out.push_str(line);
+                continue;
+            }
+        } else if !stripped.is_empty()
+            && !stripped.starts_with([' ', '\t', '#'])
+            && trimmed != "---"
+            && trimmed != "..."
+        {
+            in_vars_section = trimmed == "vars:"
+                || trimmed
+                    .strip_prefix("vars")
+                    .is_some_and(|r| r.trim_start().starts_with(':'));
+            if in_vars_section {
+                out.push_str(line);
+                continue;
+            }
+        }
+        if in_vars_section || !line.contains("{{") {
+            out.push_str(line);
+            continue;
+        }
+        let mut cursor = 0usize;
+        for caps in PLACEHOLDER.captures_iter(line) {
+            let whole = caps.get(0).expect("whole placeholder");
+            if caps[1].contains(':') || escaped(line, whole.start()) {
+                continue;
+            }
+            let Some(val) = lookup(&vars, &caps[1]) else {
+                continue;
+            };
+            out.push_str(&line[cursor..whole.start()]);
+            out.push_str(&val);
+            cursor = whole.end();
+        }
+        out.push_str(&line[cursor..]);
+    }
+    out
+}

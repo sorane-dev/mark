@@ -264,6 +264,24 @@
             "error"
           ]
         },
+        "unresolved-variable": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "unresolved-clause-ref": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
         "skill-missing-front-matter": {
           "type": "string",
           "enum": [

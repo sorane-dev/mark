@@ -6,8 +6,9 @@
 mod critic;
 mod vars;
 
-pub use critic::CriticMarkup;
 pub(crate) use critic::Review;
+pub use critic::{CriticChange, CriticChangeKind, CriticMarkup, extract_critic_markup};
+pub(crate) use vars::expand_front_matter_text;
 
 use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
@@ -31,6 +32,19 @@ pub enum Audience {
 pub enum ManualProfile {
     Student,
     Instructor,
+}
+
+/// How visible edition containers (`:::internal-only`, `:::redacted`, `:::answer`, `:::instructor-only`)
+/// are emitted by [`select_body`] and [`crate::resolve_markdown`].
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum EditionContainerMode {
+    /// Unwrap visible edition containers to their inner body (default).
+    #[default]
+    Unwrap,
+    /// Preserve visible edition container fences for downstream authoring pipelines (e.g. `soraneDocs`).
+    /// Hidden containers (e.g. `:::internal-only` under `External`) are still omitted/redacted.
+    PreserveAuthoring,
 }
 
 /// A verbatim run of bytes in the selected Markdown and the input file.
@@ -120,6 +134,7 @@ struct Edition<'a> {
     profile: Option<ManualProfile>,
     targets: &'a [String],
     preserve_speaker_notes: bool,
+    edition_containers: EditionContainerMode,
     slides: bool,
     format: MetadataFormat,
     start: usize,
@@ -169,6 +184,7 @@ impl<'a> Edition<'a> {
             profile,
             targets,
             preserve_speaker_notes: options.preserve_speaker_notes,
+            edition_containers: options.edition_containers,
             slides,
             format: metadata.map_or(MetadataFormat::Yaml, |m| m.format),
             start,
@@ -469,7 +485,13 @@ impl Edition<'_> {
             "redacted" if self.external(at)? => Replace(MASK),
             "instructor-only" if self.student(at)? => Replace(""),
             "answer" if self.student(at)? => Replace(r"\[ 解答欄 \]"),
-            "internal-only" | "redacted" | "answer" | "instructor-only" => Unwrap,
+            "internal-only" | "redacted" | "answer" | "instructor-only" => {
+                if self.edition_containers == EditionContainerMode::PreserveAuthoring {
+                    Keep
+                } else {
+                    Unwrap
+                }
+            }
             // A nested admonition's terminator must not close a private section.
             _ if nested => Keep,
             _ => return Ok(None),

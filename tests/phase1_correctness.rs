@@ -497,6 +497,7 @@ fn resolve_markdown_preserves_crlf_front_matter_blank_line() {
         &sorane_mark::ResolveOptions {
             include_front_matter: true,
             normalize_blank_lines: true,
+            ..sorane_mark::ResolveOptions::default()
         },
     )
     .unwrap();

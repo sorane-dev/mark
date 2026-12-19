@@ -69,6 +69,7 @@ fuzz_target!(|data: &[u8]| {
         &ResolveOptions {
             include_front_matter: true,
             normalize_blank_lines: false,
+            ..Default::default()
         },
     );
     let _ = parse_metadata(source, MetadataFormat::Yaml);

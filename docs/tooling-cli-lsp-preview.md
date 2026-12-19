@@ -197,6 +197,24 @@ non-zero on remaining error-level issues (and on warnings when `--deny-warnings`
 `check_fences`, or add `custom_secret_patterns`. Passing `--lint-profile NAME`
 activates a built-in domain preset; explicit `[lint.rules]` entries always override preset defaults.
 
+- **Front matter page-setup mapping**: `StandaloneOptions::from_metadata(&metadata)`,
+  `StandaloneOptions::apply_metadata(&metadata)`, and
+  `PublicationConfig::apply_metadata(&metadata)` populate unset page-setup
+  fields (`title`, `author`, `lang`, `size`/`paper`/`page` + `orientation`,
+  `margin`/`margins`, `writing_mode`) with strict CSS value sanitization.
+- **Host integration APIs (structured fences, capabilities, source maps, Wasm parity)**:
+  Query `fence_capabilities(info)` / `is_registered_fence_language(lang)` for
+  registry metadata (`FenceCapabilities`, `FenceOutputKind`), render built-in
+  fences directly to typed blocks via `render_fence_blocks` /
+  `render_fence_blocks_with_theme` (`FenceBlockDocument`, `FenceBlock`), map
+  top-level blocks back to original UTF-8 coordinates with `source_map`, and
+  auto-detect lint presets via `LintProfile::detect(source, file_path)`.
+  Corresponding `wasm_bindgen` exports (`fence_capabilities_json`,
+  `render_fence_blocks_json`, `detect_lint_profile`,
+  `extract_critic_markup_json`, `source_map_json`, `export_typst`,
+  `generate_webpub_manifest_json`, `json_schema_json`) are available under the
+  `wasm` feature.
+
 ### Preset domain lint profiles (`LintProfile`)
 
 | Profile (aliases) | Target domain | Rules added or escalated |
@@ -230,6 +248,8 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
 | `unresolved-policy-ref` | `error` | `@policy:ID` links and `policy-refs` entries with no matching policy definition |
 | `unresolved-include` | `warning` | `:::include` / `{{include:...}}` paths missing from host includes and workspace files |
 | `circular-include` | `error` | Cyclic include chains across workspace Markdown files |
+| `unresolved-variable` | `off` (opt-in) | Unresolved `{{vars.*}}` / `{{key}}` placeholders remaining in prose after expansion |
+| `unresolved-clause-ref` | `off` (opt-in) | `第N条` / `Article N` references lacking a matching clause definition when definitions exist |
 
 
 ## Semantic specification tooling (IR, graph, FEEL, diff, law XML)

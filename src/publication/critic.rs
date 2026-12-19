@@ -394,3 +394,91 @@ pub(super) fn compose(parent: &[SourceSpan], edits: Vec<SourceSpan>) -> Vec<Sour
     }
     spans
 }
+
+/// Kind of CriticMarkup tracked change or annotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CriticChangeKind {
+    Insertion,
+    Deletion,
+    Substitution,
+    Comment,
+    Highlight,
+}
+
+/// A structured CriticMarkup change extracted with original source coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CriticChange {
+    pub kind: CriticChangeKind,
+    pub author: Option<String>,
+    pub span: crate::TextSpan,
+    pub old_text: Option<String>,
+    pub new_text: Option<String>,
+    pub children: Vec<CriticChange>,
+}
+
+/// Extract structured CriticMarkup changes from the selected edition of `source`.
+///
+/// Hidden edition blocks (e.g. `:::internal-only` under `External`) are filtered before
+/// extracting revisions so private tracked changes are never exposed.
+pub fn extract_critic_markup(
+    source: &str,
+    options: &crate::RenderOptions,
+) -> Result<Vec<CriticChange>, MetadataError> {
+    let mut preserve = options.clone();
+    preserve.critic_markup = CriticMarkup::Preserve;
+    let (metadata, body, _) = super::prepare(source, &preserve, false)?;
+    let format = metadata.map_or(MetadataFormat::Yaml, |m| m.format);
+    let raw_changes = changes(&body, format)?;
+    let line_index = crate::analyze::LineIndex::new(source);
+    Ok(raw_changes
+        .iter()
+        .map(|c| build_critic_change(c, &body, &line_index))
+        .collect())
+}
+
+fn build_critic_change(
+    change: &Change,
+    body: &SelectedBody<'_>,
+    line_index: &crate::analyze::LineIndex<'_>,
+) -> CriticChange {
+    let text = body.text.as_ref();
+    let kind = match change.close {
+        "++}" => CriticChangeKind::Insertion,
+        "--}" => CriticChangeKind::Deletion,
+        "~~}" => CriticChangeKind::Substitution,
+        "<<}" => CriticChangeKind::Comment,
+        _ => CriticChangeKind::Highlight,
+    };
+    let (author_range, content_range) = change.content(text);
+    let author = author_range.map(|r| text[r].trim().to_owned());
+    let (old_text, new_text) = match kind {
+        CriticChangeKind::Insertion | CriticChangeKind::Comment | CriticChangeKind::Highlight => {
+            (None, Some(text[content_range].to_owned()))
+        }
+        CriticChangeKind::Deletion => (Some(text[content_range].to_owned()), None),
+        CriticChangeKind::Substitution => {
+            let split = change.split.unwrap_or(content_range.end);
+            (
+                Some(text[content_range.start..split].to_owned()),
+                Some(text[(split + 2).min(content_range.end)..content_range.end].to_owned()),
+            )
+        }
+    };
+    let orig_start = body.original(change.start);
+    let orig_end = body.original_end(change.start, change.end);
+    let span = line_index.span_of(orig_start, orig_end);
+    let children = change
+        .children
+        .iter()
+        .map(|child| build_critic_change(child, body, line_index))
+        .collect();
+    CriticChange {
+        kind,
+        author,
+        span,
+        old_text,
+        new_text,
+        children,
+    }
+}

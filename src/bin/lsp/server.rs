@@ -717,6 +717,7 @@ impl Server {
             emit_source_lines: Option<bool>,
             footnotes: Option<sorane_mark::FootnoteMode>,
             sectionize: Option<bool>,
+            edition_containers: Option<sorane_mark::EditionContainerMode>,
         }
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
@@ -788,6 +789,9 @@ impl Server {
                     }
                     if let Some(sectionize) = patch.sectionize {
                         self.render_options.sectionize = sectionize;
+                    }
+                    if let Some(edition_containers) = patch.edition_containers {
+                        self.render_options.edition_containers = edition_containers;
                     }
                 }
                 if let Some(lint_patch) = settings.lint {
