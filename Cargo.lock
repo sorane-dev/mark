@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-mark"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "abnf",
  "base64 0.23.1",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-typeset"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "cssparser",

@@ -2,7 +2,7 @@
   "name": "sorane-mark",
   "displayName": "soraneMark",
   "description": "Language server, semantic tokens, live scroll-synced preview, edition switching, and TextMate syntax injection for soraneMark Markdown.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "sorane-dev",
   "license": "MIT OR Apache-2.0",
   "repository": {
