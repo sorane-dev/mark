@@ -157,7 +157,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 | `{#fig:id}` / `{#tbl:id}` / `{#eq:id}` / `{#sec:id}` + `@fig:id` 等 | `<a class="sorane-xref" href="#...">`（`sectionize: true` 時） | `target-counter(attr(href url), page)` | `Supported` |
 | `[@key]`, `{{cite:...}}`, 型付き参照 `[[req:...]]`, Obsidian `[[...]]` / `![[...]]`, `[[term:...]]` | アンカーリンク・引用リスト整形 | 相互参照・文献リスト | `Supported` |
 | 段落属性 `{#id align=left\|center\|right\|justify\|both\|distribute}`（`text-align=` 含む） | `<p id="..." class="sorane-align-...">`（`{{seq:...}}` 段落は既存の `align="..."` 互換維持） | `id` 属性と `text-align` / `text-align-last` | `Supported` |
-| `::: bibliography <locale>` | 現状引数なし配置のみ | ロケール指定付き参考文献 | `Gap (Phase 1)` |
+| `::: bibliography <locale>` | `<ol class="bibliography ..." lang="..." data-locale="...">`（BCP 47 / Word LCID `1041`→`ja-JP` 等対応） | ロケール指定付き参考文献 | `Supported` |
 
 ### コンテナ・コールアウト・エディション・表・メディア
 
@@ -169,7 +169,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 | 定義リスト（`<dl><dt><dd>`）、MyST ディレクティブ | 標準 HTML 要素出力 | Block / `break-after: avoid`（`<dt>`） | `Supported` |
 | GFM テーブル + `<!-- colspan:N -->` + `<!-- vmerge:start/continue -->` + `<!-- nested-table -->` | `<table>` + `colspan`/`rowspan` + ネスト表 | `display: table`, `thead { display: table-header-group; }`, `tr { break-inside: avoid; }` | `Supported` |
 | 数式（`$...$`, `$$...$$`） / 図表 `svg` フェンス | MathML / `<figure class="diagram diagram--svg"><img src="data:image/svg+xml;base64,..."></figure>` | `krilla-svg` によるベクター埋め込み | `Supported` |
-| セキュリティブロック（`:::finding-summary`, `:::ioc`, `:::timeline`, `finding`/`vuln`） | 現状未解釈 | 表・タイムラインブロック組版 | `Gap (Phase 1)` |
+| セキュリティブロック（`:::finding-summary`, `:::ioc`, `:::timeline`） | `<section class="sorane-finding-summary\|sorane-ioc\|sorane-timeline">` + IoC 表・時系列リスト（AI 出力時は平文ラベル整形） | `break-inside: avoid`・表/リスト組版 | `Supported` |
 
 ### インライン装飾・生 HTML タグ
 
@@ -192,25 +192,24 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 - `tests/fixtures/typesetting/manifest.json`: 各フィクスチャの `RenderOptions` / `StandaloneOptions`、必須 HTML / CSS アサーション、および `tracked_gaps` を保持する機械可読マニフェスト。
 - `01-horizontal-book.md`: 横書き技術書（表紙・目次・相互参照・文献・複数段落脚注・テーブル結合・名前付きページ・コールアウト・タブ・段組み・カード・要件ブロック・数式・SVG・コードブロック）。
 - `02-vertical-ja-book.md`: 縦書き日本語書籍（ルビ 3 記法・傍点・縦中横・IVS `U+E0100`/`U+E0101`・禁則/約物ストレス文・脚注・左右改ページ・横書きアイランド）。
-- `03-soranedocs-compat.md`: 現行 `sorane-mark` で互換達成済みの `soraneDocs` 記法群（`HeadingIds::Docs`、`x-ibis-blocks`、`vars`、`sist02`、段組み/柱/透かし/機密区分/見開き設定、`::: section` 動的 `@page`、コールアウト、`::: pagebreak`、単独 `::: columnbreak`、段落属性 `{#id align=...}`、文末注 `[^en-*]` 分離、`[...]{.emphasis}`、`::: bibliography`、インライン装飾、CriticMarkup、`<kbd>`、定義リスト、表結合）。
-- `04-soranedocs-gaps.md`: Phase 1 以降で解消すべき残存 `soraneDocs` 記法群（Tier 3 セキュリティブロック `:::finding-summary`、`:::ioc`、`:::timeline`）。
+- `03-soranedocs-compat.md`: 現行 `sorane-mark` で互換達成済みの `soraneDocs` 記法群（`HeadingIds::Docs`、`x-ibis-blocks`、`vars`、`sist02`、段組み/柱/透かし/機密区分/見開き設定、`::: section` 動的 `@page`、コールアウト、`::: pagebreak`、単独 `::: columnbreak`、段落属性 `{#id align=...}`、文末注 `[^en-*]` 分離、`[...]{.emphasis}`、セキュリティブロック `:::finding-summary` / `:::ioc` / `:::timeline`、`::: bibliography <locale>`、インライン装飾、CriticMarkup、`<kbd>`、定義リスト、表結合）。
+- `04-soranedocs-gaps.md`: かつて追跡していた Tier 3 セキュリティブロック（`:::finding-summary`、`:::ioc`、`:::timeline`）の解消確認用回帰フィクスチャ。
 - `05-webpub-multi/`: 複数章（`01-ch1.md`, `02-ch2.md`, `03-colophon.md`）による Web Publication Manifest (`publication.json`) および `vivliostyle.config.js` 生成検証用。
 
-### 4 つの自動検証ゲート（Phase 0）
+### 5 つの自動検証ゲート（Phase 0–5）
 
 1. **バイト単位決定論ゲート**: 全フィクスチャ（`01`〜`03`）を 2 回レンダリングし、診断ゼロかつバイト列が完全一致することを検証する。
 2. **CSS サブセット静的検査ゲート**: `cssparser` を用いて生成済み `<style>` および `build_paged_media_css` 全組み合わせを走査し、構文エラー（`BadString` / `BadUrl` / 不正トークン）ゼロと、許可リスト逸脱プロパティゼロを検証する。
 3. **HTML/CSS 契約・日本語/IVS 保持ゲート**: マニフェスト定義の必須出力（`role="doc-*"`, `float: footnote`, `target-counter()`, `writing-mode: vertical-rl`, `text-combine-upright: all`, `text-emphasis`, `line-break: strict`, `hanging-punctuation: allow-end`）および IVS 文字（`葛\u{E0100}飾区`, `葛\u{E0101}城市`, `渡邉\u{E0100}`）の完全保持を検証する。
-4. **`soraneDocs` 互換 & ギャップ追跡ゲート**: `03-soranedocs-compat.md` の互換動作と、`04-soranedocs-gaps.md` の残存ギャップの明示的追跡を検証する。Phase 1a で Tier 1（4 件）および Tier 2（3 件）のギャップを解消し、`03` 側へ昇格済み。
-
-※ Phase 2 以降、`krilla` バックエンド実装と同時に「第 5 のゲート: PDF ラスタライズ画素差分ゴールデンテストおよび PDF 内テキスト抽出（縦書き CMap / IVS 含む）検証」を追加する。
+4. **`soraneDocs` 互換 & ギャップ追跡ゲート**: `03-soranedocs-compat.md` の互換動作と、`04-soranedocs-gaps.md` のセキュリティブロック解消（`tracked_gaps: []`）を検証する。
+5. **PDF テキスト抽出・IVS 復元・幾何監査ゲート（`crates/sorane-typeset/tests/phase12_audit_and_gate5.rs`）**: `hayro_syntax` を用いた Pure Rust PDF テキスト抽出により、縦書き `/ToUnicode` CMap・`/ActualText` 経由の IVS 復元、本文/図表の重なりゼロ・余白はみ出しゼロ・`.notdef` ゼロ、および `hayro` ラスタライズ検証を実施する。
 
 ## Phase 1〜5 ロードマップ要約
 
 | Phase | 目標 | 主な完了条件 |
 | --- | --- | --- |
 | **Phase 0（完了対象）** | 仕様凍結 & Conformance 基盤 | 本仕様書、`manifest.json`、フィクスチャ 01–05、`typesetting_conformance.rs` が全通過 |
-| **Phase 1** | Parse / Cascade / 論理 Box Tree + ギャップ解消 | `@page`/GCPM パーサ、論理軸正規化、`04-soranedocs-gaps.md` の主要ギャップ解消（Tier 1・2 完了） |
+| **Phase 1** | Parse / Cascade / 論理 Box Tree + ギャップ解消 | `@page`/GCPM パーサ、論理軸正規化、`04-soranedocs-gaps.md` の主要ギャップ解消（Tier 1・2・3 完了） |
 | **Phase 2** | 横書き Fragmentation MVP | Block/Inline/List/画像/SVG のページ分割、柱・ノンブル、`krilla` PDF/UA-1 出力（`01` 通過） |
 | **Phase 3** | 表分割・脚注・多パス収束 | `thead` 繰り返し、`float: footnote` 動的版面縮小、`target-counter()`/`leader()` 収束、局所 `taffy` 委譲 |
 | **Phase 4** | 縦書き・日本語組版コア | `vertical-rl`、UAX #50、`harfrust` 縦書きシェーピング、ルビ・縦中横・圏点・JLREQ 禁則・IVS（`02` 通過） |
@@ -227,4 +226,6 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 - **ページ跨ぎ装飾・サイズ制御・厳密な `avoid`（PR #61）**: `box-decoration-break`、横/縦書きコンテナフレームスタック、`width`/`max-width`/`margin: auto` 中央揃え、スナップショット＆リトライ方式の `break-inside: avoid`
 - **Pure Rust MathML 2D 組版（PR #62）**: `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<munder>`, `<mover>`, `<munderover>`, `<mtable>`, 伸縮ベクター括弧、大型演算子中央揃え、Plane-1 フォールバック
 - **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（PR #63）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
+- **リリース同梱・WASM サイズ予算・クロス OS `--auto-fonts`（PR #65）**: 配布アーカイブへの `sorane-typeset` 同梱、`@sorane/typeset` WASM サイズ予算ゲート、macOS/Windows フォント候補追加
+- **Gate 5 PDF テキスト抽出/IVS 復元監査・実文書ドッグフーディング修正・残存 `soraneDocs` ギャップ解消**: `taffy` Flex/Grid 内の置換画像・MathML サイズ計測＆重なり解消、`:::finding-summary` / `:::ioc` / `:::timeline` および `::: bibliography <locale>` 対応、Pure Rust `/ToUnicode`・`/ActualText` 抽出による Gate 5 検証スイート（`phase12_audit_and_gate5.rs`）追加
 

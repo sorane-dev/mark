@@ -369,7 +369,16 @@ pub(in crate::lsp) fn directive_hover_at(
             "**Table of contents (`:::toc`)**\n\nInserts a generated table of contents linked to document heading IDs (`depth=N` optional)."
         }
         "bibliography" => {
-            "**Bibliography placement (`:::bibliography`)**\n\nPlaces resolved citations at this position instead of the end of the document."
+            "**Bibliography placement (`:::bibliography [locale]`)**\n\nPlaces resolved citations at this position instead of the end of the document. Optional BCP 47 tag or Word LCID (e.g. `ja-JP`, `en-US`, `1041`) sets `lang` and `data-locale`."
+        }
+        "finding-summary" | "finding_summary" => {
+            "**Finding summary (`:::finding-summary`)**\n\nStructured security finding summary container (optional title)."
+        }
+        "ioc" => {
+            "**Indicators of Compromise (`:::ioc`)**\n\nRenders `key: value` indicator lines as a structured table (or freeform content otherwise)."
+        }
+        "timeline" => {
+            "**Security timeline (`:::timeline`)**\n\nRenders `- timestamp: event` bullet entries as a chronological `<ol>` timeline."
         }
         _ => return None,
     };

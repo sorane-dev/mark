@@ -747,6 +747,137 @@ impl Output {
                         lines = &rest[block_len..];
                         continue;
                     }
+                    "finding-summary" => {
+                        let title = parse_bracket_or_plain_title(argument)
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or("Finding Summary");
+                        let has_body = body.iter().any(|l| !l.text.trim().is_empty());
+                        let open_html = format!(
+                            "<section class=\"sorane-finding-summary\" data-sorane-block=\"finding-summary\">\n<header class=\"sorane-security-header\">{}</header>\n<div class=\"sorane-security-body\">\n",
+                            escape(title)
+                        );
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            Some(format!("[Finding Summary] {title}")),
+                        );
+                        if has_body {
+                            self.lines(body, prefix, depth + 1);
+                        } else {
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                "<p class=\"sorane-finding-summary-empty\">No findings recorded.</p>\n".to_owned(),
+                                Some("No findings recorded.".to_owned()),
+                            );
+                        }
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "ioc" => {
+                        let title = parse_bracket_or_plain_title(argument)
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or("Indicators of Compromise (IoC)");
+                        self.changed = true;
+                        if let Some(rows) = parse_ioc_rows(body) {
+                            let mut html = format!(
+                                "<section class=\"sorane-ioc\" data-sorane-block=\"ioc\">\n<header class=\"sorane-security-header\">{}</header>\n<table class=\"sorane-ioc-table\"><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>\n",
+                                escape(title)
+                            );
+                            let mut plain_lines = vec![format!("[IoC] {title}")];
+                            for (key, value) in rows {
+                                html.push_str(&format!(
+                                    "<tr><td>{}</td><td><code>{}</code></td></tr>\n",
+                                    escape(key),
+                                    escape(value)
+                                ));
+                                plain_lines.push(format!("- {key}: {value}"));
+                            }
+                            html.push_str("</tbody></table>\n</section>\n");
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                html,
+                                Some(plain_lines.join("\n")),
+                            );
+                        } else {
+                            let open_html = format!(
+                                "<section class=\"sorane-ioc\" data-sorane-block=\"ioc\">\n<header class=\"sorane-security-header\">{}</header>\n<div class=\"sorane-security-body\">\n",
+                                escape(title)
+                            );
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                open_html,
+                                Some(format!("[IoC] {title}")),
+                            );
+                            self.lines(body, prefix, depth + 1);
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n</section>\n".to_owned(),
+                                None,
+                            );
+                        }
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "timeline" => {
+                        let title = parse_bracket_or_plain_title(argument)
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or("Timeline");
+                        self.changed = true;
+                        if let Some(entries) = parse_timeline_entries(body) {
+                            let mut html = format!(
+                                "<section class=\"sorane-timeline\" data-sorane-block=\"timeline\">\n<header class=\"sorane-security-header\">{}</header>\n<ol class=\"sorane-timeline-list\">\n",
+                                escape(title)
+                            );
+                            let mut plain_lines = vec![format!("[Timeline] {title}")];
+                            for (when, event) in entries {
+                                html.push_str(&format!(
+                                    "<li class=\"sorane-timeline-item\"><time class=\"sorane-timeline-time\">{}</time> <span class=\"sorane-timeline-event\">{}</span></li>\n",
+                                    escape(when),
+                                    escape(event)
+                                ));
+                                plain_lines.push(format!("- {when}: {event}"));
+                            }
+                            html.push_str("</ol>\n</section>\n");
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                html,
+                                Some(plain_lines.join("\n")),
+                            );
+                        } else {
+                            let open_html = format!(
+                                "<section class=\"sorane-timeline\" data-sorane-block=\"timeline\">\n<header class=\"sorane-security-header\">{}</header>\n<div class=\"sorane-security-body\">\n",
+                                escape(title)
+                            );
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                open_html,
+                                Some(format!("[Timeline] {title}")),
+                            );
+                            self.lines(body, prefix, depth + 1);
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n</section>\n".to_owned(),
+                                None,
+                            );
+                        }
+                        lines = &rest[block_len..];
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -758,4 +889,51 @@ impl Output {
             lines = &rest[block_len..];
         }
     }
+}
+
+fn parse_ioc_rows<'a>(body: &'a [Line<'a>]) -> Option<Vec<(&'a str, &'a str)>> {
+    let mut rows = Vec::new();
+    for line in body {
+        let trimmed = line.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (key, val) = trimmed.split_once(':')?;
+        let key = key.trim();
+        let val = val.trim();
+        if key.is_empty()
+            || val.is_empty()
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.- ".contains(&b))
+        {
+            return None;
+        }
+        rows.push((key, val));
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn parse_timeline_entries<'a>(body: &'a [Line<'a>]) -> Option<Vec<(&'a str, &'a str)>> {
+    let mut entries = Vec::new();
+    for line in body {
+        let trimmed = line.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let item = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))?;
+        let (when, event) = item
+            .split_once(": ")
+            .or_else(|| item.split_once(" — "))
+            .or_else(|| item.split_once(" - "))?;
+        let when = when.trim();
+        let event = event.trim();
+        if when.is_empty() || event.is_empty() {
+            return None;
+        }
+        entries.push((when, event));
+    }
+    (!entries.is_empty()).then_some(entries)
 }

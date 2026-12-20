@@ -85,8 +85,39 @@ pub(crate) fn has_spanned_marker(events: &[crate::inline::SpannedEvent<'_>]) -> 
     })
 }
 
+pub(crate) fn parse_marker_locale(text: &str) -> Option<Option<&str>> {
+    let trimmed = text.trim();
+    if trimmed == "::: bibliography" {
+        return Some(None);
+    }
+    let rest = trimmed
+        .strip_prefix("::: bibliography")?
+        .strip_prefix(char::is_whitespace)?;
+    let locale = rest.trim();
+    if locale.is_empty()
+        || !locale
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(Some(locale))
+}
+
 pub(crate) fn is_marker(text: &str) -> bool {
-    matches!(text.trim(), "::: bibliography" | "::: bibliography 1041")
+    parse_marker_locale(text).is_some()
+}
+
+fn locale_to_bcp47(locale: &str) -> &str {
+    match locale {
+        "1041" => "ja-JP",
+        "1033" => "en-US",
+        "2052" => "zh-CN",
+        "1042" => "ko-KR",
+        "1031" => "de-DE",
+        "1036" => "fr-FR",
+        other => other,
+    }
 }
 
 pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)], academic: bool) {
@@ -110,14 +141,14 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
             Event::Start(Tag::Link { .. }) => link_depth += 1,
             Event::End(TagEnd::Link) => link_depth = link_depth.saturating_sub(1),
             Event::Text(text) if literal_depth == 0 => {
-                if is_marker(text)
+                if let Some(locale) = parse_marker_locale(text)
                     && matches!(output.last(), Some(Event::Start(Tag::Paragraph)))
                     && matches!(iter.peek(), Some(Event::End(TagEnd::Paragraph)))
                 {
                     output.pop();
                     iter.next();
                     if !printed {
-                        output.push(html(list_html(entries, academic)));
+                        output.push(html(list_html_with_locale(entries, academic, locale)));
                     }
                     printed = true;
                     continue;
@@ -174,19 +205,46 @@ pub(crate) fn resolve(events: &mut Vec<Event<'_>>, entries: &[(String, String)],
 }
 
 pub(crate) fn list_html(entries: &[(String, String)], academic: bool) -> String {
-    list_with_labels(entries, academic, &[])
+    list_with_labels_and_locale(entries, academic, &[], None)
 }
 
+pub(crate) fn list_html_with_locale(
+    entries: &[(String, String)],
+    academic: bool,
+    locale: Option<&str>,
+) -> String {
+    list_with_labels_and_locale(entries, academic, &[], locale)
+}
+
+#[cfg(feature = "references")]
 pub(crate) fn list_with_labels(
     entries: &[(String, String)],
     academic: bool,
     labels: &[String],
 ) -> String {
+    list_with_labels_and_locale(entries, academic, labels, None)
+}
+
+pub(crate) fn list_with_labels_and_locale(
+    entries: &[(String, String)],
+    academic: bool,
+    labels: &[String],
+    locale: Option<&str>,
+) -> String {
     let mut list = String::from(if academic {
-        "<ol class=\"bibliography bibliography-academic\">"
+        "<ol class=\"bibliography bibliography-academic\""
     } else {
-        "<ol class=\"bibliography\">"
+        "<ol class=\"bibliography\""
     });
+    if let Some(raw_loc) = locale {
+        let lang = locale_to_bcp47(raw_loc);
+        list.push_str(" lang=\"");
+        escape_into(&mut list, lang);
+        list.push_str("\" data-locale=\"");
+        escape_into(&mut list, raw_loc);
+        list.push('"');
+    }
+    list.push('>');
     for (index, (id, description)) in entries.iter().enumerate() {
         list.push_str("<li id=\"sorane-bib-");
         list.push_str(id);

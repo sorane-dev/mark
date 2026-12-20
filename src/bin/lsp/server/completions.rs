@@ -188,7 +188,13 @@ impl Server {
                     "Normative requirement container (id=, level=, basis=)",
                 ),
                 ("toc", "Insert generated table of contents"),
-                ("bibliography", "Place resolved bibliography at this point"),
+                (
+                    "bibliography",
+                    "Place resolved bibliography at this point (optional locale/LCID)",
+                ),
+                ("finding-summary", "Structured security finding summary box"),
+                ("ioc", "Indicators of Compromise table (key: value lines)"),
+                ("timeline", "Chronological timeline list (- time: event)"),
             ];
             return DIRECTIVES
                 .iter()

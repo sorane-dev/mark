@@ -28,7 +28,10 @@
   .sorane-lead,
   .sorane-code-block,
   pre.sorane-code,
-  .sorane-requirement
+  .sorane-requirement,
+  .sorane-finding-summary,
+  .sorane-ioc,
+  .sorane-timeline
 ) {
   --sorane-rule: color-mix(in srgb, var(--sm-text, currentColor) 22%, transparent);
   --sorane-wash: var(--sm-surface-subtle, color-mix(in srgb, currentColor 5%, transparent));
@@ -1088,4 +1091,52 @@ html.sorane-vertical .sorane-code-block {
 }
 .endnote-definition-label {
   margin-inline-end: .35em;
+}
+.sorane-finding-summary,
+.sorane-ioc,
+.sorane-timeline {
+  margin-block: 1rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: var(--sorane-radius);
+  padding: .75rem 1rem;
+  background: var(--sorane-wash);
+  break-inside: avoid;
+}
+.sorane-security-header {
+  font-weight: 700;
+  font-size: .95em;
+  padding-block-end: .4rem;
+  margin-block-end: .5rem;
+  border-block-end: 1px solid var(--sorane-rule);
+}
+.sorane-finding-summary-empty {
+  color: var(--sorane-muted);
+  font-style: italic;
+  margin: 0;
+}
+.sorane-ioc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .9em;
+}
+.sorane-ioc-table th,
+.sorane-ioc-table td {
+  border: 1px solid var(--sorane-rule);
+  padding: .3rem .5rem;
+  text-align: start;
+}
+.sorane-timeline-list {
+  list-style: none;
+  margin: 0;
+  padding-inline-start: 0;
+}
+.sorane-timeline-item {
+  padding-block: .25rem;
+  padding-inline-start: .75rem;
+  border-inline-start: 2px solid var(--sorane-rule);
+}
+.sorane-timeline-time {
+  font-weight: 600;
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  margin-inline-end: .5rem;
 }

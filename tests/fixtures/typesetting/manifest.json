@@ -165,10 +165,16 @@
         "class=\"sorane-pagebreak\"",
         "data-sorane-section=\"sorane-sec-1\"",
         "sorane-section-break-next-page",
-        "<meta name=\"sorane.classification\" content=\"社外秘\">"
+        "<meta name=\"sorane.classification\" content=\"社外秘\">",
+        "sorane-finding-summary",
+        "sorane-ioc",
+        "sorane-ioc-table",
+        "sorane-timeline",
+        "sorane-timeline-list"
       ],
       "required_html_with_references": [
         "role=\"doc-bibliography\"",
+        "lang=\"ja-JP\"",
         "Pure Rust Typesetting"
       ],
       "required_css": [
@@ -192,12 +198,5 @@
       ]
     }
   ],
-  "tracked_gaps": [
-    {
-      "id": "security-blocks",
-      "soranedocs_syntax": ":::finding-summary / :::ioc / :::timeline",
-      "target_phase": 1,
-      "expected_future_contract": "Render structured security tables and chronological timelines"
-    }
-  ]
+  "tracked_gaps": []
 }
