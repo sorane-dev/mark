@@ -769,13 +769,13 @@ fn cli_phase1_2_3_flags_vars_precedence_includes_and_collisions() {
         String::from_utf8_lossy(&warn_res.stderr)
     );
 
-    // 6. Batch detects case-insensitive collisions (Readme.md + readme.md) and disambiguates stems & multi-dirs.
+    // 6. Batch detects case-insensitive collisions (Readme.md + readme.markdown -> Readme.html / readme.html) and disambiguates stems & multi-dirs.
     let col_dir = dir.join("collisions");
     std::fs::create_dir_all(col_dir.join("same")).unwrap();
     std::fs::create_dir_all(col_dir.join("sub1/docs")).unwrap();
     std::fs::create_dir_all(col_dir.join("sub2/docs")).unwrap();
     std::fs::write(col_dir.join("same/Readme.md"), "# Upper\n").unwrap();
-    std::fs::write(col_dir.join("same/readme.md"), "# Lower\n").unwrap();
+    std::fs::write(col_dir.join("same/readme.markdown"), "# Lower\n").unwrap();
     let case_res = Command::new(bin)
         .args([
             "--no-config",

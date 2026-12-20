@@ -34,7 +34,7 @@ version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$crate/Cargo.toml" | head -n 1
 cat > "$scratch/package.json" <<EOF
 {
   "name": "@sorane/mark",
-  "version": "${version:-0.7.0}",
+  "version": "${version:-0.8.0}",
   "description": "WebAssembly Markdown renderer with Sorane extensions and split diagram modules",
   "homepage": "https://sorane.dev",
   "repository": {
