@@ -1003,9 +1003,24 @@ fn apply_property(
         "counter-set" => style.counter_set = parse_counter_ops(trimmed, 0),
         "counter-increment" => style.counter_increment = parse_counter_ops(trimmed, 1),
         "list-style" | "list-style-type" => {
-            style.list_style_none = trimmed
-                .split_whitespace()
-                .any(|t| t.eq_ignore_ascii_case("none"));
+            let mut found_none = false;
+            let mut found_type: Option<String> = None;
+            for tok in trimmed.split_whitespace() {
+                let lower = tok.to_ascii_lowercase();
+                if matches!(lower.as_str(), "inside" | "outside") {
+                    continue;
+                }
+                if lower == "none" {
+                    found_none = true;
+                    found_type = None;
+                    break;
+                }
+                if found_type.is_none() {
+                    found_type = Some(lower);
+                }
+            }
+            style.list_style_none = found_none;
+            style.list_style_type = found_type;
         }
         "content" => style.content = parse_content_value(trimmed),
         "column-count" => {

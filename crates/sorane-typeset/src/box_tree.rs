@@ -278,7 +278,7 @@ impl BoxBuilder<'_> {
             }
             NodeKind::Element(el) => {
                 let style = self.styled.style(node_id).clone();
-                if style.display == Display::None {
+                if style.display == Display::None || el.tag == "rp" {
                     return None;
                 }
 

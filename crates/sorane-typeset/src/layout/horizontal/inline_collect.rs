@@ -8,14 +8,16 @@ use crate::{
         selector::PseudoElement,
         values::{ContentItem, ContentValue},
     },
-    inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans, parse_css_paint_color},
+    inline::{
+        ColorRgba, InlineRuby, InlineSpan, PaintColor, layout_inline_spans, parse_css_paint_color,
+    },
     math::{parse_mathml_dom, parse_mathml_xml},
     style::TextAlign,
 };
 
 use crate::layout::{
     Paginator,
-    types::{PreparedFootnote, collect_plain_text, format_counter_value, resolve_target_id},
+    types::{PreparedFootnote, collect_plain_text, resolve_target_id},
 };
 
 #[derive(Clone, Default)]
@@ -86,6 +88,9 @@ impl Paginator<'_> {
         ctx: &InlineStyleCtx,
     ) {
         let b = self.tree.get(box_id).clone();
+        if b.html_id.is_some() {
+            self.record_anchor(&b);
+        }
         if matches!(b.kind, BoxKind::Footnote) {
             self.footnote_seq += 1;
             let seq = self.footnote_seq;
@@ -113,6 +118,7 @@ impl Paginator<'_> {
                 footnote_call: Some((seq, box_id)),
                 leader_pattern: None,
                 inline_math: None,
+                inline_ruby: None,
             });
             return;
         }
@@ -138,6 +144,7 @@ impl Paginator<'_> {
                 footnote_call: None,
                 leader_pattern: None,
                 inline_math: None,
+                inline_ruby: None,
             });
             return;
         }
@@ -179,6 +186,7 @@ impl Paginator<'_> {
                     footnote_call: None,
                     leader_pattern: None,
                     inline_math: Some(math_node),
+                    inline_ruby: None,
                 });
             }
             return;
@@ -254,6 +262,7 @@ impl Paginator<'_> {
                 footnote_call: None,
                 leader_pattern: None,
                 inline_math: None,
+                inline_ruby: None,
             });
             return;
         }
@@ -343,63 +352,142 @@ impl Paginator<'_> {
         };
 
         if matches!(b.kind, BoxKind::Ruby) {
-            // In horizontal mode, emit ruby base text followed by `(rt)`.
-            let mut base_text = String::new();
-            let mut rt_text = String::new();
+            let base_paint = b
+                .style
+                .color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or(PaintColor::BLACK);
+            let base_color = base_paint.to_rgba_fallback();
+
+            // Support both interleaved (`rb rt rb rt`) and grouped (`rb rb rt rt`) structures.
+            let mut bases: Vec<String> = Vec::new();
+            let mut rts: Vec<(String, PaintColor)> = Vec::new();
+            let mut pairs: Vec<(String, Option<(String, PaintColor)>)> = Vec::new();
+            let mut saw_rt_after_base = false;
+
+            let flush_pairs =
+                |bases: &mut Vec<String>,
+                 rts: &mut Vec<(String, PaintColor)>,
+                 pairs: &mut Vec<(String, Option<(String, PaintColor)>)>| {
+                    if bases.is_empty() {
+                        if !rts.is_empty() {
+                            let joined_rt: String = rts.iter().map(|(t, _)| t.as_str()).collect();
+                            let rt_paint = rts[0].1.clone();
+                            rts.clear();
+                            pairs.push((String::new(), Some((joined_rt, rt_paint))));
+                        }
+                        return;
+                    }
+                    if bases.len() == rts.len() {
+                        for (bt, rt) in bases.drain(..).zip(rts.drain(..)) {
+                            pairs.push((bt, Some(rt)));
+                        }
+                    } else if rts.is_empty() {
+                        for bt in bases.drain(..) {
+                            pairs.push((bt, None));
+                        }
+                    } else {
+                        let joined_base: String = bases.drain(..).collect();
+                        let joined_rt: String = rts.iter().map(|(t, _)| t.as_str()).collect();
+                        let rt_paint = rts[0].1.clone();
+                        rts.clear();
+                        pairs.push((joined_base, Some((joined_rt, rt_paint))));
+                    }
+                };
+
             for &cid in &b.children {
                 let child = self.tree.get(cid);
                 match child.kind {
-                    BoxKind::RubyText => rt_text.push_str(&collect_plain_text(self.tree, cid)),
-                    _ => base_text.push_str(&collect_plain_text(self.tree, cid)),
+                    BoxKind::RubyText => {
+                        let txt = collect_plain_text(self.tree, cid);
+                        let rt_paint = child
+                            .style
+                            .color
+                            .as_deref()
+                            .and_then(parse_css_paint_color)
+                            .unwrap_or_else(|| base_paint.clone());
+                        rts.push((txt, rt_paint));
+                        if !bases.is_empty() {
+                            saw_rt_after_base = true;
+                        }
+                    }
+                    _ => {
+                        if saw_rt_after_base {
+                            flush_pairs(&mut bases, &mut rts, &mut pairs);
+                            saw_rt_after_base = false;
+                        }
+                        let txt = collect_plain_text(self.tree, cid);
+                        if !txt.is_empty() {
+                            bases.push(txt);
+                        }
+                    }
                 }
             }
-            if !base_text.is_empty() {
-                out.push(InlineSpan {
-                    text: base_text,
-                    font_size_pt: b.style.font_size_pt,
-                    bold: next_ctx.bold,
-                    italic: next_ctx.italic,
-                    mono: next_ctx.mono,
-                    font_family: next_ctx.font_family.clone(),
-                    color: ColorRgba::BLACK,
-                    paint: None,
-                    href: next_ctx.href.clone(),
-                    preserve_whitespace: false,
-                    superscript: next_ctx.superscript,
-                    subscript: next_ctx.subscript,
-                    underline: next_ctx.underline,
-                    line_through: next_ctx.line_through,
-                    inline_bg: next_ctx.inline_bg.clone(),
-                    inline_border: next_ctx.inline_border.clone(),
-                    letter_spacing_pt: next_ctx.letter_spacing_pt,
-                    footnote_call: None,
-                    leader_pattern: None,
-                    inline_math: None,
-                });
-            }
-            if !rt_text.is_empty() {
-                out.push(InlineSpan {
-                    text: format!("({rt_text})"),
-                    font_size_pt: (b.style.font_size_pt * 0.6).max(6.0),
-                    bold: false,
-                    italic: false,
-                    mono: false,
-                    font_family: next_ctx.font_family.clone(),
-                    color: ColorRgba::rgb(90, 90, 90),
-                    paint: None,
-                    href: next_ctx.href,
-                    preserve_whitespace: false,
-                    superscript: next_ctx.superscript,
-                    subscript: next_ctx.subscript,
-                    underline: false,
-                    line_through: false,
-                    inline_bg: None,
-                    inline_border: None,
-                    letter_spacing_pt: 0.0,
-                    footnote_call: None,
-                    leader_pattern: None,
-                    inline_math: None,
-                });
+            flush_pairs(&mut bases, &mut rts, &mut pairs);
+
+            for (base_text, rt_opt) in pairs {
+                let rt_opt = rt_opt.filter(|(t, _)| !t.is_empty());
+                if base_text.is_empty() && rt_opt.is_none() {
+                    continue;
+                }
+                if let Some((ruby_text, rt_paint)) = rt_opt {
+                    let ruby_color = rt_paint.to_rgba_fallback();
+                    out.push(InlineSpan {
+                        text: base_text.clone(),
+                        font_size_pt: b.style.font_size_pt,
+                        bold: next_ctx.bold,
+                        italic: next_ctx.italic,
+                        mono: next_ctx.mono,
+                        font_family: next_ctx.font_family.clone(),
+                        color: base_color,
+                        paint: Some(base_paint.clone()),
+                        href: next_ctx.href.clone(),
+                        preserve_whitespace: false,
+                        superscript: next_ctx.superscript,
+                        subscript: next_ctx.subscript,
+                        underline: next_ctx.underline,
+                        line_through: next_ctx.line_through,
+                        inline_bg: next_ctx.inline_bg.clone(),
+                        inline_border: next_ctx.inline_border.clone(),
+                        letter_spacing_pt: next_ctx.letter_spacing_pt,
+                        footnote_call: None,
+                        leader_pattern: None,
+                        inline_math: None,
+                        inline_ruby: Some(InlineRuby {
+                            base_text,
+                            ruby_text,
+                            position: b.style.ruby_position,
+                            align: b.style.ruby_align,
+                            ruby_color,
+                            ruby_paint: Some(rt_paint),
+                        }),
+                    });
+                } else {
+                    out.push(InlineSpan {
+                        text: base_text,
+                        font_size_pt: b.style.font_size_pt,
+                        bold: next_ctx.bold,
+                        italic: next_ctx.italic,
+                        mono: next_ctx.mono,
+                        font_family: next_ctx.font_family.clone(),
+                        color: base_color,
+                        paint: Some(base_paint.clone()),
+                        href: next_ctx.href.clone(),
+                        preserve_whitespace: false,
+                        superscript: next_ctx.superscript,
+                        subscript: next_ctx.subscript,
+                        underline: next_ctx.underline,
+                        line_through: next_ctx.line_through,
+                        inline_bg: next_ctx.inline_bg.clone(),
+                        inline_border: next_ctx.inline_border.clone(),
+                        letter_spacing_pt: next_ctx.letter_spacing_pt,
+                        footnote_call: None,
+                        leader_pattern: None,
+                        inline_math: None,
+                        inline_ruby: None,
+                    });
+                }
             }
             return;
         }
@@ -462,6 +550,7 @@ impl Paginator<'_> {
                             footnote_call: None,
                             leader_pattern: None,
                             inline_math: None,
+                            inline_ruby: None,
                         });
                     }
                 }
@@ -492,6 +581,7 @@ impl Paginator<'_> {
                             footnote_call: None,
                             leader_pattern: None,
                             inline_math: None,
+                            inline_ruby: None,
                         });
                     }
                 }
@@ -523,6 +613,7 @@ impl Paginator<'_> {
                         footnote_call: None,
                         leader_pattern: Some(pattern.clone()),
                         inline_math: None,
+                        inline_ruby: None,
                     });
                 }
                 ContentItem::TargetCounter {
@@ -536,7 +627,9 @@ impl Paginator<'_> {
                             resolve_target_id(target, b.dom_node, href.as_deref(), &self.doc.dom)
                                 .and_then(|id| self.anchor_pages.get(&id).copied())
                                 .unwrap_or(0);
-                        let text = format_counter_value(page_num as i32, style.as_deref());
+                        let text = self
+                            .counter_styles
+                            .format_representation(page_num as i32, style.as_deref());
                         if !text.is_empty() {
                             out.push(InlineSpan {
                                 text,
@@ -559,6 +652,7 @@ impl Paginator<'_> {
                                 footnote_call: None,
                                 leader_pattern: None,
                                 inline_math: None,
+                                inline_ruby: None,
                             });
                         }
                     }
@@ -572,7 +666,9 @@ impl Paginator<'_> {
                         }
                         _ => self.counter_state.current_value(name),
                     };
-                    let text = format_counter_value(val, style.as_deref());
+                    let text = self
+                        .counter_styles
+                        .format_representation(val, style.as_deref());
                     if !text.is_empty() {
                         out.push(InlineSpan {
                             text,
@@ -595,6 +691,35 @@ impl Paginator<'_> {
                             footnote_call: None,
                             leader_pattern: None,
                             inline_math: None,
+                            inline_ruby: None,
+                        });
+                    }
+                }
+                ContentItem::TargetText { target, content } => {
+                    let text = self.resolve_target_text(target, content, b, href.as_deref());
+                    if !text.is_empty() {
+                        out.push(InlineSpan {
+                            text,
+                            font_size_pt: fs,
+                            bold: gen_bold,
+                            italic: false,
+                            mono: false,
+                            font_family: b.style.font_family.clone(),
+                            color,
+                            paint: Some(paint.clone()),
+                            href: href.clone(),
+                            preserve_whitespace: false,
+                            superscript,
+                            subscript: false,
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                            inline_border: None,
+                            letter_spacing_pt: 0.0,
+                            footnote_call: None,
+                            leader_pattern: None,
+                            inline_math: None,
+                            inline_ruby: None,
                         });
                     }
                 }
@@ -606,7 +731,10 @@ impl Paginator<'_> {
                     let vals = self.counter_state.all_values(name);
                     let text = vals
                         .iter()
-                        .map(|&v| format_counter_value(v, style.as_deref()))
+                        .map(|&v| {
+                            self.counter_styles
+                                .format_representation(v, style.as_deref())
+                        })
                         .collect::<Vec<_>>()
                         .join(separator);
                     if !text.is_empty() {
@@ -631,6 +759,7 @@ impl Paginator<'_> {
                             footnote_call: None,
                             leader_pattern: None,
                             inline_math: None,
+                            inline_ruby: None,
                         });
                     }
                 }
@@ -726,6 +855,7 @@ impl Paginator<'_> {
                     footnote_call: None,
                     leader_pattern: None,
                     inline_math: None,
+                    inline_ruby: None,
                 });
             }
             self.collect_inline_spans(cid, &mut body_spans, false, false, None, false);

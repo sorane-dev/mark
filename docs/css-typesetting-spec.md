@@ -53,7 +53,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 | マージンボックス | `@top-left-corner`, `@top-left`, `@top-center`, `@top-right`, `@top-right-corner`, `@right-top`, `@right-middle`, `@right-bottom`, `@bottom-right-corner`, `@bottom-right`, `@bottom-center`, `@bottom-left`, `@bottom-left-corner`, `@left-bottom`, `@left-middle`, `@left-top` | Phase 2 |
 | `@footnote` | 脚注領域の境界線・余白・配置制御 | Phase 3 |
 | `@font-face` | 埋め込み／ローカルフォント（TTF / OTF / TTC / WOFF2）と `font-family` / `font-weight` / `font-style` / `unicode-range` | Phase 2 |
-| `@counter-style` | 漢数字・丸数字・和暦等の独自カウンタ表記 | Phase 4–5 |
+| `@counter-style` | CSS Counter Styles Level 3（`cyclic`/`fixed`/`symbolic`/`alphabetic`/`numeric`/`additive`/`extends`, `range`/`pad`/`negative`/`prefix`/`suffix`/`fallback`, `hiragana`/`katakana`/`hiragana-iroha`/`katakana-iroha` 等の日本語組込み表記） | Phase 4–5（実装済） |
 
 ### 対応セレクタとカスケード
 
@@ -77,14 +77,14 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 
 - ページ制御: `page`, `size`（`A4`, `A5`, `B5`, `JIS-B5`, `JIS-B4`, `letter`, `landscape`, `portrait`, 任意長さ）, `bleed`, `marks`（Phase 5）
 - 分割制御: `break-before`, `break-after`, `break-inside`（および `page-break-before`, `page-break-after`, `page-break-inside` 互換エイリアス）, `orphans`, `widows`, `box-decoration-break`
-- 生成コンテンツ・カウンタ: `content`（文字列, `attr()`, `string()`, `counter()`, `counters()`, `target-counter()`, `target-text()`, `leader()`, `element()`）, `string-set`, `counter-reset`, `counter-increment`, `quotes`
+- 生成コンテンツ・カウンタ: `content`（文字列, `attr()`, `string()`, `counter()`, `counters()`, `target-counter()`, `target-text()` [`content`/`before`/`after`/`first-letter`・マルチパス収束], `leader()`, `element()`）, `string-set`, `counter-reset`, `counter-set`, `counter-increment`, `@counter-style`（`list-style-type` / `@page` マージンボックス連動）, `quotes`
 - 脚注（Phase 3）: `float: footnote`, `footnote-display`（`block`, `inline`, `compact`）, `footnote-policy`（`auto`, `line`）
 - ページフロート（Phase 5）: `float`（`top`, `bottom`, `block-start`, `block-end`, `inline-start`, `inline-end`, `snap-block`, `left`, `right`, `none`）, `clear`
 
 #### タイポグラフィ・日本語組版・縦書き（Phase 2, 4）
 
 - 基本文字組: `font`, `font-family`, `font-size`, `font-weight`, `font-style`, `font-variant*`, `font-feature-settings`, `line-height`, `letter-spacing`, `word-spacing`, `text-align`, `text-align-last`, `text-indent`, `text-decoration*`, `text-transform`, `vertical-align`, `white-space`, `word-break`, `overflow-wrap`, `hyphens`
-- 縦書き・日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, `ruby-position`, `ruby-align`
+- 縦書き・横書き日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, 横書き2段ルビ・縦書きルビ（`ruby-position: over | under`, `ruby-align: start | center | space-around | space-between`, `<rp>` 非表示, モノルビ対応）
 
 #### 段組み・色・印刷表現（Phase 2, 5）
 
