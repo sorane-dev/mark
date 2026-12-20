@@ -667,3 +667,105 @@ h2::before { content: "「第" counter(ep, japanese-informal) "話」"; }
     );
     rasterize_and_optionally_dump(&v_pdf, "phase14_vertical_jlreq_counters");
 }
+
+#[test]
+fn frontmatter_typography_hanging_indent_and_cover_pdf() {
+    use sorane_mark::{RenderOptions, Renderer, StandaloneOptions};
+
+    let fonts = load_ja_fonts();
+    let md = r#"---
+title: Front Matter Typography Spec
+lang: ja
+size: A5
+design_system: gov
+font_family: DejaVu Sans
+east_asian_font: IPAGothic
+font_size: 11pt
+page_line_pitch: 1.7
+hanging_indent: 1.5em
+page_grid:
+  chars_per_line: 36
+  lines_per_page: 28
+cover:
+  badge: OFFICIAL
+  organization: sorane-dev
+  subtitle: Pure Rust Paged Media
+---
+
+# 第1章 概要
+
+これはぶら下げインデントの検証段落です。1行目は左余白から始まり、2行目以降は1.5emだけ右に字下げされて整列されることを確認します。
+"#;
+
+    let rendered = Renderer::with_options(&RenderOptions::default())
+        .render(md)
+        .unwrap();
+    let meta = rendered.document.metadata.as_ref().unwrap();
+    let standalone_opts = StandaloneOptions::from_metadata(meta);
+    assert!(standalone_opts.cover_page);
+    assert!(standalone_opts.include_title_page);
+    assert_eq!(standalone_opts.page_margin.as_deref(), Some("25mm 20mm"));
+    let html = rendered.standalone_html(&standalone_opts);
+
+    let (tree, pdf1) = render_html_to_pdf(&html, &[], &fonts, &PdfOptions::default()).unwrap();
+    let (_, pdf2) = render_html_to_pdf(&html, &[], &fonts, &PdfOptions::default()).unwrap();
+    assert_eq!(
+        pdf1, pdf2,
+        "front matter typography PDF must be deterministic"
+    );
+    assert!(
+        tree.pages.len() >= 2,
+        "cover page should force break before body: {} pages",
+        tree.pages.len()
+    );
+
+    // Page 1 is the cover page with header/footer suppressed.
+    let p1_text = page_all_text(&tree.pages[0]);
+    assert!(
+        p1_text.contains("OFFICIAL")
+            && p1_text.contains("sorane-dev")
+            && p1_text.contains("Pure Rust Paged Media"),
+        "cover metadata missing on page 1: {p1_text}"
+    );
+    assert!(
+        !p1_text.contains("1 / "),
+        "cover page should suppress folio footer: {p1_text}"
+    );
+
+    // On page 2, verify hanging indent: line 1 starts left of wrapped line 2.
+    let body_runs: Vec<(f32, f32, String)> = tree.pages[1]
+        .items
+        .iter()
+        .filter_map(|ti| match &ti.item {
+            DrawItem::TextRun {
+                x,
+                baseline_y,
+                text,
+                ..
+            } if text.contains("ぶら下げ") || text.contains("2行目") || text.contains("整列") => {
+                Some((*x, *baseline_y, text.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        body_runs.len() >= 2,
+        "expected wrapped hanging-indent paragraph lines on page 2: {body_runs:?}"
+    );
+    let min_y = body_runs.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
+    let line1_x = body_runs
+        .iter()
+        .find(|r| (r.1 - min_y).abs() < 1.0)
+        .unwrap()
+        .0;
+    let line2_x = body_runs
+        .iter()
+        .filter(|r| r.1 > min_y + 4.0)
+        .map(|r| r.0)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        line2_x > line1_x + 12.0,
+        "hanging indent should indent continuation lines right of line 1: line1_x={line1_x}, line2_x={line2_x}, runs={body_runs:?}"
+    );
+    rasterize_and_optionally_dump(&pdf1, "phase14_frontmatter_cover");
+}

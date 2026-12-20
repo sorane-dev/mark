@@ -706,6 +706,109 @@
           "type": "boolean",
           "default": false,
           "description": "Include CSS Paged Media @footnote and float: footnote rules."
+        },
+        "columns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 6,
+          "description": "Multi-column count for @media print."
+        },
+        "column_separator": {
+          "type": "boolean",
+          "default": false,
+          "description": "Emit column-rule when columns >= 2."
+        },
+        "header": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Custom running header text."
+        },
+        "footer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Custom running footer text ({page}/{pages} supported)."
+        },
+        "watermark": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Diagonal watermark text rendered as SVG data URI on @page."
+        },
+        "classification": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sensitivity or classification label (TLP, 機密区分, etc.)."
+        },
+        "font_family": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Primary print body font family."
+        },
+        "east_asian_font": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "East Asian / CJK print font family."
+        },
+        "font_size": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Base print body font size (e.g. 10.5pt)."
+        },
+        "line_height": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Print line height or line pitch (e.g. 1.65 or 18pt)."
+        },
+        "page_grid": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page grid preset/label emitted as sorane.page-grid metadata."
+        },
+        "indent_paragraphs": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Paragraph first-line indentation (e.g. 1em)."
+        },
+        "hanging_indent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Paragraph hanging indentation (e.g. 1.5em)."
+        },
+        "cover_page": {
+          "type": "boolean",
+          "default": false,
+          "description": "Place .sorane-titlepage on a header/footer-free @page cover."
+        },
+        "design_system": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Design system preset identifier (gov, academic, book, common)."
         }
       }
     },
@@ -1629,6 +1732,109 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Include CSS Paged Media @footnote and float: footnote rules."
+              },
+              "columns": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 6,
+                "description": "Multi-column count for @media print."
+              },
+              "column_separator": {
+                "type": "boolean",
+                "default": false,
+                "description": "Emit column-rule when columns >= 2."
+              },
+              "header": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Custom running header text."
+              },
+              "footer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Custom running footer text ({page}/{pages} supported)."
+              },
+              "watermark": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Diagonal watermark text rendered as SVG data URI on @page."
+              },
+              "classification": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Sensitivity or classification label (TLP, 機密区分, etc.)."
+              },
+              "font_family": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Primary print body font family."
+              },
+              "east_asian_font": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "East Asian / CJK print font family."
+              },
+              "font_size": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Base print body font size (e.g. 10.5pt)."
+              },
+              "line_height": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Print line height or line pitch (e.g. 1.65 or 18pt)."
+              },
+              "page_grid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Page grid preset/label emitted as sorane.page-grid metadata."
+              },
+              "indent_paragraphs": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Paragraph first-line indentation (e.g. 1em)."
+              },
+              "hanging_indent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Paragraph hanging indentation (e.g. 1.5em)."
+              },
+              "cover_page": {
+                "type": "boolean",
+                "default": false,
+                "description": "Place .sorane-titlepage on a header/footer-free @page cover."
+              },
+              "design_system": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Design system preset identifier (gov, academic, book, common)."
               }
             }
           },

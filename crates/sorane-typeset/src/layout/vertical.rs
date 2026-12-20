@@ -318,13 +318,23 @@ impl Paginator<'_> {
             return;
         }
         let fs = b.style.font_size_pt.clamp(6.0, 36.0);
-        let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let avail_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let pad_start_pt = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, Some(avail_h))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let eff_top_indent = top_indent_pt + pad_start_pt;
+        let max_h = (self.current.vertical_inline_h() - eff_top_indent).max(24.0);
         let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.75);
         let first_indent = b
             .style
             .text_indent
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_h)))
-            .unwrap_or(0.0);
+            .unwrap_or(0.0)
+            .max(-pad_start_pt);
         let lines = layout_vertical_items_with_options(
             &items,
             max_h,
@@ -341,7 +351,7 @@ impl Paginator<'_> {
             return;
         }
         self.update_anchor(b);
-        self.emit_vertical_lines_paginated(&lines, &tag, top_indent_pt);
+        self.emit_vertical_lines_paginated(&lines, &tag, eff_top_indent);
         self.current.cursor_x -= 6.0;
     }
 

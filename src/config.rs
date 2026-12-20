@@ -191,6 +191,15 @@ struct StandaloneOptionsPatch {
     footer: Option<String>,
     watermark: Option<String>,
     classification: Option<String>,
+    font_family: Option<String>,
+    east_asian_font: Option<String>,
+    font_size: Option<String>,
+    line_height: Option<String>,
+    page_grid: Option<String>,
+    indent_paragraphs: Option<String>,
+    hanging_indent: Option<String>,
+    cover_page: Option<bool>,
+    design_system: Option<String>,
 }
 
 impl StandaloneOptionsPatch {
@@ -261,6 +270,33 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = &self.classification {
             merged.classification = Some(v.clone());
+        }
+        if let Some(v) = &self.font_family {
+            merged.font_family = Some(v.clone());
+        }
+        if let Some(v) = &self.east_asian_font {
+            merged.east_asian_font = Some(v.clone());
+        }
+        if let Some(v) = &self.font_size {
+            merged.font_size = Some(v.clone());
+        }
+        if let Some(v) = &self.line_height {
+            merged.line_height = Some(v.clone());
+        }
+        if let Some(v) = &self.page_grid {
+            merged.page_grid = Some(v.clone());
+        }
+        if let Some(v) = &self.indent_paragraphs {
+            merged.indent_paragraphs = Some(v.clone());
+        }
+        if let Some(v) = &self.hanging_indent {
+            merged.hanging_indent = Some(v.clone());
+        }
+        if let Some(v) = self.cover_page {
+            merged.cover_page = v;
+        }
+        if let Some(v) = &self.design_system {
+            merged.design_system = Some(v.clone());
         }
         merged
     }
@@ -753,6 +789,31 @@ fn merge_standalone_options(
     }
     if overlay.classification.is_some() {
         merged.classification = overlay.classification.clone();
+    }
+    if overlay.font_family.is_some() {
+        merged.font_family = overlay.font_family.clone();
+    }
+    if overlay.east_asian_font.is_some() {
+        merged.east_asian_font = overlay.east_asian_font.clone();
+    }
+    if overlay.font_size.is_some() {
+        merged.font_size = overlay.font_size.clone();
+    }
+    if overlay.line_height.is_some() {
+        merged.line_height = overlay.line_height.clone();
+    }
+    if overlay.page_grid.is_some() {
+        merged.page_grid = overlay.page_grid.clone();
+    }
+    if overlay.indent_paragraphs.is_some() {
+        merged.indent_paragraphs = overlay.indent_paragraphs.clone();
+    }
+    if overlay.hanging_indent.is_some() {
+        merged.hanging_indent = overlay.hanging_indent.clone();
+    }
+    merged.cover_page |= overlay.cover_page;
+    if overlay.design_system.is_some() {
+        merged.design_system = overlay.design_system.clone();
     }
     merged
 }

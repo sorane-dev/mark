@@ -15,9 +15,7 @@ use std::{
     process::ExitCode,
 };
 
-use sorane_mark::{
-    FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode, render_standalone,
-};
+use sorane_mark::{FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode};
 use sorane_typeset::{
     font::{FontBundle, FontRole},
     layout::paginate_document,
@@ -596,7 +594,7 @@ fn run() -> Result<(), String> {
                 highlight_code: cfg.highlight,
                 ..RenderOptions::default()
             };
-            let standalone_opts = StandaloneOptions {
+            let mut standalone_opts = StandaloneOptions {
                 print_styles: !cfg.no_print_styles,
                 page_size: cfg.page_size.clone(),
                 page_margin: cfg.page_margin.clone(),
@@ -607,8 +605,13 @@ fn run() -> Result<(), String> {
                 include_title_page: cfg.title_page,
                 ..StandaloneOptions::default()
             };
-            let html = render_standalone(&source, &render_opts, None, &standalone_opts)
+            let rendered = sorane_mark::Renderer::with_options(&render_opts)
+                .render(&source)
                 .map_err(|e| format!("failed to render Markdown: {e}"))?;
+            if let Some(ref meta) = rendered.document.metadata {
+                standalone_opts.apply_metadata(meta);
+            }
+            let html = rendered.standalone_html(&standalone_opts);
             let doc = prepare_document(&html, &css_refs);
             let augmented;
             let effective_fonts = if doc.stylesheet.font_faces.is_empty() {

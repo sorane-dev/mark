@@ -231,12 +231,29 @@ impl Paginator<'_> {
         } else {
             (indent_pt, avail_w)
         };
+        let pad_start_pt = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, Some(max_w))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_end_pt = b
+            .style
+            .padding
+            .inline_end
+            .to_pt(fs, 12.0, Some(max_w))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let eff_indent = eff_indent + pad_start_pt;
+        let max_w = (max_w - pad_start_pt - pad_end_pt).max(24.0);
         let line_height_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.45);
-        let first_line_indent_pt = b
+        let raw_first_indent = b
             .style
             .text_indent
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_w)))
             .unwrap_or(0.0);
+        let first_line_indent_pt = raw_first_indent.max(-pad_start_pt);
         let lines = layout_inline_spans_with_options(
             &spans,
             max_w,

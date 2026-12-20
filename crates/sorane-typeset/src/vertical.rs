@@ -269,7 +269,7 @@ pub fn layout_vertical_items_with_options(
         return Vec::new();
     }
     let max_h = max_inline_pt.max(24.0);
-    let indent = opts.first_line_indent_pt.clamp(0.0, max_h * 0.5);
+    let indent = opts.first_line_indent_pt.clamp(-max_h * 0.5, max_h * 0.5);
     let atoms = atomize_items(items, fonts);
     if atoms.is_empty() {
         return Vec::new();
