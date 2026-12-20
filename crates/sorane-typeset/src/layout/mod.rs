@@ -15,7 +15,7 @@ use base64::Engine as _;
 use crate::{
     TypesetDocument, TypesetError,
     box_tree::{BoxId, BoxKind, LayoutBox, LogicalBoxTree},
-    css::MarginBoxType,
+    css::{MarginBoxType, values::LengthPercentage},
     font::FontBundle,
     inline::{InlineSpan, PaintColor, layout_inline_spans, parse_css_paint_color},
     style::{
@@ -25,15 +25,17 @@ use crate::{
 };
 
 use taffy_bridge::can_delegate_to_taffy;
+use types::{
+    ActiveContainerAxis, ActiveContainerFrame, ContainerChromeSpec, PreparedFootnote,
+    PreparedPageFloat, SavedColumnState, SvgFontDb, contains_replaced, eval_margin_box_content,
+    make_rect_item, parse_column_rule, resolve_horizontal_box_bounds, shift_draw_items_y,
+};
 pub use types::{
     AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, ImageFormat, OutlineEntry, PageFragment,
     RectPt, SemanticTag, TaggedDrawItem,
 };
-use types::{
-    PreparedFootnote, PreparedPageFloat, SavedColumnState, SvgFontDb, contains_replaced,
-    eval_margin_box_content, parse_column_rule, shift_draw_items_y,
-};
 
+#[derive(Clone)]
 struct ActivePage {
     page_number: usize,
     display_page_number: usize,
@@ -260,6 +262,25 @@ struct Paginator<'a> {
     deferred_footnotes: Vec<PreparedFootnote>,
     deferred_top_floats: Vec<PreparedPageFloat>,
     deferred_bottom_floats: Vec<PreparedPageFloat>,
+    active_frames: Vec<ActiveContainerFrame>,
+    right_inset_pt: f32,
+    in_avoid_retry: bool,
+}
+
+struct PaginatorSnapshot {
+    completed_len: usize,
+    current: ActivePage,
+    running_strings: BTreeMap<String, String>,
+    outlines_len: usize,
+    anchors: BTreeMap<String, AnchorTarget>,
+    used_forward_refs: bool,
+    pending_break: Option<BreakValue>,
+    footnote_seq: usize,
+    deferred_footnotes: Vec<PreparedFootnote>,
+    deferred_top_floats: Vec<PreparedPageFloat>,
+    deferred_bottom_floats: Vec<PreparedPageFloat>,
+    active_frames: Vec<ActiveContainerFrame>,
+    right_inset_pt: f32,
 }
 
 impl<'a> Paginator<'a> {
@@ -321,10 +342,228 @@ impl<'a> Paginator<'a> {
             deferred_footnotes: Vec::new(),
             deferred_top_floats: Vec::new(),
             deferred_bottom_floats: Vec::new(),
+            active_frames: Vec::new(),
+            right_inset_pt: 0.0,
+            in_avoid_retry: false,
+        }
+    }
+
+    pub(super) fn effective_content_w(&self) -> f32 {
+        (self.current.content_w() - self.right_inset_pt).max(48.0)
+    }
+
+    fn snapshot(&self) -> PaginatorSnapshot {
+        PaginatorSnapshot {
+            completed_len: self.completed.len(),
+            current: self.current.clone(),
+            running_strings: self.running_strings.clone(),
+            outlines_len: self.outlines.len(),
+            anchors: self.anchors.clone(),
+            used_forward_refs: self.used_forward_refs,
+            pending_break: self.pending_break,
+            footnote_seq: self.footnote_seq,
+            deferred_footnotes: self.deferred_footnotes.clone(),
+            deferred_top_floats: self.deferred_top_floats.clone(),
+            deferred_bottom_floats: self.deferred_bottom_floats.clone(),
+            active_frames: self.active_frames.clone(),
+            right_inset_pt: self.right_inset_pt,
+        }
+    }
+
+    fn restore(&mut self, snap: PaginatorSnapshot) {
+        self.completed.truncate(snap.completed_len);
+        self.current = snap.current;
+        self.running_strings = snap.running_strings;
+        self.outlines.truncate(snap.outlines_len);
+        self.anchors = snap.anchors;
+        self.used_forward_refs = snap.used_forward_refs;
+        self.pending_break = snap.pending_break;
+        self.footnote_seq = snap.footnote_seq;
+        self.deferred_footnotes = snap.deferred_footnotes;
+        self.deferred_top_floats = snap.deferred_top_floats;
+        self.deferred_bottom_floats = snap.deferred_bottom_floats;
+        self.active_frames = snap.active_frames;
+        self.right_inset_pt = snap.right_inset_pt;
+    }
+
+    pub(super) fn push_container_frame(
+        &mut self,
+        spec: ContainerChromeSpec,
+        axis: ActiveContainerAxis,
+    ) {
+        self.active_frames.push(ActiveContainerFrame {
+            spec,
+            axis,
+            bg_insert_idx: self.current.items.len(),
+            is_first_fragment: true,
+        });
+    }
+
+    fn emit_container_frame_fragment(
+        &mut self,
+        frame: &ActiveContainerFrame,
+        is_last_fragment: bool,
+    ) {
+        match &frame.axis {
+            ActiveContainerAxis::Horizontal {
+                left_offset_pt,
+                box_width_pt,
+                right_offset_pt,
+                start_y,
+            } => {
+                let raw_h = self.current.cursor_y - *start_y;
+                if !is_last_fragment && raw_h <= 0.5 {
+                    return;
+                }
+                if is_last_fragment && !frame.is_first_fragment && raw_h <= 0.5 {
+                    return;
+                }
+                let h = if frame.is_first_fragment && is_last_fragment {
+                    raw_h.max(12.0)
+                } else {
+                    raw_h.max(4.0)
+                };
+                let x = self.current.content_x() + *left_offset_pt;
+                let w = box_width_pt.unwrap_or_else(|| {
+                    (self.current.content_w() - *left_offset_pt - *right_offset_pt).max(32.0)
+                });
+                let radius = if (frame.is_first_fragment && is_last_fragment)
+                    || frame.spec.clone_decorations
+                {
+                    frame.spec.radius_pt
+                } else {
+                    0.0
+                };
+                if frame.spec.fill.is_some() || frame.spec.stroke.is_some() {
+                    let idx = frame.bg_insert_idx.min(self.current.items.len());
+                    self.current.items.insert(
+                        idx,
+                        TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: make_rect_item(
+                                RectPt {
+                                    x,
+                                    y: *start_y,
+                                    w,
+                                    h,
+                                },
+                                radius,
+                                frame.spec.fill.clone(),
+                                frame.spec.stroke.clone(),
+                            ),
+                        },
+                    );
+                }
+                if let Some((ref bar_color, bar_w)) = frame.spec.accent_bar {
+                    self.current.items.push(TaggedDrawItem {
+                        tag: frame.spec.tag.clone(),
+                        item: DrawItem::Line {
+                            x1: x + bar_w * 0.5,
+                            y1: *start_y,
+                            x2: x + bar_w * 0.5,
+                            y2: *start_y + h,
+                            color: bar_color.clone(),
+                            width_pt: bar_w,
+                        },
+                    });
+                }
+            }
+            ActiveContainerAxis::Vertical {
+                start_x,
+                top_indent_pt,
+            } => {
+                let raw_w = *start_x - self.current.cursor_x;
+                if !is_last_fragment && raw_w <= 0.5 {
+                    return;
+                }
+                if is_last_fragment && !frame.is_first_fragment && raw_w <= 0.5 {
+                    return;
+                }
+                let w = if frame.is_first_fragment && is_last_fragment {
+                    raw_w.max(16.0)
+                } else {
+                    raw_w.max(8.0)
+                };
+                let x = *start_x - w;
+                let y = self.current.content_y() + *top_indent_pt;
+                let h = (self.current.vertical_inline_h() - *top_indent_pt).max(24.0);
+                let radius = if (frame.is_first_fragment && is_last_fragment)
+                    || frame.spec.clone_decorations
+                {
+                    frame.spec.radius_pt
+                } else {
+                    0.0
+                };
+                if frame.spec.fill.is_some() || frame.spec.stroke.is_some() {
+                    let idx = frame.bg_insert_idx.min(self.current.items.len());
+                    self.current.items.insert(
+                        idx,
+                        TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: make_rect_item(
+                                RectPt { x, y, w, h },
+                                radius,
+                                frame.spec.fill.clone(),
+                                frame.spec.stroke.clone(),
+                            ),
+                        },
+                    );
+                }
+                if let Some((ref bar_color, bar_w)) = frame.spec.accent_bar {
+                    self.current.items.push(TaggedDrawItem {
+                        tag: frame.spec.tag.clone(),
+                        item: DrawItem::Line {
+                            x1: *start_x - bar_w * 0.5,
+                            y1: y,
+                            x2: *start_x - bar_w * 0.5,
+                            y2: y + h,
+                            color: bar_color.clone(),
+                            width_pt: bar_w,
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    pub(super) fn pop_container_frame(&mut self) {
+        if let Some(frame) = self.active_frames.pop() {
+            self.emit_container_frame_fragment(&frame, true);
+        }
+    }
+
+    fn close_active_frames_for_break(&mut self) {
+        for idx in (0..self.active_frames.len()).rev() {
+            let frame = self.active_frames[idx].clone();
+            self.emit_container_frame_fragment(&frame, false);
+        }
+    }
+
+    fn reopen_active_frames_after_break(&mut self) {
+        for frame in &mut self.active_frames {
+            frame.is_first_fragment = false;
+            frame.bg_insert_idx = self.current.items.len();
+            match &mut frame.axis {
+                ActiveContainerAxis::Horizontal { start_y, .. } => {
+                    *start_y = self.current.cursor_y;
+                    let cont_pad = if frame.spec.clone_decorations {
+                        frame.spec.pad_block_start
+                    } else {
+                        frame.spec.pad_block_start.min(4.0)
+                    };
+                    self.current.cursor_y += cont_pad;
+                }
+                ActiveContainerAxis::Vertical { start_x, .. } => {
+                    *start_x = self.current.cursor_x;
+                    self.current.cursor_x -= 6.0;
+                }
+            }
         }
     }
 
     fn start_new_page(&mut self, next_page_name: Option<String>, is_blank: bool) {
+        self.close_active_frames_for_break();
+
         let next_phys = self.current.page_number + 1;
         let next_disp = self.current.display_page_number + 1;
         let next_master = self.masters.resolve(
@@ -428,13 +667,21 @@ impl<'a> Paginator<'a> {
                 }
             }
         }
+
+        if !self.active_frames.is_empty() {
+            self.reopen_active_frames_after_break();
+        }
     }
 
     fn advance_column_or_page(&mut self) {
         if self.current.col_count > 1 && self.current.col_index + 1 < self.current.col_count {
+            self.close_active_frames_for_break();
             self.current.col_max_y = self.current.col_max_y.max(self.current.cursor_y);
             self.current.col_index += 1;
             self.current.cursor_y = self.current.col_top_y;
+            if !self.active_frames.is_empty() {
+                self.reopen_active_frames_after_break();
+            }
         } else {
             let col_count = self.current.col_count;
             let col_gap_pt = self.current.col_gap_pt;
@@ -581,22 +828,9 @@ impl<'a> Paginator<'a> {
 
         self.record_anchor(&b);
 
-        if self.doc.reading_progression.is_vertical() {
-            self.layout_vertical_box(&b, indent_pt);
-            if matches!(
-                b.style.break_after,
-                BreakValue::Page | BreakValue::Right | BreakValue::Left
-            ) {
-                self.pending_break = Some(b.style.break_after);
-            }
-            if changed_page_name {
-                self.switch_page_name(prev_page_name);
-            }
-            return;
-        }
-
         // Handle explicit column break (`break-before: column`, e.g. `<hr class="sorane-columnbreak">`).
-        if b.style.break_before == BreakValue::Column {
+        if !self.doc.reading_progression.is_vertical() && b.style.break_before == BreakValue::Column
+        {
             if self.current.col_count > 1 {
                 self.advance_column_or_page();
             }
@@ -609,10 +843,15 @@ impl<'a> Paginator<'a> {
         }
 
         // Handle page floats (`float: top | bottom | block-start | block-end`).
-        if matches!(
-            b.style.float,
-            FloatValue::Top | FloatValue::BlockStart | FloatValue::Bottom | FloatValue::BlockEnd
-        ) {
+        if !self.doc.reading_progression.is_vertical()
+            && matches!(
+                b.style.float,
+                FloatValue::Top
+                    | FloatValue::BlockStart
+                    | FloatValue::Bottom
+                    | FloatValue::BlockEnd
+            )
+        {
             let is_top = matches!(b.style.float, FloatValue::Top | FloatValue::BlockStart);
             let mut fl = self.prepare_page_float(&b);
             if is_top {
@@ -646,6 +885,53 @@ impl<'a> Paginator<'a> {
             return;
         }
 
+        let should_guard_avoid = b.style.break_inside == BreakInside::Avoid
+            && !self.in_avoid_retry
+            && self.current.has_content
+            && b.style.column_count.is_none()
+            && b.style.float == FloatValue::None
+            && !matches!(b.tag.as_deref(), Some("html" | "body" | "main" | "article"))
+            && b.kind.is_block_level();
+
+        if should_guard_avoid {
+            let snap = self.snapshot();
+            let start_page = self.current.page_number;
+            let start_col = self.current.col_index;
+            self.layout_box_inner(&b, indent_pt);
+            if self.current.page_number > start_page || self.current.col_index != start_col {
+                self.restore(snap);
+                if self.doc.reading_progression.is_vertical() {
+                    let pn = self.current.page_name.clone();
+                    self.start_new_page(pn, false);
+                } else {
+                    self.advance_column_or_page();
+                }
+                self.in_avoid_retry = true;
+                self.layout_box_inner(&b, indent_pt);
+                self.in_avoid_retry = false;
+            }
+        } else {
+            self.layout_box_inner(&b, indent_pt);
+        }
+
+        if matches!(
+            b.style.break_after,
+            BreakValue::Page | BreakValue::Right | BreakValue::Left
+        ) {
+            self.pending_break = Some(b.style.break_after);
+        }
+
+        if changed_page_name {
+            self.switch_page_name(prev_page_name);
+        }
+    }
+
+    fn layout_box_inner(&mut self, b: &LayoutBox, indent_pt: f32) {
+        if self.doc.reading_progression.is_vertical() {
+            self.layout_vertical_box(b, indent_pt);
+            return;
+        }
+
         // Handle `column-span: all` inside an active multi-column context.
         let saved_cols_for_span =
             if self.current.col_count > 1 && b.style.column_span == ColumnSpan::All {
@@ -668,38 +954,29 @@ impl<'a> Paginator<'a> {
         if matches!(b.kind, BoxKind::FlexContainer | BoxKind::GridContainer)
             && can_delegate_to_taffy(self.tree, b.id)
         {
-            self.layout_taffy_container(&b, indent_pt);
+            self.layout_taffy_container(b, indent_pt);
             self.restore_columns_after_span(saved_cols_for_span);
-            if matches!(
-                b.style.break_after,
-                BreakValue::Page | BreakValue::Right | BreakValue::Left
-            ) {
-                self.pending_break = Some(b.style.break_after);
-            }
-            if changed_page_name {
-                self.switch_page_name(prev_page_name);
-            }
             return;
         }
 
         let tag = b.tag.as_deref().unwrap_or("");
         match &b.kind {
             BoxKind::Replaced(kind) => {
-                self.layout_replaced(&b, kind, indent_pt);
+                self.layout_replaced(b, kind, indent_pt);
             }
             BoxKind::Table => {
-                self.layout_table(&b, indent_pt);
+                self.layout_table(b, indent_pt);
             }
             _ => match tag {
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     let level = tag[1..].parse::<u8>().unwrap_or(1);
-                    self.layout_heading(&b, level, indent_pt);
+                    self.layout_heading(b, level, indent_pt);
                 }
                 "pre" => {
-                    self.layout_pre_block(&b, indent_pt);
+                    self.layout_pre_block(b, indent_pt);
                 }
                 "hr" => {
-                    self.layout_hr(&b, indent_pt);
+                    self.layout_hr(b, indent_pt);
                 }
                 "ul" | "ol" => {
                     let ordered = tag == "ol";
@@ -739,22 +1016,22 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 "blockquote" => {
-                    self.layout_chrome_container(&b, SemanticTag::BlockQuote, indent_pt, true);
+                    self.layout_chrome_container(b, SemanticTag::BlockQuote, indent_pt, true);
                 }
                 "aside" | "details" => {
-                    self.layout_chrome_container(&b, SemanticTag::Section, indent_pt, false);
+                    self.layout_chrome_container(b, SemanticTag::Section, indent_pt, false);
                 }
                 "p" | "dt" | "dd" | "figcaption" | "summary" => {
                     let is_dt = tag == "dt";
-                    self.layout_paragraph_box(&b, SemanticTag::Paragraph, indent_pt, is_dt, is_dt);
+                    self.layout_paragraph_box(b, SemanticTag::Paragraph, indent_pt, is_dt, is_dt);
                 }
                 "li" => {
-                    self.layout_list_item(&b, false, 1, indent_pt);
+                    self.layout_list_item(b, false, 1, indent_pt);
                 }
                 _ => {
                     if matches!(b.kind, BoxKind::AnonymousBlock) {
                         self.layout_paragraph_box(
-                            &b,
+                            b,
                             SemanticTag::Paragraph,
                             indent_pt,
                             false,
@@ -771,24 +1048,13 @@ impl<'a> Paginator<'a> {
                         });
                         if !has_block_or_replaced && !b.children.is_empty() {
                             self.layout_paragraph_box(
-                                &b,
+                                b,
                                 SemanticTag::Paragraph,
                                 indent_pt,
                                 false,
                                 false,
                             );
                         } else {
-                            // Subtle card/requirement/tab chrome
-                            let has_chrome = b.tag.as_deref() == Some("section")
-                                && b.role.is_none()
-                                && b.style.border_width.block_start > 0.0;
-                            if has_chrome
-                                && b.style.break_inside == BreakInside::Avoid
-                                && self.current.has_content
-                                && self.current.remaining_h() < 80.0
-                            {
-                                self.advance_column_or_page();
-                            }
                             let enter_cols = b
                                 .style
                                 .column_count
@@ -809,8 +1075,49 @@ impl<'a> Paginator<'a> {
                                 || b.style.border_width.block_end > 0.0
                                 || b.style.border_width.inline_start > 0.0
                                 || b.style.border_width.inline_end > 0.0;
+                            let has_width_constraint = b.style.inline_size
+                                != LengthPercentage::Auto
+                                || b.style.max_inline_size.is_some();
                             if enter_cols.is_none() && has_explicit_box_style {
-                                self.layout_styled_block_container(&b, indent_pt);
+                                self.layout_styled_block_container(b, indent_pt);
+                            } else if enter_cols.is_none() && has_width_constraint {
+                                let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+                                let mt = b
+                                    .style
+                                    .margin
+                                    .block_start
+                                    .to_pt(fs, 12.0, None)
+                                    .unwrap_or(0.0)
+                                    .max(0.0);
+                                let mb = b
+                                    .style
+                                    .margin
+                                    .block_end
+                                    .to_pt(fs, 12.0, None)
+                                    .unwrap_or(0.0)
+                                    .max(0.0);
+                                if mt > 0.0 && self.current.has_content {
+                                    self.current.cursor_y += mt;
+                                }
+                                let avail_w = (self.effective_content_w() - indent_pt).max(48.0);
+                                let (box_x, box_w) = resolve_horizontal_box_bounds(
+                                    &b.style,
+                                    self.current.content_x() + indent_pt,
+                                    avail_w,
+                                );
+                                let child_indent =
+                                    (box_x - self.current.content_x()).max(indent_pt);
+                                let box_right_offset =
+                                    (self.current.content_w() - child_indent - box_w).max(0.0);
+                                let saved_right = self.right_inset_pt;
+                                self.right_inset_pt = saved_right.max(box_right_offset);
+                                for &cid in &b.children {
+                                    self.layout_box(cid, child_indent);
+                                }
+                                self.right_inset_pt = saved_right;
+                                if mb > 0.0 {
+                                    self.current.cursor_y += mb;
+                                }
                             } else {
                                 for &cid in &b.children {
                                     self.layout_box(cid, indent_pt);
@@ -829,7 +1136,7 @@ impl<'a> Paginator<'a> {
                         }
                     } else if matches!(b.kind, BoxKind::Text(_)) {
                         self.layout_paragraph_box(
-                            &b,
+                            b,
                             SemanticTag::Paragraph,
                             indent_pt,
                             false,
@@ -841,17 +1148,6 @@ impl<'a> Paginator<'a> {
         }
 
         self.restore_columns_after_span(saved_cols_for_span);
-
-        if matches!(
-            b.style.break_after,
-            BreakValue::Page | BreakValue::Right | BreakValue::Left
-        ) {
-            self.pending_break = Some(b.style.break_after);
-        }
-
-        if changed_page_name {
-            self.switch_page_name(prev_page_name);
-        }
     }
 
     fn restore_columns_after_span(&mut self, saved: Option<SavedColumnState>) {

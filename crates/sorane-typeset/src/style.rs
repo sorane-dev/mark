@@ -205,6 +205,16 @@ pub enum BreakInside {
     Avoid,
 }
 
+/// Control how box backgrounds, borders, and rounded corners behave across fragmentation breaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub enum BoxDecorationBreak {
+    /// Slice decorations across fragment edges (`slice`).
+    #[default]
+    Slice,
+    /// Repeat full corner radii and padding on every fragment (`clone`).
+    Clone,
+}
+
 /// CSS `float` value including GCPM footnotes and page floats.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub enum FloatValue {
@@ -469,6 +479,8 @@ pub struct ComputedStyle {
     pub break_after: BreakValue,
     /// Break policy inside box.
     pub break_inside: BreakInside,
+    /// Fragment decoration behavior (`box-decoration-break: slice | clone`).
+    pub box_decoration_break: BoxDecorationBreak,
     /// Minimum lines at block start (`orphans`).
     pub orphans: u16,
     /// Minimum lines at block end (`widows`).
@@ -565,6 +577,7 @@ impl Default for ComputedStyle {
             break_before: BreakValue::Auto,
             break_after: BreakValue::Auto,
             break_inside: BreakInside::Auto,
+            box_decoration_break: BoxDecorationBreak::Slice,
             orphans: 2,
             widows: 2,
             float: FloatValue::None,
@@ -1622,6 +1635,12 @@ fn apply_property(
             style.break_inside = match trimmed.to_ascii_lowercase().as_str() {
                 "avoid" | "avoid-page" | "avoid-column" => BreakInside::Avoid,
                 _ => BreakInside::Auto,
+            };
+        }
+        "box-decoration-break" | "-webkit-box-decoration-break" => {
+            style.box_decoration_break = match trimmed.to_ascii_lowercase().as_str() {
+                "clone" => BoxDecorationBreak::Clone,
+                _ => BoxDecorationBreak::Slice,
             };
         }
         "orphans" => {
