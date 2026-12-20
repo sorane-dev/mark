@@ -7,13 +7,13 @@ use railroad::{
 
 use crate::inline::escaped;
 
-use super::{
-    MAX_NESTING_DEPTH, MAX_RAILROAD_NODES, finalize_railroad, parse_grammar_options,
-    render_grammar_source,
-};
+use super::{MAX_NESTING_DEPTH, MAX_RAILROAD_NODES, finalize_railroad_svg};
+#[cfg(feature = "grammars")]
+use super::{finalize_railroad, parse_grammar_options, render_grammar_source};
 
 const MAX_REGEX_BYTES: usize = 4_096;
 
+#[cfg(feature = "grammars")]
 pub(super) fn render(
     source: &str,
     attrs: &str,
@@ -21,7 +21,53 @@ pub(super) fn render(
     svg_only: bool,
 ) -> Result<String, String> {
     let options = parse_grammar_options(attrs)?;
+    if options.layout_source {
+        let trimmed = source.trim();
+        if trimmed.is_empty() {
+            return Err("regex pattern is empty".into());
+        }
+        if trimmed.len() > MAX_REGEX_BYTES {
+            return Err("regex pattern exceeds 4 KiB".into());
+        }
+        let (pattern, _) = split_delimited_pattern(trimmed);
+        if pattern.is_empty() {
+            return Err("regex pattern is empty".into());
+        }
+        return Ok(render_grammar_source(
+            source,
+            attrs,
+            "regex",
+            "Regular expression",
+        ));
+    }
+    let grid = parse_regex_grid(source)?;
+    finalize_railroad(
+        grid,
+        "regex railroad diagram exceeds maximum dimensions",
+        source,
+        "regex",
+        "Regex source",
+        attrs,
+        theme,
+        options.show_source,
+        svg_only,
+    )
+}
 
+#[cfg(feature = "plantuml")]
+pub(super) fn render_svg_core(
+    source: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let grid = parse_regex_grid(source)?;
+    finalize_railroad_svg(
+        grid,
+        "regex railroad diagram exceeds maximum dimensions",
+        theme,
+    )
+}
+
+fn parse_regex_grid(source: &str) -> Result<VerticalGrid<Box<dyn Track>>, String> {
     let trimmed = source.trim();
     if trimmed.is_empty() {
         return Err("regex pattern is empty".into());
@@ -32,15 +78,6 @@ pub(super) fn render(
     let (pattern, flags) = split_delimited_pattern(trimmed);
     if pattern.is_empty() {
         return Err("regex pattern is empty".into());
-    }
-
-    if options.layout_source {
-        return Ok(render_grammar_source(
-            source,
-            attrs,
-            "regex",
-            "Regular expression",
-        ));
     }
 
     let mut parser = Parser {
@@ -64,17 +101,7 @@ pub(super) fn render(
             Comment::new(format!("flags: {flags}")),
         ))
     };
-    finalize_railroad(
-        VerticalGrid::new(vec![root]),
-        "regex railroad diagram exceeds maximum dimensions",
-        source,
-        "regex",
-        "Regex source",
-        attrs,
-        theme,
-        options.show_source,
-        svg_only,
-    )
+    Ok(VerticalGrid::new(vec![root]))
 }
 
 fn split_delimited_pattern(trimmed: &str) -> (&str, &str) {

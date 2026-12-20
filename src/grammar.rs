@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "grammars")]
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+#[cfg(feature = "grammars")]
 use abnf::types::{Kind, Node, Repeat, TerminalValues};
+#[cfg(feature = "grammars")]
 use railroad::{
-    Choice, Comment, Diagram, Empty, End, LabeledBox, Node as Track, NonTerminal, Optional,
-    Sequence, Start, Terminal, VerticalGrid,
+    Choice, Comment, Empty, End, LabeledBox, NonTerminal, Optional, Sequence, Start, Terminal,
 };
+use railroad::{Diagram, Node as Track, VerticalGrid};
 
 mod regex;
 
+#[cfg(feature = "grammars")]
 use crate::{
     disclosure::{RenderConfig, render_source_only, source_label_for_lang},
     fence::{DiagramImage, attribute, nonempty_attr, render_image},
@@ -20,11 +24,13 @@ use crate::{
 pub(super) const MAX_NESTING_DEPTH: usize = 32;
 pub(super) const MAX_RAILROAD_NODES: usize = 1_024;
 
+#[cfg(feature = "grammars")]
 pub(super) struct GrammarOptions {
     pub(super) layout_source: bool,
     pub(super) show_source: bool,
 }
 
+#[cfg(feature = "grammars")]
 pub(super) fn parse_grammar_options(attrs: &str) -> Result<GrammarOptions, String> {
     let layout_source = match attribute(attrs, "layout").as_deref() {
         None | Some("diagram") => false,
@@ -42,6 +48,7 @@ pub(super) fn parse_grammar_options(attrs: &str) -> Result<GrammarOptions, Strin
     })
 }
 
+#[cfg(feature = "grammars")]
 pub(super) fn render_grammar_source(
     source: &str,
     attrs: &str,
@@ -60,6 +67,28 @@ pub(super) fn render_grammar_source(
     render_source_only(&config)
 }
 
+pub(crate) fn finalize_railroad_svg<N: Track>(
+    grid: VerticalGrid<N>,
+    too_large_error: &'static str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    if grid.width() > 2400 || grid.height() > 6000 {
+        return Err(too_large_error.into());
+    }
+    let mut diagram = Diagram::new(grid);
+    diagram.add_css(&railroad_theme_css(theme));
+    Ok(diagram.to_string())
+}
+
+#[cfg(feature = "plantuml")]
+pub(crate) fn render_regex_svg(
+    source: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    regex::render_svg_core(source, theme)
+}
+
+#[cfg(feature = "grammars")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_railroad<N: Track>(
     grid: VerticalGrid<N>,
@@ -72,12 +101,7 @@ pub(super) fn finalize_railroad<N: Track>(
     show_source: bool,
     svg_only: bool,
 ) -> Result<String, String> {
-    if grid.width() > 2400 || grid.height() > 6000 {
-        return Err(too_large_error.into());
-    }
-    let mut diagram = Diagram::new(grid);
-    diagram.add_css(&railroad_theme_css(theme));
-    let svg = diagram.to_string();
+    let svg = finalize_railroad_svg(grid, too_large_error, theme)?;
     if svg_only {
         return Ok(svg);
     }
@@ -92,12 +116,14 @@ pub(super) fn finalize_railroad<N: Track>(
     }
 }
 
+#[cfg(feature = "grammars")]
 struct Rule {
     name: String,
     base: Option<Node>,
     extensions: Vec<Node>,
 }
 
+#[cfg(feature = "grammars")]
 pub(crate) fn render(
     source: &str,
     language: &str,
@@ -110,6 +136,7 @@ pub(crate) fn render(
     render_inner(source, attrs, theme, false)
 }
 
+#[cfg(feature = "grammars")]
 pub(crate) fn render_svg_only(
     source: &str,
     language: &str,
@@ -125,6 +152,7 @@ pub(crate) fn render_svg_only(
     render_inner(source, attrs, theme, true).map(Some)
 }
 
+#[cfg(feature = "grammars")]
 fn render_inner(
     source: &str,
     attrs: &str,
@@ -224,6 +252,7 @@ fn render_inner(
     )
 }
 
+#[cfg(feature = "grammars")]
 fn track(node: &Node, budget: &mut usize) -> Result<Box<dyn Track>, String> {
     *budget = budget
         .checked_sub(1)
@@ -257,6 +286,7 @@ fn track(node: &Node, budget: &mut usize) -> Result<Box<dyn Track>, String> {
     })
 }
 
+#[cfg(feature = "grammars")]
 fn repetition(repeat: &Repeat, node: Box<dyn Track>) -> Result<Box<dyn Track>, String> {
     let min = repeat.min().unwrap_or(0);
     let max = repeat.max();
@@ -286,6 +316,7 @@ fn repetition(repeat: &Repeat, node: Box<dyn Track>) -> Result<Box<dyn Track>, S
     })
 }
 
+#[cfg(feature = "grammars")]
 fn check_nesting(source: &str) -> Result<(), String> {
     let mut depth = 0usize;
     let mut quoted_until = None;

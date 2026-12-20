@@ -14,6 +14,7 @@ static REGISTERED_THEMES: LazyLock<Mutex<HashSet<u64>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static DYNAMIC_THEME_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
+#[cfg(feature = "diagrams")]
 pub(crate) fn quote(label: &str) -> String {
     serde_json::to_string(label).expect("strings can be encoded")
 }

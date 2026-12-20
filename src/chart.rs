@@ -1,26 +1,35 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "diagrams")]
 use charts_rs::{
     BarChart, BoxPlotChart, BoxPlotSeries, Color, HeatmapChart, HistogramChart, HorizontalBarChart,
     LineChart, PieChart, RadarChart, RadarIndicator, ScatterChart, Series,
 };
 
+#[cfg(feature = "diagrams")]
 use crate::{
     fence::{attribute, nonempty_attr},
     metadata::parse_yaml,
 };
 
+#[cfg(feature = "diagrams")]
 mod advanced;
+#[cfg(feature = "diagrams")]
 mod config;
 mod diagram_theme;
+#[cfg(feature = "diagrams")]
 mod extended;
 
+#[cfg(feature = "diagrams")]
 use config::{
     Chart, ChartCommon, InputSeries, Label, LegendOption, Sample, build_series, draw_chart,
     from_csv, optional_u32_attr, parse_finite, parse_legend_str, scalars,
 };
-pub(crate) use diagram_theme::{quote, render_diagram};
+#[cfg(feature = "diagrams")]
+pub(crate) use diagram_theme::quote;
+pub(crate) use diagram_theme::render_diagram;
 
+#[cfg(feature = "diagrams")]
 pub(crate) fn render(
     source: &str,
     attrs: &str,

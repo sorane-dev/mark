@@ -11,6 +11,8 @@ mod attrs;
 #[cfg(feature = "diagrams")]
 mod diagrams;
 mod link;
+#[cfg(any(feature = "diagrams", feature = "plantuml"))]
+mod mermaid;
 #[cfg(feature = "plantuml")]
 mod plantuml;
 mod qr;
