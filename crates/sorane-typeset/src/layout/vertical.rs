@@ -6,7 +6,7 @@ use base64::Engine as _;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, ReplacedKind, TableSectionKind},
-    css::selector::PseudoElement,
+    css::{selector::PseudoElement, values::ContentValue},
     inline::{ColorRgba, PaintColor, layout_inline_spans, parse_css_color},
     ja::parse_emphasis_mark,
     math::{
@@ -200,6 +200,25 @@ impl Paginator<'_> {
         if plain_title.is_empty() {
             return;
         }
+        let mut prefix = String::new();
+        let mut suffix = String::new();
+        for &cid in &b.children {
+            let child = self.tree.get(cid).clone();
+            if let BoxKind::Generated {
+                pseudo,
+                ref content,
+            } = child.kind
+                && let ContentValue::Items(ref items) = *content
+            {
+                let txt = self.eval_content_items_text(&child, items, None);
+                match pseudo {
+                    PseudoElement::Before => prefix.push_str(&txt),
+                    PseudoElement::After => suffix.push_str(&txt),
+                    _ => {}
+                }
+            }
+        }
+        let display_title = format!("{prefix}{plain_title}{suffix}");
         let fs = match level {
             1 => 18.0_f32,
             2 => 14.0,
@@ -207,7 +226,7 @@ impl Paginator<'_> {
             _ => 10.5,
         };
         let item = VerticalInlineItem::Text {
-            text: plain_title.clone(),
+            text: display_title.clone(),
             font_size_pt: fs,
             bold: true,
             mono: false,
@@ -240,16 +259,10 @@ impl Paginator<'_> {
         }
         self.update_anchor(b);
 
-        for entry in &b.style.string_set {
-            self.running_strings
-                .insert(entry.name.clone(), plain_title.clone());
-            self.current
-                .running_strings
-                .insert(entry.name.clone(), plain_title.clone());
-        }
+        self.apply_string_set(b, Some(&plain_title));
         self.outlines.push(OutlineEntry {
             level,
-            title: plain_title,
+            title: display_title,
             page_index: self.current.page_number - 1,
             y_pt: self.current.content_y() + top_indent_pt,
             html_id: b.html_id.clone(),
@@ -442,7 +455,38 @@ impl Paginator<'_> {
             out.push(VerticalInlineItem::LineBreak);
             return;
         }
-        if matches!(b.kind, BoxKind::Generated { .. }) {
+        if let BoxKind::Generated {
+            pseudo,
+            ref content,
+        } = b.kind
+        {
+            if matches!(pseudo, PseudoElement::Before | PseudoElement::After)
+                && let ContentValue::Items(ref items) = *content
+            {
+                let text = self.eval_content_items_text(&b, items, None);
+                if !text.is_empty() {
+                    out.push(VerticalInlineItem::Text {
+                        text,
+                        font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
+                        bold: next_ctx.bold,
+                        mono: next_ctx.mono,
+                        font_family: b
+                            .style
+                            .font_family
+                            .clone()
+                            .or_else(|| next_ctx.font_family.clone()),
+                        color,
+                        orientation: b.style.text_orientation,
+                        emphasis: next_ctx.emphasis,
+                        href: next_ctx.href.clone(),
+                        footnote_call: None,
+                        underline: next_ctx.underline,
+                        line_through: next_ctx.line_through,
+                        inline_bg: next_ctx.inline_bg,
+                        letter_spacing_pt: next_ctx.letter_spacing_pt,
+                    });
+                }
+            }
             return;
         }
         if b.style.text_combine_upright == TextCombineUpright::All {

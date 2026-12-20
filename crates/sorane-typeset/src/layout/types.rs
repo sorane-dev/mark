@@ -10,7 +10,7 @@ use crate::{
     box_tree::{BoxId, BoxKind, LogicalBoxTree, ReplacedKind},
     css::values::{ContentItem, ContentValue, LengthPercentage, PageSize, parse_length_percentage},
     font::{FontId, ShapedGlyph},
-    inline::{PaintColor, ShapedLine, parse_css_paint_color},
+    inline::{InlineSpan, PaintColor, ShapedLine, parse_css_paint_color},
     math::{MathBox, MathPathCmd, MathPrimitive},
     style::{ComputedStyle, FootnotePolicy, PageMarks, PhysicalEdges},
 };
@@ -560,29 +560,327 @@ impl DomClassExt for crate::dom::Dom {
     }
 }
 
-pub(super) fn eval_margin_box_content(
-    content: &ContentValue,
-    running_strings: &BTreeMap<String, String>,
-    display_page: usize,
-    total_pages: usize,
-) -> String {
-    let ContentValue::Items(items) = content else {
-        return String::new();
-    };
-    let mut out = String::new();
-    for item in items {
-        match item {
-            ContentItem::Text(t) => out.push_str(t),
-            ContentItem::StringRef { name, .. } => {
-                if let Some(v) = running_strings.get(name) {
-                    out.push_str(v);
+/// Per-page tracking record for GCPM running strings and running elements.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct RunningEntry<T> {
+    pub(in crate::layout) start: Option<T>,
+    pub(in crate::layout) first: Option<T>,
+    pub(in crate::layout) last: Option<T>,
+}
+
+impl<T> RunningEntry<T> {
+    pub(in crate::layout) fn record(&mut self, value: T)
+    where
+        T: Clone,
+    {
+        if self.first.is_none() {
+            self.first = Some(value.clone());
+        }
+        self.last = Some(value);
+    }
+
+    pub(in crate::layout) fn resolve(&self, policy: &str) -> Option<&T> {
+        match policy {
+            "start" => self.start.as_ref(),
+            "last" => self.last.as_ref().or(self.start.as_ref()),
+            "first-except" => {
+                if self.first.is_some() {
+                    None
+                } else {
+                    self.start.as_ref()
                 }
             }
-            ContentItem::Counter { name, .. } => match name.as_str() {
-                "page" => out.push_str(&display_page.to_string()),
-                "pages" => out.push_str(&total_pages.to_string()),
-                _ => {}
-            },
+            _ => self.first.as_ref().or(self.start.as_ref()),
+        }
+    }
+}
+
+/// Captured inline representation of a GCPM `position: running(<ident>)` element.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct RunningElementData {
+    pub(in crate::layout) text: String,
+    pub(in crate::layout) spans: Vec<InlineSpan>,
+}
+
+/// Scoped CSS Lists & Counters Level 3 counter stack store.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct CounterState {
+    stacks: BTreeMap<String, Vec<(usize, i32)>>,
+}
+
+impl CounterState {
+    pub(in crate::layout) fn reset(&mut self, name: &str, value: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut()
+            && top.0 == parent_depth
+        {
+            top.1 = value;
+        } else {
+            stack.push((parent_depth, value));
+        }
+    }
+
+    pub(in crate::layout) fn set(&mut self, name: &str, value: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut() {
+            top.1 = value;
+        } else {
+            stack.push((parent_depth, value));
+        }
+    }
+
+    pub(in crate::layout) fn increment(&mut self, name: &str, delta: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut() {
+            top.1 += delta;
+        } else {
+            stack.push((parent_depth, delta));
+        }
+    }
+
+    pub(in crate::layout) fn leave_depth(&mut self, self_depth: usize) {
+        for stack in self.stacks.values_mut() {
+            while stack.last().is_some_and(|&(d, _)| d >= self_depth) {
+                stack.pop();
+            }
+        }
+        self.stacks.retain(|_, stack| !stack.is_empty());
+    }
+
+    pub(in crate::layout) fn current_value(&self, name: &str) -> i32 {
+        self.stacks
+            .get(name)
+            .and_then(|s| s.last())
+            .map_or(0, |&(_, v)| v)
+    }
+
+    pub(in crate::layout) fn all_values(&self, name: &str) -> Vec<i32> {
+        match self.stacks.get(name) {
+            Some(s) if !s.is_empty() => s.iter().map(|&(_, v)| v).collect(),
+            _ => vec![0],
+        }
+    }
+
+    pub(in crate::layout) fn snapshot_values(&self) -> BTreeMap<String, Vec<i32>> {
+        self.stacks
+            .iter()
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(k, s)| (k.clone(), s.iter().map(|&(_, v)| v).collect()))
+            .collect()
+    }
+}
+
+fn to_roman(mut n: i32, upper: bool) -> String {
+    if !(1..=3999).contains(&n) {
+        return n.to_string();
+    }
+    const MAP: &[(i32, &str)] = &[
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    let mut out = String::new();
+    for &(val, sym) in MAP {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    if upper { out.to_ascii_uppercase() } else { out }
+}
+
+fn to_alpha(n: i32, upper: bool) -> String {
+    if n < 1 {
+        return n.to_string();
+    }
+    let mut x = n as u32;
+    let mut buf = Vec::new();
+    while x > 0 {
+        x -= 1;
+        let ch = (if upper { b'A' } else { b'a' } + (x % 26) as u8) as char;
+        buf.push(ch);
+        x /= 26;
+    }
+    buf.into_iter().rev().collect()
+}
+
+fn to_cjk_decimal(n: i32) -> String {
+    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    n.to_string()
+        .chars()
+        .map(|c| c.to_digit(10).map_or(c, |d| DIGITS[d as usize]))
+        .collect()
+}
+
+fn to_japanese_informal(n: i32) -> String {
+    if n == 0 {
+        return "〇".to_owned();
+    }
+    if !(1..=9999).contains(&n) {
+        return n.to_string();
+    }
+    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    const UNITS: &[(i32, char)] = &[(1000, '千'), (100, '百'), (10, '十')];
+    let mut rem = n;
+    let mut out = String::new();
+    for &(unit_val, unit_ch) in UNITS {
+        let q = rem / unit_val;
+        rem %= unit_val;
+        if q > 0 {
+            if q > 1 {
+                out.push(DIGITS[q as usize]);
+            }
+            out.push(unit_ch);
+        }
+    }
+    if rem > 0 {
+        out.push(DIGITS[rem as usize]);
+    }
+    out
+}
+
+/// Format an integer counter value according to CSS Counter Styles Level 3 keywords.
+pub(in crate::layout) fn format_counter_value(value: i32, style: Option<&str>) -> String {
+    match style.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("decimal") => value.to_string(),
+        Some("decimal-leading-zero") => {
+            if (0..10).contains(&value) {
+                format!("0{value}")
+            } else if (-9..0).contains(&value) {
+                format!("-0{}", value.abs())
+            } else {
+                value.to_string()
+            }
+        }
+        Some("lower-roman") => to_roman(value, false),
+        Some("upper-roman") => to_roman(value, true),
+        Some("lower-alpha" | "lower-latin") => to_alpha(value, false),
+        Some("upper-alpha" | "upper-latin") => to_alpha(value, true),
+        Some("cjk-decimal") => to_cjk_decimal(value),
+        Some("japanese-informal" | "cjk-ideographic" | "simp-chinese-informal") => {
+            to_japanese_informal(value)
+        }
+        Some("disc") => "•".to_owned(),
+        Some("circle") => "◦".to_owned(),
+        Some("square") => "▪".to_owned(),
+        Some("none") => String::new(),
+        Some(_) => value.to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::layout) fn eval_margin_box_spans(
+    content: &ContentValue,
+    running_strings: &BTreeMap<String, RunningEntry<String>>,
+    running_elements: &BTreeMap<String, RunningEntry<RunningElementData>>,
+    page_counters: &BTreeMap<String, Vec<i32>>,
+    display_page: usize,
+    total_pages: usize,
+    font_size_pt: f32,
+    bold: bool,
+    paint: PaintColor,
+) -> Vec<InlineSpan> {
+    let ContentValue::Items(items) = content else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            ContentItem::Text(t) => {
+                if !t.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        t.clone(),
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::StringRef { name, policy } => {
+                if let Some(v) = running_strings.get(name).and_then(|e| e.resolve(policy))
+                    && !v.is_empty()
+                {
+                    out.push(InlineSpan::plain_paint(
+                        v.clone(),
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::Element { name, policy } => {
+                if let Some(el) = running_elements.get(name).and_then(|e| e.resolve(policy)) {
+                    if !el.spans.is_empty() {
+                        out.extend(el.spans.iter().cloned());
+                    } else if !el.text.is_empty() {
+                        out.push(InlineSpan::plain_paint(
+                            el.text.clone(),
+                            font_size_pt,
+                            bold,
+                            false,
+                            paint.clone(),
+                        ));
+                    }
+                }
+            }
+            ContentItem::Counter { name, style } => {
+                let val = match name.as_str() {
+                    "page" => display_page as i32,
+                    "pages" => total_pages as i32,
+                    _ => page_counters
+                        .get(name)
+                        .and_then(|s| s.last())
+                        .copied()
+                        .unwrap_or(0),
+                };
+                let formatted = format_counter_value(val, style.as_deref());
+                if !formatted.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        formatted,
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::Counters {
+                name,
+                separator,
+                style,
+            } => {
+                let vals = page_counters
+                    .get(name)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.as_slice())
+                    .unwrap_or(&[0]);
+                let formatted = vals
+                    .iter()
+                    .map(|&v| format_counter_value(v, style.as_deref()))
+                    .collect::<Vec<_>>()
+                    .join(separator);
+                if !formatted.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        formatted,
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
             _ => {}
         }
     }
