@@ -13,9 +13,25 @@ export type PdfStandard = "default" | "pdf-a2b" | "pdf-ua1" | "pdf-a2b-ua1";
 
 export type TypesetVariant = "full" | "compact";
 
-export interface FontInput {
+export interface RoleFontInput {
   role: FontRole | string;
   bytes: Uint8Array | ArrayBuffer;
+  faceIndex?: number;
+}
+
+export interface NamedFontInput {
+  family: string;
+  bytes: Uint8Array | ArrayBuffer;
+  weight?: number;
+  italic?: boolean;
+  faceIndex?: number;
+}
+
+export type FontInput = RoleFontInput | NamedFontInput;
+
+export interface NamedFontOptions {
+  weight?: number;
+  italic?: boolean;
   faceIndex?: number;
 }
 
@@ -42,6 +58,7 @@ export interface RenderFragmentOptions extends InitOptions {
 export interface FontBundleHandle {
   readonly raw: unknown;
   addFont(role: FontRole | string, bytes: Uint8Array | ArrayBuffer, faceIndex?: number): number;
+  addNamedFont(family: string, bytes: Uint8Array | ArrayBuffer, options?: NamedFontOptions): number;
   len(): number;
   isEmpty(): boolean;
   free(): void;

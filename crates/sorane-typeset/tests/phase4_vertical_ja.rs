@@ -431,6 +431,7 @@ fn phase4_jlreq_kinsoku_and_hanging_punctuation() {
         font_size_pt: 12.0,
         bold: false,
         mono: false,
+        font_family: None,
         color: ColorRgba::BLACK,
         orientation: TextOrientation::Mixed,
         emphasis: None,

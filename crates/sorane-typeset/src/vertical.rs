@@ -30,6 +30,8 @@ pub enum VerticalInlineItem {
         bold: bool,
         /// Monospace family preference.
         mono: bool,
+        /// Optional CSS `font-family` priority list override.
+        font_family: Option<String>,
         /// Foreground color.
         color: ColorRgba,
         /// UAX #50 / CSS `text-orientation` mode.
@@ -494,6 +496,7 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                 font_size_pt,
                 bold,
                 mono,
+                font_family,
                 color,
                 orientation,
                 emphasis,
@@ -530,7 +533,13 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                     if orient == VerticalOrientation::Rotated {
                         if c.base.is_ascii_whitespace() {
                             let fid = fonts
-                                .select_font_for_char(' ', *bold, *mono)
+                                .select_font_for_char_family(
+                                    ' ',
+                                    font_family.as_deref(),
+                                    *bold,
+                                    false,
+                                    *mono,
+                                )
                                 .unwrap_or(FontId(0));
                             let shaped = fonts.shape_run(fid, " ", *font_size_pt);
                             out.push(VAtom {
@@ -559,7 +568,14 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                         }
                         // Group contiguous non-whitespace rotated runs sharing the same font.
                         let fid = fonts
-                            .select_font_for_cluster(c.base, c.selector, *bold, *mono)
+                            .select_font_for_cluster_family(
+                                c.base,
+                                c.selector,
+                                font_family.as_deref(),
+                                *bold,
+                                false,
+                                *mono,
+                            )
                             .unwrap_or(FontId(0));
                         let start = c.byte_start;
                         let mut end = c.byte_end;
@@ -577,7 +593,14 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                                 break;
                             }
                             let nfid = fonts
-                                .select_font_for_cluster(nc.base, nc.selector, *bold, *mono)
+                                .select_font_for_cluster_family(
+                                    nc.base,
+                                    nc.selector,
+                                    font_family.as_deref(),
+                                    *bold,
+                                    false,
+                                    *mono,
+                                )
                                 .unwrap_or(fid);
                             if nfid != fid {
                                 break;
@@ -611,7 +634,14 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                         });
                     } else {
                         let fid = fonts
-                            .select_font_for_cluster(c.base, c.selector, *bold, *mono)
+                            .select_font_for_cluster_family(
+                                c.base,
+                                c.selector,
+                                font_family.as_deref(),
+                                *bold,
+                                false,
+                                *mono,
+                            )
                             .unwrap_or(FontId(0));
                         let shaped = fonts.shape_run_vertical(fid, c.slice, *font_size_pt);
                         let adv = if letter_spacing_pt.abs() > 0.001 {

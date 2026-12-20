@@ -31,6 +31,7 @@ struct InlineStyleCtx {
     bold: bool,
     italic: bool,
     mono: bool,
+    font_family: Option<String>,
     in_pre: bool,
     href: Option<String>,
     superscript: bool,
@@ -81,6 +82,7 @@ impl Paginator<'_> {
                 bold: false,
                 italic: false,
                 mono: false,
+                font_family: None,
                 color: ColorRgba::rgb(60, 60, 120),
                 paint: None,
                 href: None,
@@ -104,6 +106,7 @@ impl Paginator<'_> {
                 bold: ctx.bold,
                 italic: ctx.italic,
                 mono: ctx.mono,
+                font_family: ctx.font_family.clone(),
                 color: ColorRgba::BLACK,
                 paint: None,
                 href: ctx.href.clone(),
@@ -129,6 +132,7 @@ impl Paginator<'_> {
                     bold: ctx.bold,
                     italic: ctx.italic,
                     mono: true,
+                    font_family: ctx.font_family.clone(),
                     color: ColorRgba::rgb(25, 45, 70),
                     paint: None,
                     href: ctx.href.clone(),
@@ -165,20 +169,44 @@ impl Paginator<'_> {
             return;
         }
         if let BoxKind::Text(ref t) = b.kind {
+            let default_paint = if ctx.in_pre {
+                PaintColor::rgb(30, 35, 45)
+            } else {
+                PaintColor::BLACK
+            };
             let paint = b
                 .style
                 .color
                 .as_deref()
                 .and_then(parse_css_paint_color)
-                .unwrap_or(PaintColor::BLACK);
+                .unwrap_or(default_paint);
             let color = paint.to_rgba_fallback();
-            let preserve = matches!(b.style.white_space.as_str(), "pre" | "pre-wrap");
+            let preserve = ctx.in_pre || matches!(b.style.white_space.as_str(), "pre" | "pre-wrap");
+            let text = if ctx.in_pre && t.contains('\t') {
+                t.replace('\t', "    ")
+            } else {
+                t.clone()
+            };
+            let font_size_pt = if ctx.in_pre {
+                if b.style.font_size_pt >= 10.5 {
+                    8.5
+                } else {
+                    b.style.font_size_pt.clamp(6.5, 24.0)
+                }
+            } else {
+                b.style.font_size_pt.clamp(6.0, 48.0)
+            };
             out.push(InlineSpan {
-                text: t.clone(),
-                font_size_pt: b.style.font_size_pt.clamp(6.0, 48.0),
+                text,
+                font_size_pt,
                 bold: ctx.bold,
                 italic: ctx.italic,
                 mono: ctx.mono,
+                font_family: b
+                    .style
+                    .font_family
+                    .clone()
+                    .or_else(|| ctx.font_family.clone()),
                 color,
                 paint: Some(paint),
                 href: ctx.href.clone(),
@@ -219,6 +247,11 @@ impl Paginator<'_> {
         } else {
             None
         };
+        let next_inline_bg = match explicit_bg {
+            Some(c) if c.alpha() == 0 => None,
+            Some(c) => Some(c),
+            None => chip_bg.or_else(|| ctx.inline_bg.clone()),
+        };
         let explicit_border = if !matches!(b.kind, BoxKind::Block | BoxKind::AnonymousBlock)
             && b.style.border_width.block_start > 0.0
         {
@@ -226,6 +259,7 @@ impl Paginator<'_> {
                 .border_color
                 .as_deref()
                 .and_then(parse_css_paint_color)
+                .filter(|c| c.alpha() > 0)
         } else {
             None
         };
@@ -241,6 +275,11 @@ impl Paginator<'_> {
                     .font_family
                     .as_deref()
                     .is_some_and(|f| f.to_ascii_lowercase().contains("mono")),
+            font_family: b
+                .style
+                .font_family
+                .clone()
+                .or_else(|| ctx.font_family.clone()),
             in_pre: next_in_pre,
             href: if tag == "a" {
                 b.dom_node
@@ -258,7 +297,7 @@ impl Paginator<'_> {
             line_through: ctx.line_through
                 || b.style.text_decoration_line_through
                 || matches!(tag, "del" | "s"),
-            inline_bg: explicit_bg.or(chip_bg).or_else(|| ctx.inline_bg.clone()),
+            inline_bg: next_inline_bg,
             inline_border: explicit_border
                 .or(chip_border)
                 .or_else(|| ctx.inline_border.clone()),
@@ -287,6 +326,7 @@ impl Paginator<'_> {
                     bold: next_ctx.bold,
                     italic: next_ctx.italic,
                     mono: next_ctx.mono,
+                    font_family: next_ctx.font_family.clone(),
                     color: ColorRgba::BLACK,
                     paint: None,
                     href: next_ctx.href.clone(),
@@ -309,6 +349,7 @@ impl Paginator<'_> {
                     bold: false,
                     italic: false,
                     mono: false,
+                    font_family: next_ctx.font_family.clone(),
                     color: ColorRgba::rgb(90, 90, 90),
                     paint: None,
                     href: next_ctx.href,
@@ -370,6 +411,7 @@ impl Paginator<'_> {
                             bold: gen_bold,
                             italic: false,
                             mono: gen_mono,
+                            font_family: b.style.font_family.clone(),
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
@@ -398,6 +440,7 @@ impl Paginator<'_> {
                             bold: gen_bold,
                             italic: false,
                             mono: gen_mono,
+                            font_family: b.style.font_family.clone(),
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
@@ -427,6 +470,7 @@ impl Paginator<'_> {
                         bold: false,
                         italic: false,
                         mono: false,
+                        font_family: b.style.font_family.clone(),
                         color: leader_paint.to_rgba_fallback(),
                         paint: Some(leader_paint),
                         href: None,
@@ -458,6 +502,7 @@ impl Paginator<'_> {
                             bold: gen_bold,
                             italic: false,
                             mono: false,
+                            font_family: b.style.font_family.clone(),
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
@@ -490,6 +535,7 @@ impl Paginator<'_> {
                             bold: gen_bold,
                             italic: false,
                             mono: false,
+                            font_family: b.style.font_family.clone(),
                             color,
                             paint: Some(paint.clone()),
                             href: href.clone(),
@@ -583,6 +629,7 @@ impl Paginator<'_> {
                     bold: false,
                     italic: false,
                     mono: false,
+                    font_family: None,
                     color: ColorRgba::BLACK,
                     paint: None,
                     href: None,
@@ -654,7 +701,9 @@ impl Paginator<'_> {
             .as_deref()
             .and_then(parse_css_paint_color)
             .unwrap_or(PaintColor::BLACK);
-        let span = InlineSpan::plain_paint(plain_title.clone(), font_size, true, false, paint);
+        let mut span = InlineSpan::plain_paint(plain_title.clone(), font_size, true, false, paint);
+        span.font_family = b.style.font_family.clone();
+        span.letter_spacing_pt = b.style.letter_spacing_pt;
         let max_w = (self.current.content_w() - indent_pt).max(72.0);
         let lines = layout_inline_spans(&[span], max_w, b.style.text_align, Some(1.3), self.fonts);
         let block_h: f32 = lines.iter().map(|l| l.line_height_pt).sum();
@@ -985,24 +1034,91 @@ impl Paginator<'_> {
         }
     }
 
+    pub(super) fn collect_pre_spans(&mut self, b: &LayoutBox) -> Vec<InlineSpan> {
+        let mut spans = Vec::new();
+        let ctx = InlineStyleCtx {
+            bold: b.style.font_weight >= 600,
+            italic: matches!(b.style.font_style.as_str(), "italic" | "oblique"),
+            mono: true,
+            font_family: b.style.font_family.clone(),
+            in_pre: true,
+            ..Default::default()
+        };
+        for &cid in &b.children {
+            self.collect_inline_spans_styled(cid, &mut spans, &ctx);
+        }
+        // Trim trailing newline characters so `<code>...\n</code>` does not leave a blank bottom row.
+        while let Some(last) = spans.last_mut() {
+            if last.text.ends_with('\n') {
+                last.text.pop();
+                if last.text.is_empty() {
+                    spans.pop();
+                }
+            } else {
+                break;
+            }
+        }
+        spans
+    }
+
     pub(super) fn layout_pre_block(&mut self, b: &LayoutBox, indent_pt: f32) {
-        let raw = collect_plain_text(self.tree, b.id);
-        let text = raw.trim_end_matches('\n');
-        if text.is_empty() {
+        let spans = self.collect_pre_spans(b);
+        if spans.is_empty() || spans.iter().all(|s| s.text.is_empty()) {
             return;
         }
-        let pad = 6.0_f32;
-        let max_w = (self.current.content_w() - indent_pt - pad * 2.0).max(48.0);
-        let mut span = InlineSpan::plain(
-            text.to_owned(),
-            8.5,
-            false,
-            true,
-            ColorRgba::rgb(30, 35, 45),
-        );
-        span.preserve_whitespace = true;
-        let lines = layout_inline_spans(&[span], max_w, TextAlign::Left, Some(1.35), self.fonts);
-        let box_h: f32 = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+        let code_fs = spans.first().map_or(8.5, |s| s.font_size_pt);
+        let pad_top = b
+            .style
+            .padding
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let pad_bot = b
+            .style
+            .padding
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let pad_left = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let pad_right = b
+            .style
+            .padding
+            .inline_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let has_explicit_pad = pad_top > 0.0 || pad_bot > 0.0 || pad_left > 0.0 || pad_right > 0.0;
+        let (pt, pb, pl, pr) = if has_explicit_pad {
+            (pad_top, pad_bot, pad_left, pad_right)
+        } else {
+            (6.0, 6.0, 6.0, 6.0)
+        };
+
+        let margin_top = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        let margin_bot = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0);
+        if self.current.has_content && margin_top > 0.0 {
+            self.current.cursor_y += margin_top;
+        }
+
+        let max_w = (self.current.content_w() - indent_pt - pl - pr).max(48.0);
+        let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), code_fs, 1.35);
+        let lines = layout_inline_spans(&spans, max_w, TextAlign::Left, Some(lh_mult), self.fonts);
+        let box_h: f32 = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pt + pb;
 
         if self.current.has_content
             && box_h <= self.current.content_h()
@@ -1043,18 +1159,19 @@ impl Paginator<'_> {
             tag: SemanticTag::Artifact,
             item: make_rect_item(rect, radius, Some(fill), Some((stroke_color, stroke_w))),
         });
-        self.current.cursor_y += pad;
+        self.current.cursor_y += pt;
         for line in &lines {
             if line.line_height_pt > self.current.remaining_h() && self.current.has_content {
                 self.advance_column_or_page();
             }
             self.emit_shaped_line(
                 line,
-                self.current.content_x() + indent_pt + pad,
+                self.current.content_x() + indent_pt + pl,
                 &SemanticTag::Code,
             );
         }
-        self.current.cursor_y += pad + 5.0;
+        let after_gap = if margin_bot > 0.0 { margin_bot } else { 5.0 };
+        self.current.cursor_y += pb + after_gap;
         self.current.mark_col_progress();
     }
 

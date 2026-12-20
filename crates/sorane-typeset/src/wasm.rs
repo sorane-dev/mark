@@ -148,6 +148,23 @@ mod bindings {
             Ok(id.0 as u32)
         }
 
+        /// Register raw TTF/OTF/TTC font bytes under an explicit CSS `font-family` name.
+        #[wasm_bindgen(js_name = addNamedFont)]
+        pub fn add_named_font(
+            &mut self,
+            family: &str,
+            weight: u16,
+            italic: bool,
+            bytes: &[u8],
+            face_index: u32,
+        ) -> Result<u32, JsError> {
+            let id = self
+                .inner
+                .add_named_font(family, weight, italic, bytes.to_vec(), face_index)
+                .map_err(|e| JsError::new(&e.to_string()))?;
+            Ok(id.0 as u32)
+        }
+
         /// Return the number of registered font faces.
         pub fn len(&self) -> usize {
             self.inner.len()
@@ -199,8 +216,15 @@ mod bindings {
             .into_iter()
             .collect();
         let doc = prepare_document(html, &css_slices);
+        let augmented;
+        let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
+            &fonts.inner
+        } else {
+            augmented = fonts.inner.with_stylesheet_font_faces(&doc.stylesheet);
+            &augmented
+        };
         let tree =
-            paginate_document(&doc, &fonts.inner).map_err(|e| JsError::new(&e.to_string()))?;
+            paginate_document(&doc, effective_fonts).map_err(|e| JsError::new(&e.to_string()))?;
         serde_json::to_string(&tree).map_err(|e| JsError::new(&e.to_string()))
     }
 
