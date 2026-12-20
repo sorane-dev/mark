@@ -1088,7 +1088,7 @@ pub fn layout_inline_spans_with_options(
         return Vec::new();
     }
     let max_w = max_inline_pt.max(12.0);
-    let indent = opts.first_line_indent_pt.clamp(0.0, max_w * 0.5);
+    let indent = opts.first_line_indent_pt.clamp(-max_w * 0.5, max_w * 0.5);
     let first_max_w = (max_w - indent).max(12.0);
     let align = opts.align;
     let align_last = opts.align_last;
@@ -1236,11 +1236,11 @@ pub fn layout_inline_spans_with_options(
         let line_indent = if idx == 0 { indent } else { 0.0 };
         let avail_w = (max_w - line_indent).max(12.0);
         apply_line_alignment(line, avail_w, eff_align, force_justify);
-        if line_indent > 0.0 {
+        if line_indent.abs() > 0.001 {
             for r in &mut line.runs {
                 r.inline_offset_pt += line_indent;
             }
-            line.inline_size_pt += line_indent;
+            line.inline_size_pt = (line.inline_size_pt + line_indent).max(0.0);
         }
     }
     lines

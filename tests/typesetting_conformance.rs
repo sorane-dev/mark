@@ -755,6 +755,31 @@ fn phase0_emitted_print_css_conforms_to_typesetting_subset() {
             "ja",
             false,
         ),
+        (
+            StandaloneOptions {
+                font_family: Some("DejaVu Serif, serif".to_owned()),
+                east_asian_font: Some("Noto Serif JP".to_owned()),
+                font_size: Some("10.5pt".to_owned()),
+                line_height: Some("1.75".to_owned()),
+                page_grid: Some("40x32".to_owned()),
+                indent_paragraphs: Some("1em".to_owned()),
+                hanging_indent: Some("1.5em".to_owned()),
+                cover_page: true,
+                include_title_page: true,
+                design_system: Some("gov".to_owned()),
+                ..StandaloneOptions::default()
+            },
+            "ja",
+            false,
+        ),
+        (
+            StandaloneOptions {
+                hanging_indent: Some("1.5em".to_owned()),
+                ..StandaloneOptions::default()
+            },
+            "en",
+            false,
+        ),
     ];
 
     for (idx, (opts, lang, has_fn)) in matrix.iter().enumerate() {
@@ -1432,4 +1457,149 @@ fn phase0_webpub_multi_chapter_manifest_and_determinism() {
         assert!(viv_1.contains("01-ch1.html"));
         assert!(viv_1.contains("JIS-B5"));
     }
+}
+
+#[test]
+fn phase1a_wave3_frontmatter_typography_and_cover_resolved() {
+    let render_opts = RenderOptions::default();
+
+    // 1. Rich front matter typography, page_grid object, cover object, and design_system defaults.
+    let src = "\
+---
+title: Front Matter Spec
+lang: ja
+design_system: book
+font: DejaVu Serif
+east_asian_font: Noto Serif JP
+font_size: 11
+page_line_pitch: 18pt
+page_grid:
+  chars_per_line: 40
+  lines_per_page: 30
+indent_paragraphs: true
+hanging_indent: 1.5em
+cover:
+  badge: DRAFT
+  organization: sorane-dev
+  subtitle: Typography Pipeline
+---
+
+# 第1章
+
+本文段落。
+";
+    let rendered = Renderer::with_options(&render_opts).render(src).unwrap();
+    let meta = rendered.document.metadata.as_ref().unwrap();
+    let opts = StandaloneOptions::from_metadata(meta);
+    assert_eq!(opts.design_system.as_deref(), Some("book"));
+    assert_eq!(opts.font_family.as_deref(), Some("\"DejaVu Serif\""));
+    assert_eq!(opts.east_asian_font.as_deref(), Some("\"Noto Serif JP\""));
+    assert_eq!(opts.font_size.as_deref(), Some("11pt"));
+    assert_eq!(opts.line_height.as_deref(), Some("18pt"));
+    assert_eq!(opts.page_grid.as_deref(), Some("40x30"));
+    assert_eq!(opts.indent_paragraphs.as_deref(), Some("1em"));
+    assert_eq!(opts.hanging_indent.as_deref(), Some("1.5em"));
+    assert!(opts.cover_page);
+    assert!(opts.include_title_page);
+
+    let html = rendered.standalone_html(&opts);
+    assert!(
+        html.contains("font-family: \"DejaVu Serif\", \"Noto Serif JP\";"),
+        "{html}"
+    );
+    assert!(html.contains("font-size: 11pt;"), "{html}");
+    assert!(html.contains("line-height: 18pt;"), "{html}");
+    assert!(html.contains("p { text-indent: 1em; }"), "{html}");
+    assert!(
+        html.contains(
+            ".sorane-bibliography li, .sorane-hanging { padding-inline-start: 1.5em; text-indent: -1.5em; }"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("@page cover {"), "{html}");
+    assert!(
+        html.contains(".sorane-titlepage { page: cover; break-after: page; }"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<meta name=\"sorane.design-system\" content=\"book\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<meta name=\"sorane.page-grid\" content=\"40x30\">"),
+        "{html}"
+    );
+    assert!(html.contains("data-design-system=\"book\""), "{html}");
+    assert!(
+        html.contains("<p class=\"sorane-titlepage-badge\">DRAFT</p>"),
+        "{html}"
+    );
+    assert!(html.contains("<p>sorane-dev</p>"), "{html}");
+    assert!(
+        html.contains("<p class=\"sorane-titlepage-subtitle\">Typography Pipeline</p>"),
+        "{html}"
+    );
+
+    // 2. design_system presets apply only to unset fields (explicit metadata overrides preset).
+    let gov_src = "---\ndesign_system: gov\nfont_size: 12pt\n---\n\n# 概要\n";
+    let gov_meta = Renderer::with_options(&render_opts)
+        .render(gov_src)
+        .unwrap()
+        .document
+        .metadata
+        .unwrap();
+    let gov_opts = StandaloneOptions::from_metadata(&gov_meta);
+    assert_eq!(gov_opts.page_margin.as_deref(), Some("25mm 20mm"));
+    assert_eq!(gov_opts.font_size.as_deref(), Some("12pt"));
+    assert_eq!(gov_opts.line_height.as_deref(), Some("1.6"));
+
+    // 3. CSS hanging_indent without indent_paragraphs applies to body paragraphs directly.
+    let hang_src =
+        "---\nhanging_indent: 2em\npage_grid: true\ncover: true\n---\n\n# Ref\n\nBody.\n";
+    let hang_rendered = Renderer::with_options(&render_opts)
+        .render(hang_src)
+        .unwrap();
+    let hang_opts =
+        StandaloneOptions::from_metadata(hang_rendered.document.metadata.as_ref().unwrap());
+    assert_eq!(hang_opts.page_grid.as_deref(), Some("lines"));
+    assert_eq!(hang_opts.line_height.as_deref(), Some("1.75"));
+    let hang_html = hang_rendered.standalone_html(&hang_opts);
+    assert!(
+        hang_html.contains("p { padding-inline-start: 2em; text-indent: -2em; }"),
+        "{hang_html}"
+    );
+
+    // 4. CSS injection values are strictly rejected.
+    let evil_src = "\
+---
+font_family: \"Arial; } </style><script>alert(1)</script>\"
+east_asian_font: \"url(https://evil.example/x)\"
+font_size: \"12pt; color: red\"
+page_line_pitch: \"1.5; background: url(x)\"
+indent_paragraphs: \"1em; } body { display: none\"
+hanging_indent: \"-2em\"
+design_system: \"gov;color:red\"
+page_grid: \"40x30</style>\"
+---
+
+# Safe
+";
+    let evil_rendered = Renderer::with_options(&render_opts)
+        .render(evil_src)
+        .unwrap();
+    let evil_opts =
+        StandaloneOptions::from_metadata(evil_rendered.document.metadata.as_ref().unwrap());
+    assert!(evil_opts.font_family.is_none());
+    assert!(evil_opts.east_asian_font.is_none());
+    assert!(evil_opts.font_size.is_none());
+    assert!(evil_opts.line_height.is_none());
+    assert!(evil_opts.indent_paragraphs.is_none());
+    assert!(evil_opts.hanging_indent.is_none());
+    assert!(evil_opts.design_system.is_none());
+    assert!(evil_opts.page_grid.is_none());
+    let evil_html = evil_rendered.standalone_html(&evil_opts);
+    let lower = evil_html.to_ascii_lowercase();
+    assert_eq!(lower.matches("</style").count(), 1, "{evil_html}");
+    let after_style = lower.split_once("</style>").unwrap().1;
+    assert!(!after_style.contains("<script"), "{evil_html}");
 }
