@@ -67,12 +67,31 @@ function toPdfOptionsJson(options) {
   return Object.keys(payload).length > 0 ? JSON.stringify(payload) : undefined;
 }
 
+function addFontEntry(bundle, entry) {
+  const view = entry.bytes instanceof Uint8Array ? entry.bytes : new Uint8Array(entry.bytes);
+  const faceIndex = entry.faceIndex ?? 0;
+  if ("family" in entry && entry.family !== undefined) {
+    return bundle.addNamedFont(entry.family, entry.weight ?? 400, Boolean(entry.italic), view, faceIndex);
+  }
+  return bundle.addFont(entry.role, view, faceIndex);
+}
+
 function wrapFontBundle(raw) {
   const handle = {
     raw,
     addFont(role, bytes, faceIndex = 0) {
       const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       return raw.addFont(role, view, faceIndex);
+    },
+    addNamedFont(family, bytes, options = {}) {
+      const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      return raw.addNamedFont(
+        family,
+        options.weight ?? 400,
+        Boolean(options.italic),
+        view,
+        options.faceIndex ?? 0,
+      );
     },
     len() {
       return raw.len();
@@ -100,7 +119,7 @@ export async function createFontBundle(fonts = [], initOptions = {}) {
   const handle = wrapFontBundle(raw);
   try {
     for (const entry of fonts) {
-      handle.addFont(entry.role, entry.bytes, entry.faceIndex ?? 0);
+      addFontEntry(raw, entry);
     }
     return handle;
   } catch (err) {
@@ -114,13 +133,12 @@ async function withFontBundle(mod, fonts, fn) {
     return fn(fonts.raw);
   }
   if (!Array.isArray(fonts)) {
-    throw new TypeError("fonts must be a FontBundle handle or an array of { role, bytes, faceIndex? }");
+    throw new TypeError("fonts must be a FontBundle handle or an array of { role | family, bytes, ... }");
   }
   const bundle = new mod.WasmFontBundle();
   try {
     for (const entry of fonts) {
-      const view = entry.bytes instanceof Uint8Array ? entry.bytes : new Uint8Array(entry.bytes);
-      bundle.addFont(entry.role, view, entry.faceIndex ?? 0);
+      addFontEntry(bundle, entry);
     }
     return fn(bundle);
   } finally {

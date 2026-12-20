@@ -231,4 +231,75 @@ mod cli_tests {
             "expected helpful missing-fonts message, got: {stderr}"
         );
     }
+
+    #[test]
+    fn cli_supports_named_font_family_and_syntax_highlight() {
+        let out_dir = temp_dir("named-font-hl");
+        let md_path = out_dir.join("code.md");
+        let css_path = out_dir.join("fonts.css");
+        let pdf_path = out_dir.join("code.pdf");
+        let ir_path = out_dir.join("code.ir.json");
+
+        fs::write(
+            &md_path,
+            "# Heading Title\n\nBody text with custom serif.\n\n```rust\n// sample\nfn greet(n: i32) -> &'static str {\n    \"hello\"\n}\n```\n",
+        )
+        .unwrap();
+        fs::write(
+            &css_path,
+            "h1 { font-family: \"HeadingSans\", sans-serif; }\np { font-family: \"BookSerif\", serif; }\n",
+        )
+        .unwrap();
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sorane-typeset"));
+        cmd.args([
+            "--font-family",
+            "BookSerif=/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "--font-family",
+            "HeadingSans:bold=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "--font-mono",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "--font-italic",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+            "--font-cjk",
+            "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+            "--extra-css",
+            css_path.to_str().unwrap(),
+            "--highlight",
+            "--dump-ir",
+            ir_path.to_str().unwrap(),
+            "-o",
+            pdf_path.to_str().unwrap(),
+        ])
+        .arg(&md_path);
+
+        let output = cmd.output().expect("failed to execute sorane-typeset CLI");
+        assert!(
+            output.status.success(),
+            "CLI failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bytes = fs::read(&pdf_path).unwrap();
+        let parsed = Pdf::new(Arc::new(bytes)).expect("hayro should parse CLI PDF");
+        assert!(!parsed.pages().is_empty());
+
+        let ir_val: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&ir_path).unwrap()).unwrap();
+        let items = ir_val["pages"][0]["items"].as_array().unwrap();
+        let find_font_id = |needle: &str| -> Option<u64> {
+            items.iter().find_map(|ti| {
+                let run = ti["item"].get("TextRun")?;
+                let txt = run["text"].as_str()?;
+                if txt.contains(needle) {
+                    run["font_id"].as_u64()
+                } else {
+                    None
+                }
+            })
+        };
+        assert_eq!(find_font_id("Body text"), Some(3));
+        assert_eq!(find_font_id("Heading Title"), Some(4));
+
+        let _ = fs::remove_dir_all(&out_dir);
+    }
 }

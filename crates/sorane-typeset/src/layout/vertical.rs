@@ -26,6 +26,7 @@ use super::{
 struct VerticalStyleCtx {
     bold: bool,
     mono: bool,
+    font_family: Option<String>,
     emphasis: Option<char>,
     href: Option<String>,
     underline: bool,
@@ -217,6 +218,7 @@ impl Paginator<'_> {
             font_size_pt: fs,
             bold: true,
             mono: false,
+            font_family: b.style.font_family.clone(),
             color: ColorRgba::BLACK,
             orientation: b.style.text_orientation,
             emphasis: None,
@@ -280,6 +282,7 @@ impl Paginator<'_> {
         let mut items = Vec::new();
         let ctx = VerticalStyleCtx {
             bold,
+            font_family: b.style.font_family.clone(),
             ..Default::default()
         };
         self.collect_vertical_items(b.id, &mut items, &ctx);
@@ -364,9 +367,19 @@ impl Paginator<'_> {
         } else {
             None
         };
+        let next_inline_bg = match explicit_bg {
+            Some(c) if c.a == 0 => None,
+            Some(c) => Some(c),
+            None => chip_bg.or(ctx.inline_bg),
+        };
         let next_ctx = VerticalStyleCtx {
             bold: next_bold,
             mono: next_mono,
+            font_family: b
+                .style
+                .font_family
+                .clone()
+                .or_else(|| ctx.font_family.clone()),
             emphasis: cur_emph,
             href: next_href.clone(),
             underline: ctx.underline
@@ -375,7 +388,7 @@ impl Paginator<'_> {
             line_through: ctx.line_through
                 || b.style.text_decoration_line_through
                 || matches!(tag, "del" | "s"),
-            inline_bg: explicit_bg.or(chip_bg).or(ctx.inline_bg),
+            inline_bg: next_inline_bg,
             letter_spacing_pt: if b.style.letter_spacing_pt.abs() > 0.001 {
                 b.style.letter_spacing_pt
             } else {
@@ -394,6 +407,7 @@ impl Paginator<'_> {
                 font_size_pt: (b.style.font_size_pt * 0.65).max(6.5),
                 bold: false,
                 mono: false,
+                font_family: None,
                 color: ColorRgba::rgb(60, 60, 120),
                 orientation: b.style.text_orientation,
                 emphasis: None,
@@ -458,6 +472,11 @@ impl Paginator<'_> {
                     font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
                     bold: next_ctx.bold,
                     mono: next_ctx.mono,
+                    font_family: b
+                        .style
+                        .font_family
+                        .clone()
+                        .or_else(|| next_ctx.font_family.clone()),
                     color,
                     orientation: b.style.text_orientation,
                     emphasis: next_ctx.emphasis,
@@ -666,40 +685,56 @@ impl Paginator<'_> {
         }
 
         if tag == "pre" {
-            let text = collect_plain_text(self.tree, b.id);
-            let trimmed = text.trim_end_matches('\n');
-            if trimmed.is_empty() {
+            let spans = self.collect_pre_spans(b);
+            if spans.is_empty() || spans.iter().all(|s| s.text.is_empty()) {
                 return;
             }
             let pad = 6.0_f32;
-            let mut span = InlineSpan::plain(
-                trimmed.to_owned(),
-                8.5,
-                false,
-                true,
-                ColorRgba::rgb(30, 35, 45),
-            );
-            span.preserve_whitespace = true;
+            let code_fs = spans.first().map_or(8.5, |s| s.font_size_pt);
+            let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), code_fs, 1.35);
             let lines = layout_inline_spans(
-                &[span],
+                &spans,
                 (band_w - pad * 2.0).max(32.0),
                 TextAlign::Left,
-                Some(1.35),
+                Some(lh_mult),
                 self.fonts,
             );
             let box_h = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
+            let fill = b
+                .style
+                .background_color
+                .as_deref()
+                .and_then(crate::inline::parse_css_paint_color)
+                .unwrap_or_else(|| PaintColor::rgb(245, 247, 250));
+            let stroke_color = b
+                .style
+                .border_color
+                .as_deref()
+                .and_then(crate::inline::parse_css_paint_color)
+                .unwrap_or_else(|| PaintColor::rgb(210, 216, 224));
+            let stroke_w = if b.style.border_width.block_start > 0.0 {
+                b.style.border_width.block_start.clamp(0.4, 4.0)
+            } else {
+                0.5
+            };
+            let radius = if b.style.border_radius_pt > 0.0 {
+                b.style.border_radius_pt
+            } else {
+                2.5
+            };
             self.current.items.push(TaggedDrawItem {
                 tag: SemanticTag::Artifact,
-                item: DrawItem::Rect {
-                    rect: RectPt {
+                item: make_rect_item(
+                    RectPt {
                         x: band_x,
                         y: cur_y,
                         w: band_w,
                         h: box_h,
                     },
-                    fill: Some(PaintColor::rgb(245, 247, 250)),
-                    stroke: Some((PaintColor::rgb(210, 216, 224), 0.5)),
-                },
+                    radius,
+                    Some(fill),
+                    Some((stroke_color, stroke_w)),
+                ),
             });
             cur_y += pad;
             for line in &lines {

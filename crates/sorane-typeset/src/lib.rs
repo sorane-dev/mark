@@ -126,11 +126,18 @@ pub fn render_html_to_pdf(
     pdf_options: &PdfOptions,
 ) -> Result<(FragmentTree, Vec<u8>), TypesetError> {
     let doc = prepare_document(html, extra_css);
-    let tree = paginate_document(&doc, fonts)?;
+    let augmented;
+    let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
+        fonts
+    } else {
+        augmented = fonts.with_stylesheet_font_faces(&doc.stylesheet);
+        &augmented
+    };
+    let tree = paginate_document(&doc, effective_fonts)?;
     let mut effective_opts = pdf_options.clone();
     if effective_opts.lang.is_none() {
         effective_opts.lang = doc.lang.clone();
     }
-    let pdf_bytes = render_pdf(&tree, fonts, &effective_opts)?;
+    let pdf_bytes = render_pdf(&tree, effective_fonts, &effective_opts)?;
     Ok((tree, pdf_bytes))
 }

@@ -263,7 +263,14 @@ pub fn render_webpub_chapters_to_pdf(
     let (combined_html, merged_css) = combine_webpub_chapters(manifest, chapters, resource_css);
     let css_refs: Vec<&str> = merged_css.iter().map(String::as_str).collect();
     let doc = prepare_document(&combined_html, &css_refs);
-    let tree = paginate_document(&doc, fonts)?;
+    let augmented;
+    let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
+        fonts
+    } else {
+        augmented = fonts.with_stylesheet_font_faces(&doc.stylesheet);
+        &augmented
+    };
+    let tree = paginate_document(&doc, effective_fonts)?;
 
     let mut effective_opts = pdf_options.clone();
     if effective_opts.title.is_none() {
@@ -272,7 +279,7 @@ pub fn render_webpub_chapters_to_pdf(
     if effective_opts.lang.is_none() {
         effective_opts.lang = manifest.in_language.clone().or_else(|| doc.lang.clone());
     }
-    let pdf_bytes = render_pdf(&tree, fonts, &effective_opts)?;
+    let pdf_bytes = render_pdf(&tree, effective_fonts, &effective_opts)?;
     Ok((tree, pdf_bytes))
 }
 

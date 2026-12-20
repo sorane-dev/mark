@@ -46,6 +46,8 @@ Fonts (explicit by default for deterministic output):
       --font-bold-italic PATH[:INDEX]
       --font-mono PATH[:INDEX]
       --font-cjk PATH[:INDEX]
+      --font-family SPEC            Register named font family (repeatable):
+                                    NAME[:bold|:italic|:bold-italic|:WEIGHT[:italic]]=PATH[:INDEX]
       --auto-fonts                  Probe common Linux/macOS font paths at CLI boundary
 
 Markdown / Standalone options:
@@ -84,6 +86,14 @@ struct FontArg {
     spec: String,
 }
 
+#[derive(Debug, Clone)]
+struct NamedFontArg {
+    family: String,
+    weight: u16,
+    italic: bool,
+    spec: String,
+}
+
 #[derive(Debug)]
 struct CliConfig {
     input: String,
@@ -91,6 +101,7 @@ struct CliConfig {
     out: String,
     dump_ir: Option<PathBuf>,
     fonts: Vec<FontArg>,
+    named_fonts: Vec<NamedFontArg>,
     auto_fonts: bool,
     extra_css: Vec<PathBuf>,
     page_size: Option<String>,
@@ -114,6 +125,7 @@ impl Default for CliConfig {
             out: "-".to_owned(),
             dump_ir: None,
             fonts: Vec::new(),
+            named_fonts: Vec::new(),
             auto_fonts: false,
             extra_css: Vec::new(),
             page_size: None,
@@ -228,6 +240,10 @@ where
                 role: FontRole::CjkFallback,
                 spec: next_value(&mut args, s)?,
             }),
+            "--font-family" => {
+                let raw = next_value(&mut args, "--font-family")?;
+                cfg.named_fonts.push(parse_named_font_arg(&raw)?);
+            }
             "--auto-fonts" => cfg.auto_fonts = true,
             "--extra-css" => {
                 cfg.extra_css
@@ -360,6 +376,54 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
     }
 }
 
+fn parse_named_font_arg(raw: &str) -> Result<NamedFontArg, String> {
+    let Some((lhs, rhs)) = raw.split_once('=') else {
+        return Err(format!(
+            "invalid --font-family {raw:?}; expected NAME[:bold|:italic|:bold-italic|:WEIGHT[:italic]]=PATH[:INDEX]"
+        ));
+    };
+    let spec = rhs.trim();
+    if spec.is_empty() {
+        return Err(format!("missing font path in --font-family {raw:?}"));
+    }
+    let mut parts = lhs.split(':');
+    let family = parts.next().unwrap_or("").trim();
+    if family.is_empty() {
+        return Err(format!("missing font family name in --font-family {raw:?}"));
+    }
+    let mut weight = 400_u16;
+    let mut italic = false;
+    for mod_tok in parts {
+        let m = mod_tok.trim().to_ascii_lowercase();
+        match m.as_str() {
+            "" | "regular" | "normal" => {}
+            "bold" => weight = 700,
+            "italic" | "oblique" => italic = true,
+            "bold-italic" | "bold_italic" | "bolditalic" => {
+                weight = 700;
+                italic = true;
+            }
+            num if num.chars().all(|c| c.is_ascii_digit()) => {
+                let w = num
+                    .parse::<u16>()
+                    .map_err(|e| format!("invalid font weight in --font-family {raw:?}: {e}"))?;
+                weight = w.clamp(100, 900);
+            }
+            other => {
+                return Err(format!(
+                    "unknown font style modifier {other:?} in --font-family {raw:?}"
+                ));
+            }
+        }
+    }
+    Ok(NamedFontArg {
+        family: family.to_owned(),
+        weight,
+        italic,
+        spec: spec.to_owned(),
+    })
+}
+
 fn load_fonts(cfg: &CliConfig) -> Result<FontBundle, String> {
     let mut bundle = FontBundle::new();
     for entry in &cfg.fonts {
@@ -370,12 +434,26 @@ fn load_fonts(cfg: &CliConfig) -> Result<FontBundle, String> {
             .add_font(entry.role, bytes, face_index)
             .map_err(|e| format!("failed to load font {}:{face_index}: {e}", path.display()))?;
     }
+    for entry in &cfg.named_fonts {
+        let (path, face_index) = parse_font_spec(&entry.spec)?;
+        let bytes =
+            fs::read(&path).map_err(|e| format!("failed to read font {}: {e}", path.display()))?;
+        bundle
+            .add_named_font(&entry.family, entry.weight, entry.italic, bytes, face_index)
+            .map_err(|e| {
+                format!(
+                    "failed to load named font {:?} from {}:{face_index}: {e}",
+                    entry.family,
+                    path.display()
+                )
+            })?;
+    }
     if cfg.auto_fonts && bundle.is_empty() {
         load_auto_fonts(&mut bundle);
     }
     if bundle.is_empty() {
         return Err(
-            "no fonts loaded; pass explicit --font-regular/--font-bold/--font-cjk flags (or opt into --auto-fonts)"
+            "no fonts loaded; pass explicit --font-regular/--font-bold/--font-cjk/--font-family flags (or opt into --auto-fonts)"
                 .to_owned(),
         );
     }
@@ -470,12 +548,20 @@ fn run() -> Result<(), String> {
         InputMode::Html => {
             let html = read_input_text(&cfg.input)?;
             let doc = prepare_document(&html, &css_refs);
-            let tree = paginate_document(&doc, &fonts).map_err(|e| e.to_string())?;
+            let augmented;
+            let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
+                &fonts
+            } else {
+                augmented = fonts.with_stylesheet_font_faces(&doc.stylesheet);
+                &augmented
+            };
+            let tree = paginate_document(&doc, effective_fonts).map_err(|e| e.to_string())?;
             let mut effective_pdf = cfg.pdf.clone();
             if effective_pdf.lang.is_none() {
                 effective_pdf.lang = doc.lang.clone();
             }
-            let pdf_bytes = render_pdf(&tree, &fonts, &effective_pdf).map_err(|e| e.to_string())?;
+            let pdf_bytes =
+                render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
             (tree, pdf_bytes)
         }
         InputMode::Markdown => {
@@ -505,12 +591,20 @@ fn run() -> Result<(), String> {
             let html = render_standalone(&source, &render_opts, None, &standalone_opts)
                 .map_err(|e| format!("failed to render Markdown: {e}"))?;
             let doc = prepare_document(&html, &css_refs);
-            let tree = paginate_document(&doc, &fonts).map_err(|e| e.to_string())?;
+            let augmented;
+            let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
+                &fonts
+            } else {
+                augmented = fonts.with_stylesheet_font_faces(&doc.stylesheet);
+                &augmented
+            };
+            let tree = paginate_document(&doc, effective_fonts).map_err(|e| e.to_string())?;
             let mut effective_pdf = cfg.pdf.clone();
             if effective_pdf.lang.is_none() {
                 effective_pdf.lang = doc.lang.clone();
             }
-            let pdf_bytes = render_pdf(&tree, &fonts, &effective_pdf).map_err(|e| e.to_string())?;
+            let pdf_bytes =
+                render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
             (tree, pdf_bytes)
         }
     };

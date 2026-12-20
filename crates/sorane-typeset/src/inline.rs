@@ -336,6 +336,8 @@ pub struct InlineSpan {
     pub italic: bool,
     /// Monospace family preference.
     pub mono: bool,
+    /// Optional CSS `font-family` priority list override.
+    pub font_family: Option<String>,
     /// Foreground sRGBA color fallback.
     pub color: ColorRgba,
     /// Optional print-aware paint color (`DeviceCMYK` / `Separation` spot).
@@ -379,6 +381,7 @@ impl InlineSpan {
             bold,
             italic: false,
             mono,
+            font_family: None,
             color,
             paint: None,
             href: None,
@@ -410,6 +413,7 @@ impl InlineSpan {
             bold,
             italic: false,
             mono,
+            font_family: None,
             color,
             paint: Some(paint),
             href: None,
@@ -504,10 +508,11 @@ fn collapse_whitespace(raw: &str) -> String {
     out
 }
 
-/// Split `text` into font-homogeneous slices using [`FontBundle::select_font_for_cluster_styled`],
+/// Split `text` into font-homogeneous slices using [`FontBundle::select_font_for_cluster_family`],
 /// keeping IVS variation-selector clusters intact.
 fn split_by_font<'a>(
     text: &'a str,
+    font_family: Option<&str>,
     bold: bool,
     italic: bool,
     mono: bool,
@@ -518,15 +523,20 @@ fn split_by_font<'a>(
     let Some(first) = clusters.first() else {
         return out;
     };
-    let Some(mut cur_font) =
-        fonts.select_font_for_cluster_styled(first.base, first.selector, bold, italic, mono)
-    else {
+    let Some(mut cur_font) = fonts.select_font_for_cluster_family(
+        first.base,
+        first.selector,
+        font_family,
+        bold,
+        italic,
+        mono,
+    ) else {
         return out;
     };
     let mut start = first.byte_start;
     for c in &clusters[1..] {
         let next_font = fonts
-            .select_font_for_cluster_styled(c.base, c.selector, bold, italic, mono)
+            .select_font_for_cluster_family(c.base, c.selector, font_family, bold, italic, mono)
             .unwrap_or(cur_font);
         if next_font != cur_font {
             out.push((cur_font, &text[start..c.byte_start]));
@@ -1047,7 +1057,13 @@ pub fn layout_inline_spans_with_options(
                 if segments.peek().is_some() {
                     if cur.is_empty() {
                         let fid = fonts
-                            .select_font_for_char_styled(' ', span.bold, span.italic, span.mono)
+                            .select_font_for_char_family(
+                                ' ',
+                                span.font_family.as_deref(),
+                                span.bold,
+                                span.italic,
+                                span.mono,
+                            )
                             .unwrap_or(FontId(0));
                         let m = fonts.metrics(fid, span.font_size_pt);
                         let lh = line_height_override
@@ -1154,7 +1170,14 @@ fn place_text_chunk(
         }
 
         let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
-        let piece_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
+        let piece_runs = split_by_font(
+            piece,
+            span.font_family.as_deref(),
+            span.bold,
+            span.italic,
+            span.mono,
+            fonts,
+        );
         let piece_w: f32 = piece_runs
             .iter()
             .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
@@ -1180,7 +1203,14 @@ fn place_text_chunk(
         }
 
         let retry_max_w = if lines.is_empty() { first_max_w } else { max_w };
-        let retry_runs = split_by_font(piece, span.bold, span.italic, span.mono, fonts);
+        let retry_runs = split_by_font(
+            piece,
+            span.font_family.as_deref(),
+            span.bold,
+            span.italic,
+            span.mono,
+            fonts,
+        );
         let retry_w: f32 = retry_runs
             .iter()
             .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
