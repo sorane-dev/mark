@@ -40,7 +40,7 @@ references = ["dep:hayagriva"]
 legacy-word-bibliography = []
 grammars = ["dep:abnf", "dep:railroad"]
 typst-preview = ["dep:typst", "dep:typst-assets", "dep:typst-layout", "dep:typst-svg"]
-plantuml = ["dep:puml"]
+plantuml = ["dep:charts-rs", "charts-rs?/plantuml", "dep:oxmaid", "dep:railroad"]
 specifications = ["dep:gherkin", "dep:sqlparser"]
 browser-mockups = ["dep:turbo-dom-raster"]
 wasm = ["wasm-fences"]
@@ -62,7 +62,6 @@ oxmaid = { version = "0.5", optional = true }
 oxrdf = { version = "0.3.6", optional = true }
 oxttl = { version = "0.2.6", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
-puml = { version = "0.2.6", default-features = false, optional = true }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 railroad = { version = "0.3.12", default-features = false, optional = true }
 regex = "1.13"

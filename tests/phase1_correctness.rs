@@ -929,8 +929,20 @@ fn plantuml_phase1_2_4a_empty_ditaa_background_strips_white_canvas() {
         .svg;
     assert!(!svg_empty.contains("fill=\"#ffffff\""), "{svg_empty}");
     assert!(!svg_empty.contains("fill=\"white\""), "{svg_empty}");
+    let doc = roxmltree::Document::parse(&svg_empty).unwrap();
+    let root = doc.root_element();
     assert!(
-        svg_empty.contains("data-ditaa-shape=\"rect\""),
+        !root.children().any(|n| n.has_tag_name("rect")
+            && n.attribute("fill").is_some()
+            && n.attribute("stroke").is_none_or(|s| s == "none")
+            && (n.attribute("width") == Some("100%")
+                || n.attribute("width") == root.attribute("width"))
+            && (n.attribute("height") == Some("100%")
+                || n.attribute("height") == root.attribute("height"))),
+        "{svg_empty}"
+    );
+    assert!(
+        (svg_empty.contains("<rect") || svg_empty.contains("<path")) && svg_empty.contains("A"),
         "{svg_empty}"
     );
 }

@@ -25,7 +25,7 @@ mod browser;
 mod calendar;
 #[cfg(feature = "canvases")]
 mod canvas;
-#[cfg(feature = "diagrams")]
+#[cfg(any(feature = "diagrams", feature = "plantuml"))]
 mod chart;
 mod chunk;
 mod citations;
@@ -36,7 +36,7 @@ mod dual_theme;
 mod ext;
 mod fence;
 mod fence_blocks;
-#[cfg(feature = "grammars")]
+#[cfg(any(feature = "grammars", feature = "plantuml"))]
 mod grammar;
 mod highlight;
 mod inline;

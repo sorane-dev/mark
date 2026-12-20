@@ -90,8 +90,8 @@ Licensed under either the [MIT license](LICENSE-MIT) or the [Apache License,
 Version 2.0](LICENSE-APACHE), at your option.
 
 The diagram dependencies have their own licenses and asset notices, including
-[Oxmaid](https://github.com/oxmark/oxmaid), [PUML](https://github.com/alliecatowo/puml),
-[charts-rs](https://github.com/vicanso/charts-rs), and the bundled fonts in
+[Oxmaid](https://github.com/oxmark/oxmaid), [charts-rs](https://github.com/vicanso/charts-rs),
+and the bundled fonts in
 [turbo-dom-layout](https://github.com/miaskiewicz/turbo-dom/tree/main/crates/turbo-dom-layout/assets/fonts).
 
 The optional native Typst feature includes Typst's bundled fonts and its

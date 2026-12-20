@@ -31,8 +31,13 @@ fn generated_diagrams_use_transparent_canvases_and_keep_explicit_fills() {
         image(r##"digraph { bgcolor="#e8ddba"; A -> B }"##, "dot").contains("fill=\"#E8DDBA\"")
     );
     let default_plantuml = image("@startuml\nAlice -> Bob: Hello\n@enduml", "plantuml");
-    assert!(!default_plantuml.contains("<rect width=\"100%\" height=\"100%\""));
-    assert!(default_plantuml.contains("fill=\"#f6f6f6\""));
+    support::assert_transparent_svg_raw(&default_plantuml, "plantuml default");
+    assert!(
+        default_plantuml.contains("Alice")
+            && default_plantuml.contains("Bob")
+            && default_plantuml.contains("Hello"),
+        "{default_plantuml}"
+    );
     let explicit_plantuml = image(
         "@startuml\nskinparam backgroundColor #ffffff\nAlice -> Bob: Hello\n@enduml",
         "plantuml",
