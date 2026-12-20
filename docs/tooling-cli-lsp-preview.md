@@ -1,6 +1,6 @@
 ---
 title: CLI, Language Server, Live Preview, and Testing
-description: Command-line flags, AI Markdown and llms.txt exports, sorane-mark.toml configuration, lint profiles, SARIF, sorane-lsp features, live preview server, and testing corpora.
+description: Command-line flags, AI Markdown and llms.txt exports, sorane-mark.toml configuration, lint profiles, SARIF, sorane-lsp features, live preview server with PDF export, sorane-typeset CLI/WASM, and testing corpora.
 lang: en
 section: Reference
 ---

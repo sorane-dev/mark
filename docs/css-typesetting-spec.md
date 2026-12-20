@@ -1,6 +1,6 @@
 ---
 title: Pure Rust CSS Paged Media 組版サブセット仕様（Phase 0）
-description: ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、および Phase 0 Conformance 検証契約。
+description: ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、Phase 0 Conformance 検証契約、および crates/sorane-typeset 実装ステータス（MathML 2D / 縦書き JLREQ / WASM / CLI）。
 lang: ja
 section: Reference
 ---

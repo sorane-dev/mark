@@ -6,20 +6,11 @@
 //! - Vertical `text-align: justify` aligning non-final column bottoms while keeping final lines natural
 //! - End-to-end `sorane-preview` subprocess contract: piping standalone HTML to `sorane-typeset --from html - -o -`
 
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::Arc,
-};
+use std::{fs, sync::Arc};
 
 use hayro::{
     RenderCache, RenderSettings, hayro_interpret::InterpreterSettings, hayro_syntax::Pdf, render,
     vello_cpu::color::palette::css::WHITE,
-};
-use sorane_mark::{
-    FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode, render_standalone,
 };
 use sorane_typeset::{
     font::{FontBundle, FontRole},
@@ -250,8 +241,19 @@ p { text-align: justify; line-break: strict; hanging-punctuation: allow-end; }
     rasterize_all_pages(&pdf_bytes);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn sorane_typeset_cli_exports_preview_standalone_html_via_stdin_stdout() {
+    use std::{
+        io::Write,
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+
+    use sorane_mark::{
+        FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode, render_standalone,
+    };
+
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_sorane-typeset"));
     let md = "# Preview PDF 連携テスト\n\n{日本語|にほんご}と $E = mc^2$ の出力検証。";
     let render_opts = RenderOptions {
