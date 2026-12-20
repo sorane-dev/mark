@@ -14,6 +14,10 @@ use crate::{
         ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
         layout_inline_spans_with_options, parse_css_paint_color,
     },
+    math::{
+        MathEnv, is_block_math_dom, is_block_math_xml, layout_math, parse_mathml_dom,
+        parse_mathml_xml,
+    },
     style::{BoxDecorationBreak, BreakInside, ComputedStyle, FootnotePolicy, TextAlign},
 };
 
@@ -22,8 +26,9 @@ use super::{
     types::{
         ActiveContainerAxis, ContainerChromeSpec, DrawItem, ImageFormat, OutlineEntry,
         PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem, collect_plain_text,
-        detect_raster_dimensions, make_rect_item, measure_svg_intrinsic_size, push_decorated_run,
-        resolve_horizontal_box_bounds, resolve_line_height_mult, resolve_target_id, strip_xml_tags,
+        detect_raster_dimensions, emit_math_box, make_rect_item, measure_svg_intrinsic_size,
+        push_decorated_run, resolve_horizontal_box_bounds, resolve_line_height_mult,
+        resolve_target_id,
     },
 };
 
@@ -97,6 +102,7 @@ impl Paginator<'_> {
                 letter_spacing_pt: 0.0,
                 footnote_call: Some((seq, box_id)),
                 leader_pattern: None,
+                inline_math: None,
             });
             return;
         }
@@ -121,32 +127,48 @@ impl Paginator<'_> {
                 letter_spacing_pt: 0.0,
                 footnote_call: None,
                 leader_pattern: None,
+                inline_math: None,
             });
             return;
         }
         if let BoxKind::Replaced(ReplacedKind::MathMl { ref xml }) = b.kind {
-            let text = strip_xml_tags(xml);
-            if !text.trim().is_empty() {
+            if let Some(math_node) = b
+                .dom_node
+                .and_then(|nid| parse_mathml_dom(&self.doc.dom, nid))
+                .or_else(|| parse_mathml_xml(xml))
+            {
+                let paint = b
+                    .style
+                    .color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or(PaintColor::BLACK);
+                let color = paint.to_rgba_fallback();
                 out.push(InlineSpan {
-                    text: text.trim().to_owned(),
+                    text: String::new(),
                     font_size_pt: b.style.font_size_pt.clamp(6.5, 24.0),
                     bold: ctx.bold,
                     italic: ctx.italic,
-                    mono: true,
-                    font_family: ctx.font_family.clone(),
-                    color: ColorRgba::rgb(25, 45, 70),
-                    paint: None,
+                    mono: false,
+                    font_family: b
+                        .style
+                        .font_family
+                        .clone()
+                        .or_else(|| ctx.font_family.clone()),
+                    color,
+                    paint: Some(paint),
                     href: ctx.href.clone(),
                     preserve_whitespace: false,
                     superscript: ctx.superscript,
                     subscript: ctx.subscript,
-                    underline: ctx.underline,
-                    line_through: ctx.line_through,
+                    underline: false,
+                    line_through: false,
                     inline_bg: ctx.inline_bg.clone(),
                     inline_border: ctx.inline_border.clone(),
-                    letter_spacing_pt: ctx.letter_spacing_pt,
+                    letter_spacing_pt: 0.0,
                     footnote_call: None,
                     leader_pattern: None,
+                    inline_math: Some(math_node),
                 });
             }
             return;
@@ -221,6 +243,7 @@ impl Paginator<'_> {
                 letter_spacing_pt: ctx.letter_spacing_pt,
                 footnote_call: None,
                 leader_pattern: None,
+                inline_math: None,
             });
             return;
         }
@@ -341,6 +364,7 @@ impl Paginator<'_> {
                     letter_spacing_pt: next_ctx.letter_spacing_pt,
                     footnote_call: None,
                     leader_pattern: None,
+                    inline_math: None,
                 });
             }
             if !rt_text.is_empty() {
@@ -364,6 +388,7 @@ impl Paginator<'_> {
                     letter_spacing_pt: 0.0,
                     footnote_call: None,
                     leader_pattern: None,
+                    inline_math: None,
                 });
             }
             return;
@@ -426,6 +451,7 @@ impl Paginator<'_> {
                             letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
+                            inline_math: None,
                         });
                     }
                 }
@@ -455,6 +481,7 @@ impl Paginator<'_> {
                             letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
+                            inline_math: None,
                         });
                     }
                 }
@@ -485,6 +512,7 @@ impl Paginator<'_> {
                         letter_spacing_pt: 0.0,
                         footnote_call: None,
                         leader_pattern: Some(pattern.clone()),
+                        inline_math: None,
                     });
                 }
                 ContentItem::TargetCounter {
@@ -517,6 +545,7 @@ impl Paginator<'_> {
                             letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
+                            inline_math: None,
                         });
                     }
                 }
@@ -550,6 +579,7 @@ impl Paginator<'_> {
                             letter_spacing_pt: 0.0,
                             footnote_call: None,
                             leader_pattern: None,
+                            inline_math: None,
                         });
                     }
                 }
@@ -644,6 +674,7 @@ impl Paginator<'_> {
                     letter_spacing_pt: 0.0,
                     footnote_call: None,
                     leader_pattern: None,
+                    inline_math: None,
                 });
             }
             self.collect_inline_spans(cid, &mut body_spans, false, false, None, false);
@@ -776,12 +807,65 @@ impl Paginator<'_> {
         bold: bool,
         keep_with_next: bool,
     ) {
+        let mut block_math_children = Vec::new();
+        let mut only_block_math_or_ws = !b.children.is_empty();
+        for &cid in &b.children {
+            let child = self.tree.get(cid);
+            match &child.kind {
+                BoxKind::Replaced(ReplacedKind::MathMl { xml }) => {
+                    let is_block = child
+                        .dom_node
+                        .map(|nid| is_block_math_dom(&self.doc.dom, nid))
+                        .unwrap_or_else(|| is_block_math_xml(xml));
+                    if is_block {
+                        block_math_children.push((child.clone(), xml.clone()));
+                    } else {
+                        only_block_math_or_ws = false;
+                        break;
+                    }
+                }
+                BoxKind::Text(t) if t.trim().is_empty() => {}
+                _ => {
+                    only_block_math_or_ws = false;
+                    break;
+                }
+            }
+        }
+        if only_block_math_or_ws && !block_math_children.is_empty() {
+            let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+            let mt = b
+                .style
+                .margin
+                .block_start
+                .to_pt(fs, 12.0, None)
+                .unwrap_or(0.0)
+                .max(0.0);
+            let mb = b
+                .style
+                .margin
+                .block_end
+                .to_pt(fs, 12.0, None)
+                .unwrap_or(0.0)
+                .max(0.0);
+            if mt > 0.0 && self.current.has_content {
+                self.current.cursor_y += mt;
+            }
+            self.update_anchor(b);
+            for (child_box, xml) in &block_math_children {
+                self.layout_display_math(child_box, xml, indent_pt);
+            }
+            if mb > 0.0 {
+                self.current.cursor_y += mb;
+            }
+            self.current.mark_col_progress();
+            return;
+        }
+
         let mut spans = Vec::new();
         self.collect_inline_spans(b.id, &mut spans, bold, false, None, false);
-        if spans
-            .iter()
-            .all(|s| s.text.trim().is_empty() && s.leader_pattern.is_none())
-        {
+        if spans.iter().all(|s| {
+            s.text.trim().is_empty() && s.leader_pattern.is_none() && s.inline_math.is_none()
+        }) {
             self.emit_nested_visual_replaced(b.id, indent_pt);
             return;
         }
@@ -1618,53 +1702,169 @@ impl Paginator<'_> {
                 }
             }
             ReplacedKind::MathMl { xml } => {
-                let text = strip_xml_tags(xml);
-                if text.trim().is_empty() {
-                    return;
-                }
-                let pad = 6.0_f32;
-                let span = InlineSpan::plain(
-                    text.trim().to_owned(),
-                    b.style.font_size_pt.clamp(9.0, 14.0),
-                    false,
-                    true,
-                    ColorRgba::rgb(25, 45, 70),
-                );
-                let lines = layout_inline_spans(
-                    &[span],
-                    (max_w - pad * 2.0).max(32.0),
-                    TextAlign::Center,
-                    Some(1.4),
-                    self.fonts,
-                );
-                let box_h = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
-                if box_h > self.current.remaining_h() && self.current.has_content {
-                    self.advance_column_or_page();
-                }
-                self.update_anchor(b);
-                let x = self.current.content_x() + indent_pt;
-                let y = self.current.cursor_y;
-                self.current.items.push(TaggedDrawItem {
-                    tag: SemanticTag::Artifact,
-                    item: DrawItem::Rect {
-                        rect: RectPt {
-                            x,
-                            y,
-                            w: max_w,
-                            h: box_h,
-                        },
-                        fill: Some(PaintColor::rgb(248, 250, 252)),
-                        stroke: None,
-                    },
-                });
-                self.current.cursor_y += pad;
-                for line in &lines {
-                    self.emit_shaped_line(line, x + pad, &SemanticTag::Paragraph);
-                }
-                self.current.cursor_y += pad + 4.0;
-                self.current.mark_col_progress();
+                self.layout_display_math(b, xml, indent_pt);
             }
         }
+    }
+
+    pub(super) fn layout_display_math(&mut self, b: &LayoutBox, xml: &str, indent_pt: f32) {
+        let Some(math_node) = b
+            .dom_node
+            .and_then(|nid| parse_mathml_dom(&self.doc.dom, nid))
+            .or_else(|| parse_mathml_xml(xml))
+        else {
+            return;
+        };
+        let is_inline_attr = xml.to_ascii_lowercase().contains("display=\"inline\"");
+        let display_style = b
+            .dom_node
+            .map(|nid| is_block_math_dom(&self.doc.dom, nid))
+            .unwrap_or_else(|| is_block_math_xml(xml))
+            || !is_inline_attr;
+        let fs = b.style.font_size_pt.clamp(8.5, 24.0);
+        let paint = b
+            .style
+            .color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .unwrap_or(PaintColor::BLACK);
+        let env = MathEnv {
+            base_font_size_pt: fs,
+            display_style,
+            script_level: 0,
+            cramped: false,
+            color: paint,
+            font_family: b.style.font_family.clone(),
+            variant: None,
+            background: None,
+        };
+        let mut math = layout_math(&math_node, &env, self.fonts);
+        if math.width_pt <= 0.0 && math.primitives.is_empty() {
+            return;
+        }
+
+        let avail_w = (self.effective_content_w() - indent_pt).max(48.0);
+        let (box_x, box_w) =
+            resolve_horizontal_box_bounds(&b.style, self.current.content_x() + indent_pt, avail_w);
+        let pad_l = b
+            .style
+            .padding
+            .inline_start
+            .to_pt(fs, 12.0, Some(box_w))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_r = b
+            .style
+            .padding
+            .inline_end
+            .to_pt(fs, 12.0, Some(box_w))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let pad_v = b
+            .style
+            .padding
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(6.0)
+            .max(4.0);
+        let pad_b = b
+            .style
+            .padding
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(pad_v)
+            .max(4.0);
+        let mt = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mb = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+
+        let inner_w = (box_w - pad_l - pad_r).max(24.0);
+        if math.width_pt > inner_w {
+            math.scale(inner_w / math.width_pt);
+        }
+
+        let box_h = math.ascent_pt + math.descent_pt + pad_v + pad_b;
+        if mt > 0.0 && self.current.has_content {
+            self.current.cursor_y += mt;
+        }
+        if box_h > self.current.remaining_h() && self.current.has_content {
+            self.advance_column_or_page();
+        }
+        self.update_anchor(b);
+
+        let bg_fill = b
+            .style
+            .background_color
+            .as_deref()
+            .and_then(parse_css_paint_color)
+            .filter(|c| c.alpha() > 0);
+        let border_w = b
+            .style
+            .border_width
+            .block_start
+            .max(b.style.border_width.block_end)
+            .max(b.style.border_width.inline_start)
+            .max(b.style.border_width.inline_end);
+        let stroke = if border_w > 0.0 {
+            let bc = b
+                .style
+                .border_color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or_else(|| PaintColor::rgb(203, 213, 225));
+            Some((bc, border_w))
+        } else {
+            None
+        };
+        let box_y = self.current.cursor_y;
+        if bg_fill.is_some() || stroke.is_some() {
+            self.current.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: make_rect_item(
+                    RectPt {
+                        x: box_x,
+                        y: box_y,
+                        w: box_w,
+                        h: box_h,
+                    },
+                    b.style.border_radius_pt,
+                    bg_fill,
+                    stroke,
+                ),
+            });
+        }
+
+        let draw_x = match b.style.text_align {
+            TextAlign::Left | TextAlign::Start if b.style.inline_size != LengthPercentage::Auto => {
+                box_x + pad_l
+            }
+            TextAlign::Left => box_x + pad_l,
+            TextAlign::Right | TextAlign::End => box_x + pad_l + (inner_w - math.width_pt).max(0.0),
+            _ => box_x + pad_l + ((inner_w - math.width_pt) * 0.5).max(0.0),
+        };
+        let baseline_y = box_y + pad_v + math.ascent_pt;
+        emit_math_box(
+            &mut self.current.items,
+            &math,
+            draw_x,
+            baseline_y,
+            &SemanticTag::Paragraph,
+            None,
+        );
+        self.current.cursor_y += box_h + if mb > 0.0 { mb } else { 4.0 };
+        self.current.has_content = true;
+        self.current.mark_col_progress();
     }
 
     fn compute_replaced_layout(

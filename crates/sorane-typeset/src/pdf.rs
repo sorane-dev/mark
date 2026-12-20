@@ -25,7 +25,7 @@ use krilla::{
     num::NormalizedF32,
     outline::{Outline, OutlineNode},
     page::PageSettings,
-    paint::{Fill, FillRule, Stroke},
+    paint::{Fill, FillRule, LineCap, LineJoin, Stroke},
     surface::Surface,
     tagging::{Artifact, ArtifactType, ContentTag, TableHeaderScope, Tag, TagGroup, TagTree},
     text::{Font, GlyphId, KrillaGlyph},
@@ -37,7 +37,7 @@ use crate::{
     TypesetError,
     font::{FontBundle, ShapedGlyph},
     inline::PaintColor,
-    layout::{DrawItem, FragmentTree, ImageFormat, PageFragment, SemanticTag},
+    layout::{DrawItem, FragmentTree, ImageFormat, PageFragment, PathCommand, SemanticTag},
 };
 
 /// Margin reserved around the bleed box when crop or registration marks are enabled (`pt`).
@@ -536,6 +536,41 @@ pub fn render_pdf(
                         surface.set_fill(None);
                         surface.set_stroke(Some(to_krilla_stroke(color, *width_pt)));
                         surface.draw_path(&path);
+                    }
+                }
+                DrawItem::Path {
+                    commands,
+                    fill,
+                    stroke,
+                } => {
+                    if !commands.is_empty() {
+                        let mut pb = PathBuilder::new();
+                        for cmd in commands {
+                            match cmd {
+                                PathCommand::MoveTo { x, y } => pb.move_to(*x, *y),
+                                PathCommand::LineTo { x, y } => pb.line_to(*x, *y),
+                                PathCommand::CubicTo {
+                                    cx1,
+                                    cy1,
+                                    cx2,
+                                    cy2,
+                                    x,
+                                    y,
+                                } => pb.cubic_to(*cx1, *cy1, *cx2, *cy2, *x, *y),
+                                PathCommand::Close => pb.close(),
+                            }
+                        }
+                        if let Some(path) = pb.finish() {
+                            surface.set_fill(fill.as_ref().map(to_krilla_fill));
+                            surface.set_stroke(stroke.as_ref().map(|(c, w)| {
+                                let mut s = to_krilla_stroke(c, *w);
+                                s.line_cap = LineCap::Round;
+                                s.line_join = LineJoin::Miter;
+                                s.miter_limit = 4.0;
+                                s
+                            }));
+                            surface.draw_path(&path);
+                        }
                     }
                 }
                 DrawItem::TextRun {

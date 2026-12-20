@@ -364,6 +364,8 @@ pub struct InlineSpan {
     pub footnote_call: Option<(usize, BoxId)>,
     /// CSS `leader(pattern)` filler marker when `Some`.
     pub leader_pattern: Option<String>,
+    /// Optional inline 2D MathML expression (`<math>`).
+    pub inline_math: Option<crate::math::MathNode>,
 }
 
 impl InlineSpan {
@@ -395,6 +397,7 @@ impl InlineSpan {
             letter_spacing_pt: 0.0,
             footnote_call: None,
             leader_pattern: None,
+            inline_math: None,
         }
     }
 
@@ -427,7 +430,13 @@ impl InlineSpan {
             letter_spacing_pt: 0.0,
             footnote_call: None,
             leader_pattern: None,
+            inline_math: None,
         }
+    }
+
+    /// Return the print-aware [`PaintColor`] for this span, falling back to `self.color`.
+    pub fn effective_paint(&self) -> PaintColor {
+        self.paint.clone().unwrap_or(PaintColor::Rgba(self.color))
     }
 }
 
@@ -464,6 +473,8 @@ pub struct PositionedRun {
     pub inline_border: Option<PaintColor>,
     /// Additional horizontal glyph tracking in points (`letter-spacing`).
     pub letter_spacing_pt: f32,
+    /// Optional laid-out inline 2D math expression.
+    pub inline_math: Option<crate::math::MathBox>,
 }
 
 impl PositionedRun {
@@ -731,7 +742,10 @@ impl PendingLine {
             .map(|mult| span.font_size_pt * mult)
             .unwrap_or(m.line_height_pt)
             .max(m.ascent_pt + m.descent_pt);
-        self.line_height_pt = self.line_height_pt.max(lh);
+        self.line_height_pt = self
+            .line_height_pt
+            .max(lh)
+            .max(self.ascent_pt + self.descent_pt + 1.5);
 
         let baseline_shift_pt = if span.superscript {
             -(span.font_size_pt * 0.35)
@@ -756,13 +770,56 @@ impl PendingLine {
             inline_bg: span.inline_bg.clone(),
             inline_border: span.inline_border.clone(),
             letter_spacing_pt: span.letter_spacing_pt,
+            inline_math: None,
+        });
+        self.cursor_x += adv;
+    }
+
+    fn push_math_box(
+        &mut self,
+        math: crate::math::MathBox,
+        span: &InlineSpan,
+        line_height_override: Option<f32>,
+    ) {
+        if let Some(fc) = span.footnote_call
+            && !self.footnote_calls.contains(&fc)
+        {
+            self.footnote_calls.push(fc);
+        }
+        let adv = math.width_pt;
+        self.ascent_pt = self.ascent_pt.max(math.ascent_pt + 1.0);
+        self.descent_pt = self.descent_pt.max(math.descent_pt + 1.0);
+        let min_lh = line_height_override
+            .map(|mult| span.font_size_pt * mult)
+            .unwrap_or(span.font_size_pt * 1.35);
+        self.line_height_pt = self
+            .line_height_pt
+            .max(min_lh)
+            .max(self.ascent_pt + self.descent_pt + 2.0);
+        self.runs.push(PositionedRun {
+            font_id: FontId(0),
+            font_size_pt: span.font_size_pt,
+            color: span.color,
+            paint: span.paint.clone(),
+            text: String::new(),
+            glyphs: Vec::new(),
+            inline_offset_pt: self.cursor_x,
+            advance_pt: adv,
+            baseline_shift_pt: 0.0,
+            href: span.href.clone(),
+            underline: span.underline,
+            line_through: span.line_through,
+            inline_bg: span.inline_bg.clone(),
+            inline_border: span.inline_border.clone(),
+            letter_spacing_pt: 0.0,
+            inline_math: Some(math),
         });
         self.cursor_x += adv;
     }
 
     fn trim_trailing_space(&mut self) {
         while let Some(last) = self.runs.last_mut() {
-            if last.text.chars().all(|c| c == ' ') {
+            if last.inline_math.is_none() && last.text.chars().all(|c| c == ' ') {
                 self.cursor_x = (self.cursor_x - last.advance_pt).max(0.0);
                 self.runs.pop();
             } else {
@@ -780,6 +837,8 @@ impl PendingLine {
         let mut merged: Vec<PositionedRun> = Vec::with_capacity(self.runs.len());
         for run in self.runs.drain(..) {
             if let Some(last) = merged.last_mut()
+                && last.inline_math.is_none()
+                && run.inline_math.is_none()
                 && last.font_id == run.font_id
                 && (last.font_size_pt - run.font_size_pt).abs() < 0.001
                 && (last.baseline_shift_pt - run.baseline_shift_pt).abs() < 0.01
@@ -914,6 +973,7 @@ fn layout_leader_spans(
             inline_bg: None,
             inline_border: None,
             letter_spacing_pt: 0.0,
+            inline_math: None,
         });
     }
 
@@ -1037,6 +1097,32 @@ pub fn layout_inline_spans_with_options(
     };
 
     for span in spans {
+        if let Some(ref math_node) = span.inline_math {
+            let env = crate::math::MathEnv {
+                base_font_size_pt: span.font_size_pt.clamp(6.0, 48.0),
+                display_style: false,
+                script_level: 0,
+                cramped: false,
+                color: span.effective_paint(),
+                font_family: span.font_family.clone(),
+                variant: None,
+                background: None,
+            };
+            let mut math = crate::math::layout_math(math_node, &env, fonts);
+            if math.width_pt <= 0.0 && math.primitives.is_empty() {
+                continue;
+            }
+            let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
+            if !cur.is_empty() && cur.cursor_x + math.width_pt > cur_max_w {
+                flush_line(&mut cur, &mut lines, &mut forced_break_indices, true, false);
+            }
+            let avail = if lines.is_empty() { first_max_w } else { max_w };
+            if math.width_pt > avail && avail > 12.0 {
+                math.scale(avail / math.width_pt);
+            }
+            cur.push_math_box(math, span, line_height_override);
+            continue;
+        }
         if span.preserve_whitespace {
             let mut segments = span.text.split('\n').peekable();
             while let Some(seg) = segments.next() {
