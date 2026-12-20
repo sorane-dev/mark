@@ -104,10 +104,37 @@ jobs:
       - name: Build CLI, preview, LSP, and typeset binaries
         shell: bash
         run: |
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            home_win="${USERPROFILE:-$(cygpath -w "$HOME")}"
+            cargo_win="$(cygpath -w "$cargo_home")"
+            rustup_win="$(cygpath -w "$rustup_home")"
+            repo_win="$(cygpath -w "$repo_dir")"
+            remap="--remap-path-prefix=${home_win}=HOME --remap-path-prefix=${cargo_win}\\registry\\src=crates.io --remap-path-prefix=${cargo_win}\\git\\checkouts=git --remap-path-prefix=${rustup_win}=rustup --remap-path-prefix=${repo_win}=."
+          else
+            remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          fi
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
           cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
           cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
           cargo build --locked --release --target "${{ matrix.target }}" -p sorane-typeset --features cli --bin sorane-typeset
+      - name: Check release binaries for leaked host paths
+        shell: bash
+        run: |
+          target="${{ matrix.target }}"
+          exe=""
+          if [[ "$target" == *windows* ]]; then
+            exe=".exe"
+          fi
+          scripts/check-binary-paths.sh --self-test
+          scripts/check-binary-paths.sh \
+            "target/${target}/release/sorane-render${exe}" \
+            "target/${target}/release/sorane-preview${exe}" \
+            "target/${target}/release/sorane-lsp${exe}" \
+            "target/${target}/release/sorane-typeset${exe}"
       - name: Package release archive
         shell: bash
         run: |
@@ -158,9 +185,16 @@ jobs:
           cargo install --locked wasm-bindgen-cli --version 0.2.128
       - name: Verify Wasm package metadata and build split bundle
         run: |
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           node scripts/test-wasm-package-meta.mjs
           wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
           crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
+          scripts/check-binary-paths.sh --self-test
+          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm"
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
           (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
