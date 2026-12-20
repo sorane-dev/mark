@@ -216,6 +216,7 @@ pub(crate) fn list_html_with_locale(
     list_with_labels_and_locale(entries, academic, &[], locale)
 }
 
+#[cfg(feature = "references")]
 pub(crate) fn list_with_labels(
     entries: &[(String, String)],
     academic: bool,
