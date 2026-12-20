@@ -9,6 +9,7 @@ use crate::{
     css::values::parse_length_percentage,
     font::FontBundle,
     inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans, parse_css_paint_color},
+    math::{MathEnv, layout_math, parse_mathml_xml},
     style::{
         AlignItemsStyle, BreakValue, FlexDirectionStyle, FlexWrapStyle, JustifyContentStyle,
         TextAlign,
@@ -18,8 +19,9 @@ use crate::{
 use super::{
     Paginator,
     types::{
-        DomClassExt, DrawItem, RectPt, SemanticTag, SvgFontDb, TaggedDrawItem, collect_plain_text,
-        contains_replaced, measure_svg_intrinsic_size,
+        DomClassExt, DrawItem, ImageFormat, RectPt, SemanticTag, SvgFontDb, TaggedDrawItem,
+        collect_plain_text, contains_replaced, detect_raster_dimensions, emit_math_box,
+        measure_svg_intrinsic_size,
     },
 };
 
@@ -51,10 +53,36 @@ impl Paginator<'_> {
         let mut child_nodes = Vec::with_capacity(children.len());
         for &cid in &children {
             let cs = &self.tree.get(cid).style;
+            let leaf_w = cs
+                .inline_size
+                .to_pt(cs.font_size_pt, root_fs, Some(container_w))
+                .map(|w| Dimension::length(w.clamp(1.0, container_w)))
+                .unwrap_or_else(Dimension::auto);
+            let leaf_min_w = cs
+                .min_inline_size
+                .and_then(|v| v.to_pt(cs.font_size_pt, root_fs, Some(container_w)))
+                .map(|w| Dimension::length(w.clamp(0.0, container_w)))
+                .unwrap_or_else(Dimension::auto);
+            let leaf_max_w = cs
+                .max_inline_size
+                .and_then(|v| v.to_pt(cs.font_size_pt, root_fs, Some(container_w)))
+                .map(|w| Dimension::length(w.clamp(1.0, container_w)))
+                .unwrap_or_else(Dimension::auto);
             let leaf_style = Style {
                 flex_grow: cs.flex_grow,
                 flex_shrink: cs.flex_shrink,
-                size: Size::auto(),
+                size: Size {
+                    width: leaf_w,
+                    height: Dimension::auto(),
+                },
+                min_size: Size {
+                    width: leaf_min_w,
+                    height: Dimension::auto(),
+                },
+                max_size: Size {
+                    width: leaf_max_w,
+                    height: Dimension::auto(),
+                },
                 ..Default::default()
             };
             let Ok(nid) = taffy.new_leaf_with_context(leaf_style, cid) else {
@@ -164,6 +192,7 @@ impl Paginator<'_> {
 
         let origin_x = self.current.content_x() + indent_pt;
         let origin_y = self.current.cursor_y;
+        let mut actual_bottom_y = origin_y + total_h;
 
         for (nid, cid) in child_nodes {
             let Ok(cl) = taffy.layout(nid) else {
@@ -175,14 +204,15 @@ impl Paginator<'_> {
                 w: cl.size.width.max(1.0),
                 h: cl.size.height.max(1.0),
             };
-            self.render_box_in_rect(cid, rect);
+            let child_bottom = self.render_box_in_rect(cid, rect);
+            actual_bottom_y = actual_bottom_y.max(child_bottom);
         }
-        self.current.cursor_y = origin_y + total_h + 8.0;
+        self.current.cursor_y = (origin_y + total_h).max(actual_bottom_y) + 8.0;
         self.current.has_content = true;
         self.current.mark_col_progress();
     }
 
-    pub(super) fn render_box_in_rect(&mut self, box_id: BoxId, rect: RectPt) {
+    pub(super) fn render_box_in_rect(&mut self, box_id: BoxId, rect: RectPt) -> f32 {
         let b = self.tree.get(box_id).clone();
         let saved_y = self.current.cursor_y;
         self.current.cursor_y = rect.y;
@@ -227,6 +257,7 @@ impl Paginator<'_> {
         let inner_w = (rect.w - pad_l - pad_r).max(16.0);
         let mut cur_y = rect.y + pad_t;
         self.render_subtree_in_column(box_id, inner_x, inner_w, &mut cur_y);
+        (rect.y + rect.h).max(cur_y + pad_t)
     }
 
     pub(super) fn render_subtree_in_column(
@@ -265,16 +296,12 @@ impl Paginator<'_> {
             return;
         }
         if let BoxKind::Replaced(ReplacedKind::Image { ref src, ref alt }) = b.kind {
-            if let Some(b64) = src.strip_prefix("data:image/svg+xml;base64,")
-                && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim())
-            {
-                let (iw, ih) = measure_svg_intrinsic_size(&bytes, &self.usvg_fontdb, (180.0, 60.0));
+            if let Some((decoded, iw, ih)) = decode_data_uri_image(src, &self.usvg_fontdb) {
                 let scale = (max_w / iw).min(1.0);
                 let w = (iw * scale).max(1.0);
                 let h = (ih * scale).max(1.0);
-                self.current.items.push(TaggedDrawItem {
-                    tag: SemanticTag::Figure { alt: alt.clone() },
-                    item: DrawItem::Svg {
+                let item = match decoded {
+                    DecodedDataImage::Svg(bytes) => DrawItem::Svg {
                         rect: RectPt {
                             x: x + (max_w - w) * 0.5,
                             y: *cur_y,
@@ -283,8 +310,61 @@ impl Paginator<'_> {
                         },
                         svg_bytes: bytes,
                     },
+                    DecodedDataImage::Raster(data, format) => DrawItem::RasterImage {
+                        rect: RectPt {
+                            x: x + (max_w - w) * 0.5,
+                            y: *cur_y,
+                            w,
+                            h,
+                        },
+                        data,
+                        format,
+                    },
+                };
+                self.current.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Figure { alt: alt.clone() },
+                    item,
                 });
                 *cur_y += h + 6.0;
+                self.current.has_content = true;
+            }
+            return;
+        }
+        if let BoxKind::Replaced(ReplacedKind::MathMl { ref xml }) = b.kind {
+            if let Some(math_node) = parse_mathml_xml(xml) {
+                let fs = b.style.font_size_pt.clamp(6.0, 28.0);
+                let color = b
+                    .style
+                    .color
+                    .as_deref()
+                    .and_then(parse_css_paint_color)
+                    .unwrap_or(PaintColor::BLACK);
+                let env = MathEnv {
+                    base_font_size_pt: fs,
+                    display_style: xml.contains("display=\"block\"")
+                        || xml.contains("display='block'"),
+                    script_level: 0,
+                    cramped: false,
+                    color,
+                    font_family: b.style.font_family.clone(),
+                    variant: None,
+                    background: None,
+                };
+                let mut math = layout_math(&math_node, &env, self.fonts);
+                if math.width_pt > max_w && max_w > 16.0 {
+                    math.scale(max_w / math.width_pt);
+                }
+                let draw_x = x + ((max_w - math.width_pt) * 0.5).max(0.0);
+                let baseline_y = *cur_y + math.ascent_pt + 2.0;
+                emit_math_box(
+                    &mut self.current.items,
+                    &math,
+                    draw_x,
+                    baseline_y,
+                    &SemanticTag::Paragraph,
+                    None,
+                );
+                *cur_y += math.ascent_pt + math.descent_pt + 6.0;
                 self.current.has_content = true;
             }
             return;
@@ -479,6 +559,39 @@ pub(super) fn measure_subtree_height(
         let (iw, ih) = measure_svg_intrinsic_size(xml.as_bytes(), usvg_fontdb, (120.0, 60.0));
         let scale = (max_w / iw).min(1.0);
         return (ih * scale).max(1.0) + 4.0;
+    }
+    if let BoxKind::Replaced(ReplacedKind::Image { ref src, .. }) = b.kind {
+        if let Some((_, h)) = measure_image_data_uri_size(src, max_w, usvg_fontdb) {
+            return h + 6.0;
+        }
+        return 0.0;
+    }
+    if let BoxKind::Replaced(ReplacedKind::MathMl { ref xml }) = b.kind {
+        if let Some(math_node) = parse_mathml_xml(xml) {
+            let fs = b.style.font_size_pt.clamp(6.0, 28.0);
+            let color = b
+                .style
+                .color
+                .as_deref()
+                .and_then(parse_css_paint_color)
+                .unwrap_or(PaintColor::BLACK);
+            let env = MathEnv {
+                base_font_size_pt: fs,
+                display_style: xml.contains("display=\"block\"") || xml.contains("display='block'"),
+                script_level: 0,
+                cramped: false,
+                color,
+                font_family: b.style.font_family.clone(),
+                variant: None,
+                background: None,
+            };
+            let mut math = layout_math(&math_node, &env, fonts);
+            if math.width_pt > max_w && max_w > 16.0 {
+                math.scale(max_w / math.width_pt);
+            }
+            return math.ascent_pt + math.descent_pt + 6.0;
+        }
+        return 0.0;
     }
     let tag = b.tag.as_deref().unwrap_or("");
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
@@ -740,4 +853,51 @@ pub(super) fn parse_non_repeated_track(
         return minmax(length(pt), length(pt));
     }
     minmax(auto(), auto())
+}
+
+enum DecodedDataImage {
+    Svg(Vec<u8>),
+    Raster(Vec<u8>, ImageFormat),
+}
+
+fn decode_data_uri_image(
+    src: &str,
+    usvg_fontdb: &SvgFontDb,
+) -> Option<(DecodedDataImage, f32, f32)> {
+    let trimmed = src.trim();
+    if let Some(b64) = trimmed.strip_prefix("data:image/svg+xml;base64,") {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .ok()?;
+        let (iw, ih) = measure_svg_intrinsic_size(&bytes, usvg_fontdb, (180.0, 60.0));
+        return Some((DecodedDataImage::Svg(bytes), iw, ih));
+    }
+    let (format, b64) = if let Some(rest) = trimmed.strip_prefix("data:image/png;base64,") {
+        (ImageFormat::Png, rest)
+    } else if let Some(rest) = trimmed
+        .strip_prefix("data:image/jpeg;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/jpg;base64,"))
+    {
+        (ImageFormat::Jpeg, rest)
+    } else {
+        let rest = trimmed.strip_prefix("data:image/webp;base64,")?;
+        (ImageFormat::Webp, rest)
+    };
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    let (px_w, px_h) = detect_raster_dimensions(&data, format)?;
+    let iw = (px_w as f32 * 0.75).max(1.0);
+    let ih = (px_h as f32 * 0.75).max(1.0);
+    Some((DecodedDataImage::Raster(data, format), iw, ih))
+}
+
+fn measure_image_data_uri_size(
+    src: &str,
+    max_w: f32,
+    usvg_fontdb: &SvgFontDb,
+) -> Option<(f32, f32)> {
+    let (_, iw, ih) = decode_data_uri_image(src, usvg_fontdb)?;
+    let scale = (max_w / iw).min(1.0);
+    Some(((iw * scale).max(1.0), (ih * scale).max(1.0)))
 }

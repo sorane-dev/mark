@@ -89,9 +89,25 @@ CSS 組版
 セクション属性付きの本文。
 :::
 
+## セキュリティブロック
+
+:::finding-summary 監査所見サマリ
+重大な欠陥は検出されませんでした。
+:::
+
+:::ioc
+indicator: example.invalid
+sha256: 0123456789abcdef
+:::
+
+:::timeline
+- 2026-12-18: Phase 0 開始
+- 2026-12-20: Gate 5 検証完了
+:::
+
 ## 参考文献
 
-::: bibliography
+::: bibliography ja-JP
 
 ```bibtex
 @article{sato2026,

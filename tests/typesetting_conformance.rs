@@ -271,6 +271,7 @@ struct FixtureStandaloneConfig {
     from_metadata: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct TrackedGap {
     id: String,
@@ -853,28 +854,9 @@ fn phase0_css_subset_paged_media_and_ja_contract_coverage() {
 fn phase0_soranedocs_compat_and_tracked_gaps() {
     let manifest = load_manifest();
     assert!(
-        !manifest.tracked_gaps.is_empty(),
-        "manifest must track Phase 1 soraneDocs gaps"
+        manifest.tracked_gaps.is_empty(),
+        "all Phase 1 soraneDocs gaps are resolved and should be cleared from tracked_gaps"
     );
-    let mut seen_ids = BTreeSet::new();
-    for gap in &manifest.tracked_gaps {
-        assert!(
-            seen_ids.insert(gap.id.as_str()),
-            "duplicate gap id {}",
-            gap.id
-        );
-        assert!(
-            gap.target_phase >= 1,
-            "gap {} must target Phase >= 1",
-            gap.id
-        );
-        assert!(!gap.soranedocs_syntax.trim().is_empty());
-        assert!(!gap.expected_future_contract.trim().is_empty());
-    }
-
-    // Only Tier 3 security-blocks remains tracked after Phase 1a Waves 1 & 2.
-    assert_eq!(manifest.tracked_gaps.len(), 1);
-    assert_eq!(manifest.tracked_gaps[0].id, "security-blocks");
 
     let root = fixture_root();
     let gaps_src = fs::read_to_string(root.join("04-soranedocs-gaps.md")).unwrap();
@@ -897,9 +879,46 @@ fn phase0_soranedocs_compat_and_tracked_gaps() {
     let html = render_standalone(&gaps_src, &render_opts, None, &standalone_opts)
         .expect("render standalone 04-soranedocs-gaps.md");
 
-    assert!(html.contains("finding-summary"), "{html}");
-    assert!(html.contains(":::ioc"), "{html}");
-    assert!(html.contains(":::timeline"), "{html}");
+    assert!(html.contains("class=\"sorane-finding-summary\""), "{html}");
+    assert!(
+        html.contains("class=\"sorane-finding-summary-empty\""),
+        "{html}"
+    );
+    assert!(html.contains("class=\"sorane-ioc\""), "{html}");
+    assert!(html.contains("class=\"sorane-ioc-table\""), "{html}");
+    assert!(html.contains("<code>example.invalid</code>"), "{html}");
+    assert!(html.contains("class=\"sorane-timeline\""), "{html}");
+    assert!(html.contains("class=\"sorane-timeline-list\""), "{html}");
+    assert!(html.contains("2026-12-18"), "{html}");
+    assert!(!html.contains(":::finding-summary"), "{html}");
+    assert!(!html.contains(":::ioc"), "{html}");
+    assert!(!html.contains(":::timeline"), "{html}");
+
+    #[cfg(feature = "references")]
+    {
+        for (marker, expected_lang, expected_loc) in [
+            ("::: bibliography en-US", "en-US", "en-US"),
+            ("::: bibliography ja-JP", "ja-JP", "ja-JP"),
+            ("::: bibliography 1041", "ja-JP", "1041"),
+        ] {
+            let src = format!(
+                "Cite [@k1].\n\n{marker}\n\n```bibtex\n@article{{k1,\n  title = {{Locale Test}},\n  author = {{Doe, Jane}},\n  year = {{2026}}\n}}\n```\n"
+            );
+            let bib_html = Renderer::with_options(&render_opts)
+                .render(&src)
+                .expect("render bibliography locale")
+                .document
+                .html;
+            assert!(
+                bib_html.contains(&format!("lang=\"{expected_lang}\"")),
+                "expected lang={expected_lang} for {marker}: {bib_html}"
+            );
+            assert!(
+                bib_html.contains(&format!("data-locale=\"{expected_loc}\"")),
+                "expected data-locale={expected_loc} for {marker}: {bib_html}"
+            );
+        }
+    }
 }
 
 #[test]

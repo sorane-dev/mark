@@ -33,7 +33,7 @@ const STANDALONE_PRINT_CSS: &str = "\
   h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
   p, li { orphans: 3; widows: 3; }
   figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }
-  .sorane-requirement, .sorane-policy-card, .spec-preview { break-inside: avoid; page-break-inside: avoid; }
+  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .spec-preview { break-inside: avoid; page-break-inside: avoid; }
   thead { display: table-header-group; }
   tr, img { break-inside: avoid; page-break-inside: avoid; }
   a[href^=\"http\"]:not(.sorane-link-card)::after { content: \" (\" attr(href) \")\"; font-size: 85%; color: #444; word-break: break-all; }
@@ -631,7 +631,7 @@ pub fn build_paged_media_css(
     css.push_str("  h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }\n");
     css.push_str("  p, li { orphans: 3; widows: 3; }\n");
     css.push_str("  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }\n");
-    css.push_str("  .sorane-requirement, .sorane-policy-card, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
     css.push_str("  thead { display: table-header-group; }\n");
     css.push_str("  tr, img { break-inside: avoid; page-break-inside: avoid; }\n");
     if standalone.print_link_urls {
