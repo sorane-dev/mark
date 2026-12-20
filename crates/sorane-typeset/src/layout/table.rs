@@ -360,7 +360,13 @@ impl Paginator<'_> {
         let (raw_ftr, ftr_cols) = self.place_table_section_grid(&footer_rows, false);
         let total_cols = hdr_cols.max(body_cols).max(ftr_cols).max(1);
 
-        let table_w = (self.current.content_w() - indent_pt).max(48.0);
+        let avail_w = (self.effective_content_w() - indent_pt).max(48.0);
+        let (box_x, table_w) = super::types::resolve_horizontal_box_bounds(
+            &b.style,
+            self.current.content_x() + indent_pt,
+            avail_w,
+        );
+        let table_x_offset = box_x - self.current.content_x();
         let pad = 4.0_f32;
         let col_widths = self.compute_table_column_widths(
             total_cols,
@@ -379,7 +385,22 @@ impl Paginator<'_> {
         let footer_h: f32 = ftr_sec.row_heights.iter().sum();
         let total_h = header_h + body_h + footer_h;
 
-        self.current.cursor_y += 4.0;
+        let fs = b.style.font_size_pt.clamp(6.0, 48.0);
+        let mt = b
+            .style
+            .margin
+            .block_start
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mb = b
+            .style
+            .margin
+            .block_end
+            .to_pt(fs, 12.0, None)
+            .unwrap_or(0.0)
+            .max(0.0);
+        self.current.cursor_y += if mt > 0.0 { mt } else { 4.0 };
         if b.style.break_inside == BreakInside::Avoid
             && self.current.has_content
             && total_h <= self.current.content_h()
@@ -402,7 +423,7 @@ impl Paginator<'_> {
         self.update_anchor(b);
 
         if !hdr_sec.cells.is_empty() {
-            let base_x = self.current.content_x() + indent_pt;
+            let base_x = self.current.content_x() + table_x_offset;
             self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
         }
 
@@ -412,11 +433,11 @@ impl Paginator<'_> {
             if group_h > self.current.remaining_h() && self.current.has_content {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
-                    let base_x = self.current.content_x() + indent_pt;
+                    let base_x = self.current.content_x() + table_x_offset;
                     self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
                 }
             }
-            let base_x = self.current.content_x() + indent_pt;
+            let base_x = self.current.content_x() + table_x_offset;
             self.emit_table_band(&body_sec, group, base_x, &col_widths, pad);
         }
 
@@ -424,14 +445,14 @@ impl Paginator<'_> {
             if footer_h > self.current.remaining_h() && self.current.has_content {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
-                    let base_x = self.current.content_x() + indent_pt;
+                    let base_x = self.current.content_x() + table_x_offset;
                     self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
                 }
             }
-            let base_x = self.current.content_x() + indent_pt;
+            let base_x = self.current.content_x() + table_x_offset;
             self.emit_table_band(&ftr_sec, 0..ftr_sec.row_count, base_x, &col_widths, pad);
         }
-        self.current.cursor_y += 6.0;
+        self.current.cursor_y += if mb > 0.0 { mb } else { 6.0 };
         self.current.mark_col_progress();
     }
 }

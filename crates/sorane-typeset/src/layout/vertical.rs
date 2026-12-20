@@ -127,8 +127,55 @@ impl Paginator<'_> {
         let inner_top_indent = outer_top_indent_pt + 12.0;
 
         let start_x = self.current.cursor_x;
-        let start_page = self.current.page_number;
-        let bg_insert_idx = self.current.items.len();
+        let bg_fill = b
+            .style
+            .background_color
+            .as_deref()
+            .and_then(parse_css_color)
+            .map(PaintColor::Rgba)
+            .unwrap_or_else(|| {
+                if is_quote {
+                    PaintColor::rgb(250, 250, 252)
+                } else {
+                    PaintColor::rgb(242, 246, 253)
+                }
+            });
+        let bar_color = b
+            .style
+            .border_inline_start_color
+            .as_deref()
+            .or(b.style.border_color.as_deref())
+            .and_then(parse_css_color)
+            .map(PaintColor::Rgba)
+            .unwrap_or_else(|| {
+                if is_quote {
+                    PaintColor::rgb(160, 170, 185)
+                } else {
+                    PaintColor::rgb(66, 133, 244)
+                }
+            });
+        let bar_w = if b.style.border_width.block_start > 0.0 {
+            b.style.border_width.block_start.clamp(1.0, 8.0)
+        } else {
+            2.5
+        };
+
+        self.push_container_frame(
+            super::types::ContainerChromeSpec {
+                tag,
+                fill: Some(bg_fill),
+                stroke: None,
+                accent_bar: Some((bar_color, bar_w)),
+                radius_pt: b.style.border_radius_pt,
+                pad_block_start: pad_right,
+                clone_decorations: b.style.box_decoration_break
+                    == crate::style::BoxDecorationBreak::Clone,
+            },
+            super::types::ActiveContainerAxis::Vertical {
+                start_x,
+                top_indent_pt: outer_top_indent_pt,
+            },
+        );
 
         self.current.cursor_x -= pad_right;
         for &cid in &b.children {
@@ -136,68 +183,7 @@ impl Paginator<'_> {
         }
         self.current.cursor_x -= pad_left;
 
-        if self.current.page_number == start_page {
-            let w = (start_x - self.current.cursor_x).max(16.0);
-            let x = start_x - w;
-            let y = self.current.content_y() + outer_top_indent_pt;
-            let h = (self.current.vertical_inline_h() - outer_top_indent_pt).max(24.0);
-            let bg_fill = b
-                .style
-                .background_color
-                .as_deref()
-                .and_then(parse_css_color)
-                .map(PaintColor::Rgba)
-                .unwrap_or_else(|| {
-                    if is_quote {
-                        PaintColor::rgb(250, 250, 252)
-                    } else {
-                        PaintColor::rgb(242, 246, 253)
-                    }
-                });
-            let bar_color = b
-                .style
-                .border_inline_start_color
-                .as_deref()
-                .or(b.style.border_color.as_deref())
-                .and_then(parse_css_color)
-                .map(PaintColor::Rgba)
-                .unwrap_or_else(|| {
-                    if is_quote {
-                        PaintColor::rgb(160, 170, 185)
-                    } else {
-                        PaintColor::rgb(66, 133, 244)
-                    }
-                });
-            let bar_w = if b.style.border_width.block_start > 0.0 {
-                b.style.border_width.block_start.clamp(1.0, 8.0)
-            } else {
-                2.5
-            };
-            self.current.items.insert(
-                bg_insert_idx,
-                TaggedDrawItem {
-                    tag: SemanticTag::Artifact,
-                    item: make_rect_item(
-                        RectPt { x, y, w, h },
-                        b.style.border_radius_pt,
-                        Some(bg_fill),
-                        None,
-                    ),
-                },
-            );
-            // Right-edge (logical block-start in vertical-rl) accent bar.
-            self.current.items.push(TaggedDrawItem {
-                tag,
-                item: DrawItem::Line {
-                    x1: start_x - bar_w * 0.5,
-                    y1: y,
-                    x2: start_x - bar_w * 0.5,
-                    y2: y + h,
-                    color: bar_color,
-                    width_pt: bar_w,
-                },
-            });
-        }
+        self.pop_container_frame();
         self.current.cursor_x -= 8.0;
     }
 

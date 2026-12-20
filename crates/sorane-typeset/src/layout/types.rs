@@ -8,10 +8,10 @@ use serde::Serialize;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LogicalBoxTree},
-    css::values::{ContentItem, ContentValue, PageSize, parse_length_percentage},
+    css::values::{ContentItem, ContentValue, LengthPercentage, PageSize, parse_length_percentage},
     font::{FontId, ShapedGlyph},
     inline::{PaintColor, ShapedLine, parse_css_paint_color},
-    style::{FootnotePolicy, PageMarks, PhysicalEdges},
+    style::{ComputedStyle, FootnotePolicy, PageMarks, PhysicalEdges},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -247,6 +247,94 @@ pub(super) type SavedColumnState = (u8, f32, Option<(PaintColor, f32)>);
 pub(super) struct PreparedPageFloat {
     pub(super) height_pt: f32,
     pub(super) items: Vec<TaggedDrawItem>,
+}
+
+/// Visual decoration descriptor for a container box that may fragment across pages or columns.
+#[derive(Debug, Clone)]
+pub(super) struct ContainerChromeSpec {
+    pub(super) tag: SemanticTag,
+    pub(super) fill: Option<PaintColor>,
+    pub(super) stroke: Option<(PaintColor, f32)>,
+    pub(super) accent_bar: Option<(PaintColor, f32)>,
+    pub(super) radius_pt: f32,
+    pub(super) pad_block_start: f32,
+    pub(super) clone_decorations: bool,
+}
+
+/// Coordinate geometry for an active container frame in horizontal or vertical writing mode.
+#[derive(Debug, Clone)]
+pub(super) enum ActiveContainerAxis {
+    Horizontal {
+        left_offset_pt: f32,
+        box_width_pt: Option<f32>,
+        right_offset_pt: f32,
+        start_y: f32,
+    },
+    Vertical {
+        start_x: f32,
+        top_indent_pt: f32,
+    },
+}
+
+/// Stack entry tracking an open container box whose background/border/accent chrome spans breaks.
+#[derive(Debug, Clone)]
+pub(super) struct ActiveContainerFrame {
+    pub(super) spec: ContainerChromeSpec,
+    pub(super) axis: ActiveContainerAxis,
+    pub(super) bg_insert_idx: usize,
+    pub(super) is_first_fragment: bool,
+}
+
+/// Resolve a block/replaced box's horizontal `(box_x, box_w)` within `[avail_x, avail_x + avail_w]`,
+/// honoring `width` (`inline_size`), `min-width`, `max-width`, and `margin-left`/`margin-right` (`auto` centering).
+pub(super) fn resolve_horizontal_box_bounds(
+    style: &ComputedStyle,
+    avail_x: f32,
+    avail_w: f32,
+) -> (f32, f32) {
+    let fs = style.font_size_pt.clamp(6.0, 48.0);
+    let safe_avail = avail_w.max(24.0);
+    let ml_auto = matches!(style.margin.inline_start, LengthPercentage::Auto);
+    let mr_auto = matches!(style.margin.inline_end, LengthPercentage::Auto);
+    let ml_pt = style
+        .margin
+        .inline_start
+        .to_pt(fs, 12.0, Some(safe_avail))
+        .unwrap_or(0.0)
+        .max(0.0);
+    let mr_pt = style
+        .margin
+        .inline_end
+        .to_pt(fs, 12.0, Some(safe_avail))
+        .unwrap_or(0.0)
+        .max(0.0);
+
+    let mut w = style
+        .inline_size
+        .to_pt(fs, 12.0, Some(safe_avail))
+        .unwrap_or_else(|| (safe_avail - ml_pt - mr_pt).max(24.0));
+    if let Some(max_w) = style
+        .max_inline_size
+        .and_then(|lp| lp.to_pt(fs, 12.0, Some(safe_avail)))
+    {
+        w = w.min(max_w);
+    }
+    if let Some(min_w) = style
+        .min_inline_size
+        .and_then(|lp| lp.to_pt(fs, 12.0, Some(safe_avail)))
+    {
+        w = w.max(min_w);
+    }
+    w = w.clamp(24.0, safe_avail);
+
+    let box_x = if ml_auto && mr_auto {
+        avail_x + ((safe_avail - w) * 0.5).max(0.0)
+    } else if ml_auto {
+        avail_x + (safe_avail - w - mr_pt).max(0.0)
+    } else {
+        avail_x + ml_pt
+    };
+    (box_x, w)
 }
 
 pub(super) fn shift_draw_items_y(items: &mut [TaggedDrawItem], dy: f32) {
