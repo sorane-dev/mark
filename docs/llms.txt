@@ -9,7 +9,7 @@
 - [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
 - [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
 - [Themes, Design Tokens, and WebAssembly](themes-and-wasm.md): Light/dark presets, DADS/Carbon/DTCG design token integration, dual-theme output, opt-in syntax highlighting, caching hooks, and split WebAssembly loading.
-- [CLI, Language Server, Live Preview, and Testing](tooling-cli-lsp-preview.md): Command-line flags, AI Markdown and llms.txt exports, sorane-mark.toml configuration, lint profiles, SARIF, sorane-lsp features, live preview server with PDF export, sorane-typeset…
+- [CLI, Language Server, Live Preview, and Testing](tooling-cli-lsp-preview.md): CLI flags, AI Markdown & llms.txt exports, sorane-mark.toml config, lint profiles, SARIF, sorane-lsp, live preview with PDF export, sorane-typeset CLI/WASM, and tests.
 
 ## Guides
 

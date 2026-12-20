@@ -34,7 +34,13 @@ function sumSizes(entries, name) {
  * Collect raw, gzip (-9), and brotli byte counts for split Wasm modules and
  * optional monolithic full/compact Wasm directories.
  */
-export function collectWasmSizes({ splitDir, fullDir = null, compactDir = null }) {
+export function collectWasmSizes({
+  splitDir,
+  fullDir = null,
+  compactDir = null,
+  typesetFullDir = null,
+  typesetCompactDir = null,
+}) {
   if (!splitDir) {
     throw new Error("splitDir is required");
   }
@@ -80,7 +86,25 @@ export function collectWasmSizes({ splitDir, fullDir = null, compactDir = null }
     compact = measureFile("compact", compactWasm);
   }
 
-  return { modules, splitTotal, full, compact };
+  let typesetFull = null;
+  if (typesetFullDir) {
+    const typesetFullWasm = join(resolve(typesetFullDir), "sorane_typeset_bg.wasm");
+    if (!existsSync(typesetFullWasm)) {
+      throw new Error(`Typeset full Wasm binary not found: ${typesetFullWasm}`);
+    }
+    typesetFull = measureFile("typeset-full", typesetFullWasm);
+  }
+
+  let typesetCompact = null;
+  if (typesetCompactDir) {
+    const typesetCompactWasm = join(resolve(typesetCompactDir), "sorane_typeset_bg.wasm");
+    if (!existsSync(typesetCompactWasm)) {
+      throw new Error(`Typeset compact Wasm binary not found: ${typesetCompactWasm}`);
+    }
+    typesetCompact = measureFile("typeset-compact", typesetCompactWasm);
+  }
+
+  return { modules, splitTotal, full, compact, typesetFull, typesetCompact };
 }
 
 function formatKiB(bytes) {
@@ -96,6 +120,8 @@ export function formatMarkdownTable(report) {
     report.splitTotal,
     ...(report.full ? [report.full] : []),
     ...(report.compact ? [report.compact] : []),
+    ...(report.typesetFull ? [report.typesetFull] : []),
+    ...(report.typesetCompact ? [report.typesetCompact] : []),
   ];
   const lines = [
     "| Bundle / Module | Raw | Gzip (-9) | Brotli | Raw (bytes) | Gzip (bytes) | Brotli (bytes) |",
@@ -112,7 +138,15 @@ export function formatMarkdownTable(report) {
 /**
  * Validate Wasm bundle size budgets and return an array of failure messages.
  */
-export function checkBudgets(report, { maxCoreGzip = null, maxModuleGzip = null } = {}) {
+export function checkBudgets(
+  report,
+  {
+    maxCoreGzip = null,
+    maxModuleGzip = null,
+    maxTypesetFullGzip = null,
+    maxTypesetCompactGzip = null,
+  } = {},
+) {
   const failures = [];
   const core = report.modules.find((m) => m.name === "core") ?? null;
 
@@ -130,6 +164,15 @@ export function checkBudgets(report, { maxCoreGzip = null, maxModuleGzip = null 
     if (!(report.compact.gzipBytes < threshold)) {
       failures.push(
         `compact gzip (${report.compact.gzipBytes} B) must be < 70% of full gzip (${report.full.gzipBytes} B, threshold ${threshold} B)`,
+      );
+    }
+  }
+
+  if (report.typesetFull && report.typesetCompact) {
+    const threshold = Math.floor((report.typesetFull.gzipBytes * 85) / 100);
+    if (!(report.typesetCompact.gzipBytes < threshold)) {
+      failures.push(
+        `typeset-compact gzip (${report.typesetCompact.gzipBytes} B) must be < 85% of typeset-full gzip (${report.typesetFull.gzipBytes} B, threshold ${threshold} B)`,
       );
     }
   }
@@ -154,6 +197,26 @@ export function checkBudgets(report, { maxCoreGzip = null, maxModuleGzip = null 
     }
   }
 
+  if (maxTypesetFullGzip !== null) {
+    if (!report.typesetFull) {
+      failures.push("typeset-full bundle missing for --max-typeset-full-gzip check");
+    } else if (report.typesetFull.gzipBytes > maxTypesetFullGzip) {
+      failures.push(
+        `typeset-full gzip (${report.typesetFull.gzipBytes} B) exceeds --max-typeset-full-gzip (${maxTypesetFullGzip} B)`,
+      );
+    }
+  }
+
+  if (maxTypesetCompactGzip !== null) {
+    if (!report.typesetCompact) {
+      failures.push("typeset-compact bundle missing for --max-typeset-compact-gzip check");
+    } else if (report.typesetCompact.gzipBytes > maxTypesetCompactGzip) {
+      failures.push(
+        `typeset-compact gzip (${report.typesetCompact.gzipBytes} B) exceeds --max-typeset-compact-gzip (${maxTypesetCompactGzip} B)`,
+      );
+    }
+  }
+
   return failures;
 }
 
@@ -168,11 +231,15 @@ function parseCliArgs(argv) {
   let splitDir = null;
   let fullDir = null;
   let compactDir = null;
+  let typesetFullDir = null;
+  let typesetCompactDir = null;
   let jsonFile = null;
   let githubSummary = false;
   let verifyBudgets = false;
   let maxCoreGzip = null;
   let maxModuleGzip = null;
+  let maxTypesetFullGzip = null;
+  let maxTypesetCompactGzip = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -184,6 +251,14 @@ function parseCliArgs(argv) {
       case "--compact":
         compactDir = argv[++i] ?? null;
         if (!compactDir) throw new Error("--compact requires a directory");
+        break;
+      case "--typeset-full":
+        typesetFullDir = argv[++i] ?? null;
+        if (!typesetFullDir) throw new Error("--typeset-full requires a directory");
+        break;
+      case "--typeset-compact":
+        typesetCompactDir = argv[++i] ?? null;
+        if (!typesetCompactDir) throw new Error("--typeset-compact requires a directory");
         break;
       case "--json":
         jsonFile = argv[++i] ?? null;
@@ -201,10 +276,16 @@ function parseCliArgs(argv) {
       case "--max-module-gzip":
         maxModuleGzip = parsePositiveInt("--max-module-gzip", argv[++i]);
         break;
+      case "--max-typeset-full-gzip":
+        maxTypesetFullGzip = parsePositiveInt("--max-typeset-full-gzip", argv[++i]);
+        break;
+      case "--max-typeset-compact-gzip":
+        maxTypesetCompactGzip = parsePositiveInt("--max-typeset-compact-gzip", argv[++i]);
+        break;
       case "-h":
       case "--help":
         console.log(
-          "Usage: node scripts/report-wasm-sizes.mjs SPLIT_DIR [--full FULL_DIR] [--compact COMPACT_DIR] [--json FILE] [--github-summary] [--check-budgets] [--max-core-gzip BYTES] [--max-module-gzip BYTES]",
+          "Usage: node scripts/report-wasm-sizes.mjs SPLIT_DIR [--full FULL_DIR] [--compact COMPACT_DIR] [--typeset-full DIR] [--typeset-compact DIR] [--json FILE] [--github-summary] [--check-budgets] [--max-core-gzip BYTES] [--max-module-gzip BYTES] [--max-typeset-full-gzip BYTES] [--max-typeset-compact-gzip BYTES]",
         );
         return null;
       default:
@@ -227,11 +308,15 @@ function parseCliArgs(argv) {
     splitDir,
     fullDir,
     compactDir,
+    typesetFullDir,
+    typesetCompactDir,
     jsonFile,
     githubSummary,
     verifyBudgets,
     maxCoreGzip,
     maxModuleGzip,
+    maxTypesetFullGzip,
+    maxTypesetCompactGzip,
   };
 }
 
@@ -243,6 +328,8 @@ function main() {
     splitDir: parsed.splitDir,
     fullDir: parsed.fullDir,
     compactDir: parsed.compactDir,
+    typesetFullDir: parsed.typesetFullDir,
+    typesetCompactDir: parsed.typesetCompactDir,
   });
 
   const table = formatMarkdownTable(report);
@@ -266,6 +353,8 @@ function main() {
     const failures = checkBudgets(report, {
       maxCoreGzip: parsed.maxCoreGzip,
       maxModuleGzip: parsed.maxModuleGzip,
+      maxTypesetFullGzip: parsed.maxTypesetFullGzip,
+      maxTypesetCompactGzip: parsed.maxTypesetCompactGzip,
     });
     if (failures.length > 0) {
       for (const failure of failures) {

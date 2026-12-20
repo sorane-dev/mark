@@ -101,12 +101,13 @@ jobs:
         run: |
           rustup toolchain install 1.96.0 --profile minimal --target "${{ matrix.target }}"
           rustup override set 1.96.0
-      - name: Build CLI, preview, and LSP binaries
+      - name: Build CLI, preview, LSP, and typeset binaries
         shell: bash
         run: |
           cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
           cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
           cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
+          cargo build --locked --release --target "${{ matrix.target }}" -p sorane-typeset --features cli --bin sorane-typeset
       - name: Package release archive
         shell: bash
         run: |
@@ -121,6 +122,7 @@ jobs:
           cp "target/${target}/release/sorane-render${exe}" "$stage/"
           cp "target/${target}/release/sorane-preview${exe}" "$stage/"
           cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
+          cp "target/${target}/release/sorane-typeset${exe}" "$stage/"
           cp README.md LICENSE-MIT LICENSE-APACHE assets/sorane-mark.css "$stage/"
           cp assets/themes/*.yaml "$stage/themes/"
           archive="$RUNNER_TEMP/artifacts/sorane-mark-${version}-${target}.${{ matrix.ext }}"
@@ -135,7 +137,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/sorane-mark-*
 
   build-wasm:
-    name: Build @sorane/mark npm/Wasm package
+    name: Build @sorane/mark and @sorane/typeset npm/Wasm packages
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -158,16 +160,22 @@ jobs:
         run: |
           node scripts/test-wasm-package-meta.mjs
           wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
+          crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+          (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
           version="${{ needs.verify.outputs.version }}"
+          typeset_version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sorane-typeset") | .version')
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}-wasm.tar.gz" sorane-mark-wasm
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-typeset-${typeset_version}-wasm.tar.gz" sorane-typeset-wasm
       - uses: actions/upload-artifact@v4
         with:
           name: wasm-package
           path: |
             ${{ runner.temp }}/wasm-pack/*.tgz
             ${{ runner.temp }}/wasm-pack/sorane-mark-*-wasm.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-typeset-*-wasm.tar.gz
 
   release:
     name: Publish GitHub Release assets
@@ -193,15 +201,15 @@ jobs:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           cd dist
-          sha256sum sorane-mark-* > SHA256SUMS.txt
+          sha256sum sorane-mark-* sorane-typeset-* > SHA256SUMS.txt
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* SHA256SUMS.txt
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* sorane-typeset-* SHA256SUMS.txt
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* SHA256SUMS.txt
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* sorane-typeset-* SHA256SUMS.txt
           fi
 
   publish-npm:
-    name: Publish @sorane/mark to npm
+    name: Publish @sorane/mark and @sorane/typeset to npm
     needs: [release, build-wasm]
     if: >-
       github.event_name == 'push' &&
@@ -222,5 +230,8 @@ jobs:
         with:
           name: wasm-package
           path: dist
-      - name: Publish @sorane/mark with provenance
-        run: npm publish --provenance --access public dist/*.tgz
+      - name: Publish @sorane/mark and @sorane/typeset with provenance
+        run: |
+          for pkg in dist/*.tgz; do
+            npm publish --provenance --access public "$pkg"
+          done

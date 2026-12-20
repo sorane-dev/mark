@@ -302,6 +302,8 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                     0,
                 ),
                 ("/System/Library/Fonts/Helvetica.ttc", 0),
+                (r"C:\Windows\Fonts\segoeui.ttf", 0),
+                (r"C:\Windows\Fonts\arial.ttf", 0),
             ],
         ),
         (
@@ -313,6 +315,8 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                     0,
                 ),
                 ("/System/Library/Fonts/Helvetica.ttc", 1),
+                (r"C:\Windows\Fonts\segoeuib.ttf", 0),
+                (r"C:\Windows\Fonts\arialbd.ttf", 0),
             ],
         ),
         (
@@ -326,6 +330,9 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                     "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
                     0,
                 ),
+                ("/System/Library/Fonts/Supplemental/Arial Italic.ttf", 0),
+                (r"C:\Windows\Fonts\segoeuii.ttf", 0),
+                (r"C:\Windows\Fonts\ariali.ttf", 0),
             ],
         ),
         (
@@ -339,6 +346,12 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                     "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
                     0,
                 ),
+                (
+                    "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+                    0,
+                ),
+                (r"C:\Windows\Fonts\segoeuiz.ttf", 0),
+                (r"C:\Windows\Fonts\arialbi.ttf", 0),
             ],
         ),
         (
@@ -350,6 +363,7 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                     0,
                 ),
                 ("/System/Library/Fonts/Menlo.ttc", 0),
+                (r"C:\Windows\Fonts\consola.ttf", 0),
             ],
         ),
         (
@@ -358,7 +372,12 @@ fn load_auto_fonts(bundle: &mut FontBundle) {
                 ("/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+                ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0),
                 ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+                (r"C:\Windows\Fonts\YuGothR.ttc", 0),
+                (r"C:\Windows\Fonts\yugothic.ttf", 0),
+                (r"C:\Windows\Fonts\meiryo.ttc", 0),
+                (r"C:\Windows\Fonts\msgothic.ttc", 0),
             ],
         ),
     ];
