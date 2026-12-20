@@ -148,6 +148,15 @@ jobs:
           node scripts/test-typeset-wasm.mjs "$RUNNER_TEMP/sorane-typeset-wasm" target/debug/sorane-typeset --browser
           node scripts/test-typeset-wasm.mjs "$RUNNER_TEMP/sorane-typeset-wasm" target/debug/sorane-typeset --compact --browser
 
+          mkdir -p "$RUNNER_TEMP/wasm-typeset-sizes/full" "$RUNNER_TEMP/wasm-typeset-sizes/compact"
+          cp "$RUNNER_TEMP/sorane-typeset-wasm/full/sorane_typeset_bg.wasm" "$RUNNER_TEMP/wasm-typeset-sizes/full/sorane_typeset_bg.wasm"
+          cp "$RUNNER_TEMP/sorane-typeset-wasm/compact/sorane_typeset_bg.wasm" "$RUNNER_TEMP/wasm-typeset-sizes/compact/sorane_typeset_bg.wasm"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasm-typeset-sizes
+          path: ${{ runner.temp }}/wasm-typeset-sizes
+          retention-days: 1
+
   preview-browser:
     name: Preview UI and Chromium visual checks
     runs-on: ubuntu-latest
@@ -311,7 +320,7 @@ jobs:
 
   wasm-size-budget:
     name: Wasm size budgets
-    needs: [wasm-monolithic, wasm-split]
+    needs: [wasm-monolithic, wasm-split, typeset-wasm]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -328,8 +337,12 @@ jobs:
         with:
           name: wasm-split-sizes
           path: ${{ runner.temp }}/wasm-split-sizes
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasm-typeset-sizes
+          path: ${{ runner.temp }}/wasm-typeset-sizes
       - name: Check Wasm size budgets
-        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --github-summary --check-budgets
+        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --typeset-full "$RUNNER_TEMP/wasm-typeset-sizes/full" --typeset-compact "$RUNNER_TEMP/wasm-typeset-sizes/compact" --max-typeset-full-gzip 2200000 --max-typeset-compact-gzip 1700000 --github-summary --check-budgets
 
   windows-check:
     name: Windows binary compilation check
@@ -346,9 +359,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: "windows-check"
-      - name: Check CLI, preview, and LSP binaries on Windows
+      - name: Check CLI, preview, LSP, and typeset binaries on Windows
         shell: bash
         run: |
           cargo check --locked --bin sorane-render
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
+          cargo check --locked -p sorane-typeset --features cli --bin sorane-typeset

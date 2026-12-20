@@ -226,5 +226,5 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 - **表現力・フォント・シンタックスハイライト（PR #59–#60）**: `var()`、`border-radius`、片側アクセントボーダー、`line-height`/`text-indent`/`letter-spacing`、名前付きフォントファミリー、インライン `@font-face`、`<pre><code>` `.hl-*` ハイライト保持
 - **ページ跨ぎ装飾・サイズ制御・厳密な `avoid`（PR #61）**: `box-decoration-break`、横/縦書きコンテナフレームスタック、`width`/`max-width`/`margin: auto` 中央揃え、スナップショット＆リトライ方式の `break-inside: avoid`
 - **Pure Rust MathML 2D 組版（PR #62）**: `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<munder>`, `<mover>`, `<munderover>`, `<mtable>`, 伸縮ベクター括弧、大型演算子中央揃え、Plane-1 フォールバック
-- **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（本 PR）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
+- **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（PR #63）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
 

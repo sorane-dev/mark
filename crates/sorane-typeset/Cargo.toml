@@ -5,7 +5,11 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "Pure Rust CSS Paged Media parsing, cascade, and logical box tree engine"
+homepage = "https://sorane.dev"
 repository = "https://github.com/sorane-dev/mark"
+readme = "README.md"
+keywords = ["css-paged-media", "typesetting", "pdf", "japanese", "wasm"]
+categories = ["text-processing", "rendering", "wasm"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]

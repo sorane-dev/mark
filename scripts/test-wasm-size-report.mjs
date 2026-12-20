@@ -28,20 +28,35 @@ function writeWasm(dir, size, seed) {
   writeFileSync(join(dir, "sorane_mark_bg.wasm"), pseudoRandomBytes(seed, size));
 }
 
+function writeTypesetWasm(dir, size, seed) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "sorane_typeset_bg.wasm"), pseudoRandomBytes(seed, size));
+}
+
 const tempRoot = mkdtempSync(join(tmpdir(), "sorane-wasm-report-"));
 
 try {
   const splitDir = join(tempRoot, "split");
   const fullDir = join(tempRoot, "full");
   const compactDir = join(tempRoot, "compact");
+  const typesetFullDir = join(tempRoot, "typeset-full");
+  const typesetCompactDir = join(tempRoot, "typeset-compact");
 
   writeWasm(join(splitDir, "diagrams"), 3200, 11);
   writeWasm(join(splitDir, "core"), 1400, 22);
   writeWasm(join(splitDir, "maps"), 2100, 33);
   writeWasm(fullDir, 12000, 44);
   writeWasm(compactDir, 6000, 55);
+  writeTypesetWasm(typesetFullDir, 10000, 88);
+  writeTypesetWasm(typesetCompactDir, 7500, 99);
 
-  const report = collectWasmSizes({ splitDir, fullDir, compactDir });
+  const report = collectWasmSizes({
+    splitDir,
+    fullDir,
+    compactDir,
+    typesetFullDir,
+    typesetCompactDir,
+  });
   assert.deepEqual(
     report.modules.map((m) => m.name),
     ["core", "diagrams", "maps"],
@@ -51,6 +66,8 @@ try {
   assert.equal(report.splitTotal.rawBytes, 1400 + 3200 + 2100);
   assert.equal(report.full.rawBytes, 12000);
   assert.equal(report.compact.rawBytes, 6000);
+  assert.equal(report.typesetFull.rawBytes, 10000);
+  assert.equal(report.typesetCompact.rawBytes, 7500);
   assert.ok(report.modules[0].gzipBytes > 0);
   assert.ok(report.modules[0].brotliBytes > 0);
 
@@ -61,8 +78,11 @@ try {
   const totalIdx = table.indexOf("| `split-total` |");
   const fullIdx = table.indexOf("| `full` |");
   const compactIdx = table.indexOf("| `compact` |");
+  const typesetFullIdx = table.indexOf("| `typeset-full` |");
+  const typesetCompactIdx = table.indexOf("| `typeset-compact` |");
   assert.ok(coreIdx !== -1 && diagramsIdx > coreIdx && mapsIdx > diagramsIdx);
   assert.ok(totalIdx > mapsIdx && fullIdx > totalIdx && compactIdx > fullIdx);
+  assert.ok(typesetFullIdx > compactIdx && typesetCompactIdx > typesetFullIdx);
 
   assert.deepEqual(checkBudgets(report), []);
 
@@ -77,6 +97,10 @@ try {
       fullDir,
       "--compact",
       compactDir,
+      "--typeset-full",
+      typesetFullDir,
+      "--typeset-compact",
+      typesetCompactDir,
       "--json",
       jsonPath,
       "--github-summary",
@@ -85,6 +109,10 @@ try {
       String(report.modules[0].gzipBytes),
       "--max-module-gzip",
       String(Math.max(...report.modules.map((m) => m.gzipBytes))),
+      "--max-typeset-full-gzip",
+      String(report.typesetFull.gzipBytes),
+      "--max-typeset-compact-gzip",
+      String(report.typesetCompact.gzipBytes),
     ],
     {
       encoding: "utf8",
@@ -94,14 +122,20 @@ try {
   assert.equal(cliOk.status, 0, cliOk.stderr);
   assert.ok(cliOk.stdout.includes("| `core` |"));
   assert.ok(cliOk.stdout.includes("| `split-total` |"));
+  assert.ok(cliOk.stdout.includes("| `typeset-full` |"));
+  assert.ok(cliOk.stdout.includes("| `typeset-compact` |"));
 
   const parsedJson = JSON.parse(readFileSync(jsonPath, "utf8"));
   assert.equal(parsedJson.splitTotal.gzipBytes, report.splitTotal.gzipBytes);
   assert.equal(parsedJson.full.rawBytes, 12000);
+  assert.equal(parsedJson.typesetFull.rawBytes, 10000);
+  assert.equal(parsedJson.typesetCompact.rawBytes, 7500);
 
   const summary = readFileSync(summaryPath, "utf8");
   assert.ok(summary.includes("### WebAssembly Bundle Sizes"));
   assert.ok(summary.includes("| `compact` |"));
+  assert.ok(summary.includes("| `typeset-full` |"));
+  assert.ok(summary.includes("| `typeset-compact` |"));
 
   // Violation: core >= full / 4
   const badCoreFull = join(tempRoot, "small-full");
@@ -124,6 +158,25 @@ try {
   );
   assert.notEqual(failRatioCompact.status, 0);
   assert.ok(failRatioCompact.stderr.includes("70%"));
+
+  // Violation: typeset-compact >= typeset-full * 85 / 100
+  const badTypesetCompact = join(tempRoot, "huge-typeset-compact");
+  writeTypesetWasm(badTypesetCompact, 9500, 101);
+  const failRatioTypesetCompact = spawnSync(
+    process.execPath,
+    [
+      scriptPath,
+      splitDir,
+      "--typeset-full",
+      typesetFullDir,
+      "--typeset-compact",
+      badTypesetCompact,
+      "--check-budgets",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(failRatioTypesetCompact.status, 0);
+  assert.ok(failRatioTypesetCompact.stderr.includes("85%"));
 
   // Violation: --max-core-gzip
   const failMaxCore = spawnSync(
@@ -154,6 +207,40 @@ try {
   );
   assert.notEqual(failMaxMod.status, 0);
   assert.ok(failMaxMod.stderr.includes("--max-module-gzip"));
+
+  // Violation: --max-typeset-full-gzip
+  const failMaxTypesetFull = spawnSync(
+    process.execPath,
+    [
+      scriptPath,
+      splitDir,
+      "--typeset-full",
+      typesetFullDir,
+      "--check-budgets",
+      "--max-typeset-full-gzip",
+      String(report.typesetFull.gzipBytes - 1),
+    ],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(failMaxTypesetFull.status, 0);
+  assert.ok(failMaxTypesetFull.stderr.includes("--max-typeset-full-gzip"));
+
+  // Violation: --max-typeset-compact-gzip
+  const failMaxTypesetCompact = spawnSync(
+    process.execPath,
+    [
+      scriptPath,
+      splitDir,
+      "--typeset-compact",
+      typesetCompactDir,
+      "--check-budgets",
+      "--max-typeset-compact-gzip",
+      String(report.typesetCompact.gzipBytes - 1),
+    ],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(failMaxTypesetCompact.status, 0);
+  assert.ok(failMaxTypesetCompact.stderr.includes("--max-typeset-compact-gzip"));
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });
 }
