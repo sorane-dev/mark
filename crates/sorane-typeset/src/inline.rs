@@ -681,6 +681,7 @@ struct PendingLine {
     ascent_pt: f32,
     descent_pt: f32,
     line_height_pt: f32,
+    has_preserve_ws: bool,
 }
 
 fn apply_letter_spacing(
@@ -709,6 +710,7 @@ impl PendingLine {
             ascent_pt: 0.0,
             descent_pt: 0.0,
             line_height_pt: 0.0,
+            has_preserve_ws: false,
         }
     }
 
@@ -724,6 +726,9 @@ impl PendingLine {
         fonts: &FontBundle,
         line_height_override: Option<f32>,
     ) {
+        if span.preserve_whitespace {
+            self.has_preserve_ws = true;
+        }
         if let Some(fc) = span.footnote_call
             && !self.footnote_calls.contains(&fc)
         {
@@ -861,6 +866,31 @@ impl PendingLine {
                 last.glyphs = shaped.glyphs;
             } else {
                 merged.push(run);
+            }
+        }
+        // JLREQ §3.1.5: half-width line-start opening bracket kerning (行頭始め括弧半角起こし)
+        // on wrapped prose lines (skip preserve_whitespace / <pre> blocks).
+        if trim_end
+            && !self.has_preserve_ws
+            && let Some(first_run) = merged.first_mut()
+            && first_run.inline_math.is_none()
+            && !first_run.text.is_empty()
+        {
+            let clusters = crate::ja::iter_ivs_clusters(&first_run.text);
+            if clusters.len() == first_run.glyphs.len() {
+                let leading_open = clusters
+                    .iter()
+                    .take_while(|c| crate::ja::is_jlreq_opening_bracket(c.base))
+                    .count();
+                for g in first_run.glyphs.iter_mut().take(leading_open) {
+                    let trim = (first_run.font_size_pt * 0.5)
+                        .min((g.x_advance_pt - first_run.font_size_pt * 0.5).max(0.0));
+                    if trim > 0.0 {
+                        g.x_offset_pt -= trim;
+                        g.x_advance_pt -= trim;
+                        first_run.advance_pt = (first_run.advance_pt - trim).max(0.0);
+                    }
+                }
             }
         }
         let mut cur_x = 0.0_f32;

@@ -340,6 +340,37 @@ pub fn vertical_yakumono_kerning_em(prev: char, next: char) -> f32 {
     }
 }
 
+/// Return whether `ch` is a fullwidth opening bracket eligible for line-start half-width
+/// kerning (行頭始め括弧半角起こし / JLREQ §3.1.5).
+pub fn is_jlreq_opening_bracket(ch: char) -> bool {
+    classify_jlreq(ch) == JlreqCharClass::OpeningBracket
+}
+
+/// Return the maximum ruby overhang allowed over adjacent base character `ch`, measured in
+/// ruby-em units per JLREQ §3.3.3.
+///
+/// - Hiragana / Katakana / prolonged sound mark `'ー'`: `1.0` ruby-em (0.5 base-em)
+/// - CJK ideographs / `'々'`: `0.5` ruby-em (0.25 base-em)
+/// - Punctuation, brackets, Latin, whitespace, etc.: `0.0` (no overhang)
+pub fn ruby_overhang_limit_ruby_em(ch: char) -> f32 {
+    let cp = ch as u32;
+    if matches!(
+        cp,
+        0x3040..=0x309F | 0x30A0..=0x30FF | 0x31F0..=0x31FF
+    ) || ch == 'ー'
+    {
+        return 1.0;
+    }
+    if matches!(
+        cp,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF
+    ) || ch == '々'
+    {
+        return 0.5;
+    }
+    0.0
+}
+
 /// Resolve a CSS `text-emphasis` property value into an emphasis mark glyph character.
 pub fn parse_emphasis_mark(raw: &str) -> Option<char> {
     let trimmed = raw.trim();

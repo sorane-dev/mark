@@ -365,10 +365,12 @@ pub enum ContentItem {
         /// Repeating pattern string.
         pattern: String,
     },
-    /// `element(name)` running element reference.
+    /// `element(name [, policy])` running element reference.
     Element {
         /// Running element identifier.
         name: String,
+        /// Policy keyword (`first`, `start`, `last`, `first-except`).
+        policy: String,
     },
     /// `content(text)` reference inside `string-set`.
     ContentText,
@@ -560,8 +562,17 @@ fn parse_content_fn(name: &str, nested: &mut Parser<'_, '_>) -> Option<ContentIt
             pattern: unquote_css_str(&inner),
         }),
         "element" => {
-            let ename = inner.split_whitespace().next()?.to_owned();
-            Some(ContentItem::Element { name: ename })
+            let args = split_top_level_commas(&inner);
+            let ename = args.first()?.split_whitespace().next()?.to_owned();
+            let policy = args
+                .get(1)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "first".to_owned());
+            Some(ContentItem::Element {
+                name: ename,
+                policy,
+            })
         }
         "content" => Some(ContentItem::ContentText),
         _ => None,
