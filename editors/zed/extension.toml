@@ -1,6 +1,6 @@
 id = "sorane-mark"
 name = "soraneMark"
-version = "0.8.0"
+version = "0.9.0"
 schema_version = 1
 authors = ["Sorane"]
 description = "soraneMark language server integration (LSP, semantic tokens, cross-references, code lens, lint, and edition support) for Markdown."
