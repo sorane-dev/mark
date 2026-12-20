@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::{
-    box_tree::{BoxId, BoxKind, LogicalBoxTree},
+    box_tree::{BoxId, BoxKind, LogicalBoxTree, ReplacedKind},
     css::values::{ContentItem, ContentValue, LengthPercentage, PageSize, parse_length_percentage},
     font::{FontId, ShapedGlyph},
     inline::{PaintColor, ShapedLine, parse_css_paint_color},
+    math::{MathBox, MathPathCmd, MathPrimitive},
     style::{ComputedStyle, FootnotePolicy, PageMarks, PhysicalEdges},
 };
 
@@ -24,6 +25,42 @@ pub struct RectPt {
     pub w: f32,
     /// Height (`pt`).
     pub h: f32,
+}
+
+/// Vector path command used by [`DrawItem::Path`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum PathCommand {
+    /// Move the current point without drawing.
+    MoveTo {
+        /// X coordinate (`pt`).
+        x: f32,
+        /// Y coordinate (`pt`).
+        y: f32,
+    },
+    /// Draw a straight segment to `(x, y)`.
+    LineTo {
+        /// End X coordinate (`pt`).
+        x: f32,
+        /// End Y coordinate (`pt`).
+        y: f32,
+    },
+    /// Draw a cubic Bezier segment.
+    CubicTo {
+        /// First control point X (`pt`).
+        cx1: f32,
+        /// First control point Y (`pt`).
+        cy1: f32,
+        /// Second control point X (`pt`).
+        cx2: f32,
+        /// Second control point Y (`pt`).
+        cy2: f32,
+        /// End X coordinate (`pt`).
+        x: f32,
+        /// End Y coordinate (`pt`).
+        y: f32,
+    },
+    /// Close the current subpath.
+    Close,
 }
 
 /// Supported embedded raster image formats.
@@ -112,6 +149,15 @@ pub enum DrawItem {
         color: PaintColor,
         /// Stroke width (`pt`).
         width_pt: f32,
+    },
+    /// Filled and/or stroked vector path (used for math radicals and stretchy delimiters).
+    Path {
+        /// Ordered vector path commands in page coordinates (`pt`).
+        commands: Vec<PathCommand>,
+        /// Optional fill color.
+        fill: Option<PaintColor>,
+        /// Optional `(color, width_pt)` stroke.
+        stroke: Option<(PaintColor, f32)>,
     },
     /// Positioned font-homogeneous shaped text run.
     TextRun {
@@ -348,6 +394,19 @@ pub(super) fn shift_draw_items_y(items: &mut [TaggedDrawItem], dy: f32) {
                 *y1 += dy;
                 *y2 += dy;
             }
+            DrawItem::Path { commands, .. } => {
+                for cmd in commands {
+                    match cmd {
+                        PathCommand::MoveTo { y, .. } | PathCommand::LineTo { y, .. } => *y += dy,
+                        PathCommand::CubicTo { cy1, cy2, y, .. } => {
+                            *cy1 += dy;
+                            *cy2 += dy;
+                            *y += dy;
+                        }
+                        PathCommand::Close => {}
+                    }
+                }
+            }
             DrawItem::TextRun { baseline_y, .. } => *baseline_y += dy,
         }
     }
@@ -552,6 +611,7 @@ pub(super) fn append_plain_text(tree: &LogicalBoxTree, box_id: BoxId, out: &mut 
     match &b.kind {
         BoxKind::Text(t) => out.push_str(t),
         BoxKind::LineBreak => out.push('\n'),
+        BoxKind::Replaced(ReplacedKind::MathMl { xml }) => out.push_str(&strip_xml_tags(xml)),
         BoxKind::Footnote | BoxKind::Generated { .. } => {}
         _ => {
             for &cid in &b.children {
@@ -626,6 +686,135 @@ pub(super) fn resolve_line_height_mult(
     default_mult
 }
 
+/// Convert a laid-out [`MathBox`] into [`TaggedDrawItem`] primitives at `(origin_x, baseline_y)`.
+///
+/// Text runs keep `tag` so accessibility and footnote text extraction stay accurate;
+/// geometric rules, rectangles, and vector paths are tagged as [`SemanticTag::Artifact`].
+pub(super) fn emit_math_box(
+    items: &mut Vec<TaggedDrawItem>,
+    math: &MathBox,
+    origin_x: f32,
+    baseline_y: f32,
+    tag: &SemanticTag,
+    href: Option<&str>,
+) {
+    for prim in &math.primitives {
+        match prim {
+            MathPrimitive::TextRun {
+                x,
+                baseline_y: by,
+                font_id,
+                font_size_pt,
+                color,
+                text,
+                glyphs,
+                advance_pt,
+            } => {
+                items.push(TaggedDrawItem {
+                    tag: tag.clone(),
+                    item: DrawItem::TextRun {
+                        x: origin_x + x,
+                        baseline_y: baseline_y + by,
+                        font_id: *font_id,
+                        font_size_pt: *font_size_pt,
+                        color: color.clone(),
+                        text: text.clone(),
+                        glyphs: glyphs.clone(),
+                        advance_pt: *advance_pt,
+                        rotation_deg: 0.0,
+                        href: href.map(str::to_owned),
+                    },
+                });
+            }
+            MathPrimitive::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                color,
+                width_pt,
+            } => {
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: origin_x + x1,
+                        y1: baseline_y + y1,
+                        x2: origin_x + x2,
+                        y2: baseline_y + y2,
+                        color: color.clone(),
+                        width_pt: *width_pt,
+                    },
+                });
+            }
+            MathPrimitive::Rect {
+                x,
+                y,
+                w,
+                h,
+                fill,
+                stroke,
+            } => {
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Rect {
+                        rect: RectPt {
+                            x: origin_x + x,
+                            y: baseline_y + y,
+                            w: *w,
+                            h: *h,
+                        },
+                        fill: fill.clone(),
+                        stroke: stroke.clone(),
+                    },
+                });
+            }
+            MathPrimitive::Path {
+                commands,
+                fill,
+                stroke,
+            } => {
+                let mapped = commands
+                    .iter()
+                    .map(|cmd| match *cmd {
+                        MathPathCmd::MoveTo { x, y } => PathCommand::MoveTo {
+                            x: origin_x + x,
+                            y: baseline_y + y,
+                        },
+                        MathPathCmd::LineTo { x, y } => PathCommand::LineTo {
+                            x: origin_x + x,
+                            y: baseline_y + y,
+                        },
+                        MathPathCmd::CubicTo {
+                            cx1,
+                            cy1,
+                            cx2,
+                            cy2,
+                            x,
+                            y,
+                        } => PathCommand::CubicTo {
+                            cx1: origin_x + cx1,
+                            cy1: baseline_y + cy1,
+                            cx2: origin_x + cx2,
+                            cy2: baseline_y + cy2,
+                            x: origin_x + x,
+                            y: baseline_y + y,
+                        },
+                        MathPathCmd::Close => PathCommand::Close,
+                    })
+                    .collect();
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Path {
+                        commands: mapped,
+                        fill: fill.clone(),
+                        stroke: stroke.clone(),
+                    },
+                });
+            }
+        }
+    }
+}
+
 /// Emit a positioned run with optional inline background/border chip and underline/line-through lines.
 pub(super) fn push_decorated_run(
     items: &mut Vec<TaggedDrawItem>,
@@ -636,6 +825,31 @@ pub(super) fn push_decorated_run(
 ) {
     let x = x_origin + run.inline_offset_pt;
     let by = baseline_y + run.baseline_shift_pt;
+    if let Some(ref math) = run.inline_math {
+        if (run.inline_bg.is_some() || run.inline_border.is_some()) && math.width_pt > 0.0 {
+            let radius = if run.inline_border.is_some() {
+                2.0
+            } else {
+                0.0
+            };
+            items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: make_rect_item(
+                    RectPt {
+                        x: x - 1.2,
+                        y: by - math.ascent_pt - 1.0,
+                        w: math.width_pt + 2.4,
+                        h: math.ascent_pt + math.descent_pt + 2.0,
+                    },
+                    radius,
+                    run.inline_bg.clone(),
+                    run.inline_border.clone().map(|c| (c, 0.5)),
+                ),
+            });
+        }
+        emit_math_box(items, math, x, by, tag, run.href.as_deref());
+        return;
+    }
     let fs = run.font_size_pt;
     let paint = run.effective_paint();
 

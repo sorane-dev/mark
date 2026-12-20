@@ -554,6 +554,65 @@ impl FontBundle {
             .is_some_and(|_| self.face_covers_char(id.0, ch))
     }
 
+    /// Return whether any registered font face has a glyph mapping for `ch`.
+    pub fn has_any_face_covering(&self, ch: char) -> bool {
+        (0..self.faces.len()).any(|i| self.face_covers_char(i, ch))
+    }
+
+    /// Compute tight `(ink_ascent_pt, ink_descent_pt)` above and below the baseline across `glyphs`.
+    ///
+    /// Returns `None` when the font face cannot be read or no non-empty glyph bounds are available.
+    pub fn glyph_ink_bounds(
+        &self,
+        id: FontId,
+        glyphs: &[ShapedGlyph],
+        font_size_pt: f32,
+    ) -> Option<(f32, f32)> {
+        let (max_y, min_y) = self.glyph_ink_y_range(id, glyphs, font_size_pt)?;
+        Some((max_y.max(0.0), (-min_y).max(0.0)))
+    }
+
+    /// Compute the vertical ink midpoint relative to the baseline (positive = above baseline).
+    ///
+    /// Used to center scaled large operators (`∑`, `∫`, `∏`, etc.) accurately on the math axis.
+    pub fn glyph_vertical_center(
+        &self,
+        id: FontId,
+        glyphs: &[ShapedGlyph],
+        font_size_pt: f32,
+    ) -> Option<f32> {
+        let (max_y, min_y) = self.glyph_ink_y_range(id, glyphs, font_size_pt)?;
+        Some((max_y + min_y) * 0.5)
+    }
+
+    fn glyph_ink_y_range(
+        &self,
+        id: FontId,
+        glyphs: &[ShapedGlyph],
+        font_size_pt: f32,
+    ) -> Option<(f32, f32)> {
+        if glyphs.is_empty() || font_size_pt <= 0.0 {
+            return None;
+        }
+        let entry = self.faces.get(id.0)?;
+        let font_ref = FontRef::from_index(&entry.data, entry.face_index).ok()?;
+        let gm = font_ref.glyph_metrics(Size::new(font_size_pt), LocationRef::default());
+        let mut max_y = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut found = false;
+        for g in glyphs {
+            if let Some(bb) = gm.bounds(skrifa::GlyphId::new(g.glyph_id))
+                && (bb.x_max > bb.x_min || bb.y_max > bb.y_min)
+            {
+                let y_off = g.y_offset_pt;
+                max_y = max_y.max(bb.y_max + y_off);
+                min_y = min_y.min(bb.y_min + y_off);
+                found = true;
+            }
+        }
+        found.then_some((max_y, min_y))
+    }
+
     /// Select the best bundled font face for `ch` given bold/monospace preferences.
     pub fn select_font_for_char(&self, ch: char, bold: bool, mono: bool) -> Option<FontId> {
         self.select_font_for_char_styled(ch, bold, false, mono)

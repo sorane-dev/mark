@@ -28,11 +28,12 @@ use taffy_bridge::can_delegate_to_taffy;
 use types::{
     ActiveContainerAxis, ActiveContainerFrame, ContainerChromeSpec, PreparedFootnote,
     PreparedPageFloat, SavedColumnState, SvgFontDb, contains_replaced, eval_margin_box_content,
-    make_rect_item, parse_column_rule, resolve_horizontal_box_bounds, shift_draw_items_y,
+    make_rect_item, parse_column_rule, push_decorated_run, resolve_horizontal_box_bounds,
+    shift_draw_items_y,
 };
 pub use types::{
     AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, ImageFormat, OutlineEntry, PageFragment,
-    RectPt, SemanticTag, TaggedDrawItem,
+    PathCommand, RectPt, SemanticTag, TaggedDrawItem,
 };
 
 #[derive(Clone)]
@@ -207,21 +208,13 @@ impl ActivePage {
                 for line in &note.lines {
                     let baseline_y = y + line.ascent_pt;
                     for run in &line.runs {
-                        self.items.push(TaggedDrawItem {
-                            tag: SemanticTag::Footnote,
-                            item: DrawItem::TextRun {
-                                x: content_x + run.inline_offset_pt,
-                                baseline_y: baseline_y + run.baseline_shift_pt,
-                                font_id: run.font_id,
-                                font_size_pt: run.font_size_pt,
-                                color: run.effective_paint(),
-                                text: run.text.clone(),
-                                glyphs: run.glyphs.clone(),
-                                advance_pt: run.advance_pt,
-                                rotation_deg: 0.0,
-                                href: run.href.clone(),
-                            },
-                        });
+                        push_decorated_run(
+                            &mut self.items,
+                            run,
+                            content_x,
+                            baseline_y,
+                            &SemanticTag::Footnote,
+                        );
                     }
                     y += line.line_height_pt;
                 }

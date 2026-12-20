@@ -7,8 +7,12 @@ use base64::Engine as _;
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, ReplacedKind, TableSectionKind},
     css::selector::PseudoElement,
-    inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans, parse_css_color},
+    inline::{ColorRgba, PaintColor, layout_inline_spans, parse_css_color},
     ja::parse_emphasis_mark,
+    math::{
+        MathEnv, is_block_math_dom, is_block_math_xml, layout_math, parse_mathml_dom,
+        parse_mathml_xml,
+    },
     style::{TextAlign, TextCombineUpright, WritingMode},
     vertical::{VerticalInlineItem, VerticalShapedLine, layout_vertical_items_with_indent},
 };
@@ -17,8 +21,8 @@ use super::{
     Paginator,
     types::{
         DrawItem, OutlineEntry, PreparedFootnote, RectPt, SemanticTag, TaggedDrawItem,
-        collect_plain_text, contains_replaced, make_rect_item, measure_svg_intrinsic_size,
-        resolve_line_height_mult, strip_xml_tags,
+        collect_plain_text, contains_replaced, emit_math_box, make_rect_item,
+        measure_svg_intrinsic_size, resolve_line_height_mult,
     },
 };
 
@@ -264,6 +268,28 @@ impl Paginator<'_> {
         bold: bool,
         top_indent_pt: f32,
     ) {
+        let mut math_children = Vec::new();
+        let mut only_math_or_ws = !b.children.is_empty();
+        for &cid in &b.children {
+            let child = self.tree.get(cid);
+            match &child.kind {
+                BoxKind::Replaced(kind @ ReplacedKind::MathMl { .. }) => {
+                    math_children.push((child.clone(), kind.clone()));
+                }
+                BoxKind::Text(t) if t.trim().is_empty() => {}
+                _ => {
+                    only_math_or_ws = false;
+                    break;
+                }
+            }
+        }
+        if only_math_or_ws && !math_children.is_empty() {
+            for (child_box, kind) in &math_children {
+                self.layout_horizontal_island_replaced(child_box, kind);
+            }
+            return;
+        }
+
         self.current.island_x = None;
         let mut items = Vec::new();
         let ctx = VerticalStyleCtx {
@@ -740,11 +766,7 @@ impl Paginator<'_> {
         self.current.island_y = cur_y + 10.0;
     }
 
-    pub(super) fn layout_horizontal_island_replaced(
-        &mut self,
-        _b: &LayoutBox,
-        kind: &ReplacedKind,
-    ) {
+    pub(super) fn layout_horizontal_island_replaced(&mut self, b: &LayoutBox, kind: &ReplacedKind) {
         let (band_x, band_w) = self.ensure_horizontal_island_band();
         let cur_y = self.current.island_y;
         match kind {
@@ -795,28 +817,42 @@ impl Paginator<'_> {
                 }
             }
             ReplacedKind::MathMl { xml } => {
-                let text = strip_xml_tags(xml);
-                if !text.trim().is_empty() {
-                    let span = InlineSpan::plain(
-                        text.trim().to_owned(),
-                        10.0,
-                        false,
-                        true,
-                        ColorRgba::rgb(25, 45, 70),
-                    );
-                    let lines = layout_inline_spans(
-                        &[span],
-                        band_w,
-                        TextAlign::Center,
-                        Some(1.4),
-                        self.fonts,
-                    );
-                    let mut y = cur_y;
-                    for line in &lines {
-                        self.emit_line_at(line, band_x, y, &SemanticTag::Paragraph);
-                        y += line.line_height_pt;
+                if let Some(math_node) = b
+                    .dom_node
+                    .and_then(|nid| parse_mathml_dom(&self.doc.dom, nid))
+                    .or_else(|| parse_mathml_xml(xml))
+                {
+                    let display_style = b
+                        .dom_node
+                        .map(|nid| is_block_math_dom(&self.doc.dom, nid))
+                        .unwrap_or_else(|| is_block_math_xml(xml))
+                        || !xml.to_ascii_lowercase().contains("display=\"inline\"");
+                    let env = MathEnv {
+                        base_font_size_pt: b.style.font_size_pt.clamp(8.5, 22.0),
+                        display_style,
+                        script_level: 0,
+                        cramped: false,
+                        color: PaintColor::BLACK,
+                        font_family: b.style.font_family.clone(),
+                        variant: None,
+                        background: None,
+                    };
+                    let mut math = layout_math(&math_node, &env, self.fonts);
+                    if math.width_pt > band_w && band_w > 16.0 {
+                        math.scale(band_w / math.width_pt);
                     }
-                    self.current.island_y = y + 8.0;
+                    let draw_x = band_x + ((band_w - math.width_pt) * 0.5).max(0.0);
+                    let baseline_y = cur_y + math.ascent_pt + 2.0;
+                    emit_math_box(
+                        &mut self.current.items,
+                        &math,
+                        draw_x,
+                        baseline_y,
+                        &SemanticTag::Paragraph,
+                        None,
+                    );
+                    self.current.island_y = cur_y + math.ascent_pt + math.descent_pt + 10.0;
+                    self.current.has_content = true;
                 }
             }
         }

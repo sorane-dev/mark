@@ -21,6 +21,7 @@ pub mod font;
 pub mod inline;
 pub mod ja;
 pub mod layout;
+pub mod math;
 pub mod pdf;
 pub mod style;
 pub mod vertical;
