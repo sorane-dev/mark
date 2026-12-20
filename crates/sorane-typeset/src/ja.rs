@@ -275,6 +275,71 @@ pub fn is_hanging_punctuation_end(ch: char, policy: HangingPunctuation) -> bool 
     ) && matches!(ch, '、' | '。' | '，' | '．')
 }
 
+/// JLREQ character class used for consecutive punctuation compression (約物詰め)
+/// and CJK-Latin spacing (和欧間アキ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JlreqCharClass {
+    /// Opening brackets (`「『（［｛〈《【〔〖〘〚`).
+    OpeningBracket,
+    /// Closing brackets (`」』）］｝〉》】〕〗〙〛`).
+    ClosingBracket,
+    /// Comma / period fullwidth punctuation (`、。，．`).
+    CommaPeriod,
+    /// Centered dot / colon / semicolon (`・：；`).
+    MiddleDot,
+    /// Hiragana, Katakana, CJK ideographs, and iteration marks.
+    FullwidthIdeograph,
+    /// Latin, digits, symbols, whitespace, or other characters.
+    Other,
+}
+
+/// Classify `ch` into a simplified [`JlreqCharClass`].
+pub fn classify_jlreq(ch: char) -> JlreqCharClass {
+    match ch {
+        '「' | '『' | '（' | '［' | '｛' | '〈' | '《' | '【' | '〔' | '〖' | '〘' | '〚' => {
+            JlreqCharClass::OpeningBracket
+        }
+        '」' | '』' | '）' | '］' | '｝' | '〉' | '》' | '】' | '〕' | '〗' | '〙' | '〛' => {
+            JlreqCharClass::ClosingBracket
+        }
+        '、' | '。' | '，' | '．' => JlreqCharClass::CommaPeriod,
+        '・' | '：' | '；' => JlreqCharClass::MiddleDot,
+        '々' | 'ー' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => JlreqCharClass::FullwidthIdeograph,
+        _ => {
+            let cp = ch as u32;
+            if matches!(
+                cp,
+                0x3040..=0x309F
+                    | 0x30A0..=0x30FF
+                    | 0x31F0..=0x31FF
+                    | 0x3400..=0x4DBF
+                    | 0x4E00..=0x9FFF
+                    | 0xF900..=0xFAFF
+                    | 0x20000..=0x323AF
+            ) {
+                JlreqCharClass::FullwidthIdeograph
+            } else {
+                JlreqCharClass::Other
+            }
+        }
+    }
+}
+
+/// Return vertical consecutive-punctuation compression in `em` units per JLREQ §3.1.4.
+///
+/// Negative values shorten the downward advance between `prev` and `next` (e.g. `-0.50` removes
+/// a half-em gap between `」` and `「`).
+pub fn vertical_yakumono_kerning_em(prev: char, next: char) -> f32 {
+    use JlreqCharClass::{ClosingBracket, CommaPeriod, MiddleDot, OpeningBracket};
+    match (classify_jlreq(prev), classify_jlreq(next)) {
+        (ClosingBracket, CommaPeriod | OpeningBracket | ClosingBracket) => -0.50,
+        (OpeningBracket, OpeningBracket) => -0.50,
+        (CommaPeriod, OpeningBracket) => -0.50,
+        (MiddleDot, OpeningBracket | ClosingBracket) | (ClosingBracket, MiddleDot) => -0.25,
+        _ => 0.0,
+    }
+}
+
 /// Resolve a CSS `text-emphasis` property value into an emphasis mark glyph character.
 pub fn parse_emphasis_mark(raw: &str) -> Option<char> {
     let trimmed = raw.trim();

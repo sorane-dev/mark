@@ -630,4 +630,73 @@ impl Snapshot {
         let tokens = sorane_mark::estimate_tokens(&markdown);
         Ok((markdown, tokens, tag))
     }
+
+    pub(super) fn render_standalone_html_for_view(
+        &self,
+        path: &Path,
+        base_options: &RenderOptions,
+        theme: &LoadedTheme,
+        view: &DocumentViewOverride,
+        page_size: Option<&str>,
+        writing_mode: sorane_mark::WritingMode,
+    ) -> Result<(String, Option<String>), String> {
+        let Some(ref source) = self.cached_source else {
+            return Err("source unavailable".into());
+        };
+        let mut eff_options = base_options.clone();
+        eff_options.includes = self.cached_includes.clone();
+        eff_options.footnotes = sorane_mark::FootnoteMode::InlinePaged;
+        eff_options.heading_ids = sorane_mark::HeadingIds::Docs;
+        if let Some(aud) = view.audience {
+            eff_options.audience = Some(aud);
+        }
+        if let Some(ref target) = view.target {
+            eff_options.targets = vec![target.clone()];
+        }
+        let active_theme = match theme {
+            LoadedTheme::Single(t) => Some(t),
+            LoadedTheme::Dual { light, .. } => Some(light),
+            LoadedTheme::None => None,
+        };
+        let standalone_opts = sorane_mark::StandaloneOptions {
+            page_size: Some(page_size.unwrap_or("A4").to_owned()),
+            writing_mode,
+            paged_footnotes_css: true,
+            print_styles: true,
+            ..sorane_mark::StandaloneOptions::default()
+        };
+        let md_owned;
+        let md_input = if self.is_markdown {
+            source.as_str()
+        } else {
+            let mut max_backticks = 0usize;
+            let mut run = 0usize;
+            for &b in source.as_bytes() {
+                if b == b'`' {
+                    run += 1;
+                    max_backticks = max_backticks.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            let fence = "`".repeat(max_backticks.max(2) + 1);
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let newline = if source.ends_with('\n') { "" } else { "\n" };
+            md_owned = format!("{fence}{ext}\n{source}{newline}{fence}\n");
+            md_owned.as_str()
+        };
+        let html =
+            sorane_mark::render_standalone(md_input, &eff_options, active_theme, &standalone_opts)
+                .map_err(|err| err.to_string())?;
+        let title = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        Ok((html, title))
+    }
 }

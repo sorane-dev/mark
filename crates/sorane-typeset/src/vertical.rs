@@ -11,8 +11,9 @@ use crate::{
     font::{FontBundle, FontId, ShapedGlyph},
     inline::ColorRgba,
     ja::{
-        VerticalOrientation, is_hanging_punctuation_end, is_inseparable_pair, is_kinsoku_no_end,
-        is_kinsoku_no_start, iter_ivs_clusters, vertical_orientation,
+        JlreqCharClass, VerticalOrientation, classify_jlreq, is_hanging_punctuation_end,
+        is_inseparable_pair, is_kinsoku_no_end, is_kinsoku_no_start, iter_ivs_clusters,
+        vertical_orientation, vertical_yakumono_kerning_em,
     },
     style::{HangingPunctuation, LineBreak, RubyAlign, RubyPosition, TextOrientation},
 };
@@ -200,6 +201,15 @@ struct VAtom {
     has_ruby: bool,
 }
 
+/// Extended layout options for vertical (`vertical-rl`) inline flow.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VerticalLayoutOptions {
+    /// First-line downward indentation in points (`text-indent`).
+    pub first_line_indent_pt: f32,
+    /// Justify non-final vertical lines to fill the column height (`text-align: justify`).
+    pub justify: bool,
+}
+
 /// Lay out a sequence of [`VerticalInlineItem`] values into top-to-bottom [`VerticalShapedLine`] columns.
 pub fn layout_vertical_items(
     items: &[VerticalInlineItem],
@@ -209,13 +219,13 @@ pub fn layout_vertical_items(
     line_height_mult: f32,
     fonts: &FontBundle,
 ) -> Vec<VerticalShapedLine> {
-    layout_vertical_items_with_indent(
+    layout_vertical_items_with_options(
         items,
         max_inline_pt,
         line_break,
         hanging,
         line_height_mult,
-        0.0,
+        VerticalLayoutOptions::default(),
         fonts,
     )
 }
@@ -230,11 +240,35 @@ pub fn layout_vertical_items_with_indent(
     first_line_indent_pt: f32,
     fonts: &FontBundle,
 ) -> Vec<VerticalShapedLine> {
+    layout_vertical_items_with_options(
+        items,
+        max_inline_pt,
+        line_break,
+        hanging,
+        line_height_mult,
+        VerticalLayoutOptions {
+            first_line_indent_pt,
+            justify: false,
+        },
+        fonts,
+    )
+}
+
+/// Lay out vertical inline items with full indentation and justification options.
+pub fn layout_vertical_items_with_options(
+    items: &[VerticalInlineItem],
+    max_inline_pt: f32,
+    line_break: LineBreak,
+    hanging: HangingPunctuation,
+    line_height_mult: f32,
+    opts: VerticalLayoutOptions,
+    fonts: &FontBundle,
+) -> Vec<VerticalShapedLine> {
     if fonts.is_empty() || items.is_empty() {
         return Vec::new();
     }
     let max_h = max_inline_pt.max(24.0);
-    let indent = first_line_indent_pt.clamp(0.0, max_h * 0.5);
+    let indent = opts.first_line_indent_pt.clamp(0.0, max_h * 0.5);
     let atoms = atomize_items(items, fonts);
     if atoms.is_empty() {
         return Vec::new();
@@ -251,6 +285,7 @@ pub fn layout_vertical_items_with_indent(
                 &cur,
                 line_height_mult,
                 line_indent,
+                None,
                 fonts,
             ));
             cur.clear();
@@ -267,8 +302,12 @@ pub fn layout_vertical_items_with_indent(
             continue;
         }
 
-        if cursor_y + atom.advance_pt <= max_h || cur.is_empty() {
-            cursor_y += atom.advance_pt;
+        let pair_adj = cur
+            .last()
+            .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
+
+        if cursor_y + pair_adj + atom.advance_pt <= max_h || cur.is_empty() {
+            cursor_y += pair_adj + atom.advance_pt;
             cur.push(atom);
             continue;
         }
@@ -276,7 +315,7 @@ pub fn layout_vertical_items_with_indent(
         // Hanging punctuation (ぶら下がり組) at the bottom edge of a vertical column.
         if atom.is_single_char
             && is_hanging_punctuation_end(atom.first_char, hanging)
-            && cursor_y + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
+            && cursor_y + pair_adj + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
         {
             cur.push(atom);
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
@@ -284,6 +323,7 @@ pub fn layout_vertical_items_with_indent(
                 &cur,
                 line_height_mult,
                 line_indent,
+                None,
                 fonts,
             ));
             cur.clear();
@@ -309,17 +349,22 @@ pub fn layout_vertical_items_with_indent(
         carried.reverse();
 
         let line_indent = if lines.is_empty() { indent } else { 0.0 };
+        let justify_target = opts.justify.then_some(max_h);
         lines.push(finish_vertical_line(
             &cur,
             line_height_mult,
             line_indent,
+            justify_target,
             fonts,
         ));
         cur.clear();
         cursor_y = 0.0;
 
         for c in carried {
-            cursor_y += c.advance_pt;
+            let adj = cur
+                .last()
+                .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &c));
+            cursor_y += adj + c.advance_pt;
             cur.push(c);
         }
         // Trim leading ASCII space after wrap.
@@ -328,7 +373,10 @@ pub fn layout_vertical_items_with_indent(
             && atom.first_char == ' '
             && matches!(atom.kind, VAtomKind::Rotated { .. }))
         {
-            cursor_y += atom.advance_pt;
+            let adj = cur
+                .last()
+                .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
+            cursor_y += adj + atom.advance_pt;
             cur.push(atom);
         }
     }
@@ -339,10 +387,44 @@ pub fn layout_vertical_items_with_indent(
             &cur,
             line_height_mult,
             line_indent,
+            None,
             fonts,
         ));
     }
     lines
+}
+
+fn is_ideographic_end(a: &VAtom) -> bool {
+    matches!(a.kind, VAtomKind::Upright { .. } | VAtomKind::Ruby { .. })
+        && classify_jlreq(a.last_char) == JlreqCharClass::FullwidthIdeograph
+}
+
+fn is_ideographic_start(a: &VAtom) -> bool {
+    matches!(a.kind, VAtomKind::Upright { .. } | VAtomKind::Ruby { .. })
+        && classify_jlreq(a.first_char) == JlreqCharClass::FullwidthIdeograph
+}
+
+fn is_nonspace_latin_atom(a: &VAtom) -> bool {
+    matches!(a.kind, VAtomKind::Rotated { .. } if a.first_char != ' ')
+        || matches!(a.kind, VAtomKind::TateChuYoko { .. })
+}
+
+/// Compute JLREQ spacing adjustment between two adjacent vertical atoms:
+/// - negative compression between consecutive punctuation marks (約物詰め, JLREQ §3.1.4)
+/// - positive quarter-ish space between CJK ideographs and rotated Latin/TCY (和欧間アキ, JLREQ §3.2.2).
+fn atom_pair_adjustment_pt(prev: &VAtom, next: &VAtom) -> f32 {
+    let base_fs = prev.font_size_pt.min(next.font_size_pt);
+    if matches!(prev.kind, VAtomKind::Upright { .. })
+        && matches!(next.kind, VAtomKind::Upright { .. })
+    {
+        return vertical_yakumono_kerning_em(prev.last_char, next.first_char) * base_fs;
+    }
+    if (is_ideographic_end(prev) && is_nonspace_latin_atom(next))
+        || (is_nonspace_latin_atom(prev) && is_ideographic_start(next))
+    {
+        return 0.20 * base_fs;
+    }
+    0.0
 }
 
 type ShapedVerticalSegment = (FontId, String, Vec<ShapedGlyph>, f32);
@@ -684,6 +766,7 @@ fn finish_vertical_line(
     atoms: &[VAtom],
     line_height_mult: f32,
     first_line_indent_pt: f32,
+    justify_target_h: Option<f32>,
     fonts: &FontBundle,
 ) -> VerticalShapedLine {
     let mut runs: Vec<VerticalPositionedRun> = Vec::new();
@@ -692,10 +775,16 @@ fn finish_vertical_line(
     let mut max_fs = 10.0_f32;
     let mut has_side = false;
     let mut has_ruby = false;
+    // Track (run_index_of_parent_upright, glyph_index_within_parent) for emphasis marks so
+    // vertical justification keeps 圏点 locked to their base glyphs.
+    let mut emph_anchors: Vec<(usize, usize, usize)> = Vec::new();
 
     let mut i = 0usize;
     while i < atoms.len() {
         let atom = &atoms[i];
+        if i > 0 {
+            cursor_y += atom_pair_adjustment_pt(&atoms[i - 1], atom);
+        }
         max_fs = max_fs.max(atom.font_size_pt);
         has_side |= atom.has_side_annotation;
         has_ruby |= atom.has_ruby;
@@ -716,17 +805,17 @@ fn finish_vertical_line(
             } => {
                 // Coalesce consecutive upright atoms sharing style so `vert` GSUB runs smoothly.
                 let mut combined = text.clone();
-                let mut emph_marks: Vec<(f32, char)> = Vec::new();
+                let mut emph_marks: Vec<(usize, char)> = Vec::new();
                 if let Some(fc) = *footnote_call
                     && !footnote_calls.contains(&fc)
                 {
                     footnote_calls.push(fc);
                 }
                 if let Some(m) = *emphasis {
-                    emph_marks.push((cursor_y, m));
+                    emph_marks.push((0, m));
                 }
                 let start_y = cursor_y;
-                let mut local_y = cursor_y + atom.advance_pt;
+                let mut local_atom_count = 1usize;
                 let mut j = i + 1;
                 while j < atoms.len() {
                     if let VAtomKind::Upright {
@@ -753,10 +842,10 @@ fn finish_vertical_line(
                         && (*nls - *letter_spacing_pt).abs() < 0.001
                     {
                         if let Some(m) = *ne {
-                            emph_marks.push((local_y, m));
+                            emph_marks.push((local_atom_count, m));
                         }
                         combined.push_str(nt);
-                        local_y += atoms[j].advance_pt;
+                        local_atom_count += 1;
                         j += 1;
                     } else {
                         break;
@@ -771,11 +860,36 @@ fn finish_vertical_line(
                         g.y_advance_pt = next_y;
                     }
                 }
+                // Apply JLREQ consecutive-punctuation compression (約物詰め) inside coalesced runs.
+                let clusters = iter_ivs_clusters(&combined);
+                if clusters.len() == shaped.glyphs.len() && clusters.len() >= 2 {
+                    let min_y_adv = -(*font_size_pt * 0.45);
+                    for k in 0..clusters.len() - 1 {
+                        let adj_em =
+                            vertical_yakumono_kerning_em(clusters[k].base, clusters[k + 1].base);
+                        if adj_em < 0.0 {
+                            let cur_y = shaped.glyphs[k].y_advance_pt;
+                            let target = (cur_y + (-adj_em) * *font_size_pt).min(min_y_adv);
+                            let saved = (target - cur_y).max(0.0);
+                            if saved > 0.0 {
+                                shaped.glyphs[k].y_advance_pt = target;
+                                eff_adv = (eff_adv - saved).max(0.0);
+                            }
+                        }
+                    }
+                }
+                let mut glyph_offsets_y = Vec::with_capacity(shaped.glyphs.len());
+                let mut gy = start_y;
+                for g in &shaped.glyphs {
+                    glyph_offsets_y.push(gy);
+                    gy += (-g.y_advance_pt).max(0.0);
+                }
                 let cross_offset_pt = if footnote_call.is_some() {
                     *font_size_pt * 0.45
                 } else {
                     0.0
                 };
+                let parent_run_idx = runs.len();
                 runs.push(VerticalPositionedRun {
                     font_id: *font_id,
                     font_size_pt: *font_size_pt,
@@ -796,7 +910,11 @@ fn finish_vertical_line(
                 if !emph_marks.is_empty() {
                     let em_fs = (*font_size_pt * 0.5).max(5.0);
                     let mark_cross = *font_size_pt * 0.5 + em_fs * 0.5 + 0.5;
-                    for (my, m_ch) in emph_marks {
+                    for (glyph_idx, m_ch) in emph_marks {
+                        let my = glyph_offsets_y
+                            .get(glyph_idx)
+                            .copied()
+                            .unwrap_or(start_y + glyph_idx as f32 * *font_size_pt);
                         let resolved = resolve_emphasis_glyph(m_ch, fonts);
                         let m_fid = fonts
                             .select_font_for_char(resolved, false, false)
@@ -804,6 +922,7 @@ fn finish_vertical_line(
                         let mut m_buf = [0u8; 4];
                         let m_str = resolved.encode_utf8(&mut m_buf);
                         let m_shaped = fonts.shape_run_vertical(m_fid, m_str, em_fs);
+                        emph_anchors.push((runs.len(), parent_run_idx, glyph_idx));
                         runs.push(VerticalPositionedRun {
                             font_id: m_fid,
                             font_size_pt: em_fs,
@@ -822,7 +941,7 @@ fn finish_vertical_line(
                     }
                 }
 
-                cursor_y = start_y + eff_adv.max(local_y - start_y);
+                cursor_y = start_y + eff_adv;
                 i = j;
                 continue;
             }
@@ -926,24 +1045,43 @@ fn finish_vertical_line(
                 ..
             } => {
                 let slot_h = atom.advance_pt;
-                let mut by = cursor_y + ((slot_h - *base_h) * 0.5).max(0.0);
+                let n_base: usize = base_runs.iter().map(|(_, _, g, _)| g.len()).sum();
+                let (base_start_off, base_gap_extra) = if *base_h < slot_h && n_base >= 2 {
+                    let u = (slot_h - *base_h) / (2.0 * n_base as f32);
+                    (u, 2.0 * u)
+                } else {
+                    (((slot_h - *base_h) * 0.5).max(0.0), 0.0)
+                };
+                let mut by = cursor_y + base_start_off;
+                let mut base_seen = 0usize;
                 for (fid, txt, glyphs, adv) in base_runs {
+                    let mut g_vec = glyphs.clone();
+                    let mut run_adv = *adv;
+                    if base_gap_extra > 0.0 {
+                        for g in &mut g_vec {
+                            if base_seen + 1 < n_base {
+                                g.y_advance_pt -= base_gap_extra;
+                                run_adv += base_gap_extra;
+                            }
+                            base_seen += 1;
+                        }
+                    }
                     runs.push(VerticalPositionedRun {
                         font_id: *fid,
                         font_size_pt: *base_font_size_pt,
                         color: *color,
                         text: txt.clone(),
-                        glyphs: glyphs.clone(),
+                        glyphs: g_vec,
                         inline_offset_pt: by,
                         cross_offset_pt: 0.0,
-                        advance_pt: *adv,
+                        advance_pt: run_adv,
                         rotation_deg: 0.0,
                         href: href.clone(),
                         underline: false,
                         line_through: false,
                         inline_bg: None,
                     });
-                    by += *adv;
+                    by += run_adv;
                 }
 
                 let ruby_fs = (*base_font_size_pt * 0.5).max(5.5);
@@ -951,36 +1089,114 @@ fn finish_vertical_line(
                     RubyPosition::Over => *base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2,
                     RubyPosition::Under => -(*base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2),
                 };
-                let mut ry = cursor_y
-                    + match ruby_align {
-                        RubyAlign::Start => 0.0,
-                        RubyAlign::Center | RubyAlign::SpaceAround | RubyAlign::SpaceBetween => {
-                            ((slot_h - *ruby_h) * 0.5).max(0.0)
+                let n_ruby: usize = ruby_runs.iter().map(|(_, _, g, _)| g.len()).sum();
+                let (ruby_start_off, ruby_gap_extra) = if *ruby_h < slot_h && n_ruby >= 2 {
+                    match ruby_align {
+                        RubyAlign::Start => (0.0, 0.0),
+                        RubyAlign::Center => (((slot_h - *ruby_h) * 0.5).max(0.0), 0.0),
+                        RubyAlign::SpaceAround => {
+                            let u = (slot_h - *ruby_h) / (2.0 * n_ruby as f32);
+                            (u, 2.0 * u)
                         }
-                    };
+                        RubyAlign::SpaceBetween => {
+                            let g_extra = (slot_h - *ruby_h) / (n_ruby - 1) as f32;
+                            (0.0, g_extra)
+                        }
+                    }
+                } else {
+                    match ruby_align {
+                        RubyAlign::Start => (0.0, 0.0),
+                        RubyAlign::Center | RubyAlign::SpaceAround | RubyAlign::SpaceBetween => {
+                            (((slot_h - *ruby_h) * 0.5).max(0.0), 0.0)
+                        }
+                    }
+                };
+                let mut ry = cursor_y + ruby_start_off;
+                let mut ruby_seen = 0usize;
                 for (fid, txt, glyphs, adv) in ruby_runs {
+                    let mut g_vec = glyphs.clone();
+                    let mut run_adv = *adv;
+                    if ruby_gap_extra > 0.0 {
+                        for g in &mut g_vec {
+                            if ruby_seen + 1 < n_ruby {
+                                g.y_advance_pt -= ruby_gap_extra;
+                                run_adv += ruby_gap_extra;
+                            }
+                            ruby_seen += 1;
+                        }
+                    }
                     runs.push(VerticalPositionedRun {
                         font_id: *fid,
                         font_size_pt: ruby_fs,
                         color: *color,
                         text: txt.clone(),
-                        glyphs: glyphs.clone(),
+                        glyphs: g_vec,
                         inline_offset_pt: ry,
                         cross_offset_pt: ruby_cross,
-                        advance_pt: *adv,
+                        advance_pt: run_adv,
                         rotation_deg: 0.0,
                         href: href.clone(),
                         underline: false,
                         line_through: false,
                         inline_bg: None,
                     });
-                    ry += *adv;
+                    ry += run_adv;
                 }
                 cursor_y += slot_h;
             }
             VAtomKind::Break => {}
         }
         i += 1;
+    }
+
+    // Vertical justification (`text-align: justify`): distribute column slack across main-column
+    // upright glyphs while keeping side emphasis marks (圏点) anchored to their base glyphs.
+    if let Some(target_h) = justify_target_h {
+        let slack = target_h - cursor_y;
+        if slack > 0.5 && slack < target_h * 0.35 {
+            let is_main_upright = |r: &VerticalPositionedRun| {
+                r.rotation_deg.abs() < 0.01
+                    && r.cross_offset_pt.abs() < 0.01
+                    && !r.glyphs.is_empty()
+            };
+            let total_glyphs: usize = runs
+                .iter()
+                .filter(|r| is_main_upright(r))
+                .map(|r| r.glyphs.len())
+                .sum();
+            if total_glyphs >= 2 {
+                let extra = slack / (total_glyphs - 1) as f32;
+                let mut seen_glyphs = 0usize;
+                let mut cum_shift = 0.0_f32;
+                let mut parent_shift_before: Vec<(usize, usize)> = Vec::new();
+                for (ri, run) in runs.iter_mut().enumerate() {
+                    let is_emph = emph_anchors.iter().any(|&(ei, _, _)| ei == ri);
+                    if is_emph {
+                        if let Some(&(_, p_idx, g_idx)) =
+                            emph_anchors.iter().find(|&&(ei, _, _)| ei == ri)
+                            && let Some(&(_, start_seen)) =
+                                parent_shift_before.iter().find(|&&(pi, _)| pi == p_idx)
+                        {
+                            run.inline_offset_pt += (start_seen + g_idx) as f32 * extra;
+                        }
+                        continue;
+                    }
+                    run.inline_offset_pt += cum_shift;
+                    if is_main_upright(run) {
+                        parent_shift_before.push((ri, seen_glyphs));
+                        for g in &mut run.glyphs {
+                            if seen_glyphs + 1 < total_glyphs {
+                                g.y_advance_pt -= extra;
+                                run.advance_pt += extra;
+                                cum_shift += extra;
+                            }
+                            seen_glyphs += 1;
+                        }
+                    }
+                }
+                cursor_y += cum_shift;
+            }
+        }
     }
 
     let extra_side = if has_side { max_fs * 0.6 + 2.0 } else { 0.0 };

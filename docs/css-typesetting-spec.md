@@ -1,6 +1,6 @@
 ---
 title: Pure Rust CSS Paged Media 組版サブセット仕様（Phase 0）
-description: ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、および Phase 0 Conformance 検証契約。
+description: ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、Phase 0 Conformance 検証契約、および crates/sorane-typeset 実装ステータス（MathML 2D / 縦書き JLREQ / WASM / CLI）。
 lang: ja
 section: Reference
 ---
@@ -215,3 +215,16 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 | **Phase 3** | 表分割・脚注・多パス収束 | `thead` 繰り返し、`float: footnote` 動的版面縮小、`target-counter()`/`leader()` 収束、局所 `taffy` 委譲 |
 | **Phase 4** | 縦書き・日本語組版コア | `vertical-rl`、UAX #50、`harfrust` 縦書きシェーピング、ルビ・縦中横・圏点・JLREQ 禁則・IVS（`02` 通過） |
 | **Phase 5** | 商業出版・WebPub 仕上げ | Page Floats、Multi-column ページ跨ぎ、`bleed`/`marks`、CMYK/特色、PDF/A・PDF/X、`05-webpub-multi` 連結出力 |
+
+## 実装ステータス（`crates/sorane-typeset`）
+
+本仕様に基づく Pure Rust 組版エンジンは [`crates/sorane-typeset`](../crates/sorane-typeset/README.md)（`MIT OR Apache-2.0`）として実装済みである。
+
+- **Phase 1–5（PR #55）**: HTML5/CSS Paged Media パース・論理 Box Tree、横書き/縦書き Fragmentation、テーブル繰り返し `thead`、動的脚注領域、`taffy` Flex/Grid、多パス収束、`bleed`/`marks`、CMYK/特色、`PDF/A-2b` / `PDF/UA-1`、WebPub 連結出力
+- **モジュール分割・視覚仕上げ（PR #56）**: `layout/` 6 モジュール分割、`BoldItalic`、`text-decoration`、インラインチップ、両端揃え、コンテンツ駆動テーブル幅、PNG/JPEG/WebP アスペクト比維持
+- **CLI & WASM 配布（PR #57–#58）**: 単体 CLI `sorane-typeset`（`--features cli`）、`wasm32-unknown-unknown` バインディング（`full` / `compact`）、`@sorane/typeset` JS/TS ラッパー、ネイティブ/WASM バイト一致 CI
+- **表現力・フォント・シンタックスハイライト（PR #59–#60）**: `var()`、`border-radius`、片側アクセントボーダー、`line-height`/`text-indent`/`letter-spacing`、名前付きフォントファミリー、インライン `@font-face`、`<pre><code>` `.hl-*` ハイライト保持
+- **ページ跨ぎ装飾・サイズ制御・厳密な `avoid`（PR #61）**: `box-decoration-break`、横/縦書きコンテナフレームスタック、`width`/`max-width`/`margin: auto` 中央揃え、スナップショット＆リトライ方式の `break-inside: avoid`
+- **Pure Rust MathML 2D 組版（PR #62）**: `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<munder>`, `<mover>`, `<munderover>`, `<mtable>`, 伸縮ベクター括弧、大型演算子中央揃え、Plane-1 フォールバック
+- **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（本 PR）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
+

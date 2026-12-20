@@ -55,6 +55,10 @@ fn parse_args_supports_theme_and_tokens() {
             options_file: None,
             theme_file: Some(PathBuf::from("assets/themes/dads.yaml")),
             token_file: Some((true, PathBuf::from("tokens.css"))),
+            typeset_bin: None,
+            pdf_page_size: None,
+            pdf_writing_mode: None,
+            pdf_fonts: Vec::new(),
         })
     );
 
@@ -89,6 +93,10 @@ fn parse_args_supports_theme_and_tokens() {
             options_file: None,
             theme_file: Some(PathBuf::from("theme.yaml")),
             token_file: Some((false, PathBuf::from("tokens.json"))),
+            typeset_bin: None,
+            pdf_page_size: None,
+            pdf_writing_mode: None,
+            pdf_fonts: Vec::new(),
         })
     );
 }
@@ -134,6 +142,10 @@ fn parse_args_supports_single_source_flags_and_validation() {
             options_file: None,
             theme_file: None,
             token_file: None,
+            typeset_bin: None,
+            pdf_page_size: None,
+            pdf_writing_mode: None,
+            pdf_fonts: Vec::new(),
         })
     );
     assert!(
@@ -173,6 +185,10 @@ fn parse_args_and_sync_confinement_and_overlay() {
             options_file: None,
             theme_file: None,
             token_file: None,
+            typeset_bin: None,
+            pdf_page_size: None,
+            pdf_writing_mode: None,
+            pdf_fonts: Vec::new(),
         })
     );
 
@@ -365,7 +381,7 @@ fn build_page_html_injects_theme_chrome_and_preserves_header_selectors() {
     assert!(unthemed.contains(r#"data-bg="auto" data-theme-dark="false""#));
     assert!(unthemed.contains(r#"class="bg-toggle""#));
     assert!(unthemed.contains("<b>soraneMark</b><span></span>"));
-    assert!(unthemed.contains("</div><small></small></header>"));
+    assert!(unthemed.contains("</div><a id=\"export-pdf\" class=\"export-pdf\" href=\"export.pdf\" download>Export PDF</a><small></small></header>"));
     assert_eq!(unthemed.matches("<header>").count(), 1);
 
     let dark = Theme::from_yaml(include_str!("../../../assets/themes/dark.yaml")).unwrap();
@@ -550,6 +566,102 @@ fn render_markdown_for_view_handles_editions_and_data_files() {
     assert!(csv_md.starts_with("````csv\n"));
     assert!(csv_md.ends_with("\n````\n"));
     assert!(csv_tokens > 0);
+}
+
+#[test]
+fn pdf_export_args_query_filename_and_standalone_html() {
+    use super::pdf_export::{parse_pdf_query, resolve_writing_mode, sanitize_pdf_filename};
+
+    let parsed = parse_args(
+        os_args(&[
+            "--typeset-bin",
+            "/tmp/sorane-typeset",
+            "--pdf-page-size",
+            "JIS-B5",
+            "--pdf-writing-mode",
+            "Vertical",
+            "--pdf-font-regular",
+            "/fonts/reg.ttf",
+            "--pdf-font-cjk",
+            "/fonts/cjk.ttf",
+            "book.md",
+        ]),
+        None,
+    )
+    .unwrap();
+    match parsed {
+        ParsedArgs::Run(cli) => {
+            assert_eq!(cli.typeset_bin, Some(PathBuf::from("/tmp/sorane-typeset")));
+            assert_eq!(cli.pdf_page_size.as_deref(), Some("JIS-B5"));
+            assert_eq!(cli.pdf_writing_mode.as_deref(), Some("vertical"));
+            assert_eq!(
+                cli.pdf_fonts,
+                vec![
+                    ("--font-regular".to_owned(), PathBuf::from("/fonts/reg.ttf")),
+                    ("--font-cjk".to_owned(), PathBuf::from("/fonts/cjk.ttf")),
+                ]
+            );
+        }
+        ParsedArgs::Help => panic!("expected Run"),
+    }
+    assert!(
+        parse_args(
+            os_args(&["--pdf-writing-mode", "diagonal", "book.md"]),
+            None
+        )
+        .is_err()
+    );
+
+    let (view, ps, wm) =
+        parse_pdf_query("audience=internal&target=pdf&page_size=A5&writing_mode=vertical");
+    assert_eq!(view.audience, Some(Audience::Internal));
+    assert_eq!(view.target.as_deref(), Some("pdf"));
+    assert_eq!(ps.as_deref(), Some("A5"));
+    assert_eq!(wm.as_deref(), Some("vertical"));
+    assert_eq!(
+        resolve_writing_mode(wm.as_deref()),
+        sorane_mark::WritingMode::Vertical
+    );
+    assert_eq!(
+        resolve_writing_mode(Some("horizontal")),
+        sorane_mark::WritingMode::Horizontal
+    );
+
+    assert_eq!(
+        sanitize_pdf_filename(Path::new("/docs/my report (v2).md")),
+        "myreportv2.pdf"
+    );
+    assert_eq!(
+        sanitize_pdf_filename(Path::new("日本語.md")),
+        "document.pdf"
+    );
+
+    let page_html = build_page_html(false, "nonce123", None);
+    assert!(page_html.contains("href=\"export.pdf\""));
+    assert!(page_html.contains("id=\"export-pdf\""));
+
+    let mut snap = Snapshot::new();
+    snap.update(
+        Path::new("nonexistent_for_setup.md"),
+        &RenderOptions::default(),
+        &LoadedTheme::None,
+    );
+    snap.is_markdown = true;
+    snap.cached_source = Some("# 縦組み検証\n\n$E = mc^2$".to_owned());
+    let (standalone_html, title) = snap
+        .render_standalone_html_for_view(
+            Path::new("sample-book.md"),
+            &RenderOptions::default(),
+            &LoadedTheme::None,
+            &DocumentViewOverride::default(),
+            Some("JIS-B5"),
+            sorane_mark::WritingMode::Vertical,
+        )
+        .unwrap();
+    assert_eq!(title.as_deref(), Some("sample-book"));
+    assert!(standalone_html.contains("JIS-B5"));
+    assert!(standalone_html.contains("vertical-rl"));
+    assert!(standalone_html.contains("<math"));
 }
 
 struct Cleanup<'a>(&'a Path);
