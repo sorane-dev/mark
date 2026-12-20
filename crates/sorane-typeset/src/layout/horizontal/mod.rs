@@ -921,13 +921,18 @@ impl Paginator<'_> {
         indent_pt: f32,
     ) {
         let counter_depth = self.enter_box_counters(b);
-        let suppress_marker = b.style.list_style_none;
-        let marker_w = if suppress_marker { 0.0_f32 } else { 16.0_f32 };
-        let marker_lines = if suppress_marker {
-            Vec::new()
+        let suppress_marker = b.style.list_style_none
+            || b.style
+                .list_style_type
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("none"));
+        let (marker_w, marker_lines) = if suppress_marker {
+            (0.0_f32, Vec::new())
         } else {
-            let bullet = if ordered {
-                format!("{index}.")
+            let bullet = if let Some(ref lst) = b.style.list_style_type {
+                self.counter_styles.format_marker(index as i32, Some(lst))
+            } else if ordered {
+                format!("{index}. ")
             } else {
                 "•".to_owned()
             };
@@ -938,13 +943,16 @@ impl Paginator<'_> {
                 false,
                 ColorRgba::BLACK,
             );
-            layout_inline_spans(
+            let lines = layout_inline_spans(
                 &[marker_span],
-                marker_w,
+                120.0,
                 TextAlign::Left,
                 Some(1.45),
                 self.fonts,
-            )
+            );
+            let measured_w = lines.first().map(|l| l.inline_size_pt).unwrap_or(0.0);
+            let width = (measured_w + 6.0).clamp(16.0, 120.0);
+            (width, lines)
         };
         let mut spans = Vec::new();
         let mut nested_blocks = Vec::new();

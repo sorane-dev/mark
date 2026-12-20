@@ -507,6 +507,8 @@ pub struct ComputedStyle {
     pub counter_increment: Vec<CounterOp>,
     /// Suppress default list marker (`list-style: none` / `list-style-type: none`).
     pub list_style_none: bool,
+    /// Optional explicit `list-style-type` / `@counter-style` name.
+    pub list_style_type: Option<String>,
     /// CSS generated `content` value.
     pub content: ContentValue,
     /// Multi-column count (`column-count`).
@@ -601,6 +603,7 @@ impl Default for ComputedStyle {
             counter_set: Vec::new(),
             counter_increment: Vec::new(),
             list_style_none: false,
+            list_style_type: None,
             content: ContentValue::Normal,
             column_count: None,
             column_gap_pt: None,
@@ -653,6 +656,7 @@ impl ComputedStyle {
             text_decoration_underline: parent.text_decoration_underline,
             text_decoration_line_through: parent.text_decoration_line_through,
             list_style_none: parent.list_style_none,
+            list_style_type: parent.list_style_type.clone(),
             orphans: parent.orphans,
             widows: parent.widows,
             custom_properties: parent.custom_properties.clone(),

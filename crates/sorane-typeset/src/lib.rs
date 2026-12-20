@@ -15,6 +15,7 @@
 //! 9. [`wasm`]: `wasm-bindgen` bindings and option parsers for browser/edge execution.
 
 pub mod box_tree;
+pub mod counter_style;
 pub mod css;
 pub mod dom;
 pub mod font;

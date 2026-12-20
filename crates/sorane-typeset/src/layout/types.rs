@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LogicalBoxTree, ReplacedKind},
+    counter_style::CounterStyleRegistry,
     css::values::{ContentItem, ContentValue, LengthPercentage, PageSize, parse_length_percentage},
     font::{FontId, ShapedGlyph},
     inline::{InlineSpan, PaintColor, ShapedLine, parse_css_paint_color},
@@ -670,111 +671,28 @@ impl CounterState {
     }
 }
 
-fn to_roman(mut n: i32, upper: bool) -> String {
-    if !(1..=3999).contains(&n) {
-        return n.to_string();
-    }
-    const MAP: &[(i32, &str)] = &[
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut out = String::new();
-    for &(val, sym) in MAP {
-        while n >= val {
-            out.push_str(sym);
-            n -= val;
-        }
-    }
-    if upper { out.to_ascii_uppercase() } else { out }
+/// Captured text fragments for a box ID used to resolve `target-text()`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::layout) struct AnchorText {
+    /// Text content of the element itself (excluding `::before`/`::after`).
+    pub content: String,
+    /// Generated `::before` text content.
+    pub before: String,
+    /// Generated `::after` text content.
+    pub after: String,
+    /// First extended grapheme/character of `content`.
+    pub first_letter: String,
 }
 
-fn to_alpha(n: i32, upper: bool) -> String {
-    if n < 1 {
-        return n.to_string();
-    }
-    let mut x = n as u32;
-    let mut buf = Vec::new();
-    while x > 0 {
-        x -= 1;
-        let ch = (if upper { b'A' } else { b'a' } + (x % 26) as u8) as char;
-        buf.push(ch);
-        x /= 26;
-    }
-    buf.into_iter().rev().collect()
-}
-
-fn to_cjk_decimal(n: i32) -> String {
-    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-    n.to_string()
-        .chars()
-        .map(|c| c.to_digit(10).map_or(c, |d| DIGITS[d as usize]))
-        .collect()
-}
-
-fn to_japanese_informal(n: i32) -> String {
-    if n == 0 {
-        return "〇".to_owned();
-    }
-    if !(1..=9999).contains(&n) {
-        return n.to_string();
-    }
-    const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-    const UNITS: &[(i32, char)] = &[(1000, '千'), (100, '百'), (10, '十')];
-    let mut rem = n;
-    let mut out = String::new();
-    for &(unit_val, unit_ch) in UNITS {
-        let q = rem / unit_val;
-        rem %= unit_val;
-        if q > 0 {
-            if q > 1 {
-                out.push(DIGITS[q as usize]);
-            }
-            out.push(unit_ch);
+impl AnchorText {
+    /// Select the text slice requested by `target-text(target, <mode>)`.
+    pub(in crate::layout) fn select(&self, mode: &str) -> &str {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "before" => &self.before,
+            "after" => &self.after,
+            "first-letter" => &self.first_letter,
+            _ => &self.content,
         }
-    }
-    if rem > 0 {
-        out.push(DIGITS[rem as usize]);
-    }
-    out
-}
-
-/// Format an integer counter value according to CSS Counter Styles Level 3 keywords.
-pub(in crate::layout) fn format_counter_value(value: i32, style: Option<&str>) -> String {
-    match style.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") | Some("decimal") => value.to_string(),
-        Some("decimal-leading-zero") => {
-            if (0..10).contains(&value) {
-                format!("0{value}")
-            } else if (-9..0).contains(&value) {
-                format!("-0{}", value.abs())
-            } else {
-                value.to_string()
-            }
-        }
-        Some("lower-roman") => to_roman(value, false),
-        Some("upper-roman") => to_roman(value, true),
-        Some("lower-alpha" | "lower-latin") => to_alpha(value, false),
-        Some("upper-alpha" | "upper-latin") => to_alpha(value, true),
-        Some("cjk-decimal") => to_cjk_decimal(value),
-        Some("japanese-informal" | "cjk-ideographic" | "simp-chinese-informal") => {
-            to_japanese_informal(value)
-        }
-        Some("disc") => "•".to_owned(),
-        Some("circle") => "◦".to_owned(),
-        Some("square") => "▪".to_owned(),
-        Some("none") => String::new(),
-        Some(_) => value.to_string(),
     }
 }
 
@@ -784,6 +702,7 @@ pub(in crate::layout) fn eval_margin_box_spans(
     running_strings: &BTreeMap<String, RunningEntry<String>>,
     running_elements: &BTreeMap<String, RunningEntry<RunningElementData>>,
     page_counters: &BTreeMap<String, Vec<i32>>,
+    counter_styles: &CounterStyleRegistry,
     display_page: usize,
     total_pages: usize,
     font_size_pt: f32,
@@ -845,7 +764,7 @@ pub(in crate::layout) fn eval_margin_box_spans(
                         .copied()
                         .unwrap_or(0),
                 };
-                let formatted = format_counter_value(val, style.as_deref());
+                let formatted = counter_styles.format_representation(val, style.as_deref());
                 if !formatted.is_empty() {
                     out.push(InlineSpan::plain_paint(
                         formatted,
@@ -868,7 +787,7 @@ pub(in crate::layout) fn eval_margin_box_spans(
                     .unwrap_or(&[0]);
                 let formatted = vals
                     .iter()
-                    .map(|&v| format_counter_value(v, style.as_deref()))
+                    .map(|&v| counter_styles.format_representation(v, style.as_deref()))
                     .collect::<Vec<_>>()
                     .join(separator);
                 if !formatted.is_empty() {
@@ -1123,6 +1042,97 @@ pub(super) fn push_decorated_run(
 ) {
     let x = x_origin + run.inline_offset_pt;
     let by = baseline_y + run.baseline_shift_pt;
+    if let Some(ref ruby) = run.inline_ruby {
+        let fs = run.font_size_pt;
+        let paint = run.effective_paint();
+        if (run.inline_bg.is_some() || run.inline_border.is_some()) && ruby.width_pt > 0.0 {
+            let radius = if run.inline_border.is_some() {
+                2.0
+            } else {
+                0.0
+            };
+            items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: make_rect_item(
+                    RectPt {
+                        x: x - 1.2,
+                        y: by - ruby.ascent_pt - 0.5,
+                        w: ruby.width_pt + 2.4,
+                        h: ruby.ascent_pt + ruby.descent_pt + 1.0,
+                    },
+                    radius,
+                    run.inline_bg.clone(),
+                    run.inline_border.clone().map(|c| (c, 0.5)),
+                ),
+            });
+        }
+        for br in &ruby.base_runs {
+            items.push(TaggedDrawItem {
+                tag: tag.clone(),
+                item: DrawItem::TextRun {
+                    x: x + br.x_pt,
+                    baseline_y: by + br.y_offset_pt,
+                    font_id: br.font_id,
+                    font_size_pt: br.font_size_pt,
+                    color: br.color.clone(),
+                    text: br.text.clone(),
+                    glyphs: br.glyphs.clone(),
+                    advance_pt: br.advance_pt,
+                    rotation_deg: 0.0,
+                    href: run.href.clone(),
+                },
+            });
+        }
+        for rr in &ruby.ruby_runs {
+            items.push(TaggedDrawItem {
+                tag: tag.clone(),
+                item: DrawItem::TextRun {
+                    x: x + rr.x_pt,
+                    baseline_y: by + rr.y_offset_pt,
+                    font_id: rr.font_id,
+                    font_size_pt: rr.font_size_pt,
+                    color: rr.color.clone(),
+                    text: rr.text.clone(),
+                    glyphs: rr.glyphs.clone(),
+                    advance_pt: rr.advance_pt,
+                    rotation_deg: 0.0,
+                    href: run.href.clone(),
+                },
+            });
+        }
+        if ruby.width_pt > 0.0 {
+            let stroke_w = (fs * 0.065).clamp(0.45, 1.2);
+            if run.underline {
+                let y = by + (fs * 0.14).max(1.2);
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: x,
+                        y1: y,
+                        x2: x + ruby.width_pt,
+                        y2: y,
+                        color: paint.clone(),
+                        width_pt: stroke_w,
+                    },
+                });
+            }
+            if run.line_through {
+                let y = by - fs * 0.30;
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: x,
+                        y1: y,
+                        x2: x + ruby.width_pt,
+                        y2: y,
+                        color: paint,
+                        width_pt: stroke_w,
+                    },
+                });
+            }
+        }
+        return;
+    }
     if let Some(ref math) = run.inline_math {
         if (run.inline_bg.is_some() || run.inline_border.is_some()) && math.width_pt > 0.0 {
             let radius = if run.inline_border.is_some() {
