@@ -2,6 +2,7 @@
 
 mod args;
 mod html;
+mod pdf_export;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -272,6 +273,13 @@ pub(crate) fn run() -> CliResult<()> {
     let data = format!("{root}document");
     let events_path = format!("{root}events");
     let sync_path = format!("{root}sync");
+    let export_pdf_path = format!("{root}export.pdf");
+    let pdf_config = pdf_export::PdfExportConfig {
+        typeset_bin: parsed.typeset_bin.clone(),
+        page_size: parsed.pdf_page_size.clone(),
+        writing_mode: parsed.pdf_writing_mode.clone(),
+        fonts: parsed.pdf_fonts.clone(),
+    };
     let nonce = secret()?;
     let page = build_page_html_mode(parsed.watch, parsed.editor_sync, &nonce, theme.as_ref());
     let policy = format!(
@@ -482,6 +490,82 @@ pub(crate) fn run() -> CliResult<()> {
                     res.add_header(etag);
                 }
                 res
+            }
+        } else if req_path == export_pdf_path {
+            if parsed.watch && !has_overlay {
+                let watch_owned = include_watch_for(&active_input);
+                let watch_ref = watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
+                snapshot.update_with_includes(&active_input, watch_ref, &options, &theme);
+            }
+            let (view, q_page_size, q_writing_mode) = pdf_export::parse_pdf_query(req_query);
+            match pdf_export::resolve_typeset_binary(pdf_config.typeset_bin.as_deref()) {
+                None => Response::from_string(
+                    serde_json::json!({
+                        "error": "sorane-typeset binary not found; build it with `cargo build -p sorane-typeset --features cli` or pass --typeset-bin PATH"
+                    })
+                    .to_string(),
+                )
+                .with_status_code(503)
+                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
+                Some(bin) => {
+                    let eff_page_size = q_page_size
+                        .as_deref()
+                        .or(pdf_config.page_size.as_deref());
+                    let eff_wm = pdf_export::resolve_writing_mode(
+                        q_writing_mode
+                            .as_deref()
+                            .or(pdf_config.writing_mode.as_deref()),
+                    );
+                    match snapshot.render_standalone_html_for_view(
+                        &active_input,
+                        &options,
+                        &theme,
+                        &view,
+                        eff_page_size,
+                        eff_wm,
+                    ) {
+                        Ok((html, title)) => {
+                            match pdf_export::export_standalone_html_to_pdf(
+                                &bin,
+                                &html,
+                                title.as_deref(),
+                                &pdf_config,
+                            ) {
+                                Ok(pdf_bytes) => {
+                                    let filename =
+                                        pdf_export::sanitize_pdf_filename(&active_input);
+                                    Response::from_data(pdf_bytes)
+                                        .with_header(
+                                            Header::from_bytes("Content-Type", "application/pdf")
+                                                .unwrap(),
+                                        )
+                                        .with_header(
+                                            Header::from_bytes(
+                                                "Content-Disposition",
+                                                format!("attachment; filename=\"{filename}\""),
+                                            )
+                                            .unwrap(),
+                                        )
+                                }
+                                Err(err) => Response::from_string(err)
+                                    .with_status_code(500)
+                                    .with_header(
+                                        Header::from_bytes(
+                                            "Content-Type",
+                                            "text/plain; charset=utf-8",
+                                        )
+                                        .unwrap(),
+                                    ),
+                            }
+                        }
+                        Err(err) => Response::from_string(err)
+                            .with_status_code(500)
+                            .with_header(
+                                Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
+                                    .unwrap(),
+                            ),
+                    }
+                }
             }
         } else {
             Response::from_string("").with_status_code(404)

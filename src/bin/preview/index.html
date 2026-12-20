@@ -128,8 +128,13 @@ html[data-bg="grid"] main > div {
   border-radius: .2rem;
   transition: outline-color .8s ease-out;
 }
+.export-pdf { font: inherit; font-size: 12px; padding: .15rem .5rem; border-radius: .3rem;
+  border: 1px solid var(--preview-accent); background: transparent; color: var(--preview-accent);
+  text-decoration: none; white-space: nowrap; flex-shrink: 0 }
+.export-pdf:hover { background: var(--preview-accent); color: #ffffff }
+html[data-bg="dark"] .export-pdf:hover { color: #0f172a }
 </style>
-<header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><small></small></header>
+<header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><a id="export-pdf" class="export-pdf" href="export.pdf" download>Export PDF</a><small></small></header>
 <div role="status" id="notice"></div>
 <main></main>
 <script nonce="{{nonce}}">
@@ -142,6 +147,7 @@ const bgButtons = document.querySelectorAll(".bg-toggle button");
 const viewControls = document.querySelector(".view-controls");
 const audienceSelect = document.querySelector("#audience-select");
 const targetSelect = document.querySelector("#target-select");
+const exportPdfLink = document.querySelector("#export-pdf");
 for (const btn of bgButtons) {
   btn.addEventListener("click", () => {
     const choice = btn.dataset.bgChoice;
@@ -157,12 +163,22 @@ let currentTarget = "";
 let refreshTimer = 0;
 let refreshGen = 0;
 let activeController = null;
-function documentUrl() {
+function viewQueryString() {
   const params = new URLSearchParams();
   if (currentAudience) params.set("audience", currentAudience);
   if (currentTarget) params.set("target", currentTarget);
-  const qs = params.toString();
+  return params.toString();
+}
+function documentUrl() {
+  const qs = viewQueryString();
   return qs ? "document?" + qs : "document";
+}
+function pdfUrl() {
+  const qs = viewQueryString();
+  return qs ? "export.pdf?" + qs : "export.pdf";
+}
+function syncExportPdfLink() {
+  if (exportPdfLink) exportPdfLink.href = pdfUrl();
 }
 function syncViewMeta(meta) {
   if (!meta || !viewControls) return;
@@ -187,14 +203,17 @@ function syncViewMeta(meta) {
 }
 audienceSelect.addEventListener("change", () => {
   currentAudience = audienceSelect.value;
+  syncExportPdfLink();
   version = "";
   refresh();
 });
 targetSelect.addEventListener("change", () => {
   currentTarget = targetSelect.value;
+  syncExportPdfLink();
   version = "";
   refresh();
 });
+syncExportPdfLink();
 async function refresh() {
   clearTimeout(refreshTimer);
   const gen = ++refreshGen;

@@ -14,7 +14,10 @@ use crate::{
         parse_mathml_xml,
     },
     style::{TextAlign, TextCombineUpright, WritingMode},
-    vertical::{VerticalInlineItem, VerticalShapedLine, layout_vertical_items_with_indent},
+    vertical::{
+        VerticalInlineItem, VerticalLayoutOptions, VerticalShapedLine,
+        layout_vertical_items_with_indent, layout_vertical_items_with_options,
+    },
 };
 
 use super::{
@@ -309,13 +312,16 @@ impl Paginator<'_> {
             .text_indent
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_h)))
             .unwrap_or(0.0);
-        let lines = layout_vertical_items_with_indent(
+        let lines = layout_vertical_items_with_options(
             &items,
             max_h,
             b.style.line_break,
             b.style.hanging_punctuation,
             lh_mult,
-            first_indent,
+            VerticalLayoutOptions {
+                first_line_indent_pt: first_indent,
+                justify: matches!(b.style.text_align, TextAlign::Justify),
+            },
             self.fonts,
         );
         if lines.is_empty() {

@@ -9,8 +9,11 @@ pub(super) const USAGE: &str =
                       [--target T] [--vars FILE] [--include-dir DIR]
                       [--cache-dir DIR | --no-cache]
                       [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
+                      [--typeset-bin PATH] [--pdf-page-size SIZE] [--pdf-writing-mode horizontal|vertical]
+                      [--pdf-font-regular PATH] [--pdf-font-bold PATH] [--pdf-font-italic PATH]
+                      [--pdf-font-bold-italic PATH] [--pdf-font-mono PATH] [--pdf-font-cjk PATH]
                       ([--] FILE | --zed-file)
-Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes. With --editor-sync, accept POST /sync and push SSE /events.";
+Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes. With --editor-sync, accept POST /sync and push SSE /events. GET /<token>/export.pdf exports PDF via sorane-typeset.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct CliArgs {
@@ -31,6 +34,10 @@ pub(super) struct CliArgs {
     pub(super) options_file: Option<PathBuf>,
     pub(super) theme_file: Option<PathBuf>,
     pub(super) token_file: Option<(bool, PathBuf)>,
+    pub(super) typeset_bin: Option<PathBuf>,
+    pub(super) pdf_page_size: Option<String>,
+    pub(super) pdf_writing_mode: Option<String>,
+    pub(super) pdf_fonts: Vec<(String, PathBuf)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,6 +69,10 @@ where
     let mut options_file = None;
     let mut theme_file = None;
     let mut token_file = None;
+    let mut typeset_bin = None;
+    let mut pdf_page_size = None;
+    let mut pdf_writing_mode = None;
+    let mut pdf_fonts = Vec::new();
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.to_str().filter(|_| flags) {
@@ -127,6 +138,49 @@ where
                 let file = PathBuf::from(iter.next().ok_or("theme token option requires a file")?);
                 token_file = Some((flag == "--theme-tokens-css", file));
             }
+            Some("--typeset-bin") if typeset_bin.is_none() => {
+                typeset_bin = Some(PathBuf::from(
+                    iter.next().ok_or("--typeset-bin requires a path")?,
+                ));
+            }
+            Some("--pdf-page-size") if pdf_page_size.is_none() => {
+                let raw = iter.next().ok_or("--pdf-page-size requires a size")?;
+                let s = raw
+                    .to_str()
+                    .ok_or("--pdf-page-size must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                if s.is_empty() {
+                    return Err("--pdf-page-size requires a non-empty value".into());
+                }
+                pdf_page_size = Some(s);
+            }
+            Some("--pdf-writing-mode") if pdf_writing_mode.is_none() => {
+                let raw = iter
+                    .next()
+                    .ok_or("--pdf-writing-mode requires horizontal or vertical")?;
+                let s = raw
+                    .to_str()
+                    .ok_or("--pdf-writing-mode must be UTF-8")?
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(s.as_str(), "horizontal" | "vertical") {
+                    return Err("--pdf-writing-mode must be 'horizontal' or 'vertical'".into());
+                }
+                pdf_writing_mode = Some(s);
+            }
+            Some(
+                flag @ ("--pdf-font-regular"
+                | "--pdf-font-bold"
+                | "--pdf-font-italic"
+                | "--pdf-font-bold-italic"
+                | "--pdf-font-mono"
+                | "--pdf-font-cjk"),
+            ) => {
+                let fwd = flag.replacen("--pdf-font-", "--font-", 1);
+                let path = PathBuf::from(iter.next().ok_or("PDF font option requires a path")?);
+                pdf_fonts.push((fwd, path));
+            }
             Some("--watch") => watch = true,
             Some("--editor-sync") => editor_sync = true,
             Some("--no-open") => launch = false,
@@ -166,5 +220,9 @@ where
         options_file,
         theme_file,
         token_file,
+        typeset_bin,
+        pdf_page_size,
+        pdf_writing_mode,
+        pdf_fonts,
     }))
 }

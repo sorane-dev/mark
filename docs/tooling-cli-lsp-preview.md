@@ -380,6 +380,41 @@ exposes no neighboring files over HTTP and only loads embedded data images.
 To run the browser regression after building the binary, use `npm ci`,
 `npx playwright install chromium` and `node scripts/test-preview.mjs`.
 
+### PDF export from live preview
+
+The preview header includes an **Export PDF** button linked to `GET /<token>/export.pdf`.
+When requested, `sorane-preview` renders the active snapshot (including live `--editor-sync`
+overlays and the selected `audience` / `target`) to standalone paged-media HTML and pipes it
+through the `sorane-typeset` CLI binary:
+
+```sh
+cargo build --locked -p sorane-typeset --features cli
+cargo run --locked --features preview-server --bin sorane-preview -- \
+  --watch --typeset-bin target/debug/sorane-typeset --pdf-page-size A4 examples/preview.md
+```
+
+`sorane-preview` resolves `sorane-typeset` from `--typeset-bin PATH`, next to the `sorane-preview`
+executable, or from `PATH`. Optional flags: `--pdf-page-size SIZE`,
+`--pdf-writing-mode horizontal|vertical`, and `--pdf-font-regular`, `--pdf-font-bold`,
+`--pdf-font-italic`, `--pdf-font-bold-italic`, `--pdf-font-mono`, `--pdf-font-cjk` (when omitted,
+`--auto-fonts` is passed to `sorane-typeset`). Query parameters `audience`, `target`, `page_size`,
+and `writing_mode` are also accepted on `export.pdf`.
+
+## Pure Rust PDF typesetting (`sorane-typeset`)
+
+For browser-free, deterministic CSS Paged Media PDF rendering (including Pure Rust 2D MathML,
+`vertical-rl` JLREQ typography, named font families, `@font-face`, syntax-highlighted code blocks,
+CMYK/spot colors, `PDF/A-2b` / `PDF/UA-1`, and WebPub manifests), use the companion
+[`crates/sorane-typeset`](../crates/sorane-typeset/README.md) crate and CLI:
+
+```sh
+cargo run --locked -p sorane-typeset --features cli -- --auto-fonts --highlight --page-size A4 -o out.pdf page.md
+cargo run --locked -p sorane-typeset --features cli -- --webpub --auto-fonts -o book.pdf examples/publication-book/
+```
+
+See [crates/sorane-typeset/README.md](../crates/sorane-typeset/README.md) and
+[crates/sorane-typeset/wasm/README.md](../crates/sorane-typeset/wasm/README.md) for the full
+library, CLI, and `@sorane/typeset` WebAssembly reference.
 
 ## Regression tests
 
