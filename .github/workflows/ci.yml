@@ -224,6 +224,7 @@ jobs:
           cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
           cargo test --locked -p sorane-gov-xml --all-features
           cargo test --locked -p sorane-gov-xml --no-default-features
+          cargo package --locked -p sorane-gov-xml --no-verify
       - name: Build and verify @sorane/gov-xml Wasm package (full and compact)
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
