@@ -2915,6 +2915,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sorane-gov-xml"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "encoding_rs",
+ "miniz_oxide 0.8.9",
+ "roxmltree 0.21.3",
+ "serde",
+ "serde_json",
+ "sorane-mark",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "sorane-mark"
 version = "0.9.0"
 dependencies = [

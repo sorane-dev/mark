@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Serializable intermediate representation for inspected Japanese official XML documents.
+
+use serde::{Deserialize, Serialize};
+
+/// Recognized official document category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DocKind {
+    /// e-Gov / Japan Pension Service official notice or application XML.
+    EgovOfficial,
+    /// e-Gov official document ZIP package (XML + XSL + optional nested ZIPs).
+    EgovPackage,
+    /// NTA e-Tax (`.xtx` / XML) tax filing document.
+    Etax,
+    /// Local tax eLTAX XML filing document.
+    Eltax,
+    /// MynaPortal HL7 CDA 特定健診 result XML.
+    MynaHealthCheck,
+    /// MynaPortal 医療費通知 XML.
+    MynaMedicalExpense,
+    /// JP PINT / UBL 2.1 Invoice or CreditNote XML.
+    JpPintInvoice,
+    /// Japan Meteorological Agency (JMA) disaster prevention XML.
+    JmaDisaster,
+    /// L-Alert / Public Information Commons EDXL XML.
+    LAlertCommons,
+    /// Japan Patent Office (JPO) / WIPO ST.96 or ST.36 XML.
+    JpoPatent,
+    /// MLIT/MAFF/municipal CALS/EC electronic delivery XML.
+    CalsEc,
+    /// Arbitrary XML mapped through a declarative JSON view definition.
+    CustomXmlView,
+    /// Fallback summary for arbitrary well-formed XML.
+    GenericXml,
+}
+
+impl DocKind {
+    /// Human-readable Japanese label for display badges and headings.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EgovOfficial => "e-Gov 電子公文書 / 申請書",
+            Self::EgovPackage => "e-Gov 電子公文書パッケージ (ZIP)",
+            Self::Etax => "e-Tax 国税電子申告 XML",
+            Self::Eltax => "eLTAX 地方税電子申告 XML",
+            Self::MynaHealthCheck => "特定健康診査結果 (HL7 CDA)",
+            Self::MynaMedicalExpense => "医療費通知 XML",
+            Self::JpPintInvoice => "JP PINT / UBL インボイス",
+            Self::JmaDisaster => "気象庁防災情報 XML",
+            Self::LAlertCommons => "Lアラート / 公共情報コモンズ",
+            Self::JpoPatent => "特許庁 / WIPO XML 公報・出願",
+            Self::CalsEc => "CALS/EC 電子納品 XML",
+            Self::CustomXmlView => "カスタム XML ビュー",
+            Self::GenericXml => "XML 文書",
+        }
+    }
+
+    /// Short ASCII identifier suitable for CSS classes and machine metadata.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EgovOfficial => "egov-official",
+            Self::EgovPackage => "egov-package",
+            Self::Etax => "etax",
+            Self::Eltax => "eltax",
+            Self::MynaHealthCheck => "myna-health-check",
+            Self::MynaMedicalExpense => "myna-medical-expense",
+            Self::JpPintInvoice => "jp-pint-invoice",
+            Self::JmaDisaster => "jma-disaster",
+            Self::LAlertCommons => "l-alert-commons",
+            Self::JpoPatent => "jpo-patent",
+            Self::CalsEc => "cals-ec",
+            Self::CustomXmlView => "custom-xml-view",
+            Self::GenericXml => "generic-xml",
+        }
+    }
+}
+
+/// Key/value metadata pair.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyValue {
+    /// Display label.
+    pub label: String,
+    /// Display value.
+    pub value: String,
+}
+
+/// Flattened XML element path and value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldEntry {
+    /// Slash-delimited path relative to the document root.
+    pub path: String,
+    /// Trimmed text content.
+    pub value: String,
+}
+
+/// Tabular section extracted from repeating XML records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableSection {
+    /// Section heading.
+    pub title: String,
+    /// Column headers.
+    pub headers: Vec<String>,
+    /// Data rows aligned with `headers`.
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Reference inside an XMLDSig `<Signature>` element.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureReference {
+    /// Target `URI` attribute, if specified.
+    pub uri: Option<String>,
+    /// Digest algorithm URI.
+    pub digest_method: Option<String>,
+    /// Transform algorithm URIs applied prior to digesting.
+    pub transforms: Vec<String>,
+}
+
+/// Metadata summary of an XMLDSig / XAdES signature (no cryptographic verification).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureSummary {
+    /// Optional `Id` attribute on `<Signature>`.
+    pub id: Option<String>,
+    /// Canonicalization algorithm URI.
+    pub c14n_method: Option<String>,
+    /// Signature algorithm URI.
+    pub signature_method: Option<String>,
+    /// Signed references listed in `<SignedInfo>`.
+    pub references: Vec<SignatureReference>,
+    /// Raw `X509SubjectName` text if embedded.
+    pub x509_subject_name: Option<String>,
+    /// Whether an `<X509Certificate>` element is present.
+    pub has_x509_certificate: bool,
+    /// Whether XAdES qualifying properties are present.
+    pub has_xades: bool,
+    /// Declared XAdES `<SigningTime>` value, if present.
+    pub xades_signing_time: Option<String>,
+    /// Whether XAdES `<SigningCertificate>` is present.
+    pub xades_has_signing_certificate: bool,
+    /// Whether an XAdES timestamp element is present.
+    pub xades_has_timestamp: bool,
+    /// Always `false` in this crate because PKI cryptographic verification is external.
+    pub verified: bool,
+}
+
+/// Inventory entry for a file inside an official document ZIP package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageEntry {
+    /// Normalized virtual archive path.
+    pub path: String,
+    /// Uncompressed size in bytes.
+    pub size_bytes: usize,
+    /// Hint describing the role of the file (`xml`, `xsl`, `pdf`, `csv`, `other`).
+    pub kind_hint: String,
+}
+
+/// Unified structured representation of an inspected official XML document or package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovDocument {
+    /// Detected document classification.
+    pub kind: DocKind,
+    /// Document title or procedure name.
+    pub title: String,
+    /// Root XML element local name (or `package` for ZIP archives).
+    pub root_element: String,
+    /// Default XML namespace URI of the root element, if any.
+    pub namespace: Option<String>,
+    /// Declared `<?xml-stylesheet href="..."?>` reference, if any.
+    pub stylesheet_href: Option<String>,
+    /// Highlighted metadata key/value rows.
+    pub metadata: Vec<KeyValue>,
+    /// Domain-specific repeating record tables.
+    pub sections: Vec<TableSection>,
+    /// Bounded flattened leaf field list.
+    pub fields: Vec<FieldEntry>,
+    /// XMLDSig / XAdES signature metadata summaries.
+    pub signatures: Vec<SignatureSummary>,
+    /// Files bundled inside a ZIP package (empty for standalone XML).
+    pub package_entries: Vec<PackageEntry>,
+    /// Non-fatal warnings or processing notes.
+    pub diagnostics: Vec<String>,
+}
