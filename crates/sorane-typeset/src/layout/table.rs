@@ -13,8 +13,8 @@ use crate::{
 use super::{
     Paginator,
     types::{
-        DrawItem, MeasuredTableSection, PlacedTableCell, RawTableCell, RectPt, SemanticTag,
-        TableCellTag, TaggedDrawItem, collect_plain_text, compute_row_groups,
+        DrawItem, HeaderScope, MeasuredTableSection, PlacedTableCell, RawTableCell, RectPt,
+        SemanticTag, TableCellTag, TaggedDrawItem, collect_plain_text, compute_row_groups,
     },
 };
 
@@ -26,6 +26,16 @@ pub(super) struct TableBand {
 }
 
 impl Paginator<'_> {
+    pub(super) fn table_header_scope(&self, cell: &LayoutBox, row_header: bool) -> HeaderScope {
+        let scope = cell.dom_node.and_then(|id| self.doc.dom.attr(id, "scope"));
+        match scope.map(str::to_ascii_lowercase).as_deref() {
+            Some("row" | "rowgroup") => HeaderScope::Row,
+            Some("col" | "colgroup") => HeaderScope::Column,
+            _ if row_header => HeaderScope::Row,
+            _ => HeaderScope::Column,
+        }
+    }
+
     pub(super) fn place_table_section_grid(
         &self,
         row_ids: &[BoxId],
@@ -68,12 +78,14 @@ impl Paginator<'_> {
                 }
                 max_cols = max_cols.max(col + colspan);
                 let is_header = is_header_section || cell.tag.as_deref() == Some("th");
+                let header_scope = self.table_header_scope(cell, !is_header_section && col == 0);
                 placed.push(RawTableCell {
                     row: r,
                     col,
                     colspan,
                     rowspan: eff_rowspan,
                     is_header,
+                    header_scope,
                     box_id: cid,
                 });
                 col += colspan;
@@ -257,6 +269,7 @@ impl Paginator<'_> {
                 colspan: rc.colspan,
                 rowspan: rc.rowspan,
                 is_header: rc.is_header,
+                header_scope: rc.header_scope,
                 box_id: rc.box_id,
                 lines,
             });
@@ -358,6 +371,7 @@ impl Paginator<'_> {
                 colspan: cell.colspan,
                 rowspan: cell.rowspan,
                 header: cell.is_header,
+                header_scope: cell.header_scope,
                 repeated: band.repeated,
             });
             let has_text = cell.lines.iter().any(|line| !line.runs.is_empty());

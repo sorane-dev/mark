@@ -6,7 +6,10 @@
 //! marks, `DeviceCMYK` and PDF `Separation` spot colors, clickable link annotations, and
 //! `PDF/A-2b` / `PDF/UA-1` conformance validation.
 
-use std::num::{NonZeroU16, NonZeroU32};
+use std::{
+    collections::BTreeMap,
+    num::{NonZeroU16, NonZeroU32},
+};
 
 use krilla::{
     Document, SerializeSettings,
@@ -40,7 +43,8 @@ use crate::{
     font::{FontBundle, ShapedGlyph},
     inline::PaintColor,
     layout::{
-        DrawItem, FragmentTree, ImageFormat, PageFragment, PathCommand, SemanticTag, TableCellTag,
+        DrawItem, FragmentTree, HeaderScope, ImageFormat, PageFragment, PathCommand, SemanticTag,
+        TableCellTag,
     },
 };
 
@@ -191,11 +195,11 @@ fn table_cell_group(cell: &TableCellTag) -> TagGroup {
     let rows = span_attr(cell.rowspan);
     let columns = span_attr(cell.colspan);
     if cell.header {
-        TagGroup::new(
-            Tag::TH(TableHeaderScope::Column)
-                .with_row_span(rows)
-                .with_col_span(columns),
-        )
+        let scope = match cell.header_scope {
+            HeaderScope::Row => TableHeaderScope::Row,
+            HeaderScope::Column => TableHeaderScope::Column,
+        };
+        TagGroup::new(Tag::TH(scope).with_row_span(rows).with_col_span(columns))
     } else {
         TagGroup::new(Tag::TD.with_row_span(rows).with_col_span(columns))
     }
@@ -203,61 +207,36 @@ fn table_cell_group(cell: &TableCellTag) -> TagGroup {
 
 struct TaggedTable {
     id: usize,
-    table: TagGroup,
-    row: Option<(usize, TagGroup)>,
-    cell: Option<(usize, TagGroup)>,
+    rows: BTreeMap<usize, BTreeMap<usize, TagGroup>>,
 }
 
 impl TaggedTable {
     fn new(id: usize) -> Self {
         Self {
             id,
-            table: TagGroup::new(Tag::Table),
-            row: None,
-            cell: None,
-        }
-    }
-
-    fn flush_cell(&mut self) {
-        if let Some((_, cell)) = self.cell.take()
-            && let Some((_, row)) = &mut self.row
-        {
-            row.push(cell);
-        }
-    }
-
-    fn flush_row(&mut self) {
-        self.flush_cell();
-        if let Some((_, row)) = self.row.take() {
-            self.table.push(row);
+            rows: BTreeMap::new(),
         }
     }
 
     fn push(&mut self, cell: &TableCellTag, content: Identifier) {
-        if self
-            .row
-            .as_ref()
-            .is_none_or(|(index, _)| *index != cell.row)
-        {
-            self.flush_row();
-            self.row = Some((cell.row, TagGroup::new(Tag::TR)));
-        }
-        if self
-            .cell
-            .as_ref()
-            .is_none_or(|(index, _)| *index != cell.column)
-        {
-            self.flush_cell();
-            self.cell = Some((cell.column, table_cell_group(cell)));
-        }
-        if let Some((_, group)) = &mut self.cell {
-            group.push(content);
-        }
+        self.rows
+            .entry(cell.row)
+            .or_default()
+            .entry(cell.column)
+            .or_insert_with(|| table_cell_group(cell))
+            .push(content);
     }
 
-    fn finish(mut self) -> TagGroup {
-        self.flush_row();
-        self.table
+    fn finish(self) -> TagGroup {
+        let mut table = TagGroup::new(Tag::Table);
+        for cells in self.rows.into_values() {
+            let mut row = TagGroup::new(Tag::TR);
+            for cell in cells.into_values() {
+                row.push(cell);
+            }
+            table.push(row);
+        }
+        table
     }
 }
 

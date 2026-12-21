@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, expect } from "@playwright/test";
 
@@ -62,6 +62,33 @@ try {
     await expect(page.locator("h1")).toHaveText("完了");
     await expect(page.locator("#notice")).toBeEmpty();
   });
+  const typesetBinary = process.argv[3];
+  if (typesetBinary) {
+    const deny = join(dir, "publication-deny.txt");
+    const policy = join(dir, "publication-policy.json");
+    await writeFile(deny, "SECRET-PUBLICATION-FIXTURE\n");
+    await writeFile(policy, JSON.stringify({ deny_file: "publication-deny.txt", expected_tlp: "TLP:CLEAR" }));
+    const source = [
+      "---", "title: Checked report", "tlp: CLEAR", "---", "", "# Checked report", "",
+      "Public material.", "", ":::internal-only", "", "SECRET-PUBLICATION-FIXTURE", "", ":::", "",
+    ].join("\n");
+    await check("public-report.md", source, true, async (page, file, url) => {
+      assert.equal(await page.locator("a[href='export-public.pdf']").count(), 1);
+      const checked = new URL("export-public.pdf?audience=internal", url);
+      const accepted = await fetch(checked);
+      assert.equal(accepted.status, 200, accepted.ok ? "" : await accepted.text());
+      assert.match(accepted.headers.get("content-type"), /application\/pdf/);
+      assert.equal(Buffer.from(await accepted.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+
+      await writeFile(file, source + "\nSECRET-PUBLICATION-FIXTURE\n");
+      const rejected = await fetch(checked);
+      assert.equal(rejected.status, 500);
+      assert.doesNotMatch(await rejected.text(), /SECRET-PUBLICATION-FIXTURE/);
+    }, { audience: "internal" }, [
+      "--typeset-bin", typesetBinary, "--publication-checker", resolve("scripts/check-publication.py"),
+      "--publication-policy", policy,
+    ]);
+  }
   const handout = await readFile("tests/fixtures/compatibility/editions.md", "utf8");
   await check("handout.md", handout.replace("external", "internal").replace("student", "instructor"), true, async (page, file) => {
     await expect(page.locator("main")).toContainText("配布資料");

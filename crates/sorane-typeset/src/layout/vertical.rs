@@ -705,7 +705,9 @@ impl Paginator<'_> {
         for line in lines {
             let pitch = if matches!(
                 tag,
-                SemanticTag::TableHeaderCell | SemanticTag::TableDataCell
+                SemanticTag::TableHeaderCell
+                    | SemanticTag::TableDataCell
+                    | SemanticTag::StructuredTableCell(_)
             ) {
                 line.line_pitch_pt
             } else {

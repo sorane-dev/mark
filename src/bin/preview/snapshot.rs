@@ -637,8 +637,7 @@ impl Snapshot {
         base_options: &RenderOptions,
         theme: &LoadedTheme,
         view: &DocumentViewOverride,
-        page_size: Option<&str>,
-        writing_mode: sorane_mark::WritingMode,
+        page: super::pdf_export::PdfPageStyle<'_>,
     ) -> Result<(String, Option<String>), String> {
         let Some(ref source) = self.cached_source else {
             return Err("source unavailable".into());
@@ -647,11 +646,27 @@ impl Snapshot {
         eff_options.includes = self.cached_includes.clone();
         eff_options.footnotes = sorane_mark::FootnoteMode::InlinePaged;
         eff_options.heading_ids = sorane_mark::HeadingIds::Docs;
-        if let Some(aud) = view.audience {
-            eff_options.audience = Some(aud);
-        }
-        if let Some(ref target) = view.target {
-            eff_options.targets = vec![target.clone()];
+        if page.checked {
+            if !self.is_markdown {
+                return Err("Checked publication requires a Markdown document.".into());
+            }
+            eff_options.audience = Some(Audience::External);
+            eff_options.manual_profile = Some(sorane_mark::ManualProfile::Student);
+            eff_options.critic_markup = sorane_mark::CriticMarkup::Accept;
+            eff_options.preserve_speaker_notes = false;
+            let lint =
+                sorane_mark::lint(source, &eff_options, &sorane_mark::LintOptions::default())
+                    .map_err(|_| "Could not lint the public edition.".to_owned())?;
+            if lint.has_errors() || lint.has_warnings() {
+                return Err("Public edition lint failed.".into());
+            }
+        } else {
+            if let Some(aud) = view.audience {
+                eff_options.audience = Some(aud);
+            }
+            if let Some(ref target) = view.target {
+                eff_options.targets = vec![target.clone()];
+            }
         }
         let active_theme = match theme {
             LoadedTheme::Single(t) => Some(t),
@@ -659,8 +674,10 @@ impl Snapshot {
             LoadedTheme::None => None,
         };
         let standalone_opts = sorane_mark::StandaloneOptions {
-            page_size: Some(page_size.unwrap_or("A4").to_owned()),
-            writing_mode,
+            page_size: Some(page.size.unwrap_or("A4").to_owned()),
+            writing_mode: page.writing_mode,
+            target_counter_pages: page.checked,
+            print_link_urls: !page.checked,
             paged_footnotes_css: true,
             print_styles: true,
             ..sorane_mark::StandaloneOptions::default()
@@ -691,7 +708,13 @@ impl Snapshot {
         };
         let html =
             sorane_mark::render_standalone(md_input, &eff_options, active_theme, &standalone_opts)
-                .map_err(|err| err.to_string())?;
+                .map_err(|err| {
+                    if page.checked {
+                        "Public edition rendering failed.".to_owned()
+                    } else {
+                        err.to_string()
+                    }
+                })?;
         let title = path
             .file_stem()
             .and_then(|s| s.to_str())

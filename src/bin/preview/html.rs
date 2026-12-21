@@ -59,6 +59,7 @@ pub(super) fn build_page_html(watch: bool, nonce: &str, theme: Option<&Theme>) -
     build_page_html_mode(
         watch,
         false,
+        false,
         nonce,
         theme.map_or(LoadedThemeRef::None, LoadedThemeRef::Single),
     )
@@ -67,6 +68,7 @@ pub(super) fn build_page_html(watch: bool, nonce: &str, theme: Option<&Theme>) -
 pub(super) fn build_page_html_mode(
     watch: bool,
     editor_sync: bool,
+    checked_public_export: bool,
     nonce: &str,
     theme: LoadedThemeRef<'_>,
 ) -> String {
@@ -97,6 +99,14 @@ pub(super) fn build_page_html_mode(
         .replace(
             "{{editor_sync}}",
             if editor_sync { "true" } else { "false" },
+        )
+        .replace(
+            "{{checked_public_export}}",
+            if checked_public_export {
+                r#"<a class="export-pdf" href="export-public.pdf" download>Export checked public PDF</a>"#
+            } else {
+                ""
+            },
         )
         .replace("{{nonce}}", nonce)
         .replace("{{theme_dark}}", if theme_dark { "true" } else { "false" })

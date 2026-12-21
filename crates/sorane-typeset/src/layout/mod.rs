@@ -36,8 +36,8 @@ use types::{
     push_decorated_run, resolve_horizontal_box_bounds, resolve_target_id, shift_draw_items_y,
 };
 pub use types::{
-    AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, ImageFormat, OutlineEntry, PageFragment,
-    PathCommand, RectPt, SemanticTag, TableCellTag, TaggedDrawItem,
+    AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, HeaderScope, ImageFormat, OutlineEntry,
+    PageFragment, PathCommand, RectPt, SemanticTag, TableCellTag, TaggedDrawItem,
 };
 
 /// Body-wide vertical composition. Columns flow right-to-left in each band,

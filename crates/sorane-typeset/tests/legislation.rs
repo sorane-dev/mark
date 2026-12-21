@@ -208,7 +208,16 @@ fn vertical_comparison_pairs_and_continues_without_losing_text() {
                 baseline_y,
                 text,
                 ..
-            } if item.tag == SemanticTag::TableHeaderCell => Some((*x, *baseline_y, text.as_str())),
+            } if matches!(
+                item.tag,
+                SemanticTag::StructuredTableCell(sorane_typeset::layout::TableCellTag {
+                    header: true,
+                    ..
+                })
+            ) =>
+            {
+                Some((*x, *baseline_y, text.as_str()))
+            }
             _ => None,
         })
         .collect();
@@ -220,15 +229,25 @@ fn vertical_comparison_pairs_and_continues_without_losing_text() {
     let tree = render(&long);
     assert!(tree.pages.len() > 1);
     for page in &tree.pages {
-        if page
-            .items
-            .iter()
-            .any(|i| i.tag == SemanticTag::TableDataCell)
-        {
+        if page.items.iter().any(|i| {
+            matches!(
+                i.tag,
+                SemanticTag::StructuredTableCell(sorane_typeset::layout::TableCellTag {
+                    header: false,
+                    ..
+                })
+            )
+        }) {
             assert_eq!(
                 page.items
                     .iter()
-                    .filter(|i| i.tag == SemanticTag::TableHeaderCell)
+                    .filter(|i| matches!(
+                        i.tag,
+                        SemanticTag::StructuredTableCell(sorane_typeset::layout::TableCellTag {
+                            header: true,
+                            ..
+                        })
+                    ))
                     .count(),
                 2
             );
@@ -336,11 +355,8 @@ fn five_papers_have_distinct_pages_in_each_direction() {
         let page = &tree.pages[3];
         assert!(
             page.items.iter().any(|item| matches!(
-                (mode, &item.tag),
-                (
-                    WritingMode::Horizontal,
-                    SemanticTag::StructuredTableCell(TableCellTag { header: true, .. })
-                ) | (WritingMode::Vertical, SemanticTag::TableHeaderCell)
+                item.tag,
+                SemanticTag::StructuredTableCell(TableCellTag { header: true, .. })
             )),
             "{mode:?} comparison table header"
         );

@@ -78,6 +78,42 @@ separately through host options. Put whole private fences and private image
 references in `:::internal-only` so that they are removed before rendering
 tables, SVG, links, and source disclosures.
 
+Save the sharing policy in a local JSON file. A relative `deny_file` is resolved
+from the policy file directory. Omit `allow_https_hosts` to reject external
+PDF links. Set `expected_tlp` and optionally `expected_tlp_restrictions` when the
+report must display those markings.
+
+```json
+{
+  "deny_file": "private-values.txt",
+  "expected_tlp": "TLP:CLEAR"
+}
+```
+
+Publish with the checked workflow after installing `sorane-render`,
+`sorane-typeset`, Poppler, and Python's `pypdf`.
+
+```sh
+python3 scripts/publish-document.py export report.md --policy public-policy.json --output report-public
+python3 scripts/publish-document.py review report.md > edition-review.json
+```
+
+The export pins the external audience and student profile. It creates a
+new directory with `document.html`, `document.pdf` and `layout.json` when
+lint, native layout and artifact checks pass. The layout report contains
+physical and display page numbers, named page sizes, content item counts,
+outlines, anchor locations, unresolved fragments and convergence status.
+Pages with zero tagged content items are candidates for visual review.
+Run `sorane-typeset --layout-report layout.json` to generate the same
+report for other documents. Use `--strict-layout` to stop PDF delivery
+on nonconvergence or unresolved internal links.
+
+The separate edition review lists the original line and column of
+removed headings, tables, images, diagrams, fences and links. It also
+lists reference diagnostics introduced by the public edition. The report
+contains types and positions only. Keep it with the internal source.
+Pass `--include-dir` explicitly when either command needs includes.
+
 Create a private UTF-8 deny file with one known private literal per line, such
 as an internal case identifier or hostname. Use the external options above
 when rendering and check the files actually being shared. The PDF checks use
@@ -102,7 +138,10 @@ specific HTTPS host, repeat `--allow-https-host HOST` for each exact host.
 `--expected-tlp-restrictions "…"` when a restriction must appear next to the
 label in both positions.
 `--require-tagged` inspects the structure tree, the ancestry of table cells
-and the presence of figure descriptions. Use those checks alongside the
+and the presence of figure descriptions. `--check-tag-order` also checks
+document language, heading levels in the tag tree and table header scope.
+The publication policy enables those checks. The end-to-end suite also
+verifies logical tag order and spans in representative merged tables. Use those checks alongside the
 renderer and an accessibility review. Review rasterized text and source
 images visually before publishing.
 

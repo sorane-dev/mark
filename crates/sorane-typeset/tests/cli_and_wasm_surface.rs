@@ -87,21 +87,30 @@ mod cli_tests {
         dir
     }
 
+    fn fixture_font(path: &str) -> PathBuf {
+        std::env::var_os("SORANE_TYPESET_TEST_FONTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/usr/share/fonts".into())
+            .join(path)
+    }
+
     fn push_test_font_args(cmd: &mut Command) {
-        cmd.args([
-            "--font-regular",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "--font-bold",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "--font-italic",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
-            "--font-bold-italic",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
-            "--font-mono",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "--font-cjk",
-            "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
-        ]);
+        for (flag, path) in [
+            ("--font-regular", "truetype/dejavu/DejaVuSans.ttf"),
+            ("--font-bold", "truetype/dejavu/DejaVuSans-Bold.ttf"),
+            (
+                "--font-italic",
+                "truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+            ),
+            (
+                "--font-bold-italic",
+                "truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+            ),
+            ("--font-mono", "truetype/dejavu/DejaVuSansMono.ttf"),
+            ("--font-cjk", "opentype/ipafont-gothic/ipag.ttf"),
+        ] {
+            cmd.arg(flag).arg(fixture_font(path));
+        }
     }
 
     #[test]
@@ -110,6 +119,7 @@ mod cli_tests {
         let pdf1 = out_dir.join("book1.pdf");
         let pdf2 = out_dir.join("book2.pdf");
         let ir_json = out_dir.join("book.ir.json");
+        let layout_json = out_dir.join("book.layout.json");
         let input = fixture_path("01-horizontal-book.md");
 
         for (out_path, dump_ir) in [(&pdf1, Some(&ir_json)), (&pdf2, None)] {
@@ -132,7 +142,10 @@ mod cli_tests {
                 out_path.to_str().unwrap(),
             ]);
             if let Some(ir) = dump_ir {
-                cmd.args(["--dump-ir", ir.to_str().unwrap()]);
+                cmd.arg("--dump-ir")
+                    .arg(ir)
+                    .arg("--layout-report")
+                    .arg(&layout_json);
             }
             cmd.arg(&input);
 
@@ -159,6 +172,51 @@ mod cli_tests {
                 .is_some_and(|pages| pages.len() >= 2)
         );
 
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(layout_json).unwrap()).unwrap();
+        assert_eq!(report["pages"][0]["page"], 1);
+        assert_eq!(
+            report["pages"].as_array().unwrap().len(),
+            parsed.pages().len()
+        );
+        assert_eq!(report["convergence"]["converged"], true);
+        assert!(
+            report["outlines"]
+                .as_array()
+                .is_some_and(|entries| !entries.is_empty())
+        );
+
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn strict_layout_reports_unresolved_links_without_writing_pdf() {
+        let out_dir = temp_dir("strict-layout");
+        let input = out_dir.join("input.html");
+        let pdf = out_dir.join("document.pdf");
+        let layout = out_dir.join("layout.json");
+        fs::write(&input, r##"<html lang="en"><body><h1>Report</h1><p><a href="#missing">Reference</a></p></body></html>"##).unwrap();
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sorane-typeset"));
+        push_test_font_args(&mut cmd);
+        let output = cmd
+            .arg("--strict-layout")
+            .arg("--layout-report")
+            .arg(&layout)
+            .arg("-o")
+            .arg(&pdf)
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!pdf.exists());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unresolved PDF link on page 1"));
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(&layout).unwrap()).unwrap();
+        assert_eq!(
+            report["pages"][0]["unresolved_fragments"],
+            serde_json::json!(["missing"])
+        );
         let _ = fs::remove_dir_all(&out_dir);
     }
 
@@ -252,17 +310,24 @@ mod cli_tests {
         .unwrap();
 
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_sorane-typeset"));
+        for (family, path) in [
+            ("BookSerif", "truetype/dejavu/DejaVuSerif.ttf"),
+            ("HeadingSans:bold", "truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ] {
+            cmd.arg("--font-family")
+                .arg(format!("{family}={}", fixture_font(path).display()));
+        }
+        for (flag, path) in [
+            ("--font-mono", "truetype/dejavu/DejaVuSansMono.ttf"),
+            (
+                "--font-italic",
+                "truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+            ),
+            ("--font-cjk", "opentype/ipafont-gothic/ipag.ttf"),
+        ] {
+            cmd.arg(flag).arg(fixture_font(path));
+        }
         cmd.args([
-            "--font-family",
-            "BookSerif=/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-            "--font-family",
-            "HeadingSans:bold=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "--font-mono",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "--font-italic",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
-            "--font-cjk",
-            "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
             "--extra-css",
             css_path.to_str().unwrap(),
             "--highlight",

@@ -12,6 +12,7 @@ pub(super) const USAGE: &str =
                       [--typeset-bin PATH] [--pdf-page-size SIZE] [--pdf-writing-mode horizontal|vertical]
                       [--pdf-font-regular PATH] [--pdf-font-bold PATH] [--pdf-font-italic PATH]
                       [--pdf-font-bold-italic PATH] [--pdf-font-mono PATH] [--pdf-font-cjk PATH]
+                      [--publication-checker PATH --publication-policy FILE]
                       ([--] FILE | --zed-file)
 Serve a snapshot on loopback until Ctrl+C. With --watch, reload saved changes. With --editor-sync, accept POST /sync and push SSE /events. GET /<token>/export.pdf exports PDF via sorane-typeset.";
 
@@ -37,6 +38,8 @@ pub(super) struct CliArgs {
     pub(super) typeset_bin: Option<PathBuf>,
     pub(super) pdf_page_size: Option<String>,
     pub(super) pdf_writing_mode: Option<String>,
+    pub(super) publication_checker: Option<PathBuf>,
+    pub(super) publication_policy: Option<PathBuf>,
     pub(super) pdf_fonts: Vec<(String, PathBuf)>,
 }
 
@@ -72,6 +75,8 @@ where
     let mut typeset_bin = None;
     let mut pdf_page_size = None;
     let mut pdf_writing_mode = None;
+    let mut publication_checker = None;
+    let mut publication_policy = None;
     let mut pdf_fonts = Vec::new();
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -181,6 +186,16 @@ where
                 let path = PathBuf::from(iter.next().ok_or("PDF font option requires a path")?);
                 pdf_fonts.push((fwd, path));
             }
+            Some("--publication-checker") if publication_checker.is_none() => {
+                publication_checker = Some(PathBuf::from(
+                    iter.next().ok_or("--publication-checker requires a path")?,
+                ));
+            }
+            Some("--publication-policy") if publication_policy.is_none() => {
+                publication_policy = Some(PathBuf::from(
+                    iter.next().ok_or("--publication-policy requires a file")?,
+                ));
+            }
             Some("--watch") => watch = true,
             Some("--editor-sync") => editor_sync = true,
             Some("--no-open") => launch = false,
@@ -200,6 +215,11 @@ where
     )?;
     if theme_file.is_none() && token_file.is_some() {
         return Err("external theme tokens require --theme".into());
+    }
+    if publication_checker.is_some() != publication_policy.is_some() {
+        return Err(
+            "--publication-checker and --publication-policy must be supplied together".into(),
+        );
     }
     let input = input.ok_or(USAGE)?;
     Ok(ParsedArgs::Run(CliArgs {
@@ -224,5 +244,7 @@ where
         pdf_page_size,
         pdf_writing_mode,
         pdf_fonts,
+        publication_checker,
+        publication_policy,
     }))
 }

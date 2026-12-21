@@ -59,6 +59,8 @@ fn parse_args_supports_theme_and_tokens() {
             pdf_page_size: None,
             pdf_writing_mode: None,
             pdf_fonts: Vec::new(),
+            publication_checker: None,
+            publication_policy: None,
         })
     );
 
@@ -97,6 +99,8 @@ fn parse_args_supports_theme_and_tokens() {
             pdf_page_size: None,
             pdf_writing_mode: None,
             pdf_fonts: Vec::new(),
+            publication_checker: None,
+            publication_policy: None,
         })
     );
 }
@@ -146,6 +150,8 @@ fn parse_args_supports_single_source_flags_and_validation() {
             pdf_page_size: None,
             pdf_writing_mode: None,
             pdf_fonts: Vec::new(),
+            publication_checker: None,
+            publication_policy: None,
         })
     );
     assert!(
@@ -189,6 +195,8 @@ fn parse_args_and_sync_confinement_and_overlay() {
             pdf_page_size: None,
             pdf_writing_mode: None,
             pdf_fonts: Vec::new(),
+            publication_checker: None,
+            publication_policy: None,
         })
     );
 
@@ -232,6 +240,7 @@ fn parse_args_and_sync_confinement_and_overlay() {
     let page = build_page_html_mode(
         false,
         true,
+        false,
         "nonce123",
         crate::cli_support::theme::LoadedThemeRef::None,
     );
@@ -654,8 +663,11 @@ fn pdf_export_args_query_filename_and_standalone_html() {
             &RenderOptions::default(),
             &LoadedTheme::None,
             &DocumentViewOverride::default(),
-            Some("JIS-B5"),
-            sorane_mark::WritingMode::Vertical,
+            super::pdf_export::PdfPageStyle {
+                size: Some("JIS-B5"),
+                writing_mode: sorane_mark::WritingMode::Vertical,
+                checked: false,
+            },
         )
         .unwrap();
     assert_eq!(title.as_deref(), Some("sample-book"));

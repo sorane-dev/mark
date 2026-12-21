@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Paired vertical amendment tables. A single th pair is repeated on each continuation.
 use super::*;
+use crate::layout::TableCellTag;
 use crate::style::HangingPunctuation;
 
 const PAD: f32 = 4.;
 struct Cell {
     lines: Vec<VerticalShapedLine>,
-    tag: SemanticTag,
-    divisions: Vec<usize>,
+    segments: Vec<(std::ops::Range<usize>, TableCellTag)>,
 }
 
 struct Pair {
@@ -135,15 +135,26 @@ impl Paginator<'_> {
                         ids.len() == 1 && self.tree.get(ids[0]).tag.as_deref() == Some("th")
                     })
             }) {
-            Some(self.shape_pair(pairs.next().unwrap(), half, false))
+            Some(self.shape_pair(pairs.next().unwrap(), half, false, table.id, 0))
         } else {
             None
         };
         let header_width = header.as_ref().map_or(0., Pair::width);
         let capacity = self.current.page_content_w() - header_width;
         // Avoid emitting partial output before falling back on a too-small master.
+        let mut logical_row = usize::from(header.is_some());
         let rows: Vec<_> = pairs
-            .map(|ids| self.shape_pair(ids, half, continuous))
+            .map(|ids| {
+                let pair = self.shape_pair(ids, half, continuous, table.id, logical_row);
+                logical_row = pair
+                    .cells
+                    .iter()
+                    .flat_map(|cell| &cell.segments)
+                    .map(|(_, tag)| tag.row + tag.rowspan)
+                    .max()
+                    .unwrap_or(logical_row);
+                pair
+            })
             .collect();
         if rows
             .iter()
@@ -154,6 +165,7 @@ impl Paginator<'_> {
         self.current.island_x = None;
         let mut needs_header = true;
         let mut first = true;
+        let mut painted_header = false;
         for pair in rows {
             let mut start = 0;
             while start < pair.pitches.len() {
@@ -174,7 +186,8 @@ impl Paginator<'_> {
                     first = false;
                 }
                 if needs_header && let Some(head) = &header {
-                    self.paint_pair(head, 0..head.pitches.len(), top, half);
+                    self.paint_pair(head, 0..head.pitches.len(), top, half, painted_header);
+                    painted_header = true;
                 }
                 needs_header = false;
                 let mut end = start + 1;
@@ -185,7 +198,7 @@ impl Paginator<'_> {
                     width += pair.pitches[end];
                     end += 1;
                 }
-                self.paint_pair(&pair, start..end, top, half);
+                self.paint_pair(&pair, start..end, top, half, false);
                 start = end;
             }
         }
@@ -193,26 +206,41 @@ impl Paginator<'_> {
         true
     }
 
-    fn shape_pair(&mut self, sides: Vec<Vec<BoxId>>, half: f32, continuous: bool) -> Pair {
+    fn shape_pair(
+        &mut self,
+        sides: Vec<Vec<BoxId>>,
+        half: f32,
+        continuous: bool,
+        table: BoxId,
+        first_row: usize,
+    ) -> Pair {
         let extent = 2. * half / sides.len() as f32;
+        let header_pair = sides
+            .iter()
+            .all(|ids| ids.len() == 1 && self.tree.get(ids[0]).tag.as_deref() == Some("th"));
         let mut cells = Vec::new();
-        for ids in sides {
+        for (column, ids) in sides.into_iter().enumerate() {
             let mut lines = Vec::new();
-            let mut divisions = Vec::new();
-            let header = ids
-                .iter()
-                .all(|&id| self.tree.get(id).tag.as_deref() == Some("th"));
-            let tag = if header {
-                SemanticTag::TableHeaderCell
-            } else {
-                SemanticTag::TableDataCell
-            };
+            let mut segments = Vec::new();
+            let mut row = first_row;
             for id in ids {
-                if !lines.is_empty() {
-                    divisions.push(lines.len());
-                }
                 let before = lines.len();
                 let cell = self.tree.get(id);
+                let header = cell.tag.as_deref() == Some("th");
+                let BoxKind::TableCell { colspan, rowspan } = cell.kind else {
+                    unreachable!("comparison grid validated before shaping");
+                };
+                let tag = TableCellTag {
+                    table: table.0,
+                    row,
+                    column,
+                    colspan: colspan.into(),
+                    rowspan: rowspan.into(),
+                    header,
+                    header_scope: self.table_header_scope(cell, !header_pair && column == 0),
+                    repeated: false,
+                };
+                row += usize::from(rowspan);
                 let blocks = if cell
                     .children
                     .iter()
@@ -297,12 +325,9 @@ impl Paginator<'_> {
                         footnote_calls: Vec::new(),
                     });
                 }
+                segments.push((before..lines.len(), tag));
             }
-            cells.push(Cell {
-                lines,
-                tag,
-                divisions,
-            });
+            cells.push(Cell { lines, segments });
         }
         let n = cells.iter().map(|cell| cell.lines.len()).max().unwrap_or(1);
         let pitches: Vec<f32> = (0..n)
@@ -326,19 +351,18 @@ impl Paginator<'_> {
         }
     }
 
-    fn paint_pair(&mut self, pair: &Pair, range: std::ops::Range<usize>, top: f32, half: f32) {
+    fn paint_pair(
+        &mut self,
+        pair: &Pair,
+        range: std::ops::Range<usize>,
+        top: f32,
+        half: f32,
+        repeated: bool,
+    ) {
         let width = 2. * PAD + pair.pitches[range.clone()].iter().sum::<f32>();
         let right = self.current.cursor_x;
         let half = 2. * half / pair.cells.len() as f32;
-        for (
-            side,
-            Cell {
-                lines,
-                tag,
-                divisions,
-            },
-        ) in pair.cells.iter().enumerate()
-        {
+        for (side, Cell { lines, segments }) in pair.cells.iter().enumerate() {
             let offset = top + side as f32 * half;
             let y = self.current.vertical_top() + offset;
             let mut rule = |x1, y1, x2, y2| {
@@ -360,7 +384,7 @@ impl Paginator<'_> {
                     rule(right - width, y + half, right, y + half);
                 }
             } else {
-                for &idx in divisions {
+                for idx in segments.iter().skip(1).map(|(lines, _)| lines.start) {
                     if idx > range.start && idx < range.end {
                         let x = right - PAD - pair.pitches[range.start..idx].iter().sum::<f32>();
                         rule(x, y, x, y + half);
@@ -381,11 +405,34 @@ impl Paginator<'_> {
                 });
             }
             self.current.cursor_x = right - PAD;
-            self.emit_vertical_lines_paginated(
-                &lines[range.start.min(lines.len())..range.end.min(lines.len())],
-                tag,
-                offset + PAD,
-            );
+            for (lines_range, cell) in segments {
+                let start = lines_range.start.max(range.start);
+                let end = lines_range.end.min(range.end);
+                if start < end {
+                    let tag = SemanticTag::StructuredTableCell(TableCellTag { repeated, ..*cell });
+                    let fragment = &lines[start..end];
+                    if start == lines_range.start
+                        && lines[lines_range.clone()]
+                            .iter()
+                            .all(|line| line.runs.is_empty())
+                    {
+                        self.current.items.push(TaggedDrawItem {
+                            tag: tag.clone(),
+                            item: DrawItem::Rect {
+                                rect: RectPt {
+                                    x: self.current.cursor_x,
+                                    y: y + PAD,
+                                    w: 0.0,
+                                    h: 0.0,
+                                },
+                                fill: None,
+                                stroke: None,
+                            },
+                        });
+                    }
+                    self.emit_vertical_lines_paginated(fragment, &tag, offset + PAD);
+                }
+            }
         }
         self.current.cursor_x = right - width;
         self.current.has_content = true;
