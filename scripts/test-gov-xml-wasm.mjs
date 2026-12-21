@@ -52,7 +52,7 @@ const {
 const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
 <?xml-stylesheet type="text/xsl" href="notice.xsl"?>
 <DataRoot>
-  <DocumentTitle>決定通知書</DocumentTitle>
+  <通知書名称>決定通知書</通知書名称>
   <IssueDate>2026-12-21</IssueDate>
   <ApplicantName>sorane</ApplicantName>
   <Amount>125000</Amount>
@@ -64,9 +64,9 @@ const sampleXsl = `<?xml version="1.0" encoding="UTF-8"?>
   <xsl:output method="html"/>
   <xsl:template match="/">
     <html>
-      <head><title><xsl:value-of select="/DataRoot/DocumentTitle"/></title></head>
+      <head><title><xsl:value-of select="/DataRoot/通知書名称"/></title></head>
       <body>
-        <h1><xsl:value-of select="/DataRoot/DocumentTitle"/></h1>
+        <h1><xsl:value-of select="/DataRoot/通知書名称"/></h1>
         <p><xsl:value-of select="/DataRoot/ApplicantName"/>: <xsl:value-of select="format-number(/DataRoot/Amount, '#,##0')"/>円</p>
         <script>alert("strip")</script>
       </body>
