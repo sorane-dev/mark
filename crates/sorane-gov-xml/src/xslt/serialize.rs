@@ -57,7 +57,38 @@ pub fn serialize_nodes(
     method: OutputMethod,
     max_output_bytes: usize,
 ) -> Result<String, GovXmlError> {
+    serialize_nodes_with_doctype(nodes, method, None, None, max_output_bytes)
+}
+
+/// Serialize a result tree with an optional explicit `<!DOCTYPE ...>` declaration from `xsl:output`.
+///
+/// When both `doctype_public` and `doctype_system` are `None`, no DOCTYPE is emitted so legacy
+/// HTML forms preserve Quirks Mode.
+pub fn serialize_nodes_with_doctype(
+    nodes: &[OutNode],
+    method: OutputMethod,
+    doctype_public: Option<&str>,
+    doctype_system: Option<&str>,
+    max_output_bytes: usize,
+) -> Result<String, GovXmlError> {
     let mut out = String::new();
+    if matches!(method, OutputMethod::Html | OutputMethod::Xml)
+        && (doctype_public.is_some() || doctype_system.is_some())
+        && let Some(root_tag) = nodes.iter().find_map(|n| match n {
+            OutNode::Element { tag, .. } => Some(tag.as_str()),
+            _ => None,
+        })
+    {
+        let decl = match (doctype_public, doctype_system) {
+            (Some(pub_id), Some(sys_id)) => {
+                format!("<!DOCTYPE {root_tag} PUBLIC \"{pub_id}\" \"{sys_id}\">\n")
+            }
+            (Some(pub_id), None) => format!("<!DOCTYPE {root_tag} PUBLIC \"{pub_id}\">\n"),
+            (None, Some(sys_id)) => format!("<!DOCTYPE {root_tag} SYSTEM \"{sys_id}\">\n"),
+            (None, None) => String::new(),
+        };
+        push_checked(&mut out, &decl, max_output_bytes)?;
+    }
     match method {
         OutputMethod::Text => {
             for node in nodes {

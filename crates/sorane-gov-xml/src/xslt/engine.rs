@@ -14,10 +14,11 @@ use crate::{
     xml_util::{DEFAULT_MAX_XML_NODES, parse_xml_stripped, strip_external_doctype},
     xslt::{
         OutputMethod, ResourceResolver, XsltEngine, XsltOptions, XsltOutput, normalize_rel_path,
-        serialize::{OutNode, detect_output_method, serialize_nodes},
+        serialize::{OutNode, detect_output_method, serialize_nodes_with_doctype},
         xpath::{
-            DecimalFormat, EvalContext, Expr, PatternBranch, XNode, XVal, eval_expr,
-            matches_pattern_branch, node_string_value, parse_expr, parse_pattern,
+            DecimalFormat, EvalContext, Expr, PatternBranch, SpaceNameTest, SpaceRule, XNode, XVal,
+            eval_expr, matches_pattern_branch, node_string_value, parse_expr, parse_pattern,
+            should_strip_whitespace_text,
         },
     },
 };
@@ -76,6 +77,7 @@ impl XsltEngine for PureRustXslt1Engine {
         }
 
         let mut output_nodes = Vec::new();
+        let mut root_attrs = Vec::new();
         rt.apply_templates_to_node(
             XNode::Node(xml_doc.root()),
             1,
@@ -84,11 +86,18 @@ impl XsltEngine for PureRustXslt1Engine {
             &global_vars,
             &BTreeMap::new(),
             &mut output_nodes,
+            &mut root_attrs,
             0,
         )?;
 
         let method = detect_output_method(sheet.output_method, &output_nodes);
-        let content = serialize_nodes(&output_nodes, method, options.max_output_bytes)?;
+        let content = serialize_nodes_with_doctype(
+            &output_nodes,
+            method,
+            sheet.doctype_public.as_deref(),
+            sheet.doctype_system.as_deref(),
+            options.max_output_bytes,
+        )?;
         Ok(XsltOutput {
             content,
             method,
@@ -107,9 +116,19 @@ struct CompiledStylesheet {
     top_level_vars: Vec<VarBinding>,
     decimal_formats: BTreeMap<String, DecimalFormat>,
     keys: Vec<KeyDef>,
+    space_rules: Vec<SpaceRule>,
+    attribute_sets: BTreeMap<String, Vec<AttributeSetDef>>,
     output_method: Option<OutputMethod>,
+    doctype_public: Option<String>,
+    doctype_system: Option<String>,
     warnings: Vec<String>,
     next_order: usize,
+    next_space_order: usize,
+}
+
+struct AttributeSetDef {
+    use_attribute_sets: Vec<String>,
+    attrs: Vec<Instr>,
 }
 
 struct Template {
@@ -155,6 +174,7 @@ struct WithParam {
 enum Instr {
     LiteralElem {
         tag: String,
+        use_attribute_sets: Vec<String>,
         attrs: Vec<(String, Avt)>,
         children: Vec<Instr>,
     },
@@ -195,6 +215,7 @@ enum Instr {
     },
     Variable(VarBinding),
     Copy {
+        use_attribute_sets: Vec<String>,
         body: Vec<Instr>,
     },
     CopyOf {
@@ -203,6 +224,7 @@ enum Instr {
     },
     Element {
         name: Avt,
+        use_attribute_sets: Vec<String>,
         children: Vec<Instr>,
     },
     Attribute {
@@ -316,6 +338,12 @@ fn compile_stylesheet_text(
                         _ => OutputMethod::Xml,
                     });
                 }
+                if let Some(p) = child.attribute("doctype-public") {
+                    sheet.doctype_public = Some(p.to_owned());
+                }
+                if let Some(s) = child.attribute("doctype-system") {
+                    sheet.doctype_system = Some(s.to_owned());
+                }
             }
             "decimal-format" => {
                 let name = child.attribute("name").unwrap_or("").to_owned();
@@ -413,7 +441,75 @@ fn compile_stylesheet_text(
                     body,
                 });
             }
-            "strip-space" | "preserve-space" | "namespace-alias" | "attribute-set" => {}
+            "strip-space" | "preserve-space" => {
+                let strip = child.tag_name().name() == "strip-space";
+                if let Some(elements) = child.attribute("elements") {
+                    for tok in elements.split_whitespace() {
+                        let (test, priority) = if tok == "*" {
+                            (SpaceNameTest::Any, -0.5)
+                        } else if let Some(prefix) = tok.strip_suffix(":*") {
+                            if let Some(uri) = ns_map.get(prefix) {
+                                (SpaceNameTest::NamespaceWildcard(uri.clone()), -0.25)
+                            } else {
+                                continue;
+                            }
+                        } else if let Some((prefix, local)) = tok.split_once(':') {
+                            if let Some(uri) = ns_map.get(prefix) {
+                                (
+                                    SpaceNameTest::Name {
+                                        namespace: Some(uri.clone()),
+                                        local: local.to_owned(),
+                                    },
+                                    0.0,
+                                )
+                            } else {
+                                continue;
+                            }
+                        } else {
+                            (
+                                SpaceNameTest::Name {
+                                    namespace: None,
+                                    local: tok.to_owned(),
+                                },
+                                0.0,
+                            )
+                        };
+                        let order = sheet.next_space_order;
+                        sheet.next_space_order += 1;
+                        sheet.space_rules.push(SpaceRule {
+                            test,
+                            strip,
+                            import_precedence,
+                            priority,
+                            order,
+                        });
+                    }
+                }
+            }
+            "attribute-set" => {
+                let Some(name) = child.attribute("name") else {
+                    continue;
+                };
+                let use_attribute_sets = parse_name_list(child.attribute("use-attribute-sets"));
+                let mut attrs = Vec::new();
+                for attr_node in child.children().filter(Node::is_element) {
+                    if attr_node.tag_name().namespace() == Some(XSLT_NS)
+                        && attr_node.tag_name().name() == "attribute"
+                        && let Some(instr) = compile_node(attr_node, &exclude_prefixes, sheet)?
+                    {
+                        attrs.push(instr);
+                    }
+                }
+                sheet
+                    .attribute_sets
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(AttributeSetDef {
+                        use_attribute_sets,
+                        attrs,
+                    });
+            }
+            "namespace-alias" => {}
             other => {
                 sheet
                     .warnings
@@ -618,6 +714,7 @@ fn compile_node(
                 exclude_prefixes,
             )?))),
             "copy" => Ok(Some(Instr::Copy {
+                use_attribute_sets: parse_name_list(node.attribute("use-attribute-sets")),
                 body: compile_children(node, exclude_prefixes, sheet)?,
             })),
             "copy-of" => {
@@ -635,6 +732,7 @@ fn compile_node(
                     .ok_or_else(|| GovXmlError::Xslt("xsl:element missing 'name'".into()))?;
                 Ok(Some(Instr::Element {
                     name: compile_avt(name, &ns_map)?,
+                    use_attribute_sets: parse_name_list(node.attribute("use-attribute-sets")),
                     children: compile_children(node, exclude_prefixes, sheet)?,
                 }))
             }
@@ -676,6 +774,7 @@ fn compile_node(
 
     // Literal result element
     let tag = node.tag_name().name().to_owned();
+    let use_attribute_sets = parse_name_list(node.attribute((XSLT_NS, "use-attribute-sets")));
     let mut attrs = Vec::new();
     for attr in node.attributes() {
         if attr.namespace() == Some(XSLT_NS) || attr.namespace() == Some(XMLNS_PREFIX) {
@@ -696,9 +795,15 @@ fn compile_node(
     let children = compile_children(node, exclude_prefixes, sheet)?;
     Ok(Some(Instr::LiteralElem {
         tag,
+        use_attribute_sets,
         attrs,
         children,
     }))
+}
+
+fn parse_name_list(raw: Option<&str>) -> Vec<String> {
+    raw.map(|s| s.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default()
 }
 
 fn compile_sort(node: Node<'_, '_>) -> Result<SortSpec, GovXmlError> {
@@ -856,6 +961,7 @@ fn build_keys<'a, 'i>(
                 namespaces: &key_def.namespaces,
                 decimal_formats: &sheet.decimal_formats,
                 keys: &empty_keys,
+                space_rules: &sheet.space_rules,
                 steps: &mut steps,
                 max_steps,
             };
@@ -920,6 +1026,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
             namespaces,
             decimal_formats: &self.sheet.decimal_formats,
             keys: &self.keys,
+            space_rules: &self.sheet.space_rules,
             steps: &mut self.steps,
             max_steps: self.options.max_steps,
         };
@@ -1009,6 +1116,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         global_vars: &BTreeMap<String, XVal<'a, 'i>>,
         params: &BTreeMap<String, XVal<'a, 'i>>,
         out: &mut Vec<OutNode>,
+        elem_attrs: &mut Vec<(String, String)>,
         depth: usize,
     ) -> Result<(), GovXmlError> {
         self.tick()?;
@@ -1035,6 +1143,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     namespaces: &tpl.namespaces,
                     decimal_formats: &self.sheet.decimal_formats,
                     keys: &self.keys,
+                    space_rules: &self.sheet.space_rules,
                     steps: &mut self.steps,
                     max_steps: self.options.max_steps,
                 };
@@ -1074,7 +1183,6 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 )?;
                 local_vars.insert(p.name.clone(), val);
             }
-            let mut dummy_attrs = Vec::new();
             return self.exec_body(
                 &tpl.body,
                 node,
@@ -1083,7 +1191,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 last,
                 &local_vars,
                 out,
-                &mut dummy_attrs,
+                elem_attrs,
                 depth + 1,
             );
         }
@@ -1103,9 +1211,14 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 });
             }
             XNode::Node(n) if n.is_root() || n.is_element() => {
-                let children: Vec<XNode<'a, 'i>> = n.children().map(XNode::Node).collect();
+                let children: Vec<XNode<'a, 'i>> = n
+                    .children()
+                    .filter(|c| !should_strip_whitespace_text(*c, &self.sheet.space_rules))
+                    .map(XNode::Node)
+                    .collect();
                 let total = children.len();
                 for (i, child) in children.into_iter().enumerate() {
+                    let mut child_attrs = Vec::new();
                     self.apply_templates_to_node(
                         child,
                         i + 1,
@@ -1114,6 +1227,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         global_vars,
                         &BTreeMap::new(),
                         out,
+                        &mut child_attrs,
                         depth + 1,
                     )?;
                 }
@@ -1269,15 +1383,29 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 }
                 Instr::LiteralElem {
                     tag,
+                    use_attribute_sets,
                     attrs,
                     children,
                 } => {
                     let mut rendered_attrs = Vec::with_capacity(attrs.len());
+                    if !use_attribute_sets.is_empty() {
+                        let mut seen = BTreeSet::new();
+                        self.apply_attribute_sets(
+                            use_attribute_sets,
+                            node,
+                            current_node,
+                            position,
+                            last,
+                            &local_vars,
+                            &mut rendered_attrs,
+                            &mut seen,
+                            depth + 1,
+                        )?;
+                    }
                     for (k, avt) in attrs {
-                        rendered_attrs.push((
-                            k.clone(),
-                            self.eval_avt(avt, node, current_node, position, last, &local_vars)?,
-                        ));
+                        let val =
+                            self.eval_avt(avt, node, current_node, position, last, &local_vars)?;
+                        upsert_attr(&mut rendered_attrs, k.clone(), val);
                     }
                     let mut rendered_children = Vec::new();
                     self.exec_body(
@@ -1297,10 +1425,28 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         children: rendered_children,
                     });
                 }
-                Instr::Element { name, children } => {
+                Instr::Element {
+                    name,
+                    use_attribute_sets,
+                    children,
+                } => {
                     let tag =
                         self.eval_avt(name, node, current_node, position, last, &local_vars)?;
                     let mut rendered_attrs = Vec::new();
+                    if !use_attribute_sets.is_empty() {
+                        let mut seen = BTreeSet::new();
+                        self.apply_attribute_sets(
+                            use_attribute_sets,
+                            node,
+                            current_node,
+                            position,
+                            last,
+                            &local_vars,
+                            &mut rendered_attrs,
+                            &mut seen,
+                            depth + 1,
+                        )?;
+                    }
                     let mut rendered_children = Vec::new();
                     self.exec_body(
                         children,
@@ -1336,13 +1482,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         depth + 1,
                     )?;
                     let val = nodes_plain_text(&temp);
-                    if let Some((_, existing)) =
-                        elem_attrs.iter_mut().find(|(k, _)| k == &attr_name)
-                    {
-                        *existing = val;
-                    } else {
-                        elem_attrs.push((attr_name, val));
-                    }
+                    upsert_attr(elem_attrs, attr_name, val);
                 }
                 Instr::Comment { body } => {
                     let mut temp = Vec::new();
@@ -1512,7 +1652,13 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             _ => Vec::new(),
                         },
                         None => match node {
-                            XNode::Node(n) => n.children().map(XNode::Node).collect(),
+                            XNode::Node(n) => n
+                                .children()
+                                .filter(|c| {
+                                    !should_strip_whitespace_text(*c, &self.sheet.space_rules)
+                                })
+                                .map(XNode::Node)
+                                .collect(),
                             XNode::Attr { .. } => Vec::new(),
                         },
                     };
@@ -1527,6 +1673,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             &local_vars,
                             &params,
                             out,
+                            elem_attrs,
                             depth + 1,
                         )?;
                     }
@@ -1577,7 +1724,10 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         depth + 1,
                     )?;
                 }
-                Instr::Copy { body } => match node {
+                Instr::Copy {
+                    use_attribute_sets,
+                    body,
+                } => match node {
                     XNode::Attr { owner, index } => {
                         if let Some(a) = owner.attributes().nth(index) {
                             elem_attrs.push((a.name().to_owned(), a.value().to_owned()));
@@ -1592,6 +1742,20 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     }
                     XNode::Node(n) if n.is_element() => {
                         let mut rendered_attrs = Vec::new();
+                        if !use_attribute_sets.is_empty() {
+                            let mut seen = BTreeSet::new();
+                            self.apply_attribute_sets(
+                                use_attribute_sets,
+                                node,
+                                current_node,
+                                position,
+                                last,
+                                &local_vars,
+                                &mut rendered_attrs,
+                                &mut seen,
+                                depth + 1,
+                            )?;
+                        }
                         let mut rendered_children = Vec::new();
                         self.exec_body(
                             body,
@@ -1634,7 +1798,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     )? {
                         XVal::NodeSet(ns) => {
                             for item in ns {
-                                copy_xnode(item, out, elem_attrs);
+                                copy_xnode(item, &self.sheet.space_rules, out, elem_attrs);
                             }
                         }
                         other => out.push(OutNode::Text {
@@ -1656,6 +1820,65 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     });
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_attribute_sets(
+        &mut self,
+        names: &[String],
+        node: XNode<'a, 'i>,
+        current_node: XNode<'a, 'i>,
+        position: usize,
+        last: usize,
+        vars: &BTreeMap<String, XVal<'a, 'i>>,
+        elem_attrs: &mut Vec<(String, String)>,
+        visiting: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<(), GovXmlError> {
+        if depth > self.options.max_depth {
+            return Err(GovXmlError::Xslt(format!(
+                "XSLT attribute-set depth exceeded ({})",
+                self.options.max_depth
+            )));
+        }
+        for name in names {
+            if !visiting.insert(name.clone()) {
+                return Err(GovXmlError::Xslt(format!(
+                    "cyclic xsl:attribute-set reference: '{name}'"
+                )));
+            }
+            if let Some(defs) = self.sheet.attribute_sets.get(name) {
+                for def in defs {
+                    if !def.use_attribute_sets.is_empty() {
+                        self.apply_attribute_sets(
+                            &def.use_attribute_sets,
+                            node,
+                            current_node,
+                            position,
+                            last,
+                            vars,
+                            elem_attrs,
+                            visiting,
+                            depth + 1,
+                        )?;
+                    }
+                    let mut dummy = Vec::new();
+                    self.exec_body(
+                        &def.attrs,
+                        node,
+                        current_node,
+                        position,
+                        last,
+                        vars,
+                        &mut dummy,
+                        elem_attrs,
+                        depth + 1,
+                    )?;
+                }
+            }
+            visiting.remove(name);
         }
         Ok(())
     }
@@ -1684,6 +1907,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     namespaces,
                     decimal_formats: &rt.sheet.decimal_formats,
                     keys: &rt.keys,
+                    space_rules: &rt.sheet.space_rules,
                     steps: &mut rt.steps,
                     max_steps: rt.options.max_steps,
                 };
@@ -1711,7 +1935,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         }
 
         let mut n = 1usize;
-        for sib in target.prev_siblings() {
+        for sib in target.prev_siblings().skip(1) {
             if matches(sib, self) {
                 n += 1;
             }
@@ -1720,7 +1944,20 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
     }
 }
 
-fn copy_xnode(node: XNode<'_, '_>, out: &mut Vec<OutNode>, elem_attrs: &mut Vec<(String, String)>) {
+fn upsert_attr(attrs: &mut Vec<(String, String)>, name: String, value: String) {
+    if let Some((_, existing)) = attrs.iter_mut().find(|(k, _)| k == &name) {
+        *existing = value;
+    } else {
+        attrs.push((name, value));
+    }
+}
+
+fn copy_xnode(
+    node: XNode<'_, '_>,
+    space_rules: &[SpaceRule],
+    out: &mut Vec<OutNode>,
+    elem_attrs: &mut Vec<(String, String)>,
+) {
     match node {
         XNode::Attr { owner, index } => {
             if let Some(a) = owner.attributes().nth(index) {
@@ -1742,7 +1979,9 @@ fn copy_xnode(node: XNode<'_, '_>, out: &mut Vec<OutNode>, elem_attrs: &mut Vec<
             let mut children = Vec::new();
             let mut dummy = Vec::new();
             for c in n.children() {
-                copy_xnode(XNode::Node(c), &mut children, &mut dummy);
+                if !should_strip_whitespace_text(c, space_rules) {
+                    copy_xnode(XNode::Node(c), space_rules, &mut children, &mut dummy);
+                }
             }
             out.push(OutNode::Element {
                 tag: n.tag_name().name().to_owned(),

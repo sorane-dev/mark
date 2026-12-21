@@ -153,7 +153,12 @@ pub fn render_official_package(
 
         match resolved_xsl {
             Some((xsl_path, xsl_text)) => {
-                match engine.transform(&xml_text, &xsl_text, Some(&resolver), xslt_opts) {
+                let xsl_dir = xsl_path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+                let scoped = ScopedResolver {
+                    base_dir: xsl_dir,
+                    inner: &resolver,
+                };
+                match engine.transform(&xml_text, &xsl_text, Some(&scoped), xslt_opts) {
                     Ok(xslt_out) => {
                         let sanitized_html =
                             sanitize_form_html(&xslt_out.content, &per_doc_sandbox);
@@ -213,4 +218,26 @@ pub fn render_official_package(
         package_entries,
         diagnostics: pkg_diags,
     })
+}
+
+#[cfg(feature = "zip")]
+struct ScopedResolver<'a> {
+    base_dir: &'a str,
+    inner: &'a MemoryResourceResolver,
+}
+
+#[cfg(feature = "zip")]
+impl ResourceResolver for ScopedResolver<'_> {
+    fn resolve_utf8(&self, rel_path: &str) -> Result<Option<String>, GovXmlError> {
+        if let Ok(scoped) = normalize_rel_path(self.base_dir, rel_path)
+            && let Some((_, content)) = self.inner.get_exact_or_basename(&scoped)
+        {
+            return Ok(Some(content.to_owned()));
+        }
+        let norm = normalize_rel_path("", rel_path)?;
+        Ok(self
+            .inner
+            .get_exact_or_basename(&norm)
+            .map(|(_, content)| content.to_owned()))
+    }
 }

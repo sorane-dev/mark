@@ -223,3 +223,46 @@ for (const method of ["addFont(", "addNamedFont("]) {
     `typeset wasm/loader.d.mts declares ${method}`,
   );
 }
+
+// @sorane/gov-xml WASM package contract
+const govXmlBuildScript = readFileSync(resolve(root, "crates/sorane-gov-xml/wasm/build.sh"), "utf8");
+assert.ok(
+  govXmlBuildScript.includes('"name": "@sorane/gov-xml"'),
+  "gov-xml wasm/build.sh declares @sorane/gov-xml",
+);
+assert.ok(
+  govXmlBuildScript.includes('"license": "MIT OR Apache-2.0"'),
+  "gov-xml wasm/build.sh declares MIT OR Apache-2.0 license",
+);
+assert.ok(
+  govXmlBuildScript.includes("./full/*") && govXmlBuildScript.includes("./compact/*"),
+  "gov-xml wasm/build.sh exports ./full/* and ./compact/*",
+);
+for (const file of ["README.md", "LICENSE-APACHE", "LICENSE-MIT"]) {
+  assert.ok(
+    govXmlBuildScript.includes(file),
+    `gov-xml wasm/build.sh bundles ${file}`,
+  );
+}
+
+const govXmlLoaderSource = readFileSync(resolve(root, "crates/sorane-gov-xml/wasm/loader.mjs"), "utf8");
+const govXmlLoaderTypes = readFileSync(resolve(root, "crates/sorane-gov-xml/wasm/loader.d.mts"), "utf8");
+for (const fn of [
+  "initGovXml",
+  "inspectXmlJson",
+  "inspectXmlMarkdown",
+  "inspectXmlHtml",
+  "inspectXmlSvg",
+  "renderXmlWithXslJson",
+  "renderPackageJson",
+]) {
+  assert.ok(
+    govXmlLoaderSource.includes(`export async function ${fn}(`),
+    `gov-xml wasm/loader.mjs exports ${fn}`,
+  );
+  assert.ok(
+    govXmlLoaderTypes.includes(`export function ${fn}(`),
+    `gov-xml wasm/loader.d.mts declares ${fn}`,
+  );
+}
+

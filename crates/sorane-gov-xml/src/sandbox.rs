@@ -190,10 +190,12 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
                 });
             if declares_charset {
                 if options.inject_utf8_meta {
-                    // Replace legacy Shift_JIS content-type meta with UTF-8 so browsers decode properly.
-                    out.push_str(r#"<meta charset="UTF-8">"#);
+                    // Replace legacy Shift_JIS content-type meta with a single UTF-8 meta tag.
+                    if !meta_injected {
+                        out.push_str(r#"<meta charset="UTF-8">"#);
+                        meta_injected = true;
+                    }
                     has_charset_meta = true;
-                    meta_injected = true;
                     i = gt + 1;
                     continue;
                 }
@@ -225,7 +227,19 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
     }
 
     if options.inject_utf8_meta && !has_charset_meta {
-        out.insert_str(0, r#"<meta charset="UTF-8">"#);
+        if has_doctype
+            && out.len() >= 9
+            && out[..9].eq_ignore_ascii_case("<!doctype")
+            && let Some(gt) = find_tag_end(out.as_bytes(), 9)
+        {
+            let mut insert_at = gt + 1;
+            if out.as_bytes().get(insert_at) == Some(&b'\n') {
+                insert_at += 1;
+            }
+            out.insert_str(insert_at, r#"<meta charset="UTF-8">"#);
+        } else {
+            out.insert_str(0, r#"<meta charset="UTF-8">"#);
+        }
     }
 
     let quirks_mode = if !options.preserve_quirks_mode && !has_doctype {
@@ -466,7 +480,12 @@ fn is_allowed_data_image(compact_lower: &str, options: &SandboxOptions) -> bool 
 fn sanitize_style_block(css: &str, options: &SandboxOptions) -> String {
     let mut cleaned = String::with_capacity(css.len());
     for line in css.lines() {
-        let trimmed = line.trim_start().to_ascii_lowercase();
+        let trimmed_raw = line.trim_start();
+        let trimmed = trimmed_raw
+            .strip_prefix("<!--")
+            .unwrap_or(trimmed_raw)
+            .trim_start()
+            .to_ascii_lowercase();
         if trimmed.starts_with("@import") {
             continue;
         }

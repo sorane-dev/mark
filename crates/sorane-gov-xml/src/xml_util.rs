@@ -273,37 +273,109 @@ pub(crate) fn parse_xml_stripped(xml: &str, max_nodes: u32) -> Result<Document<'
     .map_err(|e| GovXmlError::XmlParse(e.to_string()))
 }
 
-/// Extract the `href` target of the first `<?xml-stylesheet ...?>` processing instruction.
+/// Extract the `href` target of the first non-alternate XSL `<?xml-stylesheet ...?>`
+/// processing instruction in the XML prolog.
+///
+/// Scanning stops at the first element start tag so body content, CDATA, and comments are
+/// ignored. Fragment references (`#...`), protocol-relative URLs (`//...`), and external URI
+/// schemes (e.g., `http:`, `https:`, `file:`, `javascript:`) are rejected.
 pub fn extract_stylesheet_href(xml: &str) -> Option<String> {
-    let mut rest = xml;
-    while let Some(pi_start) = rest.find("<?xml-stylesheet") {
-        let after = &rest[pi_start + "<?xml-stylesheet".len()..];
-        if !after
-            .as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_whitespace())
-        {
-            rest = after;
+    let xml = xml.strip_prefix('\u{FEFF}').unwrap_or(xml);
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'<' {
+            return None;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            let end = bytes[i + 4..].windows(3).position(|w| w == b"-->")?;
+            i += 4 + end + 3;
             continue;
         }
-        let pi_end = after.find("?>")?;
-        let body = &after[..pi_end];
-        let is_xsl = match parse_pseudo_attr(body, "type") {
-            Some(t) => {
-                let l = t.to_ascii_lowercase();
-                l.contains("xsl") || l.contains("xslt")
-            }
-            None => true,
-        };
-        if is_xsl
-            && let Some(href) = parse_pseudo_attr(body, "href")
-            && !href.is_empty()
+        if bytes[i..].starts_with(b"<!DOCTYPE")
+            && bytes.get(i + 9).is_some_and(|b| b.is_ascii_whitespace())
         {
-            return Some(href);
+            let mut j = i + 9;
+            let mut quote: Option<u8> = None;
+            let mut bracket_depth = 0usize;
+            while j < bytes.len() {
+                let b = bytes[j];
+                match quote {
+                    Some(q) if b == q => quote = None,
+                    Some(_) => {}
+                    None => match b {
+                        b'"' | b'\'' => quote = Some(b),
+                        b'[' => bracket_depth += 1,
+                        b']' => bracket_depth = bracket_depth.saturating_sub(1),
+                        b'>' if bracket_depth == 0 => {
+                            j += 1;
+                            break;
+                        }
+                        _ => {}
+                    },
+                }
+                j += 1;
+            }
+            if j == bytes.len() && bytes.last() != Some(&b'>') {
+                return None;
+            }
+            i = j;
+            continue;
         }
-        rest = &after[pi_end + 2..];
+        if bytes[i..].starts_with(b"<?") {
+            let end_rel = bytes[i + 2..].windows(2).position(|w| w == b"?>")?;
+            let pi_content = &xml[i + 2..i + 2 + end_rel];
+            if let Some(after) = pi_content.strip_prefix("xml-stylesheet")
+                && after
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_whitespace())
+            {
+                let is_alternate = parse_pseudo_attr(after, "alternate")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+                let is_xsl = match parse_pseudo_attr(after, "type") {
+                    Some(t) => {
+                        let l = t.to_ascii_lowercase();
+                        l.contains("xsl") || l.contains("xslt")
+                    }
+                    None => true,
+                };
+                if !is_alternate
+                    && is_xsl
+                    && let Some(href) = parse_pseudo_attr(after, "href")
+                    && is_safe_relative_stylesheet_href(&href)
+                {
+                    return Some(href);
+                }
+            }
+            i += 2 + end_rel + 2;
+            continue;
+        }
+        // Any other `<` starts the root element or unexpected markup; stop scanning prolog.
+        return None;
     }
     None
+}
+
+fn is_safe_relative_stylesheet_href(href: &str) -> bool {
+    let trimmed = href.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+        return false;
+    }
+    if let Some((scheme, _)) = trimmed.split_once(':')
+        && let Some(&first) = scheme.as_bytes().first()
+        && first.is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return false;
+    }
+    true
 }
 
 /// Inspect `<Signature>` elements for XMLDSig / XAdES metadata without cryptographic verification.
