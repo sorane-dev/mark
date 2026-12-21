@@ -1711,6 +1711,7 @@ pub(crate) fn standalone_html_parts(
         String::new()
     };
     if standalone.print_styles {
+        print_css.push_str(include_str!("../assets/sorane-mark-stix-print.css"));
         let section_css = build_section_paged_media_css(html);
         if !section_css.is_empty() {
             print_css.push_str(&section_css);

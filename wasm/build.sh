@@ -29,7 +29,8 @@ cp "$crate/assets/themes/light.yaml" "$crate/assets/themes/dark.yaml" \
 cp "$crate/wasm/loader.mjs" "$crate/wasm/loader.d.mts" \
   "$crate/wasm/element.mjs" "$crate/wasm/element.d.mts" \
   "$crate/wasm/README.md" \
-  "$crate/assets/sorane-mark.css" "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
+  "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
+cat "$crate/assets/sorane-mark.css" "$crate/assets/sorane-mark-stix-print.css" > "$scratch/sorane-mark.css"
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$crate/Cargo.toml" | head -n 1)
 cat > "$scratch/package.json" <<EOF
 {
