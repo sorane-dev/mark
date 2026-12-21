@@ -44,7 +44,88 @@ struct VerticalStyleCtx {
     letter_spacing_pt: f32,
 }
 
+impl VerticalStyleCtx {
+    fn push_text(
+        &self,
+        text: &str,
+        b: &LayoutBox,
+        fs: f32,
+        color: ColorRgba,
+        out: &mut Vec<VerticalInlineItem>,
+    ) {
+        let mut emit = |slice: &str, combined: bool| {
+            if slice.is_empty() {
+                return;
+            }
+            out.push(if combined {
+                VerticalInlineItem::StyledTateChuYoko {
+                    text: slice.into(),
+                    font_size_pt: fs,
+                    bold: self.bold,
+                    mono: self.mono,
+                    font_family: self.font_family.clone(),
+                    color,
+                    emphasis: self.emphasis,
+                    href: self.href.clone(),
+                    underline: self.underline,
+                    line_through: self.line_through,
+                    inline_bg: self.inline_bg,
+                }
+            } else {
+                VerticalInlineItem::Text {
+                    text: slice.into(),
+                    font_size_pt: fs,
+                    bold: self.bold,
+                    mono: self.mono,
+                    font_family: self.font_family.clone(),
+                    color,
+                    orientation: b.style.text_orientation,
+                    emphasis: self.emphasis,
+                    href: self.href.clone(),
+                    footnote_call: None,
+                    underline: self.underline,
+                    line_through: self.line_through,
+                    inline_bg: self.inline_bg,
+                    letter_spacing_pt: self.letter_spacing_pt,
+                }
+            });
+        };
+        let mode = b.style.text_combine_upright;
+        let TextCombineUpright::Digits(limit) = mode else {
+            emit(text, mode == TextCombineUpright::All);
+            return;
+        };
+        // Examine whole graphemes so a keycap or variation selector stays with its base.
+        // A longer number is never split into shorter upright pieces.
+        let mut plain = 0;
+        let mut digits = 0;
+        let mut start = 0;
+        for end in icu_segmenter::GraphemeClusterSegmenter::new()
+            .segment_str(text)
+            .skip(1)
+            .chain(std::iter::once(text.len()))
+        {
+            if end - start != 1 || !text.as_bytes()[start].is_ascii_digit() {
+                if (1..=usize::from(limit)).contains(&(start - digits)) {
+                    emit(&text[plain..digits], false);
+                    emit(&text[digits..start], true);
+                    plain = start;
+                }
+                digits = end;
+            }
+            start = end;
+        }
+        emit(&text[plain..], false);
+    }
+}
+
 impl Paginator<'_> {
+    // has_content also includes earlier bands on this page.
+    fn vertical_band_started(&self) -> bool {
+        self.current.cursor_x + 0.001
+            < self.current.master.size.width_pt - self.current.master.margin_pt.right
+    }
+
     pub(super) fn advance_vertical_column(&mut self) {
         if self.current.grid.index + 1 >= self.current.band_geometry().0 {
             self.start_new_page(self.current.page_name.clone(), false);
@@ -261,26 +342,18 @@ impl Paginator<'_> {
             3 => 12.0,
             _ => 10.5,
         };
-        let item = VerticalInlineItem::Text {
-            text: display_title.clone(),
-            font_size_pt: fs,
+        let mut items = Vec::new();
+        VerticalStyleCtx {
             bold: true,
-            mono: false,
             font_family: b.style.font_family.clone(),
-            color: ColorRgba::BLACK,
-            orientation: b.style.text_orientation,
-            emphasis: None,
-            href: None,
-            footnote_call: None,
-            underline: false,
-            line_through: false,
-            inline_bg: None,
             letter_spacing_pt: b.style.letter_spacing_pt,
-        };
+            ..Default::default()
+        }
+        .push_text(&display_title, b, fs, ColorRgba::BLACK, &mut items);
         let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
         let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.65);
         let lines = layout_vertical_items_with_indent(
-            &[item],
+            &items,
             max_h,
             b.style.line_break,
             b.style.hanging_punctuation,
@@ -389,17 +462,40 @@ impl Paginator<'_> {
             },
             self.fonts,
         );
-        let Some(first) = lines.first() else {
-            return;
-        };
-        if self.current.has_content
-            && self.current.grid_pitch(first.line_pitch_pt)
-                > self.current.remaining_block_w() + 0.001
-        {
-            self.advance_vertical_column();
+        let mut rest = lines.as_slice();
+        let orphans = usize::from(b.style.orphans.max(1));
+        let widows = usize::from(b.style.widows.max(1));
+        while !rest.is_empty() {
+            let mut space = self.current.remaining_block_w() + 0.001;
+            let fit = rest
+                .iter()
+                .take_while(|line| {
+                    space -= self.current.grid_pitch(line.line_pitch_pt);
+                    space >= 0.
+                })
+                .count();
+            let mut take = fit;
+            if fit < rest.len() {
+                let balanced = fit.min(rest.len().saturating_sub(widows));
+                if balanced >= orphans {
+                    take = balanced;
+                } else if self.vertical_band_started() {
+                    self.advance_vertical_column();
+                    continue;
+                } else {
+                    // An empty band cannot satisfy both minima. Always make progress.
+                    take = fit.max(1);
+                }
+            }
+            if rest.len() == lines.len() {
+                self.update_anchor(b);
+            }
+            self.emit_vertical_lines_paginated(&rest[..take], &tag, eff_top_indent);
+            rest = &rest[take..];
+            if !rest.is_empty() {
+                self.advance_vertical_column();
+            }
         }
-        self.update_anchor(b);
-        self.emit_vertical_lines_paginated(&lines, &tag, eff_top_indent);
         if self.current.grid.lines.is_none() {
             self.current.cursor_x -= 6.0;
         }
@@ -524,43 +620,19 @@ impl Paginator<'_> {
                 && let ContentValue::Items(ref items) = *content
             {
                 let text = self.eval_content_items_text(&b, items, None);
-                if !text.is_empty() {
-                    out.push(VerticalInlineItem::Text {
-                        text,
-                        font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
-                        bold: next_ctx.bold,
-                        mono: next_ctx.mono,
-                        font_family: b
-                            .style
-                            .font_family
-                            .clone()
-                            .or_else(|| next_ctx.font_family.clone()),
-                        color,
-                        orientation: b.style.text_orientation,
-                        emphasis: next_ctx.emphasis,
-                        href: next_ctx.href.clone(),
-                        footnote_call: None,
-                        underline: next_ctx.underline,
-                        line_through: next_ctx.line_through,
-                        inline_bg: next_ctx.inline_bg,
-                        letter_spacing_pt: next_ctx.letter_spacing_pt,
-                    });
-                }
+                next_ctx.push_text(&text, &b, b.style.font_size_pt.clamp(6.0, 36.0), color, out);
             }
             return;
         }
         if b.style.text_combine_upright == TextCombineUpright::All {
-            let t = collect_plain_text(self.tree, box_id);
-            if !t.trim().is_empty() {
-                out.push(VerticalInlineItem::TateChuYoko {
-                    text: t,
-                    font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
-                    bold: next_bold,
-                    color,
-                    emphasis: cur_emph,
-                    href: next_href,
-                });
-            }
+            let text = collect_plain_text(self.tree, box_id);
+            next_ctx.push_text(
+                text.trim(),
+                &b,
+                b.style.font_size_pt.clamp(6.0, 36.0),
+                color,
+                out,
+            );
             return;
         }
         if matches!(b.kind, BoxKind::Ruby) {
@@ -588,28 +660,7 @@ impl Paginator<'_> {
             return;
         }
         if let BoxKind::Text(ref t) = b.kind {
-            if !t.is_empty() {
-                out.push(VerticalInlineItem::Text {
-                    text: t.clone(),
-                    font_size_pt: b.style.font_size_pt.clamp(6.0, 36.0),
-                    bold: next_ctx.bold,
-                    mono: next_ctx.mono,
-                    font_family: b
-                        .style
-                        .font_family
-                        .clone()
-                        .or_else(|| next_ctx.font_family.clone()),
-                    color,
-                    orientation: b.style.text_orientation,
-                    emphasis: next_ctx.emphasis,
-                    href: next_ctx.href.clone(),
-                    footnote_call: None,
-                    underline: next_ctx.underline,
-                    line_through: next_ctx.line_through,
-                    inline_bg: next_ctx.inline_bg,
-                    letter_spacing_pt: next_ctx.letter_spacing_pt,
-                });
-            }
+            next_ctx.push_text(t, &b, b.style.font_size_pt.clamp(6.0, 36.0), color, out);
             return;
         }
         for &cid in &b.children {
@@ -632,7 +683,10 @@ impl Paginator<'_> {
             } else {
                 self.current.grid_pitch(line.line_pitch_pt)
             };
-            if pitch > self.current.remaining_block_w() + 0.001 && self.current.has_content {
+            if pitch > self.current.remaining_block_w() + 0.001
+                && self.current.has_content
+                && self.vertical_band_started()
+            {
                 self.advance_vertical_column();
             }
             if !line.footnote_calls.is_empty() {
@@ -661,7 +715,13 @@ impl Paginator<'_> {
             for run in &line.runs {
                 let rx = col_center_x + run.cross_offset_pt;
                 let ry = top_y + run.inline_offset_pt;
-                let fs = run.font_size_pt;
+                let fs = run.combined_em_pt.unwrap_or(run.font_size_pt);
+                let advance = run.combined_em_pt.unwrap_or(run.advance_pt);
+                let top = if run.combined_em_pt.is_some() {
+                    ry - crate::vertical::combined_baseline(fs, run.font_size_pt)
+                } else {
+                    ry
+                };
                 if let Some(bg) = run.inline_bg
                     && run.advance_pt > 0.0
                 {
@@ -670,9 +730,9 @@ impl Paginator<'_> {
                         item: DrawItem::Rect {
                             rect: RectPt {
                                 x: col_center_x - fs * 0.54,
-                                y: ry - 0.8,
+                                y: top - 0.8,
                                 w: fs * 1.08,
-                                h: run.advance_pt + 1.6,
+                                h: advance + 1.6,
                             },
                             fill: Some(PaintColor::Rgba(bg)),
                             stroke: None,
@@ -685,7 +745,7 @@ impl Paginator<'_> {
                         x: rx,
                         baseline_y: ry,
                         font_id: run.font_id,
-                        font_size_pt: fs,
+                        font_size_pt: run.font_size_pt,
                         color: PaintColor::Rgba(run.color),
                         text: run.text.clone(),
                         glyphs: run.glyphs.clone(),
@@ -703,9 +763,9 @@ impl Paginator<'_> {
                             tag: SemanticTag::Artifact,
                             item: DrawItem::Line {
                                 x1: lx,
-                                y1: ry,
+                                y1: top,
                                 x2: lx,
-                                y2: ry + run.advance_pt,
+                                y2: top + advance,
                                 color: PaintColor::Rgba(run.color),
                                 width_pt: stroke_w,
                             },
@@ -716,9 +776,9 @@ impl Paginator<'_> {
                             tag: SemanticTag::Artifact,
                             item: DrawItem::Line {
                                 x1: col_center_x,
-                                y1: ry,
+                                y1: top,
                                 x2: col_center_x,
-                                y2: ry + run.advance_pt,
+                                y2: top + advance,
                                 color: PaintColor::Rgba(run.color),
                                 width_pt: stroke_w,
                             },

@@ -519,9 +519,16 @@ fn apply_property(
             };
         }
         "text-combine-upright" => {
-            style.text_combine_upright = match trimmed.to_ascii_lowercase().as_str() {
-                "all" => TextCombineUpright::All,
-                _ => TextCombineUpright::None,
+            let lower = trimmed.to_ascii_lowercase();
+            let mut parts = lower.split_ascii_whitespace();
+            style.text_combine_upright = match (parts.next(), parts.next(), parts.next()) {
+                (Some("all"), None, None) => TextCombineUpright::All,
+                (Some("none"), None, None) => TextCombineUpright::None,
+                (Some("digits"), limit, None) => match limit.unwrap_or("2").parse::<u8>() {
+                    Ok(n @ 2..=4) => TextCombineUpright::Digits(n),
+                    _ => style.text_combine_upright,
+                },
+                _ => style.text_combine_upright,
             };
         }
         "text-emphasis" | "-webkit-text-emphasis" => {
