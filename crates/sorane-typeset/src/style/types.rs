@@ -50,6 +50,8 @@ pub enum TextCombineUpright {
     None,
     /// Combine entire inline box upright (`all`).
     All,
+    /// Combine maximal ASCII digit sequences up to the specified length.
+    Digits(u8),
 }
 
 /// Line breaking strictness for Japanese kinsoku shori.

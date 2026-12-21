@@ -86,7 +86,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 #### タイポグラフィ・日本語組版・縦書き（Phase 2, 4）
 
 - 基本文字組: `font`, `font-family`, `font-size`, `font-weight`, `font-style`, `font-variant*`, `font-feature-settings`, `line-height`, `letter-spacing`, `word-spacing`, `text-align`, `text-align-last`, `text-indent`, `text-decoration*`, `text-transform`, `vertical-align`, `white-space`, `word-break`, `overflow-wrap`, `hyphens`
-- 縦書き・横書き日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, 横書き2段ルビ・縦書きルビ（`ruby-position: over | under`, `ruby-align: start | center | space-around | space-between`, `<rp>` 非表示, モノルビ対応）
+- 縦書き・横書き日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`, `digits` 既定2桁・上限指定2〜4桁）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, 横書き2段ルビ・縦書きルビ（`ruby-position: over | under`, `ruby-align: start | center | space-around | space-between`, `<rp>` 非表示, モノルビ対応）
 
 #### 段組み・色・印刷表現（Phase 2, 5）
 

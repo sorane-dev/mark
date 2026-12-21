@@ -68,6 +68,33 @@ pub enum VerticalInlineItem {
         /// Optional hyperlink target URL.
         href: Option<String>,
     },
+    /// Tate-chu-yoko with CSS font selection and inline decorations.
+    StyledTateChuYoko {
+        /// Short text combined horizontally upright.
+        text: String,
+        /// Base font size in points (`pt`).
+        font_size_pt: f32,
+        /// Bold weight preference.
+        bold: bool,
+        /// Foreground color.
+        color: ColorRgba,
+        /// Optional emphasis mark character.
+        emphasis: Option<char>,
+        /// Optional hyperlink target URL.
+        href: Option<String>,
+
+        /// CSS family list.
+        font_family: Option<String>,
+        /// Monospace preference.
+        mono: bool,
+        /// Right-side underline.
+        underline: bool,
+        /// Center strike.
+        line_through: bool,
+        /// Highlight fill.
+        inline_bg: Option<ColorRgba>,
+    },
+
     /// Atomic ruby annotation unit (`<ruby>base<rt>annotation</rt></ruby>`).
     Ruby {
         /// Base characters.
@@ -94,6 +121,9 @@ pub enum VerticalInlineItem {
 /// A positioned glyph run within a [`VerticalShapedLine`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VerticalPositionedRun {
+    /// Original square occupied by a combined run before glyph scaling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combined_em_pt: Option<f32>,
     /// Font face identifier inside [`FontBundle`].
     pub font_id: FontId,
     /// Effective font size in points (`pt`).
@@ -168,6 +198,9 @@ enum VAtomKind {
     TateChuYoko {
         text: String,
         font_id: FontId,
+        underline: bool,
+        line_through: bool,
+        inline_bg: Option<ColorRgba>,
         eff_font_size_pt: f32,
         base_font_size_pt: f32,
         color: ColorRgba,
@@ -459,12 +492,11 @@ fn is_ideographic_start(a: &VAtom) -> bool {
 
 fn is_nonspace_latin_atom(a: &VAtom) -> bool {
     matches!(a.kind, VAtomKind::Rotated { .. } if a.first_char != ' ')
-        || matches!(a.kind, VAtomKind::TateChuYoko { .. })
 }
 
 /// Compute JLREQ spacing adjustment between two adjacent vertical atoms:
 /// - negative compression between consecutive punctuation marks (約物詰め, JLREQ §3.1.4)
-/// - positive quarter-ish space between CJK ideographs and rotated Latin/TCY (和欧間アキ, JLREQ §3.2.2).
+/// - positive quarter-ish space between CJK ideographs and rotated Latin (和欧間アキ, JLREQ §3.2.2).
 fn atom_pair_adjustment_pt(prev: &VAtom, next: &VAtom) -> f32 {
     let base_fs = prev.font_size_pt.min(next.font_size_pt);
     if matches!(prev.kind, VAtomKind::Upright { .. })
@@ -522,6 +554,11 @@ fn shape_vertical_segmented(
     (runs, total_h)
 }
 
+/// Center the scaled horizontal face in the original vertical cell.
+pub(crate) fn combined_baseline(cell: f32, font_size: f32) -> f32 {
+    cell * 0.5 + font_size * 0.35
+}
+
 fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom> {
     let mut out = Vec::new();
     for item in items {
@@ -545,7 +582,33 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                 color,
                 emphasis,
                 href,
+            }
+            | VerticalInlineItem::StyledTateChuYoko {
+                text,
+                font_size_pt,
+                bold,
+                color,
+                emphasis,
+                href,
+                ..
             } => {
+                let (family, mono, underline, line_through, inline_bg) = match item {
+                    VerticalInlineItem::StyledTateChuYoko {
+                        font_family,
+                        mono,
+                        underline,
+                        line_through,
+                        inline_bg,
+                        ..
+                    } => (
+                        font_family.as_deref(),
+                        *mono,
+                        *underline,
+                        *line_through,
+                        *inline_bg,
+                    ),
+                    _ => (None, false, false, false, None),
+                };
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -553,14 +616,13 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                 let first_ch = trimmed.chars().next().unwrap_or('0');
                 let last_ch = trimmed.chars().last().unwrap_or('0');
                 let fid = fonts
-                    .select_font_for_char(first_ch, *bold, false)
+                    .select_font_for_char_family(first_ch, family, *bold, false, mono)
                     .unwrap_or(FontId(0));
                 let raw_shaped = fonts.shape_run(fid, trimmed, *font_size_pt);
-                let max_w = *font_size_pt * 1.08;
+                let max_w = *font_size_pt;
                 let (eff_fs, shaped) =
                     if raw_shaped.advance_pt > max_w && raw_shaped.advance_pt > 0.0 {
-                        let scaled = (*font_size_pt * (max_w / raw_shaped.advance_pt))
-                            .max(*font_size_pt * 0.42);
+                        let scaled = *font_size_pt * (max_w / raw_shaped.advance_pt);
                         (scaled, fonts.shape_run(fid, trimmed, scaled))
                     } else {
                         (*font_size_pt, raw_shaped)
@@ -570,6 +632,9 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                         text: trimmed.to_owned(),
                         font_id: fid,
                         eff_font_size_pt: eff_fs,
+                        underline,
+                        line_through,
+                        inline_bg,
                         base_font_size_pt: *font_size_pt,
                         color: *color,
                         glyphs: shaped.glyphs,
@@ -984,6 +1049,7 @@ fn finish_vertical_line(
                 };
                 let parent_run_idx = runs.len();
                 runs.push(VerticalPositionedRun {
+                    combined_em_pt: None,
                     font_id: *font_id,
                     font_size_pt: *font_size_pt,
                     color: *color,
@@ -1017,6 +1083,7 @@ fn finish_vertical_line(
                         let m_shaped = fonts.shape_run_vertical(m_fid, m_str, em_fs);
                         emph_anchors.push((runs.len(), parent_run_idx, glyph_idx));
                         runs.push(VerticalPositionedRun {
+                            combined_em_pt: None,
                             font_id: m_fid,
                             font_size_pt: em_fs,
                             color: *color,
@@ -1056,6 +1123,7 @@ fn finish_vertical_line(
                     footnote_calls.push(fc);
                 }
                 runs.push(VerticalPositionedRun {
+                    combined_em_pt: None,
                     font_id: *font_id,
                     font_size_pt: *font_size_pt,
                     color: *color,
@@ -1076,6 +1144,9 @@ fn finish_vertical_line(
                 text,
                 font_id,
                 eff_font_size_pt,
+                underline,
+                line_through,
+                inline_bg,
                 base_font_size_pt,
                 color,
                 glyphs,
@@ -1084,19 +1155,21 @@ fn finish_vertical_line(
                 href,
             } => {
                 runs.push(VerticalPositionedRun {
+                    combined_em_pt: Some(*base_font_size_pt),
                     font_id: *font_id,
                     font_size_pt: *eff_font_size_pt,
                     color: *color,
                     text: text.clone(),
                     glyphs: glyphs.clone(),
-                    inline_offset_pt: cursor_y + base_font_size_pt * 0.85,
+                    inline_offset_pt: cursor_y
+                        + combined_baseline(*base_font_size_pt, *eff_font_size_pt),
                     cross_offset_pt: -(horiz_advance_pt * 0.5),
                     advance_pt: *horiz_advance_pt,
                     rotation_deg: 0.0,
                     href: href.clone(),
-                    underline: false,
-                    line_through: false,
-                    inline_bg: None,
+                    underline: *underline,
+                    line_through: *line_through,
+                    inline_bg: *inline_bg,
                 });
                 if let Some(m_ch) = *emphasis {
                     let em_fs = (*base_font_size_pt * 0.5).max(5.0);
@@ -1108,6 +1181,7 @@ fn finish_vertical_line(
                     let m_str = resolved.encode_utf8(&mut m_buf);
                     let m_shaped = fonts.shape_run_vertical(m_fid, m_str, em_fs);
                     runs.push(VerticalPositionedRun {
+                        combined_em_pt: None,
                         font_id: m_fid,
                         font_size_pt: em_fs,
                         color: *color,
@@ -1194,6 +1268,7 @@ fn finish_vertical_line(
                         }
                     }
                     runs.push(VerticalPositionedRun {
+                        combined_em_pt: None,
                         font_id: *fid,
                         font_size_pt: *base_font_size_pt,
                         color: *color,
@@ -1253,6 +1328,7 @@ fn finish_vertical_line(
                         }
                     }
                     runs.push(VerticalPositionedRun {
+                        combined_em_pt: None,
                         font_id: *fid,
                         font_size_pt: ruby_fs,
                         color: *color,

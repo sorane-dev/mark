@@ -372,7 +372,7 @@ fn vertical_grid_advances_automatically_then_restarts_on_the_next_page() {
         r#"<style>@page{{size:240pt 360pt;margin:20pt}}
         html{{writing-mode:vertical-rl}}
         body{{font-size:10pt;line-height:1.4;column-count:2;column-gap:20pt;column-rule:1pt solid black;
-            --sorane-characters-per-line:8;--sorane-lines-per-column:10;}}
+            --sorane-characters-per-line:8;--sorane-lines-per-column:10;orphans:1;widows:1;}}
         </style><p>{}</p>"#,
         "字".repeat(168)
     );
@@ -446,4 +446,94 @@ fn markdown_page_grid_drives_vertical_composition() {
         .collect();
     assert_eq!(body.len(), 16, "{body:?}");
     assert!(body[10].0 > body[9].0 + 200.);
+}
+
+#[test]
+fn vertical_numbers_keep_their_slot_and_amendment_line() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let html = r#"<style>@page{size:300pt 500pt;margin:20pt}
+    html{writing-mode:vertical-rl}
+    body{font-size:12pt;text-combine-upright:digits}
+    .long{text-combine-upright:DIGITS 4}
+    .invalid{text-combine-upright:digits 5}
+    .off{text-combine-upright:none}
+    </style><p>第<u>12</u>条第3項第123号<span class="long">2026</span>年<span class="invalid">21</span>日<span class="off">25</span></p>"#;
+    let tree = paginate_document(&prepare_document(html, &[]), &fonts()).unwrap();
+    let items = &tree.pages[0].items;
+    let runs = items
+        .iter()
+        .filter_map(|it| match &it.item {
+            DrawItem::TextRun {
+                text,
+                rotation_deg,
+                baseline_y,
+                advance_pt,
+                ..
+            } => Some((text.as_str(), *rotation_deg, *baseline_y, *advance_pt)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        runs.iter().map(|r| r.0).collect::<String>(),
+        "第12条第3項第123号2026年21日25"
+    );
+    assert!((runs[2].2 - runs[0].2 - 24.).abs() < 0.01, "{runs:?}");
+    let numbers = runs
+        .iter()
+        .filter(|r| r.0.as_bytes()[0].is_ascii_digit())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        numbers.iter().map(|r| (r.0, r.1 == 0.)).collect::<Vec<_>>(),
+        [
+            ("12", true),
+            ("3", true),
+            ("123", false),
+            ("2026", true),
+            ("21", true),
+            ("25", false)
+        ]
+    );
+    assert!(numbers.iter().filter(|r| r.1 == 0.).all(|r| r.3 <= 12.01));
+    assert!(items.iter().any(|it|matches!(it.item,DrawItem::Line{y1,y2,..} if (y1-32.).abs()<0.01 && (y2-44.).abs()<0.01)));
+}
+
+#[test]
+fn vertical_paragraph_minima_apply_across_bands_and_pages() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let fonts = fonts();
+    let counts = |prefix: usize, lines: usize, css: &str| {
+        let html = format!(
+            r#"<style>@page{{size:240pt 360pt;margin:20pt}}
+        html{{writing-mode:vertical-rl}}
+        body{{font-size:10pt;column-count:2;column-gap:20pt;--sorane-characters-per-line:8;--sorane-lines-per-column:10;{css}}}
+        </style>{}<p>{}</p>"#,
+            "<p>前</p>".repeat(prefix),
+            "字".repeat(lines * 8)
+        );
+        let tree = paginate_document(&prepare_document(&html, &[]), &fonts).unwrap();
+        let mut bands = vec![0; tree.pages.len() * 2];
+        for (i, page) in tree.pages.iter().enumerate() {
+            for it in &page.items {
+                if let DrawItem::TextRun {
+                    text, baseline_y, ..
+                } = &it.item
+                    && text.contains('字')
+                {
+                    bands[2 * i + usize::from(*baseline_y > 180.)] += 1;
+                }
+            }
+        }
+        bands
+    };
+    assert_eq!(counts(0, 21, ""), [10, 9, 2, 0]);
+    assert_eq!(counts(9, 4, ""), [0, 4]);
+    assert_eq!(counts(9, 4, "orphans:1;widows:1;"), [1, 3]);
+    assert_eq!(counts(0, 11, "widows:4;"), [7, 4]);
+    assert_eq!(counts(0, 11, "orphans:15;widows:15;"), [10, 1]);
 }
