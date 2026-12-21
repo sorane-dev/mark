@@ -215,11 +215,18 @@ jobs:
           else
             npx playwright install chromium --with-deps
           fi
-      - name: Check live preview in Chromium
+      - name: Check live preview and public publication
         run: |
-          cargo build --locked --features preview-server --bin sorane-preview
-          node scripts/test-preview.mjs
+          sudo apt-get install -y --no-install-recommends poppler-utils python3-venv fonts-dejavu-core fonts-ipafont-gothic
+          python3 -m venv "$RUNNER_TEMP/mark-publication-venv"
+          export PATH="$RUNNER_TEMP/mark-publication-venv/bin:$PATH"
+          python3 -m pip install pypdf==6.13.3
+          cargo build --locked -p sorane-mark --features preview-server --bin sorane-preview --bin sorane-render
+          cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
+          node scripts/test-preview.mjs target/debug/sorane-preview target/debug/sorane-typeset
           node scripts/test-visual-transparency.mjs
+          python3 scripts/test-check-publication.py
+          node scripts/check-incident-publication.mjs target/debug/sorane-render target/debug/sorane-typeset "$RUNNER_TEMP/incident-publication"
 
   wasm-monolithic:
     name: Monolithic Wasm (full and compact)

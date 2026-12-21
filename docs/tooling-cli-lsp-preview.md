@@ -400,6 +400,18 @@ executable, or from `PATH`. Optional flags: `--pdf-page-size SIZE`,
 `--auto-fonts` is passed to `sorane-typeset`). Query parameters `audience`, `target`, `page_size`,
 and `writing_mode` are also accepted on `export.pdf`.
 
+Enable **Export checked public PDF** with an explicit checker path and
+[a publication policy](editions-and-publication.md#check-shared-incident-report-artifacts).
+
+```sh
+sorane-preview --watch --publication-checker scripts/check-publication.py --publication-policy public-policy.json report.md
+```
+
+The checked button renders the current Markdown snapshot for the external
+audience and student profile. Run it with `python3`, Poppler and `pypdf` on
+the preview host. The server runs lint and publication checks before
+returning the PDF.
+
 ## Pure Rust PDF typesetting (`sorane-typeset`)
 
 For browser-free, deterministic CSS Paged Media PDF rendering (including Pure Rust 2D MathML,

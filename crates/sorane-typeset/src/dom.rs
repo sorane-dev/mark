@@ -141,6 +141,25 @@ impl Dom {
             .find(|&id| self.element(id).is_some_and(|e| e.tag == "html"))
     }
 
+    /// Return the document title from the first nonempty HTML head title.
+    pub fn title(&self) -> Option<String> {
+        let html = self.document_element()?;
+        let head = self.node(html).children.iter().copied().find(|&id| {
+            self.element(id)
+                .is_some_and(|element| element.tag == "head")
+        })?;
+        self.node(head)
+            .children
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.element(id)
+                    .is_some_and(|element| element.tag == "title")
+            })
+            .map(|id| self.text_content(id).trim().to_owned())
+            .find(|text| !text.is_empty())
+    }
+
     /// Return the `body` element inside `html`, if present.
     pub fn body_element(&self) -> Option<NodeId> {
         let html = self.document_element()?;

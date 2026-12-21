@@ -7,6 +7,7 @@
 //! without a browser engine.
 
 use std::{
+    collections::BTreeSet,
     env,
     ffi::OsString,
     fs,
@@ -18,7 +19,7 @@ use std::{
 use sorane_mark::{FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode};
 use sorane_typeset::{
     font::{FontBundle, FontRole},
-    layout::paginate_document,
+    layout::{DrawItem, FragmentTree, PageFragment, SemanticTag, TableCellTag, paginate_document},
     pdf::{PdfOptions, render_pdf},
     prepare_document,
     wasm::parse_pdf_standard,
@@ -37,6 +38,8 @@ Mode & Output:
       --part NAME                   Legislative paper: outline, bill, reason, comparison, references
       --webpub                      Alias for --from webpub
   -o, --out FILE                    Write PDF to FILE (or '-' for stdout; default: '-')
+      --strict-layout               Reject unresolved PDF links or nonconverged pagination
+      --layout-report FILE          Write page and cross-reference diagnostics as JSON
       --dump-ir FILE                Write paginated FragmentTree JSON to FILE
 
 Fonts (explicit by default for deterministic output):
@@ -102,6 +105,8 @@ struct CliConfig {
     part: Option<String>,
     out: String,
     dump_ir: Option<PathBuf>,
+    layout_report: Option<PathBuf>,
+    strict_layout: bool,
     fonts: Vec<FontArg>,
     named_fonts: Vec<NamedFontArg>,
     auto_fonts: bool,
@@ -127,6 +132,8 @@ impl Default for CliConfig {
             part: None,
             out: "-".to_owned(),
             dump_ir: None,
+            layout_report: None,
+            strict_layout: false,
             fonts: Vec::new(),
             named_fonts: Vec::new(),
             auto_fonts: false,
@@ -218,6 +225,10 @@ where
             "-o" | "--out" => {
                 cfg.out = next_value(&mut args, s)?;
             }
+            "--strict-layout" => cfg.strict_layout = true,
+            "--layout-report" => {
+                cfg.layout_report = Some(PathBuf::from(next_value(&mut args, s)?));
+            }
             "--dump-ir" => {
                 cfg.dump_ir = Some(PathBuf::from(next_value(&mut args, "--dump-ir")?));
             }
@@ -279,6 +290,14 @@ where
         }
     }
 
+    if let Some(report) = &cfg.layout_report
+        && (report == Path::new(&cfg.out)
+            || Some(report) == cfg.dump_ir.as_ref()
+            || report == Path::new(&cfg.input)
+            || report == Path::new("-"))
+    {
+        return Err("--layout-report requires its own output file".into());
+    }
     Ok(Some(cfg))
 }
 
@@ -543,6 +562,64 @@ fn write_output(out: &str, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+fn unresolved_fragments<'a>(page: &'a PageFragment, tree: &FragmentTree) -> BTreeSet<&'a str> {
+    page.items
+        .iter()
+        .filter_map(|item| {
+            let DrawItem::TextRun {
+                href: Some(href), ..
+            } = &item.item
+            else {
+                return None;
+            };
+            let id = href.strip_prefix('#')?;
+            (!tree.anchors.contains_key(id)).then_some(id)
+        })
+        .collect()
+}
+
+fn write_layout_report(path: &Path, tree: &FragmentTree) -> Result<(), String> {
+    let pages: Vec<_> = tree
+        .pages
+        .iter()
+        .map(|page| {
+            let content_items = page
+                .items
+                .iter()
+                .filter(|item| {
+                    !matches!(
+                        item.tag,
+                        SemanticTag::Artifact
+                            | SemanticTag::StructuredTableCell(TableCellTag { repeated: true, .. })
+                    )
+                })
+                .count();
+            serde_json::json!({
+                "page": page.page_number,
+                "display_page": page.display_page_number,
+                "name": page.page_name,
+                "size_pt": page.size,
+                "content_items": content_items,
+                "unresolved_fragments": unresolved_fragments(page, tree),
+            })
+        })
+        .collect();
+    let report = serde_json::json!({
+        "version": 1,
+        "pages": pages,
+        "outlines": tree.outlines,
+        "anchors": tree.anchors,
+        "convergence": tree.convergence,
+    });
+    let json = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
+    fs::write(path, json).map_err(|error| {
+        format!(
+            "failed to write layout report to {}: {error}",
+            path.display()
+        )
+    })
+}
+
 fn run() -> Result<(), String> {
     let Some(cfg) = parse_args(env::args_os().skip(1))? else {
         return Ok(());
@@ -595,6 +672,9 @@ fn run() -> Result<(), String> {
             if effective_pdf.lang.is_none() {
                 effective_pdf.lang = doc.lang.clone();
             }
+            if cfg.strict_layout && effective_pdf.title.is_none() {
+                effective_pdf.title = doc.dom.title();
+            }
             let pdf_bytes =
                 render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
             (tree, pdf_bytes)
@@ -643,6 +723,9 @@ fn run() -> Result<(), String> {
             if effective_pdf.lang.is_none() {
                 effective_pdf.lang = doc.lang.clone();
             }
+            if cfg.strict_layout && effective_pdf.title.is_none() {
+                effective_pdf.title = doc.dom.title();
+            }
             let pdf_bytes =
                 render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
             (tree, pdf_bytes)
@@ -656,6 +739,21 @@ fn run() -> Result<(), String> {
             .map_err(|e| format!("failed to write IR to {}: {e}", ir_path.display()))?;
     }
 
+    if let Some(path) = &cfg.layout_report {
+        write_layout_report(path, &tree)?;
+    }
+    if cfg.strict_layout {
+        if !tree.convergence.converged {
+            return Err("pagination did not converge".to_owned());
+        }
+        if let Some(page) = tree
+            .pages
+            .iter()
+            .find(|page| !unresolved_fragments(page, &tree).is_empty())
+        {
+            return Err(format!("unresolved PDF link on page {}", page.page_number));
+        }
+    }
     write_output(&cfg.out, &pdf_bytes)
 }
 

@@ -4,6 +4,7 @@
 import argparse
 import base64
 import html
+import json
 from html.parser import HTMLParser
 from itertools import chain
 from pathlib import Path
@@ -11,6 +12,7 @@ from xml.etree import ElementTree
 import re
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
 
@@ -61,7 +63,7 @@ TLP_LABELS = ("TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RE
 MAX_PDF_OBJECTS = 100_000
 
 
-def tagged_pdf_findings(root, array_type, dictionary_type, reference_type):
+def tagged_pdf_findings(root, array_type, dictionary_type, reference_type, detailed):
     mark_info = root.get("/MarkInfo")
     if isinstance(mark_info, reference_type):
         mark_info = mark_info.get_object()
@@ -89,6 +91,9 @@ def tagged_pdf_findings(root, array_type, dictionary_type, reference_type):
                 and any(group.get("/S") == "/Figure" and has_alt(group) for group in groups))
 
     findings = set()
+    if detailed and not isinstance(root.get("/Lang"), str):
+        findings.add("tagged document has no language")
+    heading_level = 0
     stack = [(tree, None)]
     seen = set()
     count = 0
@@ -107,6 +112,22 @@ def tagged_pdf_findings(root, array_type, dictionary_type, reference_type):
                 findings.add("table cell outside a tagged row")
             if role == "/TR" and parent not in ("/Table", "/THead", "/TBody", "/TFoot"):
                 findings.add("tagged row outside a table")
+            if detailed:
+                if role in ("/H1", "/H2", "/H3", "/H4", "/H5", "/H6"):
+                    current = int(role[2:])
+                    if current > heading_level + 1:
+                        findings.add("heading level skipped in tagged reading order")
+                    heading_level = current
+                if role == "/TH":
+                    attributes = direct_object(entry.get("/A"))
+                    entries = attributes if isinstance(attributes, array_type) else [attributes]
+                    if not any(
+                        isinstance(item, dictionary_type)
+                        and item.get("/O") == "/Table"
+                        and item.get("/Scope") in ("/Row", "/Column", "/Both")
+                        for item in map(direct_object, entries)
+                    ):
+                        findings.add("tagged table header has no row or column scope")
             if role == "/Figure" and not (has_alt(entry) or figure_wrapper_has_labelled_image(entry)):
                 findings.add("tagged figure without alternate text")
             if role:
@@ -120,7 +141,7 @@ def tagged_pdf_findings(root, array_type, dictionary_type, reference_type):
     return findings
 
 
-def pdf_objects(path, allowed_hosts, require_tagged):
+def pdf_objects(path, allowed_hosts, require_tagged, detailed):
     try:
         from pypdf import PdfReader
         from pypdf.generic import (
@@ -190,7 +211,7 @@ def pdf_objects(path, allowed_hosts, require_tagged):
             if value.startswith((b"\xfe\xff", b"\xff\xfe")):
                 strings.append(bytes(value).decode("utf-16", errors="replace"))
 
-    structure = tagged_pdf_findings(root, ArrayObject, DictionaryObject, IndirectObject) if require_tagged else set()
+    structure = tagged_pdf_findings(root, ArrayObject, DictionaryObject, IndirectObject, detailed) if require_tagged else set()
     return strings, findings, structure
 
 
@@ -226,6 +247,19 @@ def surfaces(path):
     suffix = path.suffix.lower()
     if suffix in (".md", ".markdown", ".html", ".htm", ".svg"):
         yield from markup_surfaces(path.read_text(encoding="utf-8-sig"))
+    elif suffix == ".json":
+        raw = path.read_text(encoding="utf-8-sig")
+        yield raw
+        stack = [json.loads(raw)]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, list):
+                stack.extend(value)
+            elif isinstance(value, dict):
+                stack.extend(value.keys())
+                stack.extend(value.values())
+            elif isinstance(value, str):
+                yield value
     elif suffix == ".pdf":
         text = pdf_command("pdftotext", "-enc", "UTF-8", str(path), "-")
         yield text
@@ -234,26 +268,80 @@ def surfaces(path):
         yield pdf_command("pdfinfo", "-meta", str(path))
         yield "".join(text.split())
     else:
-        raise ValueError("expected a Markdown, HTML, SVG, or PDF file")
+        raise ValueError("expected a Markdown, HTML, SVG, JSON, or PDF file")
+
+
+def configure_policy(args):
+    if args.policy is None:
+        return
+    policy = json.loads(args.policy.read_text(encoding="utf-8"))
+    keys = {"deny_file", "allow_https_hosts", "expected_tlp", "expected_tlp_restrictions"}
+    if not isinstance(policy, dict) or set(policy) - keys:
+        raise ValueError("invalid publication policy")
+    deny = policy.get("deny_file")
+    hosts = policy.get("allow_https_hosts", [])
+    tlp = policy.get("expected_tlp")
+    restrictions = policy.get("expected_tlp_restrictions")
+    if (
+        not isinstance(deny, str) or not deny.strip()
+        or not isinstance(hosts, list)
+        or not all(isinstance(host, str) and re.fullmatch(r"[A-Za-z0-9.-]+", host) for host in hosts)
+        or tlp not in (*TLP_LABELS, None)
+        or restrictions is not None and (not tlp or not isinstance(restrictions, str) or not restrictions.strip())
+    ):
+        raise ValueError("invalid publication policy")
+    args.deny_file = args.policy.parent / deny
+    args.allow_https_host = hosts
+    args.strict_pdf = args.require_tagged = args.check_tag_order = True
+    args.expected_tlp = tlp
+    args.expected_tlp_restrictions = restrictions
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--deny-file", required=True, type=Path, help="UTF-8 file with one private literal per line")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--deny-file", type=Path, help="UTF-8 file with one private literal per line")
+    source.add_argument("--policy", type=Path, help="apply a strict JSON publication policy")
     parser.add_argument("--strict-pdf", action="store_true",
                         help="reject attachments, forms, active content, non-link annotations, layers and unapproved external links")
     parser.add_argument("--allow-https-host", action="append", default=[], metavar="HOST",
                         help="allow links to this exact HTTPS host under --strict-pdf (repeatable)")
     parser.add_argument("--require-tagged", action="store_true",
                         help="check for a populated structure tree, tagged table ancestry and figure alt text")
+    parser.add_argument("--check-tag-order", action="store_true",
+                        help="also check document language, heading order and table header scope")
     parser.add_argument("--expected-tlp", choices=TLP_LABELS,
                         help="require this TLP label near the top and bottom of each PDF page")
     parser.add_argument("--expected-tlp-restrictions", metavar="TEXT",
                         help="require this restriction next to the expected TLP label")
-    parser.add_argument("artifacts", type=Path, nargs="+")
+    parser.add_argument("--stdin-bundle", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("artifacts", type=Path, nargs="*")
     args = parser.parse_args()
+    if args.stdin_bundle == bool(args.artifacts):
+        parser.error("provide artifact paths or --stdin-bundle")
+    try:
+        configure_policy(args)
+    except (OSError, ValueError):
+        print("Could not read the publication policy.", file=sys.stderr)
+        return 2
     if args.expected_tlp_restrictions and not args.expected_tlp:
         parser.error("--expected-tlp-restrictions requires --expected-tlp")
+    if args.stdin_bundle:
+        try:
+            bundle = json.load(sys.stdin)
+            with tempfile.TemporaryDirectory(prefix="mark-public-check-") as staging:
+                html_file = Path(staging) / "document.html"
+                pdf_file = Path(staging) / "document.pdf"
+                html_file.write_text(bundle["html"], encoding="utf-8")
+                pdf_file.write_bytes(base64.b64decode(bundle["pdf"], validate=True))
+                return check_artifacts(args, [html_file, pdf_file])
+        except (KeyError, OSError, TypeError, ValueError):
+            print("Could not read the publication bundle.", file=sys.stderr)
+            return 2
+    return check_artifacts(args, args.artifacts)
+
+
+def check_artifacts(args, artifacts):
     try:
         values = [
             (number, normalize(value))
@@ -267,13 +355,13 @@ def main():
         return 2
 
     status = 0
-    for path in args.artifacts:
+    for path in artifacts:
         try:
             hits = set()
             is_pdf = path.suffix.lower() == ".pdf"
             extra_surfaces, findings, structure = pdf_objects(path.resolve(), {
                 host.lower() for host in args.allow_https_host
-            }, args.require_tagged) if is_pdf else ([], set(), set())
+            }, args.require_tagged or args.check_tag_order, args.check_tag_order) if is_pdf else ([], set(), set())
             for surface in chain(surfaces(path.resolve()), extra_surfaces):
                 text = normalize(surface)
                 hits.update(

@@ -274,6 +274,15 @@ pub(crate) fn run() -> CliResult<()> {
     let events_path = format!("{root}events");
     let sync_path = format!("{root}sync");
     let export_pdf_path = format!("{root}export.pdf");
+    let export_public_path = format!("{root}export-public.pdf");
+    let publication = parsed
+        .publication_checker
+        .as_ref()
+        .zip(parsed.publication_policy.as_ref())
+        .map(|(checker, policy)| pdf_export::PublicationCheck {
+            checker: checker.clone(),
+            policy: policy.clone(),
+        });
     let pdf_config = pdf_export::PdfExportConfig {
         typeset_bin: parsed.typeset_bin.clone(),
         page_size: parsed.pdf_page_size.clone(),
@@ -281,7 +290,13 @@ pub(crate) fn run() -> CliResult<()> {
         fonts: parsed.pdf_fonts.clone(),
     };
     let nonce = secret()?;
-    let page = build_page_html_mode(parsed.watch, parsed.editor_sync, &nonce, theme.as_ref());
+    let page = build_page_html_mode(
+        parsed.watch,
+        parsed.editor_sync,
+        publication.is_some(),
+        &nonce,
+        theme.as_ref(),
+    );
     let policy = format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     );
@@ -491,7 +506,12 @@ pub(crate) fn run() -> CliResult<()> {
                 }
                 res
             }
-        } else if req_path == export_pdf_path {
+        } else if req_path == export_pdf_path
+            || (req_path == export_public_path && publication.is_some())
+        {
+            let check = publication
+                .as_ref()
+                .filter(|_| req_path == export_public_path);
             if parsed.watch && !has_overlay {
                 let watch_owned = include_watch_for(&active_input);
                 let watch_ref = watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
@@ -521,8 +541,11 @@ pub(crate) fn run() -> CliResult<()> {
                         &options,
                         &theme,
                         &view,
-                        eff_page_size,
-                        eff_wm,
+                        pdf_export::PdfPageStyle {
+                            size: eff_page_size,
+                            writing_mode: eff_wm,
+                            checked: check.is_some(),
+                        },
                     ) {
                         Ok((html, title)) => {
                             match pdf_export::export_standalone_html_to_pdf(
@@ -530,10 +553,14 @@ pub(crate) fn run() -> CliResult<()> {
                                 &html,
                                 title.as_deref(),
                                 &pdf_config,
+                                check,
                             ) {
                                 Ok(pdf_bytes) => {
-                                    let filename =
-                                        pdf_export::sanitize_pdf_filename(&active_input);
+                                    let filename = if check.is_some() {
+                                        "document-public.pdf".to_owned()
+                                    } else {
+                                        pdf_export::sanitize_pdf_filename(&active_input)
+                                    };
                                     Response::from_data(pdf_bytes)
                                         .with_header(
                                             Header::from_bytes("Content-Type", "application/pdf")

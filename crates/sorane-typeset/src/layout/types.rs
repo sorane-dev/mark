@@ -75,6 +75,15 @@ pub enum ImageFormat {
     Webp,
 }
 
+/// The axis covered by a semantic table header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum HeaderScope {
+    /// Applies to cells in its column or column group.
+    Column,
+    /// Applies to cells in its row or row group.
+    Row,
+}
+
 /// Position and span of a laid-out cell in its logical table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TableCellTag {
@@ -90,6 +99,8 @@ pub struct TableCellTag {
     pub rowspan: usize,
     /// Whether this is a header cell.
     pub header: bool,
+    /// Header association from HTML scope or table position.
+    pub header_scope: HeaderScope,
     /// Whether this is a visual repetition of the original header.
     pub repeated: bool,
 }
@@ -505,6 +516,7 @@ pub(super) struct RawTableCell {
     pub(super) colspan: usize,
     pub(super) rowspan: usize,
     pub(super) is_header: bool,
+    pub(super) header_scope: HeaderScope,
     pub(super) box_id: BoxId,
 }
 
@@ -514,6 +526,7 @@ pub(super) struct PlacedTableCell {
     pub(super) colspan: usize,
     pub(super) rowspan: usize,
     pub(super) is_header: bool,
+    pub(super) header_scope: HeaderScope,
     pub(super) box_id: BoxId,
     pub(super) lines: Vec<ShapedLine>,
 }

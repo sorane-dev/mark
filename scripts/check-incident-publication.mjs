@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,6 +16,7 @@ const render = resolve(renderArg);
 const typeset = resolve(typesetArg);
 const output = resolve(outArg);
 const example = fileURLToPath(new URL("../examples/security-incident.md", import.meta.url));
+const publish = fileURLToPath(new URL("./publish-document.py", import.meta.url));
 const scanner = fileURLToPath(new URL("./check-publication.py", import.meta.url));
 const stage = await mkdtemp(join(tmpdir(), "sorane-incident-qa-"));
 const report = "security-incident-public";
@@ -44,10 +45,83 @@ try {
   const deny = join(stage, "private-values.txt");
   await writeFile(options, JSON.stringify({ audience: "external" }));
   await writeFile(deny, "TRAINING-IR-PRIVATE-001\n社内チケット保管先\n");
+  const policy = join(stage, "policy.json");
+  await writeFile(policy, JSON.stringify({ deny_file: "private-values.txt", expected_tlp: "TLP:CLEAR" }));
+  const bundle = join(stage, "publication");
+  const exportArgs = [publish, "export", example, "--render", render, "--typeset", typeset,
+    "--policy", policy, "--output", bundle];
+  console.log(run("python3", exportArgs).trim());
+  const layout = JSON.parse(await readFile(join(bundle, "layout.json"), "utf8"));
+  assert.ok(layout.convergence.converged && layout.pages.length > 2);
+  assert.ok(layout.pages.every(page => page.content_items > 0 && page.unresolved_fragments.length === 0));
+  assert.ok(layout.anchors["sec:evidence"].page_index < layout.anchors["sec:stix-appendix"].page_index);
+  const review = run("python3", [publish, "review", example, "--render", render]);
+  assert.ok(JSON.parse(review).removed_items.some(item => item.kind === "figure"));
+  assert.doesNotMatch(review, /TRAINING-IR-PRIVATE-001|社内チケット保管先/);
+
+  const unavailable = join(stage, "withheld");
+  const broken = join(stage, "broken.md");
+  await writeFile(broken, [
+    "# Review", "", "[Reference](#private-sec)", "", ":::internal-only", "",
+    "## Hidden {#private-sec}", "", ":::", "",
+  ].join("\n"));
+  const brokenReview = JSON.parse(run("python3", [publish, "review", broken, "--render", render]));
+  assert.ok(brokenReview.new_reference_issues.some(issue => issue.rule === "broken-fragment-link"));
+  const rejected = spawnSync("python3", [
+    publish, "export", broken, "--render", render, "--typeset", typeset, "--policy", policy, "--output", unavailable,
+  ], { encoding: "utf8" });
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /broken-fragment-link/);
+  assert.doesNotMatch(rejected.stderr, /private-sec|Hidden/);
+  await assert.rejects(readFile(join(unavailable, "document.pdf")), { code: "ENOENT" });
+
+  const semanticHtml = join(stage, "structure.html");
+  const semanticPdf = join(stage, "structure.pdf");
+  const semanticSource = `<!doctype html><html lang="en"><head><title>Structure proof</title></head>
+  <body><h1>Table proof</h1><table>
+  <thead><tr><th scope="col" rowspan="2">Case header</th><th scope="colgroup" colspan="2">Grouped header</th></tr>
+  <tr><th scope="col">First header</th><th scope="col">Second header</th></tr></thead>
+  <tbody><tr><th scope="row">Case row</th><td>First value</td><td>Second value</td></tr></tbody>
+  </table><h2>Following section</h2></body></html>`;
+  await writeFile(semanticHtml, semanticSource);
+  await renderNative(semanticHtml, semanticPdf, "Structure proof", "en");
+  run("python3", [scanner, "--deny-file", deny, "--check-tag-order", semanticPdf]);
+  const structure = run("pdfinfo", ["-struct-text", semanticPdf]);
+  assert.match(structure, /\/RowSpan 2/);
+  assert.match(structure, /\/ColSpan 2/);
+  assert.match(structure, /Case header[\s\S]+Grouped header[\s\S]+First header[\s\S]+Second header[\s\S]+\/Scope \/Row[\s\S]+Case row[\s\S]+First value[\s\S]+Second value[\s\S]+Following section/);
+  await writeFile(semanticHtml, semanticSource.replace("<h2>Following section</h2>", "<h3>Following section</h3>"));
+  await renderNative(semanticHtml, semanticPdf, "Structure proof", "en");
+  const invalidTags = spawnSync("python3", [scanner, "--deny-file", deny, "--check-tag-order", semanticPdf], { encoding: "utf8" });
+  assert.equal(invalidTags.status, 1);
+  assert.match(invalidTags.stderr, /heading level skipped/);
+
+  const verticalHtml = join(stage, "vertical-structure.html");
+  const verticalPdf = join(stage, "vertical-structure.pdf");
+  const changes = Array.from({ length: 35 }, (_, i) =>
+    `<tr><th scope="row">Item ${i + 1}</th><td>Change ${i + 1}</td></tr>`).join("");
+  await writeFile(verticalHtml, `<!doctype html><html lang="en"><head><title>Vertical proof</title>
+  <style>html { writing-mode: vertical-rl } @page { size: A5; margin: 18mm }</style></head>
+  <body><h1>Change proof</h1><table class="sorane-vertical-comparison">
+  <thead><tr><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+  <tbody><tr><th scope="rowgroup" rowspan="2">Merged case</th><td>First change</td></tr>
+  <tr><td>Second change</td></tr>${changes}</tbody></table><h2>Conclusion</h2></body></html>`);
+  await renderNative(verticalHtml, verticalPdf, "Vertical proof", "en");
+  run("python3", [scanner, "--deny-file", deny, "--check-tag-order", verticalPdf]);
+  const vertical = run("pdfinfo", ["-struct-text", verticalPdf]);
+  assert.ok(plainPages(verticalPdf).length > 1, "expected a multi-page vertical table");
+  assert.equal((vertical.match(/^\s+Table \(block\)/gm) || []).length, 1);
+  assert.match(vertical, /\/RowSpan 2/);
+  const verticalReadingOrder = vertical.split("\n").map(line => line.trim())
+    .filter(line => line.startsWith('"')).map(line => line.slice(1, -1)).join("");
+  assert.equal((verticalReadingOrder.match(/Before/g) || []).length, 1);
+  assert.match(verticalReadingOrder, /BeforeAfterMerged caseFirst changeSecond change.*Item 35Change 35Conclusion/);
+
   const args = ["--no-config", "--options", options];
-  run(render, [...args, "--lint", "--deny-warnings", example]);
   const renderOptions = [...args, "--standalone", "--page-size", "A4", "--no-print-link-urls", "--target-counter-pages"];
-  await writeFile(html, run(render, [...renderOptions, example]));
+  await writeFile(html, await readFile(join(bundle, "document.html")));
+  await writeFile(nativePdf, await readFile(join(bundle, "document.pdf")));
+  await writeFile(join(output, report + "-layout.json"), await readFile(join(bundle, "layout.json")));
 
   const chrome = await chromium.launch({
     channel: process.env.SORANE_REPORT_BROWSER_CHANNEL || undefined,
@@ -123,7 +197,6 @@ try {
     await chrome.close();
   }
 
-  await renderNative(html, nativePdf, "認証アラートに関するインシデント報告", "ja");
   const common = ["--deny-file", deny, "--strict-pdf", "--expected-tlp", "TLP:CLEAR"];
   console.log(run("python3", [scanner, ...common, "--require-tagged", html, browserPdf]).trim());
   console.log(run("python3", [scanner, ...common, "--require-tagged", nativePdf]).trim());

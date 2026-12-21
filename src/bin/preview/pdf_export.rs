@@ -7,9 +7,21 @@ use std::{
     process::{Command, Stdio},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sorane_mark::WritingMode;
 
 use super::snapshot::{DocumentViewOverride, parse_document_query};
+
+pub(super) struct PdfPageStyle<'a> {
+    pub(super) size: Option<&'a str>,
+    pub(super) writing_mode: WritingMode,
+    pub(super) checked: bool,
+}
+
+pub(super) struct PublicationCheck {
+    pub(super) checker: PathBuf,
+    pub(super) policy: PathBuf,
+}
 
 pub(super) struct PdfExportConfig {
     pub(super) typeset_bin: Option<PathBuf>,
@@ -115,6 +127,7 @@ pub(super) fn export_standalone_html_to_pdf(
     html: &str,
     title: Option<&str>,
     config: &PdfExportConfig,
+    check: Option<&PublicationCheck>,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(bin);
     cmd.args(["--from", "html", "-", "-o", "-"])
@@ -128,10 +141,13 @@ pub(super) fn export_standalone_html_to_pdf(
             cmd.arg(flag).arg(path);
         }
     }
-    if let Some(t) = title.filter(|s| !s.trim().is_empty()) {
+    if let Some(t) = title.filter(|s| check.is_none() && !s.trim().is_empty()) {
         cmd.arg("--title").arg(t);
     }
 
+    if check.is_some() {
+        cmd.args(["--pdf-standard", "pdf-ua1", "--strict-layout"]);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch {}: {e}", bin.display()))?;
@@ -144,6 +160,9 @@ pub(super) fn export_standalone_html_to_pdf(
         .wait_with_output()
         .map_err(|e| format!("failed waiting for sorane-typeset: {e}"))?;
     if !output.status.success() {
+        if check.is_some() {
+            return Err("Public PDF composition failed.".to_owned());
+        }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let msg = stderr.trim();
         return Err(if msg.is_empty() {
@@ -155,5 +174,35 @@ pub(super) fn export_standalone_html_to_pdf(
     if !output.stdout.starts_with(b"%PDF-") {
         return Err("sorane-typeset returned non-PDF output".to_owned());
     }
+    if let Some(check) = check {
+        check.verify(html, &output.stdout)?;
+    }
     Ok(output.stdout)
+}
+
+impl PublicationCheck {
+    fn verify(&self, html: &str, pdf: &[u8]) -> Result<(), String> {
+        let mut child = Command::new("python3")
+            .arg(&self.checker)
+            .arg("--policy")
+            .arg(&self.policy)
+            .arg("--stdin-bundle")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Could not launch the publication checker.".to_owned())?;
+        let mut stdin = child.stdin.take().expect("piped checker input");
+        let bundle = serde_json::json!({"html": html, "pdf": STANDARD.encode(pdf)});
+        let sent = serde_json::to_writer(&mut stdin, &bundle);
+        drop(stdin);
+        let status = child.wait();
+        match (sent, status) {
+            (Ok(()), Ok(status)) if status.success() => Ok(()),
+            (_, Ok(status)) if status.code() == Some(1) => {
+                Err("Publication policy checks failed.".to_owned())
+            }
+            _ => Err("Could not complete the public PDF inspection.".to_owned()),
+        }
+    }
 }
