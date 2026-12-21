@@ -33,7 +33,7 @@ version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$repo/crates/sorane-typeset/Ca
 cat > "$scratch/package.json" <<EOF
 {
   "name": "@sorane/typeset",
-  "version": "${version:-0.2.0}",
+  "version": "${version:-0.3.0}",
   "description": "Pure Rust CSS Paged Media typesetting and PDF engine compiled to WebAssembly",
   "homepage": "https://sorane.dev",
   "repository": {
