@@ -43,7 +43,7 @@ h3 { display: block; font-size: 1.17em; font-weight: 700; margin: 0.83em 0; }
 h4 { display: block; font-size: 1em; font-weight: 700; margin: 1em 0; }
 h5 { display: block; font-size: 0.83em; font-weight: 700; margin: 1.17em 0; }
 h6 { display: block; font-size: 0.67em; font-weight: 700; margin: 1.33em 0; }
-p { margin: 0.8em 0; }
+p { margin-block: 0.8em; }
 pre { white-space: pre; font-family: monospace; }
 code, kbd, samp { font-family: monospace; }
 strong, b, th { font-weight: 700; }

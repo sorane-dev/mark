@@ -4,7 +4,9 @@
 
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, TableSectionKind},
-    inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans},
+    inline::{
+        ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, layout_inline_spans_with_break,
+    },
     style::{BreakInside, TextAlign},
 };
 
@@ -164,39 +166,82 @@ impl Paginator<'_> {
         for rc in raw_cells {
             let end_col = (rc.col + rc.colspan).min(col_widths.len());
             let cell_w: f32 = col_widths[rc.col..end_col].iter().sum();
-            let cell_align = match self.tree.get(rc.box_id).style.text_align {
-                TextAlign::Start => TextAlign::Left,
-                other => other,
-            };
-            let mut spans = Vec::new();
-            self.collect_inline_spans(rc.box_id, &mut spans, rc.is_header, false, None, false);
-            if spans.is_empty() {
-                let text = collect_plain_text(self.tree, rc.box_id);
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    spans.push(InlineSpan::plain(
-                        trimmed.to_owned(),
-                        9.0,
-                        rc.is_header,
-                        false,
-                        ColorRgba::BLACK,
-                    ));
-                }
+            // Keep direct paragraph boundaries in correspondence cells.
+            let cell = self.tree.get(rc.box_id);
+            let blocks = if cell
+                .children
+                .iter()
+                .any(|&id| self.tree.get(id).tag.as_deref() == Some("p"))
+            {
+                cell.children.clone()
             } else {
-                for s in &mut spans {
-                    s.font_size_pt = s.font_size_pt.min(9.0);
-                    if rc.is_header {
-                        s.bold = true;
+                vec![rc.box_id]
+            };
+            let mut lines = Vec::new();
+            for block in blocks {
+                if matches!(&self.tree.get(block).kind, BoxKind::Text(t) if t.trim().is_empty()) {
+                    continue;
+                }
+                let cell_align = match self.tree.get(block).style.text_align {
+                    TextAlign::Start => TextAlign::Left,
+                    other => other,
+                };
+                let mut spans = Vec::new();
+                self.collect_inline_spans(block, &mut spans, rc.is_header, false, None, false);
+                if spans.is_empty() {
+                    let text = collect_plain_text(self.tree, block);
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        spans.push(InlineSpan::plain(
+                            trimmed.to_owned(),
+                            9.0,
+                            rc.is_header,
+                            false,
+                            ColorRgba::BLACK,
+                        ));
+                    }
+                } else {
+                    for s in &mut spans {
+                        s.font_size_pt = s.font_size_pt.min(9.0);
+                        if rc.is_header {
+                            s.bold = true;
+                        }
                     }
                 }
+                let style = &self.tree.get(block).style;
+                let available = (cell_w - pad * 2.0).max(16.);
+                let fs = style.font_size_pt.min(9.);
+                let inset = style
+                    .margin
+                    .inline_start
+                    .to_pt(fs, 12., Some(available))
+                    .unwrap_or(0.)
+                    .clamp(0., available - 12.);
+                let indent = style
+                    .text_indent
+                    .and_then(|v| v.to_pt(fs, 12., Some(available)))
+                    .unwrap_or(0.)
+                    .max(-inset);
+                let mut paragraph = layout_inline_spans_with_break(
+                    &spans,
+                    available - inset,
+                    InlineLayoutOptions {
+                        align: cell_align,
+                        align_last: style.text_align_last,
+                        line_height_override: Some(1.3),
+                        first_line_indent_pt: indent,
+                    },
+                    style.line_break,
+                    self.fonts,
+                );
+                for line in &mut paragraph {
+                    line.inline_size_pt += inset;
+                    for run in &mut line.runs {
+                        run.inline_offset_pt += inset;
+                    }
+                }
+                lines.extend(paragraph);
             }
-            let lines = layout_inline_spans(
-                &spans,
-                (cell_w - pad * 2.0).max(16.0),
-                cell_align,
-                Some(1.3),
-                self.fonts,
-            );
             let min_h = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;
             min_heights.push(min_h);
             cells.push(PlacedTableCell {

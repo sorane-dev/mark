@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     box_tree::BoxId,
     font::{FontBundle, FontId, ShapedGlyph},
-    style::{RubyAlign, RubyPosition, TextAlign, TextAlignLast},
+    style::{LineBreak, RubyAlign, RubyPosition, TextAlign, TextAlignLast},
 };
 
 /// 8-bit sRGBA color literal.
@@ -697,16 +697,19 @@ fn justify_line_runs(runs: &mut [PositionedRun], max_inline_pt: f32, force_justi
             runs[ri].advance_pt += extra;
         }
     } else {
-        let total_gaps = total_glyphs - 1;
-        if total_gaps >= 2 {
-            let extra = slack / total_gaps as f32;
+        let offsets = crate::ja::justification_offsets(
+            runs.iter().map(|r| (r.text.as_str(), r.glyphs.as_slice())),
+        );
+        let gaps = offsets[total_glyphs];
+        if gaps > 0 && total_glyphs >= 3 {
+            let extra = slack / gaps as f32;
             let mut idx = 0usize;
             for run in runs.iter_mut() {
                 if run.inline_math.is_some() || run.inline_ruby.is_some() {
                     continue;
                 }
                 for glyph in &mut run.glyphs {
-                    if idx + 1 < total_glyphs {
+                    if offsets[idx + 1] > offsets[idx] {
                         glyph.x_advance_pt += extra;
                         run.advance_pt += extra;
                     }
@@ -755,7 +758,126 @@ fn apply_line_alignment(
     }
 }
 
+/// Track the same Japanese pair adjustments during fitting and final shaping.
+/// Positive gaps can be reduced before pushing a whole unit to the next line.
+#[derive(Clone, Copy, Default)]
+struct JapaneseSpacing {
+    previous: Option<(char, f32)>,
+    delta: f32,
+    elastic: f32,
+}
+
+impl JapaneseSpacing {
+    fn consume(&mut self, ch: char, size: f32) -> f32 {
+        use crate::ja::{
+            JlreqCharClass, classify_jlreq, is_jlreq_opening_bracket, is_variation_selector,
+            vertical_yakumono_kerning_em,
+        };
+        if is_variation_selector(ch) {
+            return 0.;
+        }
+        let previous = self.previous.replace((ch, size));
+        let adjustment = if let Some((prev, fs)) = previous {
+            let japanese = |c| classify_jlreq(c) == JlreqCharClass::FullwidthIdeograph;
+            let em = fs.min(size);
+            if (japanese(prev) && ch.is_ascii_alphanumeric())
+                || (japanese(ch) && prev.is_ascii_alphanumeric())
+            {
+                0.25 * em
+            } else {
+                vertical_yakumono_kerning_em(prev, ch) * em
+            }
+        } else if is_jlreq_opening_bracket(ch) {
+            -size * 0.5
+        } else {
+            0.
+        };
+        self.delta += adjustment;
+        self.elastic += adjustment.max(0.);
+        adjustment
+    }
+
+    fn end_space(&self) -> f32 {
+        use crate::ja::{JlreqCharClass, classify_jlreq};
+        match self.previous {
+            Some((ch, fs))
+                if matches!(
+                    classify_jlreq(ch),
+                    JlreqCharClass::ClosingBracket | JlreqCharClass::CommaPeriod
+                ) =>
+            {
+                fs * 0.5
+            }
+            _ => 0.,
+        }
+    }
+}
+
+fn adjust_japanese_runs(runs: &mut [PositionedRun], limit: f32) {
+    let mut spacing = JapaneseSpacing::default();
+    let mut gaps = Vec::new();
+    let mut last = None;
+    for (ri, run) in runs.iter_mut().enumerate() {
+        if run.inline_math.is_some() || run.inline_ruby.is_some() {
+            spacing.previous = Some((' ', 0.));
+            last = None;
+            continue;
+        }
+        let mut cluster = None;
+        for (gi, g) in run.glyphs.iter_mut().enumerate() {
+            if cluster == Some(g.cluster) {
+                continue;
+            }
+            cluster = Some(g.cluster);
+            let Some(ch) = run
+                .text
+                .get(g.cluster as usize..)
+                .and_then(|t| t.chars().next())
+            else {
+                continue;
+            };
+            let shift = spacing.consume(ch, run.font_size_pt).max(-g.x_advance_pt);
+            // Shift the ink and the advance together so subsequent glyphs follow.
+            g.x_offset_pt += shift;
+            g.x_advance_pt += shift;
+            run.advance_pt += shift;
+            if shift > 0. {
+                gaps.push((ri, gi, shift));
+            }
+            last = Some((ri, gi));
+        }
+    }
+    let excess = runs.iter().map(|r| r.advance_pt).sum::<f32>() - limit;
+    if excess <= 0. {
+        return;
+    }
+    let mut needed = excess;
+    // First remove only the trailing blank half of an end mark.
+    if let Some((ri, gi)) = last {
+        let r = &mut runs[ri];
+        let g = &mut r.glyphs[gi];
+        let trim = needed
+            .min(spacing.end_space())
+            .min((g.x_advance_pt - r.font_size_pt * 0.5).max(0.));
+        g.x_advance_pt -= trim;
+        r.advance_pt -= trim;
+        needed -= trim;
+    }
+    if needed > 0. && spacing.elastic > 0. {
+        let ratio = (needed / spacing.elastic).min(1.);
+        for (ri, gi, gap) in gaps {
+            let trim = gap * ratio;
+            let r = &mut runs[ri];
+            r.glyphs[gi].x_offset_pt -= trim;
+            r.glyphs[gi].x_advance_pt -= trim;
+            r.advance_pt -= trim;
+        }
+    }
+}
+
 struct PendingLine {
+    spacing: Option<JapaneseSpacing>,
+    limit: f32,
     runs: Vec<PositionedRun>,
     footnote_calls: Vec<(usize, BoxId)>,
     cursor_x: f32,
@@ -783,8 +905,10 @@ fn apply_letter_spacing(
 }
 
 impl PendingLine {
-    fn new() -> Self {
+    fn new(strict: bool, limit: f32) -> Self {
         Self {
+            spacing: strict.then(JapaneseSpacing::default),
+            limit,
             runs: Vec::new(),
             footnote_calls: Vec::new(),
             cursor_x: 0.0,
@@ -809,6 +933,10 @@ impl PendingLine {
     ) {
         if span.preserve_whitespace {
             self.has_preserve_ws = true;
+        } else if let Some(spacing) = &mut self.spacing {
+            for c in run_text.chars() {
+                self.cursor_x += spacing.consume(c, span.font_size_pt);
+            }
         }
         if let Some(fc) = span.footnote_call
             && !self.footnote_calls.contains(&fc)
@@ -1001,7 +1129,9 @@ impl PendingLine {
         }
         // JLREQ §3.1.5: half-width line-start opening bracket kerning (行頭始め括弧半角起こし)
         // on wrapped prose lines (skip preserve_whitespace / <pre> blocks).
-        if trim_end
+        if self.spacing.is_some() && !self.has_preserve_ws {
+            adjust_japanese_runs(&mut merged, self.limit);
+        } else if trim_end
             && !self.has_preserve_ws
             && let Some(first_run) = merged.first_mut()
             && first_run.inline_math.is_none()
@@ -1217,11 +1347,30 @@ pub fn layout_inline_spans_with_options(
     opts: InlineLayoutOptions,
     fonts: &FontBundle,
 ) -> Vec<ShapedLine> {
+    layout_inline_spans_with_break(spans, max_inline_pt, opts, LineBreak::Auto, fonts)
+}
+
+/// Lay out styled text with CSS line breaking across inline style boundaries.
+pub fn layout_inline_spans_with_break(
+    spans: &[InlineSpan],
+    max_inline_pt: f32,
+    opts: InlineLayoutOptions,
+    line_break: LineBreak,
+    fonts: &FontBundle,
+) -> Vec<ShapedLine> {
+    use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness};
+    let mut options = LineBreakOptions::default();
+    options.strictness = Some(match line_break {
+        LineBreak::Anywhere => LineBreakStrictness::Anywhere,
+        LineBreak::Normal => LineBreakStrictness::Normal,
+        LineBreak::Loose => LineBreakStrictness::Loose,
+        LineBreak::Auto | LineBreak::Strict => LineBreakStrictness::Strict,
+    });
     if fonts.is_empty() || spans.is_empty() {
         return Vec::new();
     }
     let max_w = max_inline_pt.max(12.0);
-    let indent = opts.first_line_indent_pt.clamp(-max_w * 0.5, max_w * 0.5);
+    let indent = opts.first_line_indent_pt.clamp(-max_w, max_w * 0.5);
     let first_max_w = (max_w - indent).max(12.0);
     let align = opts.align;
     let align_last = opts.align_last;
@@ -1238,12 +1387,12 @@ pub fn layout_inline_spans_with_options(
         );
     }
     #[cfg(feature = "sea-line-break")]
-    let segmenter = LineSegmenter::new_auto(Default::default());
+    let segmenter = LineSegmenter::new_auto(options);
     #[cfg(not(feature = "sea-line-break"))]
-    let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
+    let segmenter = LineSegmenter::new_for_non_complex_scripts(options);
     let mut lines = Vec::new();
     let mut forced_break_indices = Vec::new();
-    let mut cur = PendingLine::new();
+    let mut cur = PendingLine::new(line_break == LineBreak::Strict, first_max_w);
 
     let flush_line = |cur: &mut PendingLine,
                       lines: &mut Vec<ShapedLine>,
@@ -1251,7 +1400,7 @@ pub fn layout_inline_spans_with_options(
                       trim_end: bool,
                       is_hard_break: bool| {
         if !cur.is_empty() {
-            let finished = std::mem::replace(cur, PendingLine::new());
+            let finished = std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
             if is_hard_break {
                 forced.push(lines.len());
             }
@@ -1259,7 +1408,8 @@ pub fn layout_inline_spans_with_options(
         }
     };
 
-    for span in spans {
+    let mut iter = spans.iter().peekable();
+    while let Some(span) = iter.next() {
         if let Some(ref ruby) = span.inline_ruby {
             let ruby_box = layout_horizontal_ruby(ruby, span, fonts);
             if ruby_box.width_pt <= 0.0 && ruby_box.base_runs.is_empty() {
@@ -1268,6 +1418,9 @@ pub fn layout_inline_spans_with_options(
             let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
             if !cur.is_empty() && cur.cursor_x + ruby_box.width_pt > cur_max_w {
                 flush_line(&mut cur, &mut lines, &mut forced_break_indices, true, false);
+            }
+            if let Some(spacing) = &mut cur.spacing {
+                spacing.previous = Some((' ', 0.));
             }
             cur.push_ruby_box(ruby_box, span, line_height_override);
             continue;
@@ -1295,6 +1448,9 @@ pub fn layout_inline_spans_with_options(
             if math.width_pt > avail && avail > 12.0 {
                 math.scale(avail / math.width_pt);
             }
+            if let Some(spacing) = &mut cur.spacing {
+                spacing.previous = Some((' ', 0.));
+            }
             cur.push_math_box(math, span, line_height_override);
             continue;
         }
@@ -1304,7 +1460,7 @@ pub fn layout_inline_spans_with_options(
                 if !seg.is_empty() {
                     place_text_chunk(
                         seg,
-                        span,
+                        &[(seg.len(), span)],
                         max_w,
                         first_max_w,
                         line_height_override,
@@ -1345,15 +1501,20 @@ pub fn layout_inline_spans_with_options(
                 }
             }
         } else {
-            let normalized = collapse_whitespace(&span.text);
-            let mut seg_text = normalized.as_str();
-            if cur.is_empty() && lines.is_empty() {
-                seg_text = seg_text.trim_start_matches(' ');
+            // Shape with each original style, but find soft breaks on the whole
+            // text. In particular an amendment underline must not strand a 。.
+            let mut text = collapse_whitespace(&span.text);
+            let mut styles = vec![(text.len(), span)];
+            while let Some(next) = iter.next_if(|s| {
+                !s.preserve_whitespace && s.inline_math.is_none() && s.inline_ruby.is_none()
+            }) {
+                text.push_str(&collapse_whitespace(&next.text));
+                styles.push((text.len(), next));
             }
-            if !seg_text.is_empty() {
+            if !text.is_empty() {
                 place_text_chunk(
-                    seg_text,
-                    span,
+                    &text,
+                    &styles,
                     max_w,
                     first_max_w,
                     line_height_override,
@@ -1381,7 +1542,7 @@ pub fn layout_inline_spans_with_options(
         let line_indent = if idx == 0 { indent } else { 0.0 };
         let avail_w = (max_w - line_indent).max(12.0);
         apply_line_alignment(line, avail_w, eff_align, force_justify);
-        if line_indent.abs() > 0.001 {
+        if line_indent != 0.0 {
             for r in &mut line.runs {
                 r.inline_offset_pt += line_indent;
             }
@@ -1407,7 +1568,7 @@ fn measure_run_width(fid: FontId, text: &str, span: &InlineSpan, fonts: &FontBun
 #[allow(clippy::too_many_arguments)]
 fn place_text_chunk(
     text: &str,
-    span: &InlineSpan,
+    styles: &[(usize, &InlineSpan)],
     max_w: f32,
     first_max_w: f32,
     line_height_override: Option<f32>,
@@ -1417,97 +1578,87 @@ fn place_text_chunk(
     lines: &mut Vec<ShapedLine>,
     preserve_ws: bool,
 ) {
-    let bounds: Vec<usize> = segmenter.segment_str(text).collect();
-    for pair in bounds.windows(2) {
-        let mut piece = &text[pair[0]..pair[1]];
-        if piece.is_empty() {
-            continue;
+    let mut start = 0;
+    let mut style_index = 0;
+    for end in segmenter.segment_str(text).skip(1) {
+        let mut runs = Vec::new();
+        let mut width = 0.0;
+        while start < end {
+            while styles[style_index].0 <= start {
+                style_index += 1;
+            }
+            let (limit, span) = styles[style_index];
+            let mut piece = &text[start..end.min(limit)];
+            start = end.min(limit);
+            if !preserve_ws && cur.is_empty() && runs.is_empty() {
+                piece = piece.trim_start_matches(' ');
+            }
+            for (fid, part) in split_by_font(
+                piece,
+                span.font_family.as_deref(),
+                span.bold,
+                span.italic,
+                span.mono,
+                fonts,
+            ) {
+                width += measure_run_width(fid, part, span, fonts);
+                runs.push((fid, part, span));
+            }
         }
-        if !preserve_ws && cur.is_empty() {
-            piece = piece.trim_start_matches(' ');
-            if piece.is_empty() {
+        let available = if lines.is_empty() { first_max_w } else { max_w };
+        let adjustment = |state: Option<JapaneseSpacing>| {
+            let Some(mut trial) = state.filter(|_| !preserve_ws) else {
+                return 0.;
+            };
+            let before = trial.delta;
+            for &(_, part, span) in &runs {
+                for c in part.chars() {
+                    trial.consume(c, span.font_size_pt);
+                }
+            }
+            trial.delta - before - trial.elastic - trial.end_space()
+        };
+        if !cur.is_empty() && cur.cursor_x + width + adjustment(cur.spacing) > available + 0.001 {
+            let finished = std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
+            lines.push(finished.finish(!preserve_ws, fonts));
+        }
+        let available = if lines.is_empty() { first_max_w } else { max_w };
+        let fits = width + adjustment(cur.spacing) <= available + 0.001;
+        for (fid, mut s, span) in runs {
+            if !preserve_ws && cur.is_empty() {
+                s = s.trim_start_matches(' ');
+            }
+            if s.is_empty() {
                 continue;
             }
-        }
-
-        let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
-        let piece_runs = split_by_font(
-            piece,
-            span.font_family.as_deref(),
-            span.bold,
-            span.italic,
-            span.mono,
-            fonts,
-        );
-        let piece_w: f32 = piece_runs
-            .iter()
-            .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
-            .sum();
-
-        if cur.cursor_x + piece_w <= cur_max_w {
-            for (fid, s) in piece_runs {
+            if fits {
                 cur.push_run(s, fid, span, fonts, line_height_override);
+                continue;
             }
-            continue;
-        }
-
-        // Piece does not fit on the current line.
-        if !cur.is_empty() {
-            let finished = std::mem::replace(cur, PendingLine::new());
-            lines.push(finished.finish(!preserve_ws, fonts));
-            if !preserve_ws {
-                piece = piece.trim_start_matches(' ');
-                if piece.is_empty() {
-                    continue;
-                }
-            }
-        }
-
-        let retry_max_w = if lines.is_empty() { first_max_w } else { max_w };
-        let retry_runs = split_by_font(
-            piece,
-            span.font_family.as_deref(),
-            span.bold,
-            span.italic,
-            span.mono,
-            fonts,
-        );
-        let retry_w: f32 = retry_runs
-            .iter()
-            .map(|(fid, s)| measure_run_width(*fid, s, span, fonts))
-            .sum();
-
-        if retry_w <= retry_max_w {
-            for (fid, s) in retry_runs {
-                cur.push_run(s, fid, span, fonts, line_height_override);
-            }
-        } else {
-            // Emergency character-level break for oversized unbreakable runs (e.g. long URLs).
-            for (fid, s) in retry_runs {
-                let mut chunk_start = 0usize;
-                for (ci, ch) in s.char_indices() {
-                    let next_max_w = if lines.is_empty() { first_max_w } else { max_w };
-                    let next_end = ci + ch.len_utf8();
-                    let candidate = &s[chunk_start..next_end];
-                    let cand_w = measure_run_width(fid, candidate, span, fonts);
-                    if cur.cursor_x + cand_w > next_max_w && (ci > chunk_start || !cur.is_empty()) {
-                        if ci > chunk_start {
-                            cur.push_run(
-                                &s[chunk_start..ci],
-                                fid,
-                                span,
-                                fonts,
-                                line_height_override,
-                            );
-                            chunk_start = ci;
-                        }
-                        let finished = std::mem::replace(cur, PendingLine::new());
-                        lines.push(finished.finish(false, fonts));
+            // Emergency wrapping for oversized words must preserve IVS and combining marks.
+            let mut chunk_start = 0;
+            let mut ci = 0;
+            for next_end in icu_segmenter::GraphemeClusterSegmenter::new()
+                .segment_str(s)
+                .skip(1)
+            {
+                let limit = if lines.is_empty() { first_max_w } else { max_w };
+                let candidate = &s[chunk_start..next_end];
+                if cur.cursor_x + measure_run_width(fid, candidate, span, fonts) > limit
+                    && (ci > chunk_start || !cur.is_empty())
+                {
+                    if ci > chunk_start {
+                        cur.push_run(&s[chunk_start..ci], fid, span, fonts, line_height_override);
+                        chunk_start = ci;
                     }
+                    let finished =
+                        std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
+                    lines.push(finished.finish(false, fonts));
                 }
-                if chunk_start < s.len() {
-                    cur.push_run(&s[chunk_start..], fid, span, fonts, line_height_override);
-                }
+                ci = next_end;
+            }
+            if chunk_start < s.len() {
+                cur.push_run(&s[chunk_start..], fid, span, fonts, line_height_override);
             }
         }
     }

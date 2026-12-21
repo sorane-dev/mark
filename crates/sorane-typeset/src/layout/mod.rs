@@ -40,8 +40,53 @@ pub use types::{
     PathCommand, RectPt, SemanticTag, TaggedDrawItem,
 };
 
+/// Body-wide vertical composition. Columns flow right-to-left in each band,
+/// then top-to-bottom. Keep the physical page margins independent of the grid.
+#[derive(Clone, Default)]
+struct VerticalGrid {
+    count: u8,
+    index: u8,
+    gap: f32,
+    rule: Option<(PaintColor, f32)>,
+    line_length: Option<f32>,
+    lines: Option<u16>,
+}
+
+impl VerticalGrid {
+    fn new(doc: &TypesetDocument) -> Self {
+        let root = doc.box_tree.get(doc.box_tree.root);
+        // Standalone Markdown puts print columns on the document wrapper.
+        let s = root
+            .children
+            .iter()
+            .map(|&id| doc.box_tree.get(id))
+            .find(|b| {
+                b.style.column_count.is_some()
+                    && b.dom_node
+                        .is_some_and(|id| doc.dom.has_class(id, "sorane-document"))
+            })
+            .map_or(&root.style, |b| &b.style);
+        let positive = |key: &str| {
+            s.custom_properties
+                .get(key)
+                .and_then(|v| v.trim().parse::<u16>().ok())
+                .filter(|n| *n > 0)
+        };
+        Self {
+            count: s.column_count.unwrap_or(1).clamp(1, 16),
+            index: 0,
+            gap: s.column_gap_pt.unwrap_or(18.).max(0.),
+            rule: s.column_rule.as_deref().and_then(parse_column_rule),
+            line_length: positive("--sorane-characters-per-line")
+                .map(|n| f32::from(n) * s.font_size_pt),
+            lines: positive("--sorane-lines-per-column"),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct ActivePage {
+    grid: VerticalGrid,
     page_number: usize,
     display_page_number: usize,
     page_name: Option<String>,
@@ -158,10 +203,38 @@ impl ActivePage {
         (self.cursor_x - self.page_content_x()).max(0.0)
     }
 
-    fn vertical_inline_h(&self) -> f32 {
-        (self.content_h() - self.footnote_area_h - self.bottom_float_h).max(48.0)
+    fn band_geometry(&self) -> (u8, f32) {
+        let height = (self.content_h() - self.footnote_area_h - self.bottom_float_h).max(48.);
+        let count = self
+            .grid
+            .count
+            .min(((height + self.grid.gap) / (48. + self.grid.gap)).floor() as u8)
+            .max(1);
+        (
+            count,
+            (height - f32::from(count - 1) * self.grid.gap) / f32::from(count),
+        )
     }
 
+    fn vertical_top(&self) -> f32 {
+        self.content_y() + f32::from(self.grid.index) * (self.band_geometry().1 + self.grid.gap)
+    }
+
+    fn vertical_inline_h(&self) -> f32 {
+        let available = self.band_geometry().1;
+        self.grid
+            .line_length
+            .unwrap_or(available)
+            .clamp(24., available.max(24.))
+    }
+
+    fn grid_pitch(&self, natural: f32) -> f32 {
+        let Some(n) = self.grid.lines else {
+            return natural;
+        };
+        let unit = self.page_content_w() / f32::from(n);
+        ((natural / unit - 0.0001).ceil().max(1.)) * unit
+    }
     fn push_footnote(&mut self, note: PreparedFootnote) {
         if self.footnotes.is_empty() {
             self.footnote_area_h += self.footnote_area_chrome_h();
@@ -342,6 +415,7 @@ impl<'a> Paginator<'a> {
                 island_x: None,
                 island_w: 0.0,
                 island_y: cursor_y,
+                grid: VerticalGrid::new(doc),
                 col_count: 1,
                 col_index: 0,
                 col_gap_pt: 18.0,
@@ -526,7 +600,7 @@ impl<'a> Paginator<'a> {
                     raw_w.max(8.0)
                 };
                 let x = *start_x - w;
-                let y = self.current.content_y() + *top_indent_pt;
+                let y = self.current.vertical_top() + *top_indent_pt;
                 let h = (self.current.vertical_inline_h() - *top_indent_pt).max(24.0);
                 let radius = if (frame.is_first_fragment && is_last_fragment)
                     || frame.spec.clone_decorations
@@ -647,6 +721,7 @@ impl<'a> Paginator<'a> {
         let prev = std::mem::replace(
             &mut self.current,
             ActivePage {
+                grid: VerticalGrid::new(self.doc),
                 page_number: next_phys,
                 display_page_number: next_disp,
                 page_name: next_page_name,
@@ -1138,9 +1213,10 @@ impl<'a> Paginator<'a> {
         self.record_anchor(b);
 
         // Handle explicit column break (`break-before: column`, e.g. `<hr class="sorane-columnbreak">`).
-        if !self.doc.reading_progression.is_vertical() && b.style.break_before == BreakValue::Column
-        {
-            if self.current.col_count > 1 {
+        if b.style.break_before == BreakValue::Column {
+            if self.doc.reading_progression.is_vertical() {
+                self.advance_vertical_column();
+            } else if self.current.col_count > 1 {
                 self.advance_column_or_page();
             }
             if b.tag.as_deref() == Some("hr") {

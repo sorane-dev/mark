@@ -43,6 +43,7 @@ mod incident;
 mod inline;
 mod ir;
 mod json_ld_embed;
+pub mod legislation;
 mod lint;
 mod lint_fix;
 mod lint_workspace;

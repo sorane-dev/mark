@@ -1,0 +1,122 @@
+# 法令・議案資料の組版見本
+
+架空の法令を使って、soraneMark の Rust 組版エンジンで条文と新旧対照表を検証する。HTML と CSS を直接編集できる。法令の立案内容や官報の入稿形式は検証対象に含めない。
+
+| 見本 | 確認する箇所 |
+| --- | --- |
+| [法律案の五点セット](bill.html) | 要綱、法律案、理由、新旧対照表、参照条文を横書き一枚にまとめた校正用見本。三十日と六十日の下線、条と号の折り返し |
+| [公布文と条文](notice.html) | 縦書きで第九条の続きが条番号の下に入り込まないこと、二号の括弧と句読点 |
+| [縦書き新旧対照表](comparison.html) | 改正後が上、改正前が下。第三項と〔新設〕の分量が違っても第二条の開始位置がそろうこと |
+
+## 一つの原稿から五点セットを作る
+
+[改正原稿](amendment.law.json)を編集する。CLI は拡張子 `.law.json` を認識する。標準入力は `--from legislation -` を指定する。既存の `publication.json` は引き続き WebPub として扱う。
+
+```sh
+cargo build -p sorane-typeset --features cli --bin sorane-typeset
+FONT='/System/Library/Fonts/ヒラギノ明朝 ProN.ttc'
+mkdir -p output/legislation
+for d in vertical horizontal; do
+  target/debug/sorane-typeset --font-regular "$FONT" --writing-mode "$d" \
+    examples/legislation/amendment.law.json -o "output/legislation/$d.pdf"
+done
+for part in outline bill reason comparison references; do
+  target/debug/sorane-typeset --font-regular "$FONT" --writing-mode vertical \
+    --part "$part" examples/legislation/amendment.law.json -o "output/legislation/$part.pdf"
+done
+```
+
+指定がなければ横書きで、五文書を各々改ページして出力する。個別出力でも全原稿を検査する。HTML が必要なら Rust API の `sorane_mark::legislation::render(source, None, WritingMode::Vertical)` を呼ぶ。書式は [legislation.css](../../assets/legislation.css) にあり、柱に文書名、下部に通しノンブルを出す。
+
+| 原稿のフィールド | 反映先 |
+| --- | --- |
+| `law`、`citation` | 法律名と法令番号。例は「資料公開法」「令和五年法律第十二号」 |
+| `reason`、`commencement` | 理由の本文と施行期日の一文。施行期日は要綱と附則で共用 |
+| `clauses` | 掲載順に並べた条・項・号。参照条文には各要素の改正前の本文を出す |
+| `article`、`paragraph`、`item` | 条名は「第十条」、項番号は整数、号は「一」など。項番号の 2 は改め文で「第二項」、本文で「２」となる。条の冒頭では項番号を省略できる |
+| `heading`、`text` | 任意の見出しと本文。本文は共通の文字列と変更部分のオブジェクトを順番に並べる |
+| `summary`、`instruction` | 変更単位の要綱文と任意の改め文。新設・削除、複数箇所の変更、同じ旧語句が複数ある場合は改め文を明記する |
+
+例えば `"text": ["公開期間は", {"before":"三十日","after":"六十日"}, "とする。"]` と書くと、新旧双方の該当語句に傍線を引く。単一の置換で旧語句が一意なら改め文も組み立てる。空文字で片側の欠落を表し、一方の本文全体が空なら「〔新設〕」「〔削除〕」を出す。変更のある条について、原稿に収録した未変更の項・号も対照表に含める。HTML はエスケープする。
+
+条・項・号の指定の重複、空欄、変更前後の同一、要綱の欠落をエラーにする。原稿には親条文を含め、正しい順番で記述する。条番号の繰下げ・繰上げ、条名自体の改正、複数法令の一括改正、要綱や理由との意味の一致、法令データベースとの突合は自動判定しない。
+
+## 官報を想定した段組
+
+[省令・告示・公告の例](gazette.html)では A4 を縦書き三段にし、上段に新旧対照表を配置している。右から左に組み、左端で次の段の右端に送る。段の途中で記事を区切るには次の記事に `break-before: column` を指定する。
+
+```css
+html { writing-mode: vertical-rl; line-break: strict; }
+body {
+  font-size: 10pt; line-height: 1.55;
+  column-count: 3; column-gap: 18pt; column-rule: 0.6pt solid black;
+  --sorane-characters-per-line: 23;
+  --sorane-lines-per-column: 30;
+}
+```
+
+字詰めは本文サイズを基準とした行長の上限。段の高さを超えない範囲で適用する。行取りは版面幅を指定行数で割り、各行の必要幅をその整数倍に切り上げる。ルビ、圏点や大きな文字は複数行分を使う。見出し前後の余白や表は独自の寸法を持つ。段数は最大16段で、各段の高さが48ptを下回らないよう調整する。
+
+[Markdown の二段組見本](notice.md)のように、次のフロントマターを使える。縦書きでは `lines_per_page` を各段の行数に使う。段送りは `:::columnbreak` でも指定できる。
+
+```yaml
+---
+writing_mode: vertical
+font_size: 10pt
+page_line_pitch: 1.55
+columns: 3
+column_separator: true
+page_grid:
+  chars_per_line: 23
+  lines_per_page: 30
+---
+```
+
+## HTML 見本から PDF を作る
+
+リポジトリ直下で、日本語を収録した明朝体などのフォントを指定する。TTC の場合はファイル名の末尾に `:0` のようにフェイス番号を付けられる。
+
+```sh
+FONT='/System/Library/Fonts/ヒラギノ明朝 ProN.ttc'
+mkdir -p output/legislation
+for name in bill notice comparison gazette; do
+  cargo run -p sorane-typeset --features cli --bin sorane-typeset -- \
+    --font-regular "$FONT" "examples/legislation/$name.html" \
+    --dump-ir "output/legislation/$name.json" -o "output/legislation/$name.pdf"
+done
+```
+
+## 条文の字下げ
+
+「第九条」と全角一字分の空きを合わせて四字分とし、段落全体を四字下げて先頭行だけ四字戻す。第十一条などは実際のラベルの長さに合わせる。号は一字下げて開始し、折り返しを三字下げる。
+
+```css
+.article { margin-inline-start: 4em; text-indent: -4em; }
+.item { margin-inline-start: 3em; text-indent: -2em; }
+```
+
+## 新旧対照表
+
+縦書き文書で `table.sorane-vertical-comparison` を指定する。一つの `tr` に上側、下側の順で二つのセルを書く。対応の単位ごとに行を分け、変更箇所は `u` で囲む。対応関係や傍線は執筆者が指定する。通常の表は従来どおり横組みになる。
+
+```html
+<table class="sorane-vertical-comparison">
+  <thead><tr><th>改正後</th><th>改正前</th></tr></thead>
+  <tbody>
+    <tr><td>第一条　<u>六十日</u>とする。</td><td>第一条　<u>三十日</u>とする。</td></tr>
+  </tbody>
+</table>
+```
+
+上下を等分し、罫線と内側の余白（4pt）を付ける。先頭行の二つのセルがともに `th` なら、続く段・ページで表頭を繰り返す。セル直下の複数の `p` に対応し、各行で分量の多い側に幅を合わせる。一段に収まる対応行はまとめて送り、一段を超える行は上下を同時に分け、先に終わった側を空ける。結合セル、入れ子の表、画像、脚注などは既存の横組み処理に戻る。ブラウザ印刷ではこの専用のページ処理は働かない。
+
+## 行調整の範囲
+
+横組み本文の `line-break: strict` は、連続約物や行頭括弧の空きを詰め、和文と半角英数字の間に四分アキを入れる。収まらないときは行末の句読点・閉じ括弧の余白を最大半角、次に和欧間の空きを必要な分だけ均等に減らす。なお収まらなければ改行する。縦組みでは行末約物を最大半角詰め、許可されたぶら下げと禁則による追出しを処理する。固定幅の字取りが必要な場合、禁則処理や約物詰めで実際の字数が変わり得る点に注意する。
+
+## 参照と検証範囲
+
+- [W3C 日本語組版処理の要件](https://www.w3.org/TR/jlreq/) の行組版を参照。横組みの改行候補は ICU、縦組みの禁則は簡略化した文字クラスで処理する。両方向で句読点の直前、開き括弧の直後、連続する全角数字の間などを均等割付から除外する。全ての文字クラス間の空き量、追込み、追出しの優先順位を網羅してはいない。
+- [個人情報保護委員会第352回議事録](https://www.ppc.go.jp/files/pdf/260318_gijiroku.pdf) に挙げられた五点の構成を採用。
+- [官報第1853号本紙2頁](https://www.kanpo.go.jp/20261221/20261221h01853/pdf/20261221h018530002.pdf) の上下対照、傍線、対応位置を参照。見本の用紙サイズ、罫線、文字数は独自に設定した。
+- `cargo test -p sorane-typeset --test legislation` で禁則、字下げ、均等割付、対照表の上下位置、長い改正条文の改ページを確認する。テストには IPA ゴシックまたは macOS のヒラギノ明朝が必要。

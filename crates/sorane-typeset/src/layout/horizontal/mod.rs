@@ -7,13 +7,10 @@ mod replaced;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, ReplacedKind},
-    css::{
-        selector::PseudoElement,
-        values::{ContentValue, LengthPercentage},
-    },
+    css::{selector::PseudoElement, values::ContentValue},
     inline::{
         ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
-        layout_inline_spans_with_options, parse_css_paint_color,
+        layout_inline_spans_with_break, parse_css_paint_color,
     },
     math::{is_block_math_dom, is_block_math_xml},
     style::{BoxDecorationBreak, BreakInside, FootnotePolicy, TextAlign},
@@ -216,21 +213,9 @@ impl Paginator<'_> {
             .and_then(parse_css_paint_color);
         let fs = b.style.font_size_pt.clamp(6.0, 48.0);
         let avail_w = (self.effective_content_w() - indent_pt).max(72.0);
-        let has_width_constraint =
-            b.style.inline_size != LengthPercentage::Auto || b.style.max_inline_size.is_some();
-        let (eff_indent, max_w) = if has_width_constraint {
-            let (box_x, box_w) = resolve_horizontal_box_bounds(
-                &b.style,
-                self.current.content_x() + indent_pt,
-                avail_w,
-            );
-            (
-                (box_x - self.current.content_x()).max(indent_pt),
-                box_w.max(24.0),
-            )
-        } else {
-            (indent_pt, avail_w)
-        };
+        let (box_x, max_w) =
+            resolve_horizontal_box_bounds(&b.style, self.current.content_x() + indent_pt, avail_w);
+        let eff_indent = (box_x - self.current.content_x()).max(indent_pt);
         let pad_start_pt = b
             .style
             .padding
@@ -253,8 +238,8 @@ impl Paginator<'_> {
             .text_indent
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_w)))
             .unwrap_or(0.0);
-        let first_line_indent_pt = raw_first_indent.max(-pad_start_pt);
-        let lines = layout_inline_spans_with_options(
+        let first_line_indent_pt = raw_first_indent.max(indent_pt - eff_indent);
+        let lines = layout_inline_spans_with_break(
             &spans,
             max_w,
             InlineLayoutOptions {
@@ -263,6 +248,7 @@ impl Paginator<'_> {
                 line_height_override: Some(line_height_mult),
                 first_line_indent_pt,
             },
+            b.style.line_break,
             self.fonts,
         );
         if lines.is_empty() {

@@ -2,6 +2,8 @@
 
 //! Vertical writing (`vertical-rl`) pagination, ruby/TCY/emphasis collection, and horizontal islands.
 
+mod comparison;
+
 use base64::Engine as _;
 
 use crate::{
@@ -43,6 +45,34 @@ struct VerticalStyleCtx {
 }
 
 impl Paginator<'_> {
+    pub(super) fn advance_vertical_column(&mut self) {
+        if self.current.grid.index + 1 >= self.current.band_geometry().0 {
+            self.start_new_page(self.current.page_name.clone(), false);
+            return;
+        }
+        self.close_active_frames_for_break();
+        let page = &mut self.current;
+        page.grid.index += 1;
+        page.cursor_x = page.master.size.width_pt - page.master.margin_pt.right;
+        page.island_x = None;
+        page.cursor_y = page.vertical_top();
+        let y = page.vertical_top() - page.grid.gap * 0.5;
+        if let Some((color, width_pt)) = &page.grid.rule {
+            page.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: page.page_content_x(),
+                    x2: page.cursor_x,
+                    y1: y,
+                    y2: y,
+                    color: color.clone(),
+                    width_pt: *width_pt,
+                },
+            });
+        }
+        self.reopen_active_frames_after_break();
+    }
+
     pub(super) fn layout_vertical_box(&mut self, b: &LayoutBox, top_indent_pt: f32) {
         if b.style.writing_mode == WritingMode::HorizontalTb {
             self.layout_horizontal_island(b);
@@ -54,6 +84,12 @@ impl Paginator<'_> {
                 self.layout_horizontal_island_replaced(b, kind);
             }
             BoxKind::Table => {
+                if b.dom_node
+                    .is_some_and(|id| self.doc.dom.has_class(id, "sorane-vertical-comparison"))
+                    && self.try_vertical_comparison(b, top_indent_pt)
+                {
+                    return;
+                }
                 self.layout_horizontal_island(b);
             }
             _ => match tag {
@@ -252,10 +288,12 @@ impl Paginator<'_> {
             0.0,
             self.fonts,
         );
-        let needed_w: f32 = lines.iter().map(|l| l.line_pitch_pt).sum();
+        let needed_w: f32 = lines
+            .iter()
+            .map(|l| self.current.grid_pitch(l.line_pitch_pt))
+            .sum();
         if self.current.has_content && needed_w + 12.0 > self.current.remaining_block_w() {
-            let pn = self.current.page_name.clone();
-            self.start_new_page(pn, false);
+            self.advance_vertical_column();
         }
         self.update_anchor(b);
 
@@ -264,7 +302,7 @@ impl Paginator<'_> {
             level,
             title: display_title,
             page_index: self.current.page_number - 1,
-            y_pt: self.current.content_y() + top_indent_pt,
+            y_pt: self.current.vertical_top() + top_indent_pt,
             html_id: b.html_id.clone(),
         });
 
@@ -318,23 +356,27 @@ impl Paginator<'_> {
             return;
         }
         let fs = b.style.font_size_pt.clamp(6.0, 36.0);
-        let avail_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
-        let pad_start_pt = b
-            .style
-            .padding
-            .inline_start
-            .to_pt(fs, 12.0, Some(avail_h))
-            .unwrap_or(0.0)
-            .max(0.0);
-        let eff_top_indent = top_indent_pt + pad_start_pt;
-        let max_h = (self.current.vertical_inline_h() - eff_top_indent).max(24.0);
+        let available = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let margin = |value: &crate::css::values::LengthPercentage| {
+            value
+                .to_pt(fs, 12.0, Some(available))
+                .unwrap_or(0.0)
+                .max(0.0)
+        };
+        let start = margin(&b.style.margin.inline_start) + margin(&b.style.padding.inline_start);
+        let eff_top_indent = top_indent_pt + start;
+        let max_h = (available
+            - start
+            - margin(&b.style.margin.inline_end)
+            - margin(&b.style.padding.inline_end))
+        .max(24.0);
         let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.75);
         let first_indent = b
             .style
             .text_indent
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_h)))
             .unwrap_or(0.0)
-            .max(-pad_start_pt);
+            .max(-start);
         let lines = layout_vertical_items_with_options(
             &items,
             max_h,
@@ -347,12 +389,20 @@ impl Paginator<'_> {
             },
             self.fonts,
         );
-        if lines.is_empty() {
+        let Some(first) = lines.first() else {
             return;
+        };
+        if self.current.has_content
+            && self.current.grid_pitch(first.line_pitch_pt)
+                > self.current.remaining_block_w() + 0.001
+        {
+            self.advance_vertical_column();
         }
         self.update_anchor(b);
         self.emit_vertical_lines_paginated(&lines, &tag, eff_top_indent);
-        self.current.cursor_x -= 6.0;
+        if self.current.grid.lines.is_none() {
+            self.current.cursor_x -= 6.0;
+        }
     }
 
     fn collect_vertical_items(
@@ -574,9 +624,16 @@ impl Paginator<'_> {
         top_indent_pt: f32,
     ) {
         for line in lines {
-            if line.line_pitch_pt > self.current.remaining_block_w() && self.current.has_content {
-                let pn = self.current.page_name.clone();
-                self.start_new_page(pn, false);
+            let pitch = if matches!(
+                tag,
+                SemanticTag::TableHeaderCell | SemanticTag::TableDataCell
+            ) {
+                line.line_pitch_pt
+            } else {
+                self.current.grid_pitch(line.line_pitch_pt)
+            };
+            if pitch > self.current.remaining_block_w() + 0.001 && self.current.has_content {
+                self.advance_vertical_column();
             }
             if !line.footnote_calls.is_empty() {
                 let notes: Vec<PreparedFootnote> = line
@@ -599,8 +656,8 @@ impl Paginator<'_> {
                     }
                 }
             }
-            let col_center_x = self.current.cursor_x - line.line_pitch_pt * 0.5;
-            let top_y = self.current.content_y() + top_indent_pt;
+            let col_center_x = self.current.cursor_x - pitch * 0.5;
+            let top_y = self.current.vertical_top() + top_indent_pt;
             for run in &line.runs {
                 let rx = col_center_x + run.cross_offset_pt;
                 let ry = top_y + run.inline_offset_pt;
@@ -669,7 +726,7 @@ impl Paginator<'_> {
                     }
                 }
             }
-            self.current.cursor_x -= line.line_pitch_pt;
+            self.current.cursor_x -= pitch;
             self.current.has_content = true;
         }
     }
@@ -680,21 +737,20 @@ impl Paginator<'_> {
         }
         let band_w = (self.current.content_w() * 0.62).clamp(160.0, self.current.content_w());
         if band_w > self.current.remaining_block_w() && self.current.has_content {
-            let pn = self.current.page_name.clone();
-            self.start_new_page(pn, false);
+            self.advance_vertical_column();
         }
         let band_x = (self.current.cursor_x - band_w).max(self.current.content_x());
         self.current.cursor_x = band_x - 8.0;
         self.current.island_x = Some(band_x);
         self.current.island_w = band_w;
-        self.current.island_y = self.current.content_y();
+        self.current.island_y = self.current.vertical_top();
         (band_x, band_w)
     }
 
     pub(super) fn layout_horizontal_island(&mut self, b: &LayoutBox) {
         let (band_x, band_w) = self.ensure_horizontal_island_band();
         let mut cur_y = self.current.island_y;
-        let max_y = self.current.content_y() + self.current.vertical_inline_h();
+        let max_y = self.current.vertical_top() + self.current.vertical_inline_h();
 
         let tag = b.tag.as_deref().unwrap_or("");
         if matches!(b.kind, BoxKind::Table) {
@@ -731,7 +787,7 @@ impl Paginator<'_> {
             let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
             let est_h: f32 =
                 hdr_sec.row_heights.iter().sum::<f32>() + body_sec.row_heights.iter().sum::<f32>();
-            if cur_y + est_h > max_y && cur_y > self.current.content_y() + 1.0 {
+            if cur_y + est_h > max_y && cur_y > self.current.vertical_top() + 1.0 {
                 self.current.island_x = None;
                 let (nbx, _nbw) = self.ensure_horizontal_island_band();
                 cur_y = self.current.island_y;

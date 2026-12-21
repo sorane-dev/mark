@@ -29,10 +29,12 @@ const USAGE: &str = "\
 Usage: sorane-typeset [OPTIONS] [INPUT]
 
 INPUT may be a Markdown file (.md/.markdown), HTML file (.html/.htm),
-a publication.json manifest, a WebPub directory, or '-' for stdin (default: '-').
+a legislative manuscript (.law.json), a publication.json manifest,
+a WebPub directory, or '-' for stdin (default: '-').
 
 Mode & Output:
-      --from markdown|html|webpub   Override input format detection
+      --from markdown|html|webpub|legislation   Override input format detection
+      --part NAME                   Legislative paper: outline, bill, reason, comparison, references
       --webpub                      Alias for --from webpub
   -o, --out FILE                    Write PDF to FILE (or '-' for stdout; default: '-')
       --dump-ir FILE                Write paginated FragmentTree JSON to FILE
@@ -74,6 +76,7 @@ CSS & PDF options:
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InputMode {
     Markdown,
+    Legislation,
     Html,
     WebPub,
 }
@@ -96,6 +99,7 @@ struct NamedFontArg {
 struct CliConfig {
     input: String,
     mode: Option<InputMode>,
+    part: Option<String>,
     out: String,
     dump_ir: Option<PathBuf>,
     fonts: Vec<FontArg>,
@@ -120,6 +124,7 @@ impl Default for CliConfig {
         Self {
             input: "-".to_owned(),
             mode: None,
+            part: None,
             out: "-".to_owned(),
             dump_ir: None,
             fonts: Vec::new(),
@@ -152,10 +157,11 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<S
 fn parse_mode(raw: &str) -> Result<InputMode, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "markdown" | "md" => Ok(InputMode::Markdown),
+        "legislation" => Ok(InputMode::Legislation),
         "html" | "htm" => Ok(InputMode::Html),
         "webpub" | "publication" => Ok(InputMode::WebPub),
         other => Err(format!(
-            "unknown --from mode {other:?}; expected markdown, html, or webpub"
+            "unknown --from mode {other:?}; expected markdown, html, legislation or webpub"
         )),
     }
 }
@@ -207,6 +213,7 @@ where
                 let val = next_value(&mut args, "--from")?;
                 cfg.mode = Some(parse_mode(&val)?);
             }
+            "--part" => cfg.part = Some(next_value(&mut args, s)?),
             "--webpub" => cfg.mode = Some(InputMode::WebPub),
             "-o" | "--out" => {
                 cfg.out = next_value(&mut args, s)?;
@@ -484,6 +491,9 @@ fn detect_mode(input: &str, explicit: Option<InputMode>) -> InputMode {
     if input == "-" {
         return InputMode::Markdown;
     }
+    if input.ends_with(".law.json") {
+        return InputMode::Legislation;
+    }
     let path = Path::new(input);
     if path.is_dir() {
         return InputMode::WebPub;
@@ -548,6 +558,9 @@ fn run() -> Result<(), String> {
     let css_refs: Vec<&str> = owned_css.iter().map(String::as_str).collect();
 
     let mode = detect_mode(&cfg.input, cfg.mode);
+    if cfg.part.is_some() && mode != InputMode::Legislation {
+        return Err("--part requires legislation input".into());
+    }
     let (tree, pdf_bytes) = match mode {
         InputMode::WebPub => {
             let input_path = Path::new(&cfg.input);
@@ -562,8 +575,13 @@ fn run() -> Result<(), String> {
             render_webpub_directory_to_pdf(dir, &css_refs, &fonts, &cfg.pdf)
                 .map_err(|e| e.to_string())?
         }
-        InputMode::Html => {
-            let html = read_input_text(&cfg.input)?;
+        InputMode::Html | InputMode::Legislation => {
+            let source = read_input_text(&cfg.input)?;
+            let html = if mode == InputMode::Legislation {
+                sorane_mark::legislation::render(&source, cfg.part.as_deref(), cfg.writing_mode)?
+            } else {
+                source
+            };
             let doc = prepare_document(&html, &css_refs);
             let augmented;
             let effective_fonts = if doc.stylesheet.font_faces.is_empty() {

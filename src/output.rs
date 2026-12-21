@@ -1765,6 +1765,17 @@ pub(crate) fn standalone_html_parts(
     if standalone.layout_styles {
         css.push_str(STANDALONE_LAYOUT_CSS);
     }
+    if let Some((chars, lines)) = effective_page_grid
+        .as_deref()
+        .and_then(|v| v.split_once('x'))
+        && let (Ok(c), Ok(l)) = (chars.parse::<u16>(), lines.parse::<u16>())
+        && (1..=200).contains(&c)
+        && (1..=200).contains(&l)
+    {
+        css.push_str(&format!(
+            "body {{ --sorane-characters-per-line: {c}; --sorane-lines-per-column: {l}; }}\n"
+        ));
+    }
     if let Some(theme_css) = theme_css {
         // Escape </style sequences so caller-provided CSS cannot close the enclosing <style> element.
         let bytes = theme_css.as_bytes();

@@ -1,0 +1,12 @@
+@page {
+  size: A4;
+  margin: 23mm 22mm;
+  @top-center { content: string(paper); font-size: 9pt; }
+  @bottom-center { content: "― " counter(page) " ―"; font-size: 9pt; }
+}
+body { font-size: 11pt; line-height: 1.7; line-break: strict; }
+h1 { font-size: 16pt; string-set: paper content(); }
+.new-paper { break-before: page; }
+p { margin: 0; }
+td, th { font-size: 10pt; line-height: 1.6; }
+u { text-decoration: underline; }

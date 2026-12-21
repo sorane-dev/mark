@@ -70,6 +70,16 @@ jobs:
     name: Pure Rust CSS typesetting crate (sorane-typeset)
     runs-on: ubuntu-latest
     steps:
+      # Fonts and Chromium need only Ubuntu packages. Third-party indexes
+      # preinstalled on hosted runners can fail independently (e.g. HTTP 403).
+      - &ubuntu-apt
+        name: Use Ubuntu archives for fonts and browser dependencies
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo tee /etc/apt/apt.conf.d/99-sorane-archives >/dev/null <<'EOF'
+          Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          EOF
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -100,6 +110,7 @@ jobs:
     name: Typeset Wasm E2E (full and compact)
     runs-on: ubuntu-latest
     steps:
+      - *ubuntu-apt
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -161,6 +172,7 @@ jobs:
     name: Preview UI and Chromium visual checks
     runs-on: ubuntu-latest
     steps:
+      - *ubuntu-apt
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -199,6 +211,7 @@ jobs:
     name: Monolithic Wasm (full and compact)
     runs-on: ubuntu-latest
     steps:
+      - *ubuntu-apt
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -261,6 +274,7 @@ jobs:
     name: Split Wasm lazy modules
     runs-on: ubuntu-latest
     steps:
+      - *ubuntu-apt
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
