@@ -17,8 +17,7 @@ use crate::{
     },
     style::{TextAlign, TextCombineUpright, WritingMode},
     vertical::{
-        VerticalInlineItem, VerticalLayoutOptions, VerticalShapedLine,
-        layout_vertical_items_with_indent, layout_vertical_items_with_options,
+        VerticalInlineItem, VerticalLayoutOptions, VerticalShapedLine, layout_vertical_with_spacing,
     },
 };
 
@@ -352,13 +351,13 @@ impl Paginator<'_> {
         .push_text(&display_title, b, fs, ColorRgba::BLACK, &mut items);
         let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
         let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.65);
-        let lines = layout_vertical_items_with_indent(
+        let lines = layout_vertical_with_spacing(
             &items,
             max_h,
-            b.style.line_break,
+            (&b.style).into(),
             b.style.hanging_punctuation,
             lh_mult,
-            0.0,
+            VerticalLayoutOptions::default(),
             self.fonts,
         );
         let needed_w: f32 = lines
@@ -450,10 +449,10 @@ impl Paginator<'_> {
             .and_then(|l| l.to_pt(fs, 12.0, Some(max_h)))
             .unwrap_or(0.0)
             .max(-start);
-        let lines = layout_vertical_items_with_options(
+        let lines = layout_vertical_with_spacing(
             &items,
             max_h,
-            b.style.line_break,
+            (&b.style).into(),
             b.style.hanging_punctuation,
             lh_mult,
             VerticalLayoutOptions {

@@ -534,6 +534,13 @@ fn apply_property(
         "text-emphasis" | "-webkit-text-emphasis" => {
             style.text_emphasis = Some(trimmed.to_owned());
         }
+        "text-spacing-trim" => {
+            if trimmed.eq_ignore_ascii_case("space-all") {
+                style.space_all = true;
+            } else if trimmed.eq_ignore_ascii_case("normal") {
+                style.space_all = false;
+            }
+        }
         "line-break" => {
             style.line_break = match trimmed.to_ascii_lowercase().as_str() {
                 "loose" => LineBreak::Loose,

@@ -708,3 +708,43 @@ fn continuous_comparison_omits_internal_row_rules() {
             >= 9
     );
 }
+
+#[test]
+fn space_all_keeps_fullwidth_cells_across_spans_and_preserves_kinsoku() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let fonts = fonts();
+    let lines = |body: &str| {
+        let html = format!(
+            r#"<style>@page{{size:300pt 300pt;margin:20pt}}
+            html{{writing-mode:vertical-rl;text-spacing-trim:space-all}}
+            body{{font-size:12pt;line-break:strict;--sorane-characters-per-line:4}}
+            .reset{{text-spacing-trim:normal}}
+            </style>{body}"#
+        );
+        let tree = paginate_document(&prepare_document(&html, &[]), &fonts).unwrap();
+        tree.pages[0]
+            .items
+            .iter()
+            .filter_map(|it| match &it.item {
+                DrawItem::TextRun {
+                    text,
+                    baseline_y,
+                    advance_pt,
+                    ..
+                } => Some((text.clone(), *baseline_y, *advance_pt)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let full = lines("<p>（甲。）</p><p>（甲。<u>）</u></p>");
+    assert_eq!(full[0].2, 48.);
+    assert_eq!(full[2].1, 56.);
+    let reset = lines("<p class='reset'>（甲。）</p>");
+    assert_eq!(reset[0].2, 36.);
+    let wrapped = lines("<p>第一条文。</p>");
+    assert_eq!(wrapped[0].0, "第一条");
+    assert_eq!(wrapped[1].0, "文。");
+}

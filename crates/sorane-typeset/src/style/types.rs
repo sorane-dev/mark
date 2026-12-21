@@ -432,6 +432,8 @@ pub struct ComputedStyle {
     pub text_emphasis: Option<String>,
     /// Line-break strictness (JLREQ).
     pub line_break: LineBreak,
+    /// Preserve full-width punctuation in vertical paragraphs (text-spacing-trim: space-all).
+    pub space_all: bool,
     /// Hanging punctuation rule.
     pub hanging_punctuation: HangingPunctuation,
     /// Ruby placement.
@@ -568,6 +570,7 @@ impl Default for ComputedStyle {
             text_combine_upright: TextCombineUpright::None,
             text_emphasis: None,
             line_break: LineBreak::Auto,
+            space_all: false,
             hanging_punctuation: HangingPunctuation::None,
             ruby_position: RubyPosition::Over,
             ruby_align: RubyAlign::SpaceAround,
@@ -641,6 +644,7 @@ impl ComputedStyle {
             text_combine_upright: parent.text_combine_upright,
             text_emphasis: parent.text_emphasis.clone(),
             line_break: parent.line_break,
+            space_all: parent.space_all,
             hanging_punctuation: parent.hanging_punctuation,
             ruby_position: parent.ruby_position,
             ruby_align: parent.ruby_align,

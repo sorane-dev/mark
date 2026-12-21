@@ -114,6 +114,11 @@ jobs:
               "examples/legislation/$profile.html" -o "$pdf"
             python3 scripts/compare-legislation.py "$profile" "$pdf"
           done
+      - name: Verify line and page breaks on the five-page bill fixture
+        run: |
+          python3 scripts/compare-legislation-body.py \
+            --font /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf \
+            --output "$RUNNER_TEMP/bill-body"
 
   typeset-wasm:
     name: Typeset Wasm E2E (full and compact)
