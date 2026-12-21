@@ -60,8 +60,9 @@ static RUBY_BRACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{[^{}|\r\n]+\|[^{}|\r\n]+\}").expect("ruby brace"));
 static EMPHASIS_DOTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"《《[^》\r\n]+》》").expect("emphasis dots"));
-static JP_SPAN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\[\]\r\n]+\]\{\.(?:tcy|em)\}").expect("jp span"));
+static JP_SPAN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[[^\[\]\r\n]+\]\{\.(?:tcy|warichu|emphasis|em)\}").expect("jp span")
+});
 static CRITIC_SPAN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\+\+[^\r\n]*?\+\+\}|\{--[^\r\n]*?--\}|\{~~[^\r\n]*?~~\}|\{>>[^\r\n]*?<<\}|\{==[^\r\n]*?==\}")
         .expect("critic span")

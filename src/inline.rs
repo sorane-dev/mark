@@ -53,7 +53,7 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
-        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|emphasis|em)\}",
+        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em)\}",
         r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
@@ -142,10 +142,10 @@ impl TextRun {
                 } else if let Some(value) = get("dots") {
                     Span::Japanese("sorane-emphasis", value)
                 } else if let Some(value) = get("japanese") {
-                    let class = if get("style") == Some("tcy") {
-                        "sorane-tcy"
-                    } else {
-                        "sorane-emphasis"
+                    let class = match get("style") {
+                        Some("tcy") => "sorane-tcy",
+                        Some("warichu") => "sorane-warichu",
+                        _ => "sorane-emphasis",
                     };
                     Span::Japanese(class, value)
                 } else if let Some(value) = get("mark") {

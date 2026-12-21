@@ -272,8 +272,8 @@ pub fn vertical_yakumono_kerning_em(prev: char, next: char) -> f32 {
     match (classify_jlreq(prev), classify_jlreq(next)) {
         (ClosingBracket, CommaPeriod | OpeningBracket | ClosingBracket) => -0.50,
         (OpeningBracket, OpeningBracket) => -0.50,
-        (CommaPeriod, OpeningBracket) => -0.50,
-        (MiddleDot, OpeningBracket | ClosingBracket) | (ClosingBracket, MiddleDot) => -0.25,
+        (CommaPeriod, OpeningBracket | ClosingBracket) => -0.50,
+        (MiddleDot, OpeningBracket) | (ClosingBracket, MiddleDot) => -0.50,
         _ => 0.0,
     }
 }

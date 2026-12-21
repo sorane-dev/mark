@@ -86,7 +86,7 @@ jobs:
       - name: Install deterministic test fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk poppler-utils
       - name: Install Rust toolchain
         run: |
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
@@ -105,6 +105,15 @@ jobs:
           cargo test --locked -p sorane-typeset
           cargo test --locked -p sorane-typeset --features cli
           cargo test --locked -p sorane-typeset --no-default-features --test cli_and_wasm_surface
+      - name: Compare vertical table rules against published layouts
+        run: |
+          cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
+          for profile in gazette-two continuous; do
+            pdf="$RUNNER_TEMP/$profile.pdf"
+            target/debug/sorane-typeset --font-regular /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf \
+              "examples/legislation/$profile.html" -o "$pdf"
+            python3 scripts/compare-legislation.py "$profile" "$pdf"
+          done
 
   typeset-wasm:
     name: Typeset Wasm E2E (full and compact)

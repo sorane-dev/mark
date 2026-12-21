@@ -513,8 +513,7 @@ impl Paginator<'_> {
             .style
             .text_emphasis
             .as_deref()
-            .and_then(parse_emphasis_mark)
-            .or(ctx.emphasis);
+            .map_or(ctx.emphasis, parse_emphasis_mark);
         let next_bold =
             ctx.bold || b.style.font_weight >= 600 || matches!(tag, "strong" | "b" | "th");
         let next_mono = ctx.mono
@@ -624,6 +623,22 @@ impl Paginator<'_> {
             }
             return;
         }
+        if tag == "span"
+            && b.dom_node
+                .is_some_and(|id| self.doc.dom.has_class(id, "sorane-warichu"))
+            && b.children
+                .iter()
+                .all(|&id| matches!(self.tree.get(id).kind, BoxKind::Text(_)))
+        {
+            out.push(VerticalInlineItem::Warichu {
+                text: collect_plain_text(self.tree, box_id),
+                font_size_pt: b.style.font_size_pt.clamp(6., 36.),
+                bold: next_bold,
+                color,
+                href: next_href,
+            });
+            return;
+        }
         if b.style.text_combine_upright == TextCombineUpright::All {
             let text = collect_plain_text(self.tree, box_id);
             next_ctx.push_text(
@@ -636,16 +651,30 @@ impl Paginator<'_> {
             return;
         }
         if matches!(b.kind, BoxKind::Ruby) {
-            let mut base = String::new();
-            let mut ruby_text = String::new();
+            let mut bases = Vec::new();
+            let mut readings = Vec::new();
             for &cid in &b.children {
                 let child = self.tree.get(cid);
-                match child.kind {
-                    BoxKind::RubyText => ruby_text.push_str(&collect_plain_text(self.tree, cid)),
-                    _ => base.push_str(&collect_plain_text(self.tree, cid)),
+                if child.tag.as_deref() == Some("rp") {
+                    continue;
+                }
+                let text = collect_plain_text(self.tree, cid);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                if matches!(child.kind, BoxKind::RubyText) {
+                    readings.push(text);
+                } else {
+                    bases.push(text);
                 }
             }
-            if !base.is_empty() {
+            // Preserve mono-ruby pairs. A single gloss spanning multiple
+            // bases stays a group; never discard unpaired text.
+            if bases.len() != readings.len() {
+                bases = vec![bases.concat()];
+                readings = vec![readings.concat()];
+            }
+            for (base, ruby_text) in bases.into_iter().zip(readings) {
                 out.push(VerticalInlineItem::Ruby {
                     base,
                     ruby_text,
@@ -654,7 +683,7 @@ impl Paginator<'_> {
                     color,
                     ruby_position: b.style.ruby_position,
                     ruby_align: b.style.ruby_align,
-                    href: next_href,
+                    href: next_href.clone(),
                 });
             }
             return;

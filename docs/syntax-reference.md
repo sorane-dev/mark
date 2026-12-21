@@ -43,6 +43,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | --- | --- | --- |
 | Ruby | `{漢字\|かんじ}`, `漢字《かんじ》`, `｜親文字《よみ》` | Escapes `\|` inside pipe tables |
 | Emphasis dots | `《《傍点》》`, `[傍点]{.em}` | Emits `.sorane-emphasis` (`text-emphasis: filled dot`) |
+| Warichu | `（[電磁的記録を含む]{.warichu}）` | Emits `.sorane-warichu`. Vertical sorane-typeset output uses two half-size columns. Other renderers retain the text. |
 | Tate-chu-yoko | `[25]{.tcy}` | Emits `.sorane-tcy` (`text-combine-upright: all`) |
 | Highlight / Underline | `==highlight==`, `++underline++` | Core inline spans |
 | Super / Subscript | `^sup^`, `~sub~` | Core inline spans (`~~strike~~` remains strikethrough) |
