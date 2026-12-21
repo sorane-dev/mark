@@ -37,7 +37,7 @@ use types::{
 };
 pub use types::{
     AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, ImageFormat, OutlineEntry, PageFragment,
-    PathCommand, RectPt, SemanticTag, TaggedDrawItem,
+    PathCommand, RectPt, SemanticTag, TableCellTag, TaggedDrawItem,
 };
 
 /// Body-wide vertical composition. Columns flow right-to-left in each band,
@@ -1690,7 +1690,9 @@ impl<'a> Paginator<'a> {
                     .as_deref()
                     .and_then(parse_css_paint_color)
                     .unwrap_or_else(|| PaintColor::rgb(85, 85, 85));
-                let bold = matches!(box_type, MarginBoxType::TopCenter);
+                let bold = mb
+                    .bold
+                    .unwrap_or(matches!(box_type, MarginBoxType::TopCenter));
                 let spans = eval_margin_box_spans(
                     &mb.content,
                     &running_strings,
@@ -1719,6 +1721,27 @@ impl<'a> Paginator<'a> {
                     } else {
                         page.size.height_pt - (page.margin_pt.bottom * 0.45).max(10.0)
                     };
+                    if let Some(fill) = mb
+                        .background_color
+                        .as_deref()
+                        .and_then(parse_css_paint_color)
+                        && let Some(first) = line.runs.first()
+                        && let Some(last) = line.runs.last()
+                    {
+                        let padding = font_size_pt * 0.45;
+                        let left = first.inline_offset_pt;
+                        let right = last.inline_offset_pt + last.advance_pt;
+                        let rect = RectPt {
+                            x: page.margin_pt.left + left - padding,
+                            y: baseline_y - line.ascent_pt,
+                            w: right - left + 2.0 * padding,
+                            h: line.ascent_pt + line.descent_pt,
+                        };
+                        page.items.push(TaggedDrawItem {
+                            item: make_rect_item(rect, 0.0, Some(fill), None),
+                            tag: SemanticTag::Artifact,
+                        });
+                    }
                     for run in &line.runs {
                         push_decorated_run(
                             &mut page.items,

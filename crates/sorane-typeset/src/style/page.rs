@@ -55,6 +55,10 @@ pub struct ResolvedMarginBox {
     pub font_size_pt: Option<f32>,
     /// Optional foreground color literal.
     pub color: Option<String>,
+    /// Optional background fill behind the margin text.
+    pub background_color: Option<String>,
+    /// Optional explicit bold/normal weight.
+    pub bold: Option<bool>,
 }
 
 /// Commercial print registration and trim marks configured by `@page { marks: ... }`.
@@ -362,6 +366,8 @@ impl PageMasterSet {
                         content: ContentValue::None,
                         font_size_pt: None,
                         color: None,
+                        background_color: None,
+                        bold: None,
                     });
                 for decl in &mb.declarations {
                     match decl.name.as_str() {
@@ -371,6 +377,16 @@ impl PageMasterSet {
                                 .and_then(|l| l.to_pt(12.0, 12.0, None));
                         }
                         "color" => entry.color = Some(decl.value.clone()),
+                        "background-color" => entry.background_color = Some(decl.value.clone()),
+                        "font-weight" => match decl.value.trim() {
+                            "bold" => entry.bold = Some(true),
+                            "normal" => entry.bold = Some(false),
+                            value => {
+                                if let Ok(weight) = value.parse::<u16>() {
+                                    entry.bold = Some(weight >= 600);
+                                }
+                            }
+                        },
                         _ => {}
                     }
                 }

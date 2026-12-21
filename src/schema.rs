@@ -311,7 +311,7 @@ fn standalone_options_schema() -> Value {
             "page_grid": { "type": ["string", "null"], "description": "Page grid preset/label emitted as sorane.page-grid metadata." },
             "indent_paragraphs": { "type": ["string", "null"], "description": "Paragraph first-line indentation (e.g. 1em)." },
             "hanging_indent": { "type": ["string", "null"], "description": "Paragraph hanging indentation (e.g. 1.5em)." },
-            "cover_page": { "type": "boolean", "default": false, "description": "Place .sorane-titlepage on a header/footer-free @page cover." },
+            "cover_page": { "type": "boolean", "default": false, "description": "Place .sorane-titlepage on a dedicated @page cover with TLP markings when configured." },
             "design_system": { "type": ["string", "null"], "description": "Design system preset identifier (gov, academic, book, common)." }
         }
     })

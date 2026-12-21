@@ -6,7 +6,7 @@
 //! marks, `DeviceCMYK` and PDF `Separation` spot colors, clickable link annotations, and
 //! `PDF/A-2b` / `PDF/UA-1` conformance validation.
 
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use krilla::{
     Document, SerializeSettings,
@@ -27,7 +27,9 @@ use krilla::{
     page::PageSettings,
     paint::{Fill, FillRule, LineCap, LineJoin, Stroke},
     surface::Surface,
-    tagging::{Artifact, ArtifactType, ContentTag, TableHeaderScope, Tag, TagGroup, TagTree},
+    tagging::{
+        Artifact, ArtifactType, ContentTag, Identifier, TableHeaderScope, Tag, TagGroup, TagTree,
+    },
     text::{Font, GlyphId, KrillaGlyph},
 };
 #[cfg(feature = "svg")]
@@ -37,7 +39,9 @@ use crate::{
     TypesetError,
     font::{FontBundle, ShapedGlyph},
     inline::PaintColor,
-    layout::{DrawItem, FragmentTree, ImageFormat, PageFragment, PathCommand, SemanticTag},
+    layout::{
+        DrawItem, FragmentTree, ImageFormat, PageFragment, PathCommand, SemanticTag, TableCellTag,
+    },
 };
 
 /// Margin reserved around the bleed box when crop or registration marks are enabled (`pt`).
@@ -159,6 +163,7 @@ fn make_tag_group(tag: &SemanticTag, item: &DrawItem, is_ua1: bool) -> TagGroup 
         SemanticTag::TableRow => TagGroup::new(Tag::TR),
         SemanticTag::TableHeaderCell => TagGroup::new(Tag::TH(TableHeaderScope::Column)),
         SemanticTag::TableDataCell => TagGroup::new(Tag::TD),
+        SemanticTag::StructuredTableCell(cell) => table_cell_group(cell),
         SemanticTag::Figure { alt } => {
             let alt_opt = if !alt.trim().is_empty() {
                 Some(alt.clone())
@@ -174,6 +179,85 @@ fn make_tag_group(tag: &SemanticTag, item: &DrawItem, is_ua1: bool) -> TagGroup 
         | SemanticTag::Section
         | SemanticTag::Document
         | SemanticTag::Artifact => TagGroup::new(Tag::Section),
+    }
+}
+
+fn span_attr(span: usize) -> Option<NonZeroU32> {
+    let span = u32::try_from(span).ok()?;
+    NonZeroU32::new(span).filter(|value| value.get() > 1)
+}
+
+fn table_cell_group(cell: &TableCellTag) -> TagGroup {
+    let rows = span_attr(cell.rowspan);
+    let columns = span_attr(cell.colspan);
+    if cell.header {
+        TagGroup::new(
+            Tag::TH(TableHeaderScope::Column)
+                .with_row_span(rows)
+                .with_col_span(columns),
+        )
+    } else {
+        TagGroup::new(Tag::TD.with_row_span(rows).with_col_span(columns))
+    }
+}
+
+struct TaggedTable {
+    id: usize,
+    table: TagGroup,
+    row: Option<(usize, TagGroup)>,
+    cell: Option<(usize, TagGroup)>,
+}
+
+impl TaggedTable {
+    fn new(id: usize) -> Self {
+        Self {
+            id,
+            table: TagGroup::new(Tag::Table),
+            row: None,
+            cell: None,
+        }
+    }
+
+    fn flush_cell(&mut self) {
+        if let Some((_, cell)) = self.cell.take()
+            && let Some((_, row)) = &mut self.row
+        {
+            row.push(cell);
+        }
+    }
+
+    fn flush_row(&mut self) {
+        self.flush_cell();
+        if let Some((_, row)) = self.row.take() {
+            self.table.push(row);
+        }
+    }
+
+    fn push(&mut self, cell: &TableCellTag, content: Identifier) {
+        if self
+            .row
+            .as_ref()
+            .is_none_or(|(index, _)| *index != cell.row)
+        {
+            self.flush_row();
+            self.row = Some((cell.row, TagGroup::new(Tag::TR)));
+        }
+        if self
+            .cell
+            .as_ref()
+            .is_none_or(|(index, _)| *index != cell.column)
+        {
+            self.flush_cell();
+            self.cell = Some((cell.column, table_cell_group(cell)));
+        }
+        if let Some((_, group)) = &mut self.cell {
+            group.push(content);
+        }
+    }
+
+    fn finish(mut self) -> TagGroup {
+        self.flush_row();
+        self.table
     }
 }
 
@@ -440,6 +524,7 @@ pub fn render_pdf(
     let page_offsets: Vec<f32> = tree.pages.iter().map(page_trim_offset).collect();
     let mut tag_tree = TagTree::new();
     let mut doc_group = TagGroup::new(Tag::Part);
+    let mut table_tags: Option<TaggedTable> = None;
 
     for (page_idx, page_frag) in tree.pages.iter().enumerate() {
         let trim_w = page_frag.size.width_pt;
@@ -474,7 +559,12 @@ pub fn render_pdf(
         }
 
         for tagged in &page_frag.items {
-            let is_artifact = matches!(tagged.tag, SemanticTag::Artifact);
+            let is_artifact = matches!(
+                tagged.tag,
+                SemanticTag::Artifact
+                    | SemanticTag::StructuredTableCell(TableCellTag { repeated: true, .. })
+            );
+
             let ident = if effective_tagged {
                 if is_artifact {
                     Some(surface.start_tagged(ContentTag::Artifact(Artifact {
@@ -704,9 +794,25 @@ pub fn render_pdf(
             if effective_tagged {
                 surface.end_tagged();
                 if !is_artifact && let Some(ident) = ident {
-                    let mut group = make_tag_group(&tagged.tag, &tagged.item, is_ua1);
-                    group.push(ident);
-                    doc_group.push(group);
+                    let cell = match &tagged.tag {
+                        SemanticTag::StructuredTableCell(cell) => Some(cell),
+                        _ => None,
+                    };
+                    if let Some(table) = &table_tags
+                        && cell.is_none_or(|cell| cell.table != table.id)
+                        && let Some(table) = table_tags.take()
+                    {
+                        doc_group.push(table.finish());
+                    }
+                    if let Some(cell) = cell {
+                        table_tags
+                            .get_or_insert_with(|| TaggedTable::new(cell.table))
+                            .push(cell, ident);
+                    } else {
+                        let mut group = make_tag_group(&tagged.tag, &tagged.item, is_ua1);
+                        group.push(ident);
+                        doc_group.push(group);
+                    }
                 }
             }
         }
@@ -755,6 +861,9 @@ pub fn render_pdf(
     }
 
     if effective_tagged {
+        if let Some(table) = table_tags {
+            doc_group.push(table.finish());
+        }
         tag_tree.push(doc_group);
         doc.set_tag_tree(tag_tree);
     }

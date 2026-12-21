@@ -75,6 +75,25 @@ pub enum ImageFormat {
     Webp,
 }
 
+/// Position and span of a laid-out cell in its logical table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TableCellTag {
+    /// Identity of the layout table.
+    pub table: usize,
+    /// Logical row across all table sections.
+    pub row: usize,
+    /// Logical column where the cell starts.
+    pub column: usize,
+    /// Number of columns occupied.
+    pub colspan: usize,
+    /// Number of rows occupied.
+    pub rowspan: usize,
+    /// Whether this is a header cell.
+    pub header: bool,
+    /// Whether this is a visual repetition of the original header.
+    pub repeated: bool,
+}
+
 /// Semantic structure tag attached to a [`DrawItem`] for Tagged PDF export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum SemanticTag {
@@ -100,6 +119,8 @@ pub enum SemanticTag {
     TableHeaderCell,
     /// Table data cell (`td`).
     TableDataCell,
+    /// A cell belonging to a structured table and row.
+    StructuredTableCell(TableCellTag),
     /// Figure / diagram / image with optional alternate text.
     Figure {
         /// Alternative text description.
@@ -497,8 +518,8 @@ pub(super) struct PlacedTableCell {
     pub(super) lines: Vec<ShapedLine>,
 }
 
-pub(super) struct MeasuredTableSection {
-    pub(super) row_count: usize,
+pub(super) struct MeasuredTableSection<'a> {
+    pub(super) row_ids: &'a [BoxId],
     pub(super) row_heights: Vec<f32>,
     pub(super) cells: Vec<PlacedTableCell>,
 }

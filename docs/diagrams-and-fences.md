@@ -458,8 +458,9 @@ evidence, an impact diagram, and a sequence diagram.
   particularly when using `layout=source` or `source=full`, which include
   the original bundle. The renderer does not resolve external references or
   interpret STIX indicator patterns.
-  In `layout=tree`, the print stylesheet expands object fields while the
-  HTML screen view retains its disclosure controls. Use `layout=table` for
+  In `layout=tree`, the print stylesheet expands object fields and gives
+  long values such as patterns and object IDs the full width of the entry.
+  The HTML screen view retains its disclosure controls. Use `layout=table` for
   exporters that do not apply the stylesheet.
 
 ## Structured data previews

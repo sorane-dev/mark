@@ -843,8 +843,17 @@ impl Paginator<'_> {
             let pad = 4.0_f32;
             let col_widths =
                 self.compute_table_column_widths(total_cols, band_w, pad, &[&raw_hdr, &raw_body]);
-            let hdr_sec = self.measure_table_section(hdr_rows.len(), raw_hdr, &col_widths, pad);
-            let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
+            let hdr_sec = self.measure_table_section(&hdr_rows, raw_hdr, &col_widths, pad);
+            let body_sec = self.measure_table_section(&body_rows, raw_body, &col_widths, pad);
+            let header_band = super::table::TableBand {
+                table: b.id,
+                first_row: 0,
+                repeated: false,
+            };
+            let body_band = super::table::TableBand {
+                first_row: hdr_sec.row_ids.len(),
+                ..header_band
+            };
             let est_h: f32 =
                 hdr_sec.row_heights.iter().sum::<f32>() + body_sec.row_heights.iter().sum::<f32>();
             if cur_y + est_h > max_y && cur_y > self.current.vertical_top() + 1.0 {
@@ -853,8 +862,22 @@ impl Paginator<'_> {
                 cur_y = self.current.island_y;
                 let saved_y = self.current.cursor_y;
                 self.current.cursor_y = cur_y;
-                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, nbx, &col_widths, pad);
-                self.emit_table_band(&body_sec, 0..body_sec.row_count, nbx, &col_widths, pad);
+                self.emit_table_band(
+                    &hdr_sec,
+                    0..hdr_sec.row_ids.len(),
+                    header_band,
+                    nbx,
+                    &col_widths,
+                    pad,
+                );
+                self.emit_table_band(
+                    &body_sec,
+                    0..body_sec.row_ids.len(),
+                    body_band,
+                    nbx,
+                    &col_widths,
+                    pad,
+                );
                 self.current.island_y = self.current.cursor_y + 10.0;
                 self.current.cursor_y = saved_y;
                 return;
@@ -862,10 +885,24 @@ impl Paginator<'_> {
             let saved_y = self.current.cursor_y;
             self.current.cursor_y = cur_y;
             if !hdr_sec.cells.is_empty() {
-                self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, band_x, &col_widths, pad);
+                self.emit_table_band(
+                    &hdr_sec,
+                    0..hdr_sec.row_ids.len(),
+                    header_band,
+                    band_x,
+                    &col_widths,
+                    pad,
+                );
             }
             if !body_sec.cells.is_empty() {
-                self.emit_table_band(&body_sec, 0..body_sec.row_count, band_x, &col_widths, pad);
+                self.emit_table_band(
+                    &body_sec,
+                    0..body_sec.row_ids.len(),
+                    body_band,
+                    band_x,
+                    &col_widths,
+                    pad,
+                );
             }
             self.current.island_y = self.current.cursor_y + 10.0;
             self.current.cursor_y = saved_y;

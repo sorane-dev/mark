@@ -5,14 +5,35 @@
   .sorane-stix-print { display: block; }
   .sorane-stix-print > .spec-preview {
     break-inside: auto;
+    page-break-inside: auto;
     padding-block: .45rem;
     font-size: .875rem;
     line-height: 1.35;
   }
+  .sorane-stix-print .spec-print-title {
+    font-weight: 700;
+    margin-block: 0 .25rem;
+  }
   .sorane-stix-print .spec-fields {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: .25rem .65rem;
   }
+  .sorane-stix-print .spec-fields dd { margin-block: .1rem 0; }
+  .sorane-stix-print .spec-fields-wide {
+    display: block;
+  }
+  .sorane-stix-print .spec-fields-wide > div {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    column-gap: .65rem;
+    margin-block: .15rem;
+  }
+  .sorane-stix-print .spec-fields-wide dd {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .sorane-stix-print .spec-section,
+  .sorane-stix-print .spec-entry { margin-block-start: .35rem; }
   .sorane-stix-print .spec-section-title {
     border-block-start: 1px solid var(--spec-rule);
     padding-block-start: .45rem;
