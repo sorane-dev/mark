@@ -801,7 +801,7 @@
         "cover_page": {
           "type": "boolean",
           "default": false,
-          "description": "Place .sorane-titlepage on a header/footer-free @page cover."
+          "description": "Place .sorane-titlepage on a dedicated @page cover with TLP markings when configured."
         },
         "design_system": {
           "type": [
@@ -1827,7 +1827,7 @@
               "cover_page": {
                 "type": "boolean",
                 "default": false,
-                "description": "Place .sorane-titlepage on a header/footer-free @page cover."
+                "description": "Place .sorane-titlepage on a dedicated @page cover with TLP markings when configured."
               },
               "design_system": {
                 "type": [
