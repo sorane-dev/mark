@@ -268,7 +268,7 @@ pub fn layout_vertical_items_with_options(
         return Vec::new();
     }
     let max_h = max_inline_pt.max(24.0);
-    let indent = opts.first_line_indent_pt.clamp(0.0, max_h * 0.5);
+    let indent = opts.first_line_indent_pt.clamp(-max_h, max_h * 0.5);
     let atoms = atomize_items(items, fonts);
     if atoms.is_empty() {
         return Vec::new();
@@ -278,7 +278,8 @@ pub fn layout_vertical_items_with_options(
     let mut cur: Vec<VAtom> = Vec::new();
     let mut cursor_y = indent;
 
-    for atom in atoms {
+    let mut atoms = atoms.into_iter().peekable();
+    while let Some(atom) = atoms.next() {
         if matches!(atom.kind, VAtomKind::Break) {
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
             lines.push(finish_vertical_line(
@@ -315,6 +316,9 @@ pub fn layout_vertical_items_with_options(
         // Hanging punctuation (ぶら下がり組) at the bottom edge of a vertical column.
         if atom.is_single_char
             && is_hanging_punctuation_end(atom.first_char, hanging)
+            && !atoms
+                .peek()
+                .is_some_and(|next| is_kinsoku_no_start(next.first_char, line_break))
             && cursor_y + pair_adj + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
         {
             cur.push(atom);
@@ -332,21 +336,28 @@ pub fn layout_vertical_items_with_options(
         }
 
         // JLREQ kinsoku push-out (追い出し): move trailing prohibited characters with `atom` to the next column.
-        let mut carried: Vec<VAtom> = Vec::new();
-        let mut next_first = atom.first_char;
-        while cur.len() > 1 {
-            let prev = cur.last().unwrap();
-            let must_carry = is_kinsoku_no_start(next_first, line_break)
-                || is_kinsoku_no_end(prev.last_char)
-                || is_inseparable_pair(prev.last_char, next_first);
-            if !must_carry {
+        let mut split = cur.len();
+        let mut next = &atom;
+        let mut carry_height = atom.advance_pt;
+        while line_break != LineBreak::Anywhere && split > 0 {
+            let prev = &cur[split - 1];
+            if !is_kinsoku_no_start(next.first_char, line_break)
+                && !is_kinsoku_no_end(prev.last_char)
+                && !is_inseparable_pair(prev.last_char, next.first_char)
+            {
                 break;
             }
-            let popped = cur.pop().unwrap();
-            next_first = popped.first_char;
-            carried.push(popped);
+            carry_height += prev.advance_pt + atom_pair_adjustment_pt(prev, next);
+            // No legal break fits (e.g. digits longer than a column).
+            // Keep the original full column rather than leaving a single digit.
+            if split == 1 || carry_height > max_h {
+                split = cur.len();
+                break;
+            }
+            split -= 1;
+            next = prev;
         }
-        carried.reverse();
+        let carried = cur.split_off(split);
 
         let line_indent = if lines.is_empty() { indent } else { 0.0 };
         let justify_target = opts.justify.then_some(max_h);
@@ -1159,13 +1170,14 @@ fn finish_vertical_line(
                     && r.cross_offset_pt.abs() < 0.01
                     && !r.glyphs.is_empty()
             };
-            let total_glyphs: usize = runs
-                .iter()
-                .filter(|r| is_main_upright(r))
-                .map(|r| r.glyphs.len())
-                .sum();
-            if total_glyphs >= 2 {
-                let extra = slack / (total_glyphs - 1) as f32;
+            let offsets = crate::ja::justification_offsets(
+                runs.iter()
+                    .filter(|r| is_main_upright(r))
+                    .map(|r| (r.text.as_str(), r.glyphs.as_slice())),
+            );
+            let gaps = *offsets.last().unwrap();
+            if gaps > 0 {
+                let extra = slack / gaps as f32;
                 let mut seen_glyphs = 0usize;
                 let mut cum_shift = 0.0_f32;
                 let mut parent_shift_before: Vec<(usize, usize)> = Vec::new();
@@ -1177,7 +1189,8 @@ fn finish_vertical_line(
                             && let Some(&(_, start_seen)) =
                                 parent_shift_before.iter().find(|&&(pi, _)| pi == p_idx)
                         {
-                            run.inline_offset_pt += (start_seen + g_idx) as f32 * extra;
+                            run.inline_offset_pt +=
+                                offsets[(start_seen + g_idx).min(offsets.len() - 1)] as f32 * extra;
                         }
                         continue;
                     }
@@ -1185,7 +1198,7 @@ fn finish_vertical_line(
                     if is_main_upright(run) {
                         parent_shift_before.push((ri, seen_glyphs));
                         for g in &mut run.glyphs {
-                            if seen_glyphs + 1 < total_glyphs {
+                            if offsets[seen_glyphs + 1] > offsets[seen_glyphs] {
                                 g.y_advance_pt -= extra;
                                 run.advance_pt += extra;
                                 cum_shift += extra;

@@ -4,7 +4,9 @@
 
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, TableSectionKind},
-    inline::{ColorRgba, InlineSpan, PaintColor, layout_inline_spans},
+    inline::{
+        ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, layout_inline_spans_with_break,
+    },
     style::{BreakInside, TextAlign},
 };
 
@@ -190,11 +192,17 @@ impl Paginator<'_> {
                     }
                 }
             }
-            let lines = layout_inline_spans(
+            let style = &self.tree.get(rc.box_id).style;
+            let lines = layout_inline_spans_with_break(
                 &spans,
                 (cell_w - pad * 2.0).max(16.0),
-                cell_align,
-                Some(1.3),
+                InlineLayoutOptions {
+                    align: cell_align,
+                    align_last: style.text_align_last,
+                    line_height_override: Some(1.3),
+                    first_line_indent_pt: 0.0,
+                },
+                style.line_break,
                 self.fonts,
             );
             let min_h = lines.iter().map(|l| l.line_height_pt).sum::<f32>() + pad * 2.0;

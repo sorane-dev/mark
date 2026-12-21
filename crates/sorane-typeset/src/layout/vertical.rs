@@ -54,6 +54,12 @@ impl Paginator<'_> {
                 self.layout_horizontal_island_replaced(b, kind);
             }
             BoxKind::Table => {
+                if b.dom_node
+                    .is_some_and(|id| self.doc.dom.has_class(id, "sorane-vertical-comparison"))
+                    && self.try_vertical_comparison(b, top_indent_pt)
+                {
+                    return;
+                }
                 self.layout_horizontal_island(b);
             }
             _ => match tag {
@@ -194,6 +200,164 @@ impl Paginator<'_> {
         self.current.cursor_x -= 8.0;
     }
 
+    // Each HTML row is one correspondence. Reserve the same horizontal
+    // extent above and below the rule, including an entirely empty side.
+    fn try_vertical_comparison(&mut self, table: &LayoutBox, top: f32) -> bool {
+        const PAD: f32 = 4.0;
+        let half = (self.current.vertical_inline_h() - top) / 2.0;
+        if half < 24.0 + PAD * 2.0 {
+            return false;
+        }
+        let significant = |id: &&BoxId| !matches!(&self.tree.get(**id).kind, BoxKind::Text(s) if s.trim().is_empty());
+        let mut rows = Vec::new();
+        for &id in table.children.iter().filter(significant) {
+            let section = self.tree.get(id);
+            match section.kind {
+                BoxKind::TableSection(_) => {
+                    rows.extend(section.children.iter().filter(significant).copied())
+                }
+                BoxKind::TableRow => rows.push(id),
+                _ => return false,
+            }
+        }
+        if rows.is_empty() {
+            return false;
+        }
+        // Validate before emitting anything, so ordinary tables retain their
+        // existing horizontal layout, including merged cells.
+        let mut pairs = Vec::new();
+        for row in rows {
+            let row = self.tree.get(row);
+            let mut cells = row.children.iter().filter(significant).copied();
+            let (Some(upper), Some(lower), None) = (cells.next(), cells.next(), cells.next())
+            else {
+                return false;
+            };
+            for id in [upper, lower] {
+                if !matches!(
+                    self.tree.get(id).kind,
+                    BoxKind::TableCell {
+                        colspan: 1,
+                        rowspan: 1
+                    }
+                ) || !self.comparison_inline_content(id)
+                {
+                    return false;
+                }
+            }
+            pairs.push([upper, lower]);
+        }
+        self.current.island_x = None;
+        let mut first_fragment = true;
+        for pair in pairs {
+            let cells = pair.map(|id| {
+                let mut items = Vec::new();
+                self.collect_vertical_items(id, &mut items, &VerticalStyleCtx::default());
+                let cell = self.tree.get(id);
+                let style = &cell.style;
+                let lines = layout_vertical_items_with_options(
+                    &items,
+                    half - 2.0 * PAD,
+                    style.line_break,
+                    style.hanging_punctuation,
+                    resolve_line_height_mult(style.line_height.as_deref(), style.font_size_pt, 1.6),
+                    VerticalLayoutOptions {
+                        first_line_indent_pt: 0.0,
+                        justify: style.text_align == TextAlign::Justify,
+                    },
+                    self.fonts,
+                );
+                let tag = if cell.tag.as_deref() == Some("th") {
+                    SemanticTag::TableHeaderCell
+                } else {
+                    SemanticTag::TableDataCell
+                };
+                (lines, tag)
+            });
+            let count = cells[0].0.len().max(cells[1].0.len()).max(1);
+            let pitch_at = |index: usize| {
+                cells
+                    .iter()
+                    .filter_map(|(lines, _)| lines.get(index))
+                    .map(|l| l.line_pitch_pt)
+                    .fold(12_f32, f32::max)
+            };
+            // Keep a complete correspondence together when a fresh page can hold it.
+            let whole = 2.0 * PAD + (0..count).map(pitch_at).sum::<f32>();
+            if self.current.has_content
+                && whole > self.current.remaining_block_w()
+                && whole <= self.current.page_content_w()
+            {
+                self.start_new_page(self.current.page_name.clone(), false);
+            }
+            // A wide pair can continue on the next page. Always advance both
+            // sides together, even when one side has already ended.
+            let mut start = 0;
+            while start < count {
+                let mut end = start;
+                let mut width = PAD * 2.0;
+                while end < count {
+                    let pitch = pitch_at(end);
+                    if width + pitch > self.current.remaining_block_w()
+                        && (end > start || self.current.has_content)
+                    {
+                        break;
+                    }
+                    width += pitch;
+                    end += 1;
+                }
+                if end > start {
+                    if first_fragment {
+                        self.update_anchor(table);
+                        first_fragment = false;
+                    }
+                    let right = self.current.cursor_x;
+                    for (side, (lines, tag)) in cells.iter().enumerate() {
+                        let offset = top + side as f32 * half;
+                        self.current.items.push(TaggedDrawItem {
+                            tag: SemanticTag::Artifact,
+                            item: DrawItem::Rect {
+                                rect: RectPt {
+                                    x: right - width,
+                                    y: self.current.content_y() + offset,
+                                    w: width,
+                                    h: half,
+                                },
+                                fill: None,
+                                stroke: Some((PaintColor::Rgba(ColorRgba::BLACK), 0.5)),
+                            },
+                        });
+                        self.current.cursor_x = right - PAD;
+                        self.emit_vertical_lines_paginated(
+                            &lines[start.min(lines.len())..end.min(lines.len())],
+                            tag,
+                            offset + PAD,
+                        );
+                    }
+                    self.current.cursor_x = right - width;
+                    self.current.has_content = true;
+                    start = end;
+                }
+                if start < count {
+                    self.start_new_page(self.current.page_name.clone(), false);
+                }
+            }
+        }
+        self.current.cursor_x -= 6.0;
+        true
+    }
+
+    fn comparison_inline_content(&self, id: BoxId) -> bool {
+        self.tree.get(id).children.iter().all(|&child| {
+            let kind = &self.tree.get(child).kind;
+            !matches!(
+                kind,
+                BoxKind::Replaced(_) | BoxKind::Footnote | BoxKind::Table
+            ) && !kind.is_block_level()
+                && self.comparison_inline_content(child)
+        })
+    }
+
     pub(super) fn layout_vertical_heading(&mut self, b: &LayoutBox, level: u8, top_indent_pt: f32) {
         self.current.island_x = None;
         let plain_title = collect_plain_text(self.tree, b.id).trim().to_owned();
@@ -305,7 +469,16 @@ impl Paginator<'_> {
             return;
         }
         let fs = b.style.font_size_pt.clamp(6.0, 36.0);
-        let max_h = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let available = (self.current.vertical_inline_h() - top_indent_pt).max(24.0);
+        let margin = |value: &crate::css::values::LengthPercentage| {
+            value
+                .to_pt(fs, 12.0, Some(available))
+                .unwrap_or(0.0)
+                .max(0.0)
+        };
+        let start = margin(&b.style.margin.inline_start);
+        let top_indent_pt = top_indent_pt + start;
+        let max_h = (available - start - margin(&b.style.margin.inline_end)).max(24.0);
         let lh_mult = resolve_line_height_mult(b.style.line_height.as_deref(), fs, 1.75);
         let first_indent = b
             .style
