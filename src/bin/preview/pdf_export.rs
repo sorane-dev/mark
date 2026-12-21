@@ -122,15 +122,12 @@ pub(super) fn sanitize_pdf_filename(input: &Path) -> String {
     format!("{base}.pdf")
 }
 
-pub(super) fn export_standalone_html_to_pdf(
-    bin: &Path,
-    html: &str,
-    title: Option<&str>,
-    config: &PdfExportConfig,
-    check: Option<&PublicationCheck>,
-) -> Result<Vec<u8>, String> {
+fn typeset_command(bin: &Path, config: &PdfExportConfig, report: bool) -> Command {
     let mut cmd = Command::new(bin);
-    cmd.args(["--from", "html", "-", "-o", "-"])
+    if report {
+        cmd.arg("check");
+    }
+    cmd.args(["--from", "html", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -141,16 +138,13 @@ pub(super) fn export_standalone_html_to_pdf(
             cmd.arg(flag).arg(path);
         }
     }
-    if let Some(t) = title.filter(|s| check.is_none() && !s.trim().is_empty()) {
-        cmd.arg("--title").arg(t);
-    }
+    cmd
+}
 
-    if check.is_some() {
-        cmd.args(["--pdf-standard", "pdf-ua1", "--strict-layout"]);
-    }
+fn run_typesetter(mut cmd: Command, html: &str) -> Result<std::process::Output, String> {
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("failed to launch {}: {e}", bin.display()))?;
+        .map_err(|e| format!("failed to launch typesetter: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(html.as_bytes())
@@ -159,6 +153,42 @@ pub(super) fn export_standalone_html_to_pdf(
     let output = child
         .wait_with_output()
         .map_err(|e| format!("failed waiting for sorane-typeset: {e}"))?;
+    Ok(output)
+}
+
+pub(super) fn layout_report(
+    bin: &Path,
+    html: &str,
+    config: &PdfExportConfig,
+) -> Result<Vec<u8>, String> {
+    let output = run_typesetter(typeset_command(bin, config, true), html)?;
+    // check intentionally exits non-zero on findings. The structured report
+    // remains useful; never pass arbitrary process stdout through as JSON.
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "Layout check failed. Check the typesetter version and fonts.")?;
+    if !report["pages"].is_array() || !report["diagnostics"].is_array() {
+        return Err("Invalid layout report".into());
+    }
+    serde_json::to_vec(&report).map_err(|e| e.to_string())
+}
+
+pub(super) fn export_standalone_html_to_pdf(
+    bin: &Path,
+    html: &str,
+    title: Option<&str>,
+    config: &PdfExportConfig,
+    check: Option<&PublicationCheck>,
+) -> Result<Vec<u8>, String> {
+    let mut cmd = typeset_command(bin, config, false);
+    cmd.args(["-o", "-"]);
+    if let Some(t) = title.filter(|s| check.is_none() && !s.trim().is_empty()) {
+        cmd.arg("--title").arg(t);
+    }
+
+    if check.is_some() {
+        cmd.args(["--pdf-standard", "pdf-ua1", "--strict-layout"]);
+    }
+    let output = run_typesetter(cmd, html)?;
     if !output.status.success() {
         if check.is_some() {
             return Err("Public PDF composition failed.".to_owned());

@@ -809,6 +809,60 @@
             "null"
           ],
           "description": "Design system preset identifier (gov, academic, book, common)."
+        },
+        "typesetting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "profile"
+          ],
+          "properties": {
+            "profile": {
+              "enum": [
+                "jp-general",
+                "jp-government",
+                "jp-diet-bill",
+                "jp-amendment",
+                "jp-gazette",
+                "jp-book",
+                "jp-report"
+              ]
+            },
+            "writing_mode": {
+              "enum": [
+                "horizontal",
+                "vertical",
+                "vertical-rl",
+                "horizontal-tb"
+              ]
+            },
+            "font": {
+              "enum": [
+                "mincho",
+                "gothic"
+              ]
+            },
+            "grid": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "characters",
+                "lines"
+              ],
+              "properties": {
+                "characters": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                },
+                "lines": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1835,6 +1889,60 @@
                   "null"
                 ],
                 "description": "Design system preset identifier (gov, academic, book, common)."
+              },
+              "typesetting": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "profile"
+                ],
+                "properties": {
+                  "profile": {
+                    "enum": [
+                      "jp-general",
+                      "jp-government",
+                      "jp-diet-bill",
+                      "jp-amendment",
+                      "jp-gazette",
+                      "jp-book",
+                      "jp-report"
+                    ]
+                  },
+                  "writing_mode": {
+                    "enum": [
+                      "horizontal",
+                      "vertical",
+                      "vertical-rl",
+                      "horizontal-tb"
+                    ]
+                  },
+                  "font": {
+                    "enum": [
+                      "mincho",
+                      "gothic"
+                    ]
+                  },
+                  "grid": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "characters",
+                      "lines"
+                    ],
+                    "properties": {
+                      "characters": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200
+                      },
+                      "lines": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200
+                      }
+                    }
+                  }
+                }
               }
             }
           },

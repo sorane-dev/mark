@@ -16,6 +16,7 @@ use std::{
     process::ExitCode,
 };
 
+use sorane_mark::typesetting::{Profile, Settings};
 use sorane_mark::{FootnoteMode, HeadingIds, RenderOptions, StandaloneOptions, WritingMode};
 use sorane_typeset::{
     font::{FontBundle, FontRole},
@@ -27,7 +28,7 @@ use sorane_typeset::{
 };
 
 const USAGE: &str = "\
-Usage: sorane-typeset [OPTIONS] [INPUT]
+Usage: sorane-typeset [check] [OPTIONS] [INPUT]
 
 INPUT may be a Markdown file (.md/.markdown), HTML file (.html/.htm),
 a legislative manuscript (.law.json), a publication.json manifest,
@@ -38,7 +39,10 @@ Mode & Output:
       --part NAME                   Legislative paper: outline, bill, reason, comparison, references
       --webpub                      Alias for --from webpub
   -o, --out FILE                    Write PDF to FILE (or '-' for stdout; default: '-')
-      --strict-layout               Reject unresolved PDF links or nonconverged pagination
+      --profile NAME                Japanese typesetting profile (jp-general, jp-government,
+                                    jp-diet-bill, jp-amendment, jp-gazette, jp-book, jp-report)
+      check                         JSON report instead of PDF, fail on layout errors
+      --strict-layout               Reject layout errors, unresolved links or nonconvergence
       --layout-report FILE          Write page and cross-reference diagnostics as JSON
       --dump-ir FILE                Write paginated FragmentTree JSON to FILE
 
@@ -113,7 +117,9 @@ struct CliConfig {
     extra_css: Vec<PathBuf>,
     page_size: Option<String>,
     page_margin: Option<String>,
-    writing_mode: WritingMode,
+    writing_mode: Option<WritingMode>,
+    profile: Option<Profile>,
+    check: bool,
     spread: bool,
     title_page: bool,
     inline_footnotes: bool,
@@ -140,7 +146,9 @@ impl Default for CliConfig {
             extra_css: Vec::new(),
             page_size: None,
             page_margin: None,
-            writing_mode: WritingMode::Horizontal,
+            writing_mode: None,
+            profile: None,
+            check: false,
             spread: false,
             title_page: false,
             inline_footnotes: false,
@@ -191,6 +199,11 @@ where
     let mut saw_input = false;
     let mut args = iter.into_iter().peekable();
     let mut positional_only = false;
+    if args.peek().is_some_and(|v| v == "check") {
+        args.next();
+        cfg.check = true;
+        cfg.strict_layout = true;
+    }
 
     while let Some(raw) = args.next() {
         let s = raw
@@ -224,6 +237,9 @@ where
             "--webpub" => cfg.mode = Some(InputMode::WebPub),
             "-o" | "--out" => {
                 cfg.out = next_value(&mut args, s)?;
+            }
+            "--profile" | "--typesetting-profile" => {
+                cfg.profile = Some(next_value(&mut args, s)?.parse()?)
             }
             "--strict-layout" => cfg.strict_layout = true,
             "--layout-report" => {
@@ -269,7 +285,7 @@ where
             "--page-margin" => cfg.page_margin = Some(next_value(&mut args, "--page-margin")?),
             "--writing-mode" => {
                 let val = next_value(&mut args, "--writing-mode")?;
-                cfg.writing_mode = parse_writing_mode(&val)?;
+                cfg.writing_mode = Some(parse_writing_mode(&val)?);
             }
             "--spread" => cfg.spread = true,
             "--title-page" => cfg.title_page = true,
@@ -290,6 +306,9 @@ where
         }
     }
 
+    if cfg.check && cfg.out != "-" {
+        return Err("check does not write PDF; use --layout-report FILE".into());
+    }
     if let Some(report) = &cfg.layout_report
         && (report == Path::new(&cfg.out)
             || Some(report) == cfg.dump_ir.as_ref()
@@ -578,7 +597,11 @@ fn unresolved_fragments<'a>(page: &'a PageFragment, tree: &FragmentTree) -> BTre
         .collect()
 }
 
-fn write_layout_report(path: &Path, tree: &FragmentTree) -> Result<(), String> {
+fn write_layout_report(
+    path: Option<&Path>,
+    tree: &FragmentTree,
+    profile: Option<&str>,
+) -> Result<(), String> {
     let pages: Vec<_> = tree
         .pages
         .iter()
@@ -605,13 +628,16 @@ fn write_layout_report(path: &Path, tree: &FragmentTree) -> Result<(), String> {
         })
         .collect();
     let report = serde_json::json!({
-        "version": 1,
+        "version": 1, "profile":profile, "diagnostics":tree.diagnostics,
         "pages": pages,
         "outlines": tree.outlines,
         "anchors": tree.anchors,
         "convergence": tree.convergence,
     });
     let json = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
+    let Some(path) = path else {
+        return write_output("-", &json);
+    };
     fs::write(path, json).map_err(|error| {
         format!(
             "failed to write layout report to {}: {error}",
@@ -627,6 +653,15 @@ fn run() -> Result<(), String> {
     let fonts = load_fonts(&cfg)?;
 
     let mut owned_css: Vec<String> = Vec::with_capacity(cfg.extra_css.len());
+    let mode = detect_mode(&cfg.input, cfg.mode);
+    let mut profile = cfg.profile.map(|p| p.name().to_string());
+    if matches!(mode, InputMode::Html | InputMode::WebPub)
+        && let Some(p) = cfg.profile
+    {
+        let mut settings = Settings::new(p);
+        settings.writing_mode = cfg.writing_mode;
+        owned_css.push(settings.css());
+    }
     for css_path in &cfg.extra_css {
         let text = fs::read_to_string(css_path)
             .map_err(|e| format!("failed to read CSS {}: {e}", css_path.display()))?;
@@ -634,7 +669,6 @@ fn run() -> Result<(), String> {
     }
     let css_refs: Vec<&str> = owned_css.iter().map(String::as_str).collect();
 
-    let mode = detect_mode(&cfg.input, cfg.mode);
     if cfg.part.is_some() && mode != InputMode::Legislation {
         return Err("--part requires legislation input".into());
     }
@@ -652,14 +686,67 @@ fn run() -> Result<(), String> {
             render_webpub_directory_to_pdf(dir, &css_refs, &fonts, &cfg.pdf)
                 .map_err(|e| e.to_string())?
         }
-        InputMode::Html | InputMode::Legislation => {
+        InputMode::Html | InputMode::Legislation | InputMode::Markdown => {
             let source = read_input_text(&cfg.input)?;
-            let html = if mode == InputMode::Legislation {
-                sorane_mark::legislation::render(&source, cfg.part.as_deref(), cfg.writing_mode)?
-            } else {
-                source
+            let html = match mode {
+                InputMode::Legislation => sorane_mark::legislation::render_with_profile(
+                    &source,
+                    cfg.part.as_deref(),
+                    cfg.profile,
+                    cfg.writing_mode,
+                )?,
+                InputMode::Markdown => {
+                    let render_opts = RenderOptions {
+                        heading_ids: HeadingIds::Docs,
+                        footnotes: if cfg.inline_footnotes {
+                            FootnoteMode::InlinePaged
+                        } else {
+                            FootnoteMode::Endnotes
+                        },
+                        sectionize: cfg.sectionize,
+                        highlight_code: cfg.highlight,
+                        ..RenderOptions::default()
+                    };
+                    let mut standalone_opts = StandaloneOptions {
+                        print_styles: !cfg.no_print_styles,
+                        page_size: cfg.page_size.clone(),
+                        page_margin: cfg.page_margin.clone(),
+                        writing_mode: cfg.writing_mode.unwrap_or_default(),
+                        typesetting: cfg.profile.map(Settings::new),
+                        spread: cfg.spread,
+                        target_counter_pages: cfg.target_counter_pages,
+                        paged_footnotes_css: cfg.inline_footnotes,
+                        include_title_page: cfg.title_page,
+                        ..StandaloneOptions::default()
+                    };
+                    let rendered = sorane_mark::Renderer::with_options(&render_opts)
+                        .render(&source)
+                        .map_err(|e| format!("failed to render Markdown: {e}"))?;
+                    if let Some(ref meta) = rendered.document.metadata {
+                        Settings::from_metadata(meta)?;
+                        standalone_opts.apply_metadata(meta);
+                    }
+                    if let Some(mode) = cfg.writing_mode {
+                        standalone_opts.writing_mode = mode;
+                        if let Some(s) = &mut standalone_opts.typesetting {
+                            s.writing_mode = Some(mode);
+                        }
+                    }
+                    rendered.standalone_html(&standalone_opts)
+                }
+                InputMode::Html => source,
+                InputMode::WebPub => unreachable!(),
             };
             let doc = prepare_document(&html, &css_refs);
+            if let Some(name) = doc
+                .box_tree
+                .get(doc.box_tree.root)
+                .style
+                .custom_properties
+                .get("--sorane-typesetting-profile")
+            {
+                profile = Some(name.trim().to_string());
+            }
             let augmented;
             let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
                 &fonts
@@ -675,59 +762,11 @@ fn run() -> Result<(), String> {
             if cfg.strict_layout && effective_pdf.title.is_none() {
                 effective_pdf.title = doc.dom.title();
             }
-            let pdf_bytes =
-                render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
-            (tree, pdf_bytes)
-        }
-        InputMode::Markdown => {
-            let source = read_input_text(&cfg.input)?;
-            let render_opts = RenderOptions {
-                heading_ids: HeadingIds::Docs,
-                footnotes: if cfg.inline_footnotes {
-                    FootnoteMode::InlinePaged
-                } else {
-                    FootnoteMode::Endnotes
-                },
-                sectionize: cfg.sectionize,
-                highlight_code: cfg.highlight,
-                ..RenderOptions::default()
-            };
-            let mut standalone_opts = StandaloneOptions {
-                print_styles: !cfg.no_print_styles,
-                page_size: cfg.page_size.clone(),
-                page_margin: cfg.page_margin.clone(),
-                writing_mode: cfg.writing_mode,
-                spread: cfg.spread,
-                target_counter_pages: cfg.target_counter_pages,
-                paged_footnotes_css: cfg.inline_footnotes,
-                include_title_page: cfg.title_page,
-                ..StandaloneOptions::default()
-            };
-            let rendered = sorane_mark::Renderer::with_options(&render_opts)
-                .render(&source)
-                .map_err(|e| format!("failed to render Markdown: {e}"))?;
-            if let Some(ref meta) = rendered.document.metadata {
-                standalone_opts.apply_metadata(meta);
-            }
-            let html = rendered.standalone_html(&standalone_opts);
-            let doc = prepare_document(&html, &css_refs);
-            let augmented;
-            let effective_fonts = if doc.stylesheet.font_faces.is_empty() {
-                &fonts
+            let pdf_bytes = if cfg.check {
+                Vec::new()
             } else {
-                augmented = fonts.with_stylesheet_font_faces(&doc.stylesheet);
-                &augmented
+                render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?
             };
-            let tree = paginate_document(&doc, effective_fonts).map_err(|e| e.to_string())?;
-            let mut effective_pdf = cfg.pdf.clone();
-            if effective_pdf.lang.is_none() {
-                effective_pdf.lang = doc.lang.clone();
-            }
-            if cfg.strict_layout && effective_pdf.title.is_none() {
-                effective_pdf.title = doc.dom.title();
-            }
-            let pdf_bytes =
-                render_pdf(&tree, effective_fonts, &effective_pdf).map_err(|e| e.to_string())?;
             (tree, pdf_bytes)
         }
     };
@@ -739,10 +778,16 @@ fn run() -> Result<(), String> {
             .map_err(|e| format!("failed to write IR to {}: {e}", ir_path.display()))?;
     }
 
-    if let Some(path) = &cfg.layout_report {
-        write_layout_report(path, &tree)?;
+    if cfg.check || cfg.layout_report.is_some() {
+        write_layout_report(cfg.layout_report.as_deref(), &tree, profile.as_deref())?;
     }
     if cfg.strict_layout {
+        if let Some(issue) = tree.diagnostics.iter().find(|d| d.severity == "error") {
+            return Err(format!(
+                "{} on page {}: {}",
+                issue.code, issue.page, issue.message
+            ));
+        }
         if !tree.convergence.converged {
             return Err("pagination did not converge".to_owned());
         }
@@ -753,6 +798,9 @@ fn run() -> Result<(), String> {
         {
             return Err(format!("unresolved PDF link on page {}", page.page_number));
         }
+    }
+    if cfg.check {
+        return Ok(());
     }
     write_output(&cfg.out, &pdf_bytes)
 }

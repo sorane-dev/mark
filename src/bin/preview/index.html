@@ -128,14 +128,16 @@ html[data-bg="grid"] main > div {
   border-radius: .2rem;
   transition: outline-color .8s ease-out;
 }
+#layout-report {padding: .6rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere}
 .export-pdf { font: inherit; font-size: 12px; padding: .15rem .5rem; border-radius: .3rem;
   border: 1px solid var(--preview-accent); background: transparent; color: var(--preview-accent);
   text-decoration: none; white-space: nowrap; flex-shrink: 0 }
 .export-pdf:hover { background: var(--preview-accent); color: #ffffff }
 html[data-bg="dark"] .export-pdf:hover { color: #0f172a }
 </style>
-<header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><a id="export-pdf" class="export-pdf" href="export.pdf" download>Export PDF</a>{{checked_public_export}}<small></small></header>
+<header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><button id="layout-check" type="button" class="export-pdf">Check layout</button><a id="export-pdf" class="export-pdf" href="export.pdf" download>Export PDF</a>{{checked_public_export}}<small></small></header>
 <div role="status" id="notice"></div>
+<section id="layout-report" role="status" hidden></section>
 <main></main>
 <script nonce="{{nonce}}">
 const watch = {{watch}};
@@ -177,6 +179,31 @@ function pdfUrl() {
   const qs = viewQueryString();
   return qs ? "export.pdf?" + qs : "export.pdf";
 }
+const checkLayout = document.querySelector("#layout-check");
+const layoutReport = document.querySelector("#layout-report");
+checkLayout.addEventListener("click", async () => {
+  if (!layoutReport.hidden) { layoutReport.hidden = true; return; }
+  layoutReport.hidden = false;
+  checkLayout.disabled = true;
+  layoutReport.textContent = "Checking layout…";
+  const view = viewQueryString(), documentVersion = version;
+  try {
+    const response = await fetch("layout.json?" + view, {cache: "no-store"});
+    if (!response.ok) throw new Error("Check the typesetter binary and fonts.");
+    const report = await response.json();
+    const messages = report.diagnostics.map(d => "p." + d.page + " " + d.severity + " [" + d.code + "] " + d.message);
+    for (const page of report.pages) {
+      for (const id of page.unresolved_fragments) messages.push("p." + page.page + " Unresolved link #" + id);
+    }
+    if (!report.convergence.converged) messages.push("Pagination did not converge.");
+    layoutReport.textContent = [report.profile || "Default", report.pages.length + " pages", messages.length + " findings"].join(" · ") + "\n" + messages.join("\n");
+  } catch (err) {
+    layoutReport.textContent = "Layout check failed. " + err.message;
+  } finally {
+    checkLayout.disabled = false;
+    if (view !== viewQueryString() || documentVersion !== version) layoutReport.hidden = true;
+  }
+});
 function syncExportPdfLink() {
   if (exportPdfLink) exportPdfLink.href = pdfUrl();
 }
@@ -235,6 +262,7 @@ async function refresh() {
       syncViewMeta(data.meta);
       if (data.html !== null) article.innerHTML = data.html;
       notice.textContent = (data.html === null && version ? "Preview not updated. " : "") + data.message;
+      layoutReport.hidden = true;
       version = res.headers.get("ETag") || "";
     }
     statusLabel.textContent = watch ? "Watching" : "Snapshot";
@@ -272,6 +300,7 @@ function scrollToSourceLine(line) {
 if (editorSync && typeof EventSource === "function") {
   const es = new EventSource("events");
   es.addEventListener("update", () => {
+    layoutReport.hidden = true;
     version = "";
     refresh();
   });

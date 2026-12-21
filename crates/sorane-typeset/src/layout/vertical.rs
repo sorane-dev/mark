@@ -166,9 +166,11 @@ impl Paginator<'_> {
             BoxKind::Table => {
                 if b.dom_node
                     .is_some_and(|id| self.doc.dom.has_class(id, "sorane-vertical-comparison"))
-                    && self.try_vertical_comparison(b, top_indent_pt)
                 {
-                    return;
+                    if self.try_vertical_comparison(b, top_indent_pt) {
+                        return;
+                    }
+                    self.finding("vertical-comparison-fallback","Vertical comparison fell back to horizontal layout. Check cell spans, embedded content and available space.",true);
                 }
                 self.layout_horizontal_island(b);
             }
@@ -488,6 +490,27 @@ impl Paginator<'_> {
             }
             if rest.len() == lines.len() {
                 self.update_anchor(b);
+            }
+            if self
+                .current
+                .grid
+                .line_length
+                .is_some_and(|length| length > self.current.band_geometry().1 + 0.01)
+            {
+                self.finding(
+                    "grid-too-tall",
+                    "Requested character count exceeds the available band height.",
+                    false,
+                );
+            }
+            if rest[..take].iter().any(|l| l.inline_size_pt > max_h + 0.1)
+                && b.style.hanging_punctuation == crate::style::HangingPunctuation::None
+            {
+                self.finding(
+                    "vertical-line-overflow",
+                    "An unbreakable run exceeds the vertical line length.",
+                    false,
+                );
             }
             self.emit_vertical_lines_paginated(&rest[..take], &tag, eff_top_indent);
             rest = &rest[take..];

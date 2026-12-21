@@ -49,7 +49,15 @@ impl Paginator<'_> {
         // neither side has a pending rowspan.
         let continuous = table
             .dom_node
-            .is_some_and(|id| self.doc.dom.attr(id, "data-rules") == Some("continuous"));
+            .and_then(|id| self.doc.dom.attr(id, "data-rules"))
+            .or_else(|| {
+                table
+                    .style
+                    .custom_properties
+                    .get("--sorane-comparison-rules")
+                    .map(|v| v.trim())
+            })
+            == Some("continuous");
         let mut groups = Vec::new();
         let mut rows = rows.into_iter().peekable();
         while let Some(id) = rows.next() {

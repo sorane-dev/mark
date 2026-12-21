@@ -674,7 +674,7 @@ impl Snapshot {
             LoadedTheme::None => None,
         };
         let standalone_opts = sorane_mark::StandaloneOptions {
-            page_size: Some(page.size.unwrap_or("A4").to_owned()),
+            page_size: page.size.map(str::to_owned),
             writing_mode: page.writing_mode,
             target_counter_pages: page.checked,
             print_link_urls: !page.checked,

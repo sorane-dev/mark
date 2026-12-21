@@ -194,9 +194,11 @@ fn default_true() -> bool {
 #[serde(rename_all = "kebab-case")]
 pub enum WritingMode {
     /// Standard left-to-right horizontal layout (default).
+    #[serde(alias = "horizontal-tb")]
     #[default]
     Horizontal,
     /// Japanese vertical right-to-left layout (`writing-mode: vertical-rl`).
+    #[serde(alias = "vertical-rl")]
     Vertical,
 }
 
@@ -969,6 +971,8 @@ pub struct StandaloneOptions {
     pub line_height: Option<String>,
     /// Optional page grid preset or label (`page_grid`).
     pub page_grid: Option<String>,
+    /// Optional Japanese composition profile.
+    pub typesetting: Option<crate::typesetting::Settings>,
     /// Paragraph first-line indentation (`indent_paragraphs`, e.g. `"1em"`).
     pub indent_paragraphs: Option<String>,
     /// Paragraph hanging indentation (`hanging_indent`, e.g. `"1.5em"`).
@@ -1009,6 +1013,7 @@ impl Default for StandaloneOptions {
             font_size: None,
             line_height: None,
             page_grid: None,
+            typesetting: None,
             indent_paragraphs: None,
             hanging_indent: None,
             cover_page: false,
@@ -1585,6 +1590,11 @@ impl StandaloneOptions {
             self.include_title_page = true;
             self.cover_page = true;
         }
+        if self.typesetting.is_none() {
+            self.typesetting = crate::typesetting::Settings::from_metadata(metadata)
+                .ok()
+                .flatten();
+        }
         self.apply_design_system_defaults();
     }
 
@@ -1678,6 +1688,22 @@ pub(crate) fn standalone_html_parts(
     theme_css: Option<&str>,
     standalone: &StandaloneOptions,
 ) -> String {
+    let mut settings = standalone.typesetting.or_else(|| {
+        metadata.and_then(|m| {
+            crate::typesetting::Settings::from_metadata(m)
+                .ok()
+                .flatten()
+        })
+    });
+    if let Some(s) = &mut settings
+        && s.writing_mode.is_none()
+    {
+        s.writing_mode = if standalone.writing_mode == WritingMode::Vertical {
+            Some(WritingMode::Vertical)
+        } else {
+            metadata.and_then(extract_writing_mode_from_metadata)
+        };
+    }
     let explicit_title = standalone
         .title
         .as_deref()
@@ -1818,6 +1844,7 @@ pub(crate) fn standalone_html_parts(
     if standalone.layout_styles {
         css.push_str(STANDALONE_LAYOUT_CSS);
     }
+    let mut grid_css = String::new();
     if let Some((chars, lines)) = effective_page_grid
         .as_deref()
         .and_then(|v| v.split_once('x'))
@@ -1825,9 +1852,12 @@ pub(crate) fn standalone_html_parts(
         && (1..=200).contains(&c)
         && (1..=200).contains(&l)
     {
-        css.push_str(&format!(
+        grid_css.push_str(&format!(
             "body {{ --sorane-characters-per-line: {c}; --sorane-lines-per-column: {l}; }}\n"
         ));
+    }
+    if settings.is_none() {
+        css.push_str(&grid_css);
     }
     if let Some(theme_css) = theme_css {
         // Escape </style sequences so caller-provided CSS cannot close the enclosing <style> element.
@@ -1856,6 +1886,33 @@ pub(crate) fn standalone_html_parts(
         css.push_str(&print_css);
     }
 
+    if let Some(s) = settings {
+        css.push_str(&s.css());
+        if standalone.print_styles {
+            for (key, value) in [
+                ("size", &standalone.page_size),
+                ("margin", &standalone.page_margin),
+            ] {
+                if let Some(value) = value.as_deref().and_then(sanitize_css_page_value) {
+                    css.push_str(&format!("@page {{ {key}: {value}; }}\n"));
+                }
+            }
+            for (key, value, number) in [
+                ("font-size", &standalone.font_size, false),
+                ("line-height", &standalone.line_height, true),
+            ] {
+                if let Some(value) = value
+                    .as_deref()
+                    .and_then(|s| sanitize_css_length_or_number(s, number))
+                {
+                    css.push_str(&format!("body {{ {key}: {value}; }}\n"));
+                }
+            }
+        }
+    }
+    if settings.is_some() {
+        css.push_str(&grid_css);
+    }
     let json_ld_scripts = if standalone.embed_json_ld {
         crate::json_ld_embed::build_standalone_json_ld_scripts(
             title,
@@ -1873,6 +1930,12 @@ pub(crate) fn standalone_html_parts(
         "<meta name=\"dcterms.language\" content=\"{}\">\n",
         escape(lang)
     );
+    if let Some(s) = settings {
+        meta_tags.push_str(&format!(
+            "<meta name=\"sorane.typesetting\" content=\"{}\">\n",
+            s.profile.name()
+        ));
+    }
     if let Some(ref classif) = effective_classification {
         meta_tags.push_str(&format!(
             "<meta name=\"sorane.classification\" content=\"{}\">\n",
@@ -1933,7 +1996,7 @@ pub(crate) fn standalone_html_parts(
     } else {
         format!("<style>\n{css}</style>\n")
     };
-    let html_class = match standalone.writing_mode {
+    let html_class = match settings.map_or(standalone.writing_mode, |s| s.mode()) {
         WritingMode::Horizontal => "",
         WritingMode::Vertical => " class=\"sorane-vertical\"",
     };
