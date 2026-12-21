@@ -68,6 +68,33 @@ result. Keep private data out of metadata and publish only the selected output.
 Hosts that separately index the original source or submit standalone fences
 must apply the same selection themselves.
 
+### Check shared incident-report artifacts
+
+Set the [TLP 2.0 label](https://www.first.org/tlp/) for the intended sharing
+audience with front matter `tlp`. The standalone print stylesheet places
+recognized TLP labels in every page header and footer. Set the publication
+audience independently through host options. Put whole private fences in `:::internal-only` so their
+records stay out of exported diagrams, tables, and source disclosures.
+
+Create a private UTF-8 deny file with one known private literal per line, such
+as an internal case identifier or hostname. Use the external options above
+when rendering and check the files actually being shared.
+
+```sh
+sorane-render --options public.json --standalone report.md > report-public.html
+sorane-render --options public.json --resolved-markdown --keep-front-matter report.md > report-public.md
+python3 scripts/check-publication.py --deny-file private-values.txt report-public.html report-public.md report-public.pdf
+```
+
+Pass the PDF after printing the external HTML. The checker scans UTF-8
+Markdown, HTML, standalone SVG, and embedded SVG data URLs, including Mark's
+base64 figures. With Poppler installed, it checks PDF extractable text,
+metadata, and links. It exits with 1 for matches and 2 when an inspection
+fails. Diagnostics report the deny-file line number and avoid printing the
+private value. Review screenshots, raster images, PDF attachments, and
+content converted to paths separately. Keep the private deny file out of the
+publication output.
+
 ### Targets, includes, catalogs, and project profiles
 
 - **Target filtering (`:::only`, `:::exclude`)**: filter blocks across outputs (such as `doc`, `slides`, `summary`, `full`, or `rag`) via `RenderOptions.targets`, CLI `--target`, `<sorane-mark targets="...">`, or front matter `targets:`. Shorthand aliases `:::slide-only`, `:::summary-only`, and `:::rag-only` are also supported, and `preserve_speaker_notes` retains `:::notes` / `:::speaker-notes`.

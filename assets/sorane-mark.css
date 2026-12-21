@@ -340,6 +340,8 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
 .spec-source pre code,
 .grammar-source pre code { white-space: inherit; overflow-wrap: inherit; }
 
+.sorane-stix-print { display: none; }
+
 .amendment-preview {
   box-sizing: border-box;
   margin: 1rem 0;

@@ -382,10 +382,12 @@ fn collect_spec_entities(
                 }
                 end += 1;
             }
-            if let Some((resolved, _)) = crate::fence::resolve_spec_fence(info) {
-                for entity in
-                    crate::spec_extract::scan_fence_entities_core(resolved.canonical, &content)
-                {
+            if let Some((resolved, attrs)) = crate::fence::resolve_spec_fence(info) {
+                for entity in crate::spec_extract::scan_fence_entities_core(
+                    resolved.canonical,
+                    &content,
+                    attrs,
+                ) {
                     let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
                     let anchor = entity.anchor.unwrap_or_else(|| {
                         crate::spec_extract::entity_anchor_id(prefix, &entity.id)

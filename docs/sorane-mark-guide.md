@@ -270,7 +270,7 @@ soraneMark はドキュメント内の既存コードサンプルを不用意に
 
 ## 7. フェンスブロック完全カタログ
 
-soraneMark がレジストリに登録する全 144 種の正規フェンスエントリ（および主要別名・サブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
+soraneMark がレジストリに登録する全 145 種の正規フェンスエントリ（および主要別名・サブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
 
 ### 7.1 図表・チャート・アーキテクチャ・トレース
 
@@ -278,6 +278,7 @@ soraneMark がレジストリに登録する全 144 種の正規フェンスエ�
 - **依存関係・テキスト構造図・バイナリ/ビット設計**: `cargo-metadata`、`go-mod-graph`、`package-lock`、`markdown-outline`、`json-mindmap`、`ascii-art`（別名 `aasvg`）、`ditaa`、`rfc-diagram`、`svgbob`、`tree`、`filetree`、`packet`（パケットフォーマット図、`bits=`/`msb=` 対応）、`bitfield`（レジスタ/ビットフィールド図）。
 - **統計・計測・ビジネスチャート (`chart`)**: YAML または CSV 入力で `type:` により 20 種以上を描画します（`column`, `bar`, `line`, `area`, `pie`, `doughnut`, `radar`, `scatter`, `histogram`, `heatmap`, `boxplot`, `waterfall`, `funnel`, `sankey`, `treemap`, `sunburst`, `gauge`, `bullet`, `candlestick` / `ohlc`, `gantt`, `timeline`, `calendar`, `stat` / `kpi`, `chord`, `tree`, `graph`, `polar` / `radial-bar`, `parallel`, `theme-river` / `streamgraph`, `wordcloud`）。
 - **分散トレース**: `otel-trace` `(要 preview)`（OTLP `resourceSpans` JSON または簡易スパン YAML/JSON、`service=`・`width=`・`layout=svg|tree|table|source`）、`trace-waterfall`（直接 SVG ウォーターフォール描画）。
+- **インシデント報告**: `incident`（別名 `postmortem`）は `format=events|csv|jsonl` のイベントを時刻順に並べます。`layout=diagram table=true lang=ja` でシステム別の SVG と根拠付きの表を同じデータから出力できます。`stix`（要 `preview`）は STIX 2.1 バンドルの指標、観測データ、目撃情報（Sighting）、レポートの参照関係を表示します。[報告書サンプル](../examples/security-incident.md) · [公開前の検査手順](editions-and-publication.md#check-shared-incident-report-artifacts)。
 
 ````markdown
 ```chart alt="処理レイテンシ分布"

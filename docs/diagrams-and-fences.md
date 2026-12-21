@@ -48,6 +48,8 @@ Desk --> Applicant: 受付番号
 | `akoma-ntoso preview` / `akn preview`, `csvw preview`, `json-ld preview` / `jsonld preview` | DTD-safe OASIS Akoma Ntoso 3.0 legislative trees (including FRBR metadata and UK `section`/`subsection` hierarchies; `article=`), W3C CSVW `TableGroup`/`Table` column/key schemas (`table=`), and W3C JSON-LD 1.1 `@context`/`@graph`/`@reverse` tables (`type=`, `id=`) with static structural audits. |
 | `asyncapi preview`, `arazzo preview` | AsyncAPI 3.x operations/channels/payloads (`operation=`, `channel=`) and OpenAPI Arazzo 1.x multi-step API workflows (`workflow=`) supporting tables, disclosure trees, and themed SVG workflow diagrams via `layout=diagram` (`alt=`, `caption=`). |
 | `table-schema preview` | A data dictionary for tabular files with fields, missing values, and keys. |
+| `incident` / `postmortem` | Chronological incident tables and SVG timelines by system from YAML/JSON, CSV, or JSONL with `format=events\|csv\|jsonl`, `system=`, and `lang=ja`. |
+| `stix preview` | STIX 2.1 JSON bundle tables and disclosure trees for reports, indicators, observed data, sightings, and local references (`report=`). |
 | `cyclonedx preview`, `spdx preview`, `vex preview`, `sarif preview` | Software/cryptographic SBOMs (`cyclonedx`, `spdx`), OpenVEX advisories (`vex`), and SARIF 2.1.0 static findings (`sarif`) with filtering, disclosure trees, and JSON/table views. |
 | `oscal preview`, `csaf preview` / `csaf-vex preview`, `slsa preview` / `in-toto preview` / `intoto preview` | NIST OSCAL 1.x (Catalog, Profile, Component Definition, SSP, Assessment Results, POA&M; `kind=`, `status=`), OASIS CSAF 2.0 VEX with recursive `product_tree` and CVSS (`status=`, `product=`), and in-toto/DSSE/SLSA Provenance & VSA (`subject=`) with compliance and provenance audits. |
 | `openslo preview`, `cloudevents preview` / `cloudevent preview`, `a2a-card preview` / `agent-card preview`, `mcp-tools preview` / `mcp preview`, `aibom preview` / `ml-bom preview` | Cloud-native OpenSLO v1 multi-doc SLO bundles (`kind=`, `service=`), CNCF CloudEvents 1.0 envelopes (`type=`, `subject=`), A2A Agent Cards (`skill=`), MCP server tools/resources/prompts (`tool=`), and CycloneDX ML-BOM / SPDX 3.0 AI / Model Cards (`kind=`) with static governance and safety audits. |
@@ -420,6 +422,45 @@ build:
 `mermaid.mode: off` still disables Mermaid. With native fences enabled, diagrams
 are embedded as images during the build and pages need no diagram script.
 
+
+## Incident reports
+
+See the [Japanese sample](../examples/security-incident.md) for chronology,
+evidence, an impact diagram, and a sequence diagram.
+
+- `incident format=events` accepts a YAML/JSON event array or an object with
+  `events`, optional `title`, and optional `impact`. Use `format=csv` for
+  a header row and `format=jsonl` for one event per line. The original
+  `incident` / `postmortem` catalog table remains available without a format
+  or diagram layout.
+- Each event requires `time` (RFC 3339 with a UTC offset) and `summary`.
+  Optional strings are `id`, `system`, `phase`, `certainty`, `precision`,
+  and `evidence`. Timesketch-style `datetime`, `message`, and
+  `timestamp_desc` are aliases for `time`, `summary`, and `phase`. Events
+  are sorted by instant with stable ordering for ties. Their original
+  offsets are displayed. `system=` selects one system by exact name.
+- Use `layout=table` (default) or `layout=tree` for detail
+  and `[[event:auth-01|Detection]]` to link to an event whose ID is
+  `auth-01`. Use unique IDs across the document when it contains several
+  timeline tables.
+  `layout=diagram` draws an SVG with a lane per system and one row per
+  event. Row spacing shows sequence. Add `table=true` to render the full
+  event table with linkable rows below the diagram from the same data.
+  Diagrams support up to 4 lanes and 16 events.
+  Table and tree views accept up to 256 events within the fence size limit.
+- `stix preview` accepts a STIX 2.1 JSON Bundle. The view uses the latest
+  version per object ID in the bundle. `report=report--…` starts at that
+  report and follows supported local references. References outside the
+  bundle are listed. Long reference lists are abbreviated in the view.
+  The preview separates observables, indicators, and
+  sightings. Values and patterns render as text. This is a structural
+  preview and source viewer. Inspect sharing markings before disclosure,
+  particularly when using `layout=source` or `source=full`, which include
+  the original bundle. The renderer does not resolve external references or
+  interpret STIX indicator patterns.
+  In `layout=tree`, the print stylesheet expands object fields while the
+  HTML screen view retains its disclosure controls. Use `layout=table` for
+  exporters that do not apply the stylesheet.
 
 ## Structured data previews
 

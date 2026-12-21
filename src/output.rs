@@ -643,6 +643,24 @@ pub fn build_paged_media_css(
         None
     };
 
+    let classification = standalone
+        .classification
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tlp_color = match classification {
+        Some("TLP:RED") => Some("#ff2b2b"),
+        Some("TLP:AMBER" | "TLP:AMBER+STRICT") => Some("#ffc000"),
+        Some("TLP:GREEN") => Some("#33ff00"),
+        Some("TLP:CLEAR") => Some("#fff"),
+        _ => None,
+    };
+    let footer_box = if tlp_color.is_some() {
+        "bottom-right"
+    } else {
+        "bottom-center"
+    };
+
     let mut css = String::from("@media print {\n  @page {\n");
     css.push_str(&size_decl);
     css.push_str(&format!("    margin: {margin_val};\n"));
@@ -658,20 +676,23 @@ pub fn build_paged_media_css(
     css.push_str(&format!(
         "    @top-left {{ content: {header_content}; font-size: 9pt; color: #555; }}\n"
     ));
-    if let Some(classif) = standalone
-        .classification
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        css.push_str(&format!(
-            "    @top-center {{ content: {}; font-size: 9pt; font-weight: 700; color: #b00020; }}\n",
-            escape_css_string(classif)
-        ));
+    if let Some(classif) = classification {
+        let label = escape_css_string(classif);
+        if let Some(color) = tlp_color {
+            for margin_box in ["top-center", "bottom-center"] {
+                css.push_str(&format!(
+                    "    @{margin_box} {{ content: {label}; font-size: 12pt; font-weight: 700; color: {color}; background: linear-gradient(#000, #000) center / 13em 1.3em no-repeat; print-color-adjust: exact; }}\n"
+                ));
+            }
+        } else {
+            css.push_str(&format!(
+                "    @top-center {{ content: {label}; font-size: 9pt; font-weight: 700; color: #b00020; }}\n"
+            ));
+        }
     }
     if let Some(expr) = &footer_template {
         css.push_str(&format!(
-            "    @bottom-center {{ content: {expr}; font-size: 9pt; color: #555; }}\n"
+            "    @{footer_box} {{ content: {expr}; font-size: 9pt; color: #555; }}\n"
         ));
     } else if let Some(f) = plain_footer {
         css.push_str(&format!(
@@ -682,9 +703,9 @@ pub fn build_paged_media_css(
             "    @bottom-right { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n",
         );
     } else {
-        css.push_str(
-            "    @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }\n",
-        );
+        css.push_str(&format!(
+            "    @{footer_box} {{ content: counter(page) \" / \" counter(pages); font-size: 9pt; color: #555; }}\n"
+        ));
     }
     if standalone.paged_footnotes_css || has_inline_footnotes {
         css.push_str(
@@ -712,7 +733,11 @@ pub fn build_paged_media_css(
                 escape_css_string(f)
             ));
         }
-        css.push_str("    @bottom-center { content: none; }\n");
+        if tlp_color.is_none() {
+            css.push_str("    @bottom-center { content: none; }\n");
+        } else if plain_footer.is_none() {
+            css.push_str("    @bottom-right { content: none; }\n");
+        }
         css.push_str("  }\n");
 
         css.push_str("  @page :right {\n");
@@ -729,7 +754,9 @@ pub fn build_paged_media_css(
         css.push_str(
             "    @bottom-right { content: counter(page); font-size: 9pt; color: #555; }\n",
         );
-        css.push_str("    @bottom-center { content: none; }\n");
+        if tlp_color.is_none() {
+            css.push_str("    @bottom-center { content: none; }\n");
+        }
         css.push_str("  }\n");
     }
     let mut body_decls = String::from("background: #fff; color: #000;");
@@ -1665,19 +1692,6 @@ pub(crate) fn standalone_html_parts(
         }
     });
 
-    let has_inline_footnotes = html.contains("class=\"footnote\"");
-    let mut print_css = if standalone.print_styles {
-        build_paged_media_css(standalone, lang, has_inline_footnotes)
-    } else {
-        String::new()
-    };
-    if standalone.print_styles {
-        let section_css = build_section_paged_media_css(html);
-        if !section_css.is_empty() {
-            print_css.push_str(&section_css);
-        }
-    }
-
     let effective_classification = standalone
         .classification
         .as_deref()
@@ -1685,6 +1699,25 @@ pub(crate) fn standalone_html_parts(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .or_else(|| metadata.and_then(extract_classification_from_metadata));
+
+    let has_inline_footnotes = html.contains("class=\"footnote\"");
+    let mut print_css = if standalone.print_styles {
+        let print_options = StandaloneOptions {
+            classification: effective_classification.clone(),
+            ..standalone.clone()
+        };
+        build_paged_media_css(&print_options, lang, has_inline_footnotes)
+    } else {
+        String::new()
+    };
+    if standalone.print_styles {
+        print_css.push_str(include_str!("../assets/sorane-mark-stix-print.css"));
+        let section_css = build_section_paged_media_css(html);
+        if !section_css.is_empty() {
+            print_css.push_str(&section_css);
+        }
+    }
+
     let effective_design_system = standalone
         .design_system
         .as_deref()

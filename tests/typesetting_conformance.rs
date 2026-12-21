@@ -1179,7 +1179,7 @@ tlp: amber
     );
     assert!(
         split_html.contains(
-            "@bottom-center { content: \"Page \" counter(page) \" of \" counter(pages); font-size: 9pt; color: #555; }"
+            "@bottom-right { content: \"Page \" counter(page) \" of \" counter(pages); font-size: 9pt; color: #555; }"
         ),
         "{split_html}"
     );
@@ -1187,6 +1187,8 @@ tlp: amber
         split_html.contains("@top-center { content: \"TLP:AMBER\";"),
         "{split_html}"
     );
+    assert!(split_html.contains("@bottom-center { content: \"TLP:AMBER\"; font-size: 12pt;"));
+    assert!(!split_html.contains("@bottom-center { content: none; }"));
     assert!(
         split_html.contains("<meta name=\"sorane.classification\" content=\"TLP:AMBER\">"),
         "{split_html}"
