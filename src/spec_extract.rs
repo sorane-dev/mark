@@ -200,10 +200,10 @@ pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
 pub fn scan_document_entities(fences: &[AnalyzedFence]) -> Vec<(ExtractedEntity, TextSpan)> {
     let mut out = Vec::new();
     for fence in fences {
-        let Some((resolved, _)) = resolve_spec_fence(&fence.info) else {
+        let Some((resolved, attrs)) = resolve_spec_fence(&fence.info) else {
             continue;
         };
-        for entity in scan_fence_entities_core(resolved.canonical, &fence.source) {
+        for entity in scan_fence_entities_core(resolved.canonical, &fence.source, attrs) {
             out.push((entity, fence.span.clone()));
         }
     }
@@ -234,7 +234,11 @@ pub fn scan_source_entities(
     out
 }
 
-pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<ExtractedEntity> {
+pub(crate) fn scan_fence_entities_core(
+    canonical: &str,
+    source: &str,
+    attrs: &str,
+) -> Vec<ExtractedEntity> {
     let mut entities = Vec::new();
     match canonical {
         "policy" | "policy-list" => {
@@ -449,6 +453,11 @@ pub(crate) fn scan_fence_entities_core(canonical: &str, source: &str) -> Vec<Ext
                         },
                     });
                 }
+            }
+        }
+        "incident" if crate::incident::uses_events(attrs) => {
+            if let Ok((report, _)) = crate::incident::parse(source, attrs) {
+                entities = crate::incident::entities(&report, attrs);
             }
         }
         "cloudevents" => {

@@ -36,6 +36,7 @@ mod gherkin;
 mod gov_blocks;
 mod graphql;
 mod har;
+mod incident;
 mod json_ld;
 mod json_patch;
 mod jwt;
@@ -53,6 +54,7 @@ mod sarif;
 mod sitemap;
 mod slsa;
 mod spdx;
+mod stix;
 mod systemd;
 mod table_schema;
 mod tfplan;
@@ -291,6 +293,10 @@ pub(crate) fn render(
         "cyclonedx" => cyclonedx::render(source, attrs),
         "table-schema" => table_schema::render(source, attrs),
         "sarif" => sarif::render(source, attrs),
+        "stix" => stix::render(source, attrs),
+        "incident" | "postmortem" if crate::incident::uses_events(attrs) => {
+            incident::render(source, language, attrs, theme)
+        }
         "spdx" => spdx::render(source, attrs),
         "vex" => vex::render(source, attrs),
         "oscal" => oscal::render(source, attrs),
@@ -350,6 +356,7 @@ pub(crate) fn render_svg_only(
 ) -> Result<Option<String>, String> {
     match language {
         "arazzo" => arazzo::render_svg_only(source, attrs, theme),
+        "incident" | "postmortem" => incident::render_svg_only(source, attrs, theme),
         _ => Ok(None),
     }
 }
@@ -466,6 +473,8 @@ pub(crate) fn extract_spec_block(
         "csvw" => csvw::extract(source),
         "json-ld" => json_ld::extract(source),
         "arazzo" => arazzo::extract(source, attrs),
+        "incident" if crate::incident::uses_events(attrs) => incident::extract(source, attrs),
+        "stix" => stix::extract(source, attrs),
         "openslo" => openslo::extract(source),
         "cloudevents" => cloudevents::extract(source),
         "a2a-card" => a2a_card::extract(source),

@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+
+@media print {
+  .sorane-stix-tree { display: none; }
+  .sorane-stix-print { display: block; }
+  .sorane-stix-print > .spec-preview {
+    break-inside: auto;
+    padding-block: .45rem;
+    font-size: .875rem;
+    line-height: 1.35;
+  }
+  .sorane-stix-print .spec-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: .25rem .65rem;
+  }
+  .sorane-stix-print .spec-section-title {
+    border-block-start: 1px solid var(--spec-rule);
+    padding-block-start: .45rem;
+    font-weight: 650;
+    break-after: avoid;
+  }
+  .sorane-stix-print .spec-entry-title {
+    font-weight: 600;
+    break-after: avoid;
+  }
+}

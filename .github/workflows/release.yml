@@ -150,7 +150,8 @@ jobs:
           cp "target/${target}/release/sorane-preview${exe}" "$stage/"
           cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
           cp "target/${target}/release/sorane-typeset${exe}" "$stage/"
-          cp README.md LICENSE-MIT LICENSE-APACHE assets/sorane-mark.css "$stage/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
+          cat assets/sorane-mark.css assets/sorane-mark-stix-print.css > "$stage/sorane-mark.css"
           cp assets/themes/*.yaml "$stage/themes/"
           archive="$RUNNER_TEMP/artifacts/sorane-mark-${version}-${target}.${{ matrix.ext }}"
           if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
