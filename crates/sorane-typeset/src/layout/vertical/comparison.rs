@@ -249,10 +249,10 @@ impl Paginator<'_> {
                         .and_then(|v| v.to_pt(style.font_size_pt, 12., Some(length)))
                         .unwrap_or(0.)
                         .max(-start);
-                    let mut paragraph = layout_vertical_items_with_options(
+                    let mut paragraph = layout_vertical_with_spacing(
                         &items,
                         length - start,
-                        style.line_break,
+                        style.into(),
                         HangingPunctuation::None,
                         resolve_line_height_mult(
                             style.line_height.as_deref(),

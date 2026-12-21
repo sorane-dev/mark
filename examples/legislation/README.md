@@ -133,6 +133,26 @@ python3 scripts/compare-legislation.py continuous output/legislation/continuous.
 
 長辺1800画素のグレースケール画像から、左右の端がそろった長い横罫を三本探す。上端・中央・下端の差は用紙高さの1%、右端は用紙幅の2%、上側の占める割合は0.5ポイントを許容する。これらは見本用の回帰テストの閾値である。左端は本文量によって変わるため差を報告するだけとする。文字の一致、字形、本文の行送り、下段の表、入稿条件は判定しない。
 
+## 法律案の本文を段落から組み直す
+
+[第217回国会に提出された特別弔慰金支給法改正案と理由](https://www.mhlw.go.jp/content/001399498.pdf) の5ページを対象とする。[版面の CSS](body.css) は A4、縦48字×13行、本文14.055pt。縦組みの段落、見出し、上下対照表のセルに `text-spacing-trim: space-all` を指定すると、行頭の始め括弧と連続約物を詰めず全角で組む。子段落で `normal` に戻せる。禁則は独立に指定できる。この見本では `line-break: normal` と均等割付を使い、1行だけの段落の続きも次ページに送れるようにした。
+
+リポジトリ直下から実行する。Python 3、Poppler の `pdftotext` と `pdftoppm`、和文フォントを使う。
+
+```sh
+cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
+FONT='/System/Library/Fonts/ヒラギノ明朝 ProN.ttc'
+mkdir -p output/legislation
+curl -fsSL https://www.mhlw.go.jp/content/001399498.pdf -o output/legislation/reference.pdf
+python3 scripts/compare-legislation-body.py --font "$FONT" \
+  --reference output/legislation/reference.pdf --output output/legislation
+```
+
+- 原本の SHA-256 を確認し、左右交互のノンブルを除いて縦行を右から順に読む。この資料専用の対応表で折り返しを解除し、条番号後などの全角空白を復元して30段落にまとめる。`bill-body.html` と `bill-body.pdf` は照合用。本文中の改行・改ページの指定はない。独立した「理由」だけは改ページを指定する。
+- `bill-body.json` に各ページの行別字数、行軸の位置、行送り、行頭・行末、平均字送りの最大誤差を保存する。文字列と各行の字数は空白を除いて完全一致を求める。平均字送りの指標は各行の外接範囲の長さの差を字間数で割った値。行中の全グリフ位置の一致を意味しない。
+- 原本の縦書きフォントに対する Poppler の座標を行軸と字枠の上端に換算し、組版結果の座標と比較する。原本を指定した場合は144dpiの画像でも各行の文字の上下端を比較する。字形やフォント自体、ノンブルの再現は評価対象外。
+- CI では `--reference` を省き、[保存した試験データ](../../tests/fixtures/typesetting/bill-body.json) を使う。通常の文字を「字」に置き換え、約物や小書き文字など改行に関わる文字を残している。外部アクセスなしで同じ行割りとページ送りを検査する。出力名は `bill-body-masked.*`。閾値はこの見本向けの回帰検査用で、官公庁の提出要件ではない。
+
 ## 日付・条番号の縦中横と段の切れ目
 
 [縦組み公告の見本](vertical-digits.html) は、同じページで日付、条番号、段落の段送りを確認できる。sorane-typeset で次の CSS を指定する。

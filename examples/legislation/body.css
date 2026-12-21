@@ -1,0 +1,21 @@
+@page { size: A4; margin: 90.74pt 67.31pt 75pt 85.84pt; }
+html { writing-mode: vertical-rl; }
+body {
+  font-size: 14.055pt;
+  line-height: 1.8;
+  --sorane-characters-per-line: 48;
+  --sorane-lines-per-column: 13;
+  text-spacing-trim: space-all;
+  text-align: justify;
+  line-break: normal;
+  widows: 1;
+  orphans: 1;
+}
+p { margin: 0; }
+.heading, .supplement { text-indent: 3em; }
+.article, .item { margin-inline-start: 1em; text-indent: -1em; }
+.change { margin-inline-start: 1em; text-indent: 1em; }
+.quoted { margin-inline-start: 2em; text-indent: -1em; }
+.caption, .body { text-indent: 1em; }
+.subhead { text-indent: 2em; }
+.reason { break-before: page; text-indent: 5em; }

@@ -316,6 +316,45 @@ pub fn layout_vertical_items_with_options(
     opts: VerticalLayoutOptions,
     fonts: &FontBundle,
 ) -> Vec<VerticalShapedLine> {
+    layout_vertical_with_spacing(
+        items,
+        max_inline_pt,
+        VerticalSpacing {
+            line_break,
+            space_all: false,
+        },
+        hanging,
+        line_height_mult,
+        opts,
+        fonts,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct VerticalSpacing {
+    line_break: LineBreak,
+    space_all: bool,
+}
+
+impl From<&crate::style::ComputedStyle> for VerticalSpacing {
+    fn from(style: &crate::style::ComputedStyle) -> Self {
+        Self {
+            line_break: style.line_break,
+            space_all: style.space_all,
+        }
+    }
+}
+
+pub(crate) fn layout_vertical_with_spacing(
+    items: &[VerticalInlineItem],
+    max_inline_pt: f32,
+    spacing: VerticalSpacing,
+    hanging: HangingPunctuation,
+    line_height_mult: f32,
+    opts: VerticalLayoutOptions,
+    fonts: &FontBundle,
+) -> Vec<VerticalShapedLine> {
+    let line_break = spacing.line_break;
     if fonts.is_empty() || items.is_empty() {
         return Vec::new();
     }
@@ -328,6 +367,7 @@ pub fn layout_vertical_items_with_options(
 
     let line_start_trim = |cur: &[VAtom], a: &VAtom| -> f32 {
         if cur.is_empty()
+            && !spacing.space_all
             && line_break != LineBreak::Anywhere
             && matches!(a.kind, VAtomKind::Upright { .. })
             && is_jlreq_opening_bracket(a.first_char)
@@ -349,7 +389,7 @@ pub fn layout_vertical_items_with_options(
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
             lines.push(finish_vertical_line(
                 &cur,
-                line_break,
+                spacing,
                 line_height_mult,
                 line_indent,
                 None,
@@ -373,7 +413,7 @@ pub fn layout_vertical_items_with_options(
 
         let pair_adj = cur
             .last()
-            .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
+            .map_or(0.0, |prev| atom_pair_adjustment_pt(spacing, prev, &atom));
         let start_trim = line_start_trim(&cur, &atom);
         let eff_atom_adv = (atom.advance_pt - start_trim).max(0.0);
 
@@ -387,7 +427,8 @@ pub fn layout_vertical_items_with_options(
         // Use the trailing half-em of a fullwidth mark before resorting
         // to hanging or push-out. Never strand a following closing mark.
         let over = cursor_y + pair_adj + eff_atom_adv - max_h;
-        let trim = line_break == LineBreak::Strict
+        let trim = !spacing.space_all
+            && line_break == LineBreak::Strict
             && hanging != HangingPunctuation::ForceEnd
             && matches!(atom.kind, VAtomKind::Upright { .. })
             && matches!(
@@ -407,7 +448,7 @@ pub fn layout_vertical_items_with_options(
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
             let mut line = finish_vertical_line(
                 &cur,
-                line_break,
+                spacing,
                 line_height_mult,
                 line_indent,
                 None,
@@ -457,7 +498,7 @@ pub fn layout_vertical_items_with_options(
             {
                 break;
             }
-            carry_height += prev.advance_pt + atom_pair_adjustment_pt(prev, next);
+            carry_height += prev.advance_pt + atom_pair_adjustment_pt(spacing, prev, next);
             // No legal break fits (e.g. digits longer than a column).
             // Keep the original full column rather than leaving a single digit.
             if split == 1 || carry_height > max_h {
@@ -473,7 +514,7 @@ pub fn layout_vertical_items_with_options(
         let justify_target = opts.justify.then_some(max_h);
         lines.push(finish_vertical_line(
             &cur,
-            line_break,
+            spacing,
             line_height_mult,
             line_indent,
             justify_target,
@@ -487,7 +528,7 @@ pub fn layout_vertical_items_with_options(
         for c in carried {
             let adj = cur
                 .last()
-                .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &c));
+                .map_or(0.0, |prev| atom_pair_adjustment_pt(spacing, prev, &c));
             let c_trim = line_start_trim(&cur, &c);
             elastic += adj.max(0.);
             cursor_y += adj + (c.advance_pt - c_trim).max(0.0);
@@ -501,7 +542,7 @@ pub fn layout_vertical_items_with_options(
         {
             let adj = cur
                 .last()
-                .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
+                .map_or(0.0, |prev| atom_pair_adjustment_pt(spacing, prev, &atom));
             let a_trim = line_start_trim(&cur, &atom);
             elastic += adj.max(0.);
             cursor_y += adj + (atom.advance_pt - a_trim).max(0.0);
@@ -513,7 +554,7 @@ pub fn layout_vertical_items_with_options(
         let line_indent = if lines.is_empty() { indent } else { 0.0 };
         lines.push(finish_vertical_line(
             &cur,
-            line_break,
+            spacing,
             line_height_mult,
             line_indent,
             None,
@@ -541,11 +582,14 @@ fn is_nonspace_latin_atom(a: &VAtom) -> bool {
 /// Compute JLREQ spacing adjustment between two adjacent vertical atoms:
 /// - negative compression between consecutive punctuation marks (約物詰め, JLREQ §3.1.4)
 /// - positive quarter-ish space between CJK ideographs and rotated Latin (和欧間アキ, JLREQ §3.2.2).
-fn atom_pair_adjustment_pt(prev: &VAtom, next: &VAtom) -> f32 {
+fn atom_pair_adjustment_pt(spacing: VerticalSpacing, prev: &VAtom, next: &VAtom) -> f32 {
     let base_fs = prev.font_size_pt.min(next.font_size_pt);
     if matches!(prev.kind, VAtomKind::Upright { .. })
         && matches!(next.kind, VAtomKind::Upright { .. })
     {
+        if spacing.space_all {
+            return 0.;
+        }
         return vertical_yakumono_kerning_em(prev.last_char, next.first_char) * base_fs;
     }
     if (is_ideographic_end(prev) && is_nonspace_latin_atom(next))
@@ -1017,7 +1061,7 @@ fn adjacent_ruby_overhang_cap(
 
 fn finish_vertical_line(
     atoms: &[VAtom],
-    line_break: LineBreak,
+    spacing: VerticalSpacing,
     line_height_mult: f32,
     first_line_indent_pt: f32,
     justify_target_h: Option<f32>,
@@ -1039,8 +1083,8 @@ fn finish_vertical_line(
     while i < atoms.len() {
         let atom = &atoms[i];
         if i > 0 {
-            let adj = atom_pair_adjustment_pt(&atoms[i - 1], atom);
-            if adj > 0. && line_break == LineBreak::Strict {
+            let adj = atom_pair_adjustment_pt(spacing, &atoms[i - 1], atom);
+            if adj > 0. && spacing.line_break == LineBreak::Strict {
                 gaps.push((runs.len(), adj));
             }
             cursor_y += adj;
@@ -1124,9 +1168,12 @@ fn finish_vertical_line(
                 // Apply JLREQ §3.1.5 line-start opening bracket half-width kerning (行頭始め括弧半角起こし)
                 // and §3.1.4 consecutive-punctuation compression (約物詰め) inside coalesced runs.
                 let clusters = iter_ivs_clusters(&combined);
-                if clusters.len() == shaped.glyphs.len() && !clusters.is_empty() {
+                if !spacing.space_all
+                    && clusters.len() == shaped.glyphs.len()
+                    && !clusters.is_empty()
+                {
                     let mut start_yakumono_idx = 0usize;
-                    if i == 0 && line_break != LineBreak::Anywhere {
+                    if i == 0 && spacing.line_break != LineBreak::Anywhere {
                         let leading_open_count = clusters
                             .iter()
                             .take_while(|c| is_jlreq_opening_bracket(c.base))
