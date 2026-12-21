@@ -74,6 +74,8 @@ try {
     ].join("\n");
     await check("public-report.md", source, true, async (page, file, url) => {
       assert.equal(await page.locator("a[href='export-public.pdf']").count(), 1);
+      await page.locator("#layout-check").click();
+      await expect(page.locator("#layout-report")).toContainText("0 findings");
       const checked = new URL("export-public.pdf?audience=internal", url);
       const accepted = await fetch(checked);
       assert.equal(accepted.status, 200, accepted.ok ? "" : await accepted.text());

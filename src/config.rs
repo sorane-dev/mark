@@ -196,6 +196,7 @@ struct StandaloneOptionsPatch {
     font_size: Option<String>,
     line_height: Option<String>,
     page_grid: Option<String>,
+    typesetting: Option<crate::typesetting::Settings>,
     indent_paragraphs: Option<String>,
     hanging_indent: Option<String>,
     cover_page: Option<bool>,
@@ -282,6 +283,9 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = &self.line_height {
             merged.line_height = Some(v.clone());
+        }
+        if self.typesetting.is_some() {
+            merged.typesetting = self.typesetting;
         }
         if let Some(v) = &self.page_grid {
             merged.page_grid = Some(v.clone());
@@ -801,6 +805,9 @@ fn merge_standalone_options(
     }
     if overlay.line_height.is_some() {
         merged.line_height = overlay.line_height.clone();
+    }
+    if overlay.typesetting.is_some() {
+        merged.typesetting = overlay.typesetting;
     }
     if overlay.page_grid.is_some() {
         merged.page_grid = overlay.page_grid.clone();

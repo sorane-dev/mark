@@ -325,6 +325,20 @@ pub(crate) fn lint_with_context(
 ) -> Result<LintReport, LintError> {
     let mut issues = Vec::new();
 
+    if let Some(meta) = &ctx.analysis.metadata
+        && let Err(message) = crate::typesetting::Settings::from_metadata(meta)
+        && let Some(level) =
+            effective_severity(lint_options, "invalid-typesetting", LintSeverity::Error)
+    {
+        let start = source.find("typesetting").unwrap_or(0);
+        push_span_issue(
+            &mut issues,
+            "invalid-typesetting",
+            level,
+            &ctx.line_index.span_of(start, start + "typesetting".len()),
+            message,
+        );
+    }
     check_heading_level_skip(ctx, lint_options, &mut issues);
     check_duplicate_heading(ctx, lint_options, &mut issues);
     check_broken_fragment_link(ctx, lint_options, &mut issues);
@@ -440,6 +454,7 @@ fn rule_description(rule: &str) -> &str {
         "broken-fragment-link" => "Document fragment link target does not exist",
         "broken-relative-link" => "Cross-file Markdown or Wiki link target does not exist",
         "unused-footnote" => "Footnote is defined but never referenced",
+        "invalid-typesetting" => "Invalid Japanese typesetting profile or grid",
         "render-diagnostic" => "Renderer diagnostic emitted while processing document",
         "missing-image-alt" => "Image or figure directive is missing alt text",
         "missing-diagram-alt" => "Visual diagram or specification fence is missing alt text",

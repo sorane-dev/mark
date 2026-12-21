@@ -2,6 +2,7 @@
 
 //! Fragmentation-first paginator transforming a [`TypesetDocument`] into a [`FragmentTree`].
 
+mod diagnostics;
 mod horizontal;
 mod table;
 mod taffy_bridge;
@@ -36,8 +37,9 @@ use types::{
     push_decorated_run, resolve_horizontal_box_bounds, resolve_target_id, shift_draw_items_y,
 };
 pub use types::{
-    AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, HeaderScope, ImageFormat, OutlineEntry,
-    PageFragment, PathCommand, RectPt, SemanticTag, TableCellTag, TaggedDrawItem,
+    AnchorTarget, ConvergenceInfo, DrawItem, FragmentTree, HeaderScope, ImageFormat,
+    LayoutDiagnostic, OutlineEntry, PageFragment, PathCommand, RectPt, SemanticTag, TableCellTag,
+    TaggedDrawItem,
 };
 
 /// Body-wide vertical composition. Columns flow right-to-left in each band,
@@ -342,6 +344,7 @@ struct Paginator<'a> {
     running_elements: BTreeMap<String, RunningElementData>,
     counter_state: CounterState,
     counter_depth: usize,
+    diagnostics: Vec<LayoutDiagnostic>,
     outlines: Vec<OutlineEntry>,
     anchors: BTreeMap<String, AnchorTarget>,
     anchor_pages: &'a BTreeMap<String, usize>,
@@ -366,6 +369,7 @@ struct PaginatorSnapshot {
     running_elements: BTreeMap<String, RunningElementData>,
     counter_state: CounterState,
     counter_depth: usize,
+    diagnostics_len: usize,
     outlines_len: usize,
     anchors: BTreeMap<String, AnchorTarget>,
     collected_anchor_texts: BTreeMap<String, AnchorText>,
@@ -437,6 +441,7 @@ impl<'a> Paginator<'a> {
             running_elements: BTreeMap::new(),
             counter_state: CounterState::default(),
             counter_depth: 0,
+            diagnostics: Vec::new(),
             outlines: Vec::new(),
             anchors: BTreeMap::new(),
             anchor_pages,
@@ -467,6 +472,7 @@ impl<'a> Paginator<'a> {
             running_elements: self.running_elements.clone(),
             counter_state: self.counter_state.clone(),
             counter_depth: self.counter_depth,
+            diagnostics_len: self.diagnostics.len(),
             outlines_len: self.outlines.len(),
             anchors: self.anchors.clone(),
             collected_anchor_texts: self.collected_anchor_texts.clone(),
@@ -488,6 +494,7 @@ impl<'a> Paginator<'a> {
         self.running_elements = snap.running_elements;
         self.counter_state = snap.counter_state;
         self.counter_depth = snap.counter_depth;
+        self.diagnostics.truncate(snap.diagnostics_len);
         self.outlines.truncate(snap.outlines_len);
         self.anchors = snap.anchors;
         self.collected_anchor_texts = snap.collected_anchor_texts;
@@ -1761,6 +1768,7 @@ impl<'a> Paginator<'a> {
         let collected_anchor_texts = self.collected_anchor_texts;
         (
             FragmentTree {
+                diagnostics: self.diagnostics,
                 pages,
                 outlines: self.outlines,
                 anchors: self.anchors,
@@ -1840,5 +1848,6 @@ pub fn paginate_document(
         passes: passes_run,
         converged,
     };
+    diagnostics::inspect(&mut tree, fonts);
     Ok(tree)
 }

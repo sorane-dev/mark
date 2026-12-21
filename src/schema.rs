@@ -269,7 +269,7 @@ fn lint_options_schema() -> Value {
 }
 
 fn standalone_options_schema() -> Value {
-    json!({
+    let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -314,7 +314,18 @@ fn standalone_options_schema() -> Value {
             "cover_page": { "type": "boolean", "default": false, "description": "Place .sorane-titlepage on a dedicated @page cover with TLP markings when configured." },
             "design_system": { "type": ["string", "null"], "description": "Design system preset identifier (gov, academic, book, common)." }
         }
-    })
+    });
+    schema["properties"]["typesetting"] = json!({
+        "type":"object","additionalProperties":false,"required":["profile"],
+        "properties":{
+            "profile":{"enum":["jp-general","jp-government","jp-diet-bill","jp-amendment","jp-gazette","jp-book","jp-report"]},
+            "writing_mode":{"enum":["horizontal","vertical","vertical-rl","horizontal-tb"]},
+            "font":{"enum":["mincho","gothic"]},
+            "grid":{"type":"object","additionalProperties":false,"required":["characters","lines"],
+                "properties":{"characters":{"type":"integer","minimum":1,"maximum":200},"lines":{"type":"integer","minimum":1,"maximum":200}}}
+        }
+    });
+    schema
 }
 
 fn publication_config_schema() -> Value {

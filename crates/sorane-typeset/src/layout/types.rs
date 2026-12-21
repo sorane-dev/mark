@@ -298,9 +298,25 @@ pub struct PageFragment {
     pub items: Vec<TaggedDrawItem>,
 }
 
+/// A layout finding attached to the final physical page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LayoutDiagnostic {
+    /// One-based physical page.
+    pub page: usize,
+    /// Stable machine-readable reason.
+    pub code: &'static str,
+    /// "error" prevents strict export, "warning" is advisory.
+    pub severity: &'static str,
+    /// Human-readable details.
+    pub message: String,
+}
+
 /// Complete paginated intermediate representation ready for PDF/SVG/raster backends.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FragmentTree {
+    /// Findings from the final pagination pass only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<LayoutDiagnostic>,
     /// Ordered physical pages.
     pub pages: Vec<PageFragment>,
     /// Document outline entries collected from headings.

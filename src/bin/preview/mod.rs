@@ -273,6 +273,7 @@ pub(crate) fn run() -> CliResult<()> {
     let data = format!("{root}document");
     let events_path = format!("{root}events");
     let sync_path = format!("{root}sync");
+    let layout_path = format!("{root}layout.json");
     let export_pdf_path = format!("{root}export.pdf");
     let export_public_path = format!("{root}export-public.pdf");
     let publication = parsed
@@ -506,7 +507,8 @@ pub(crate) fn run() -> CliResult<()> {
                 }
                 res
             }
-        } else if req_path == export_pdf_path
+        } else if req_path == layout_path
+            || req_path == export_pdf_path
             || (req_path == export_public_path && publication.is_some())
         {
             let check = publication
@@ -547,6 +549,10 @@ pub(crate) fn run() -> CliResult<()> {
                             checked: check.is_some(),
                         },
                     ) {
+                        Ok((html,_)) if req_path==layout_path => match pdf_export::layout_report(&bin,&html,&pdf_config){
+                            Ok(bytes)=>Response::from_data(bytes).with_header(Header::from_bytes("Content-Type","application/json").unwrap()).with_header(Header::from_bytes("Cache-Control","no-store").unwrap()),
+                            Err(e)=>Response::from_string(e).with_status_code(500),
+                        },
                         Ok((html, title)) => {
                             match pdf_export::export_standalone_html_to_pdf(
                                 &bin,

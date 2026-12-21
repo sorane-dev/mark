@@ -114,6 +114,98 @@ mod cli_tests {
     }
 
     #[test]
+    fn check_reports_layout_errors_and_strict_mode_preserves_the_output() {
+        let dir = temp_dir("layout-check");
+        let source = dir.join("sample.html");
+        let pdf = dir.join("previous.pdf");
+        let report = dir.join("report.json");
+        fs::write(&pdf, b"previous").unwrap();
+        fs::write(&source,"<html lang=ja><style>body {--sorane-characters-per-line:199}</style><p>葛\u{e0100}\u{10fffd}</p><table class='sorane-vertical-comparison'><tr><td>甲</td></tr></table>").unwrap();
+        for check in [true, false] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_sorane-typeset"));
+            if check {
+                cmd.arg("check");
+            } else {
+                cmd.arg("--strict-layout")
+                    .arg("--layout-report")
+                    .arg(&report)
+                    .arg("-o")
+                    .arg(&pdf);
+            }
+            let output = cmd
+                .args(["--profile", "jp-book", "--font-regular"])
+                .arg(fixture_font("opentype/ipafont-gothic/ipag.ttf"))
+                .arg(&source)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            let data: serde_json::Value = serde_json::from_slice(&if check {
+                output.stdout
+            } else {
+                fs::read(&report).unwrap()
+            })
+            .unwrap();
+            assert_eq!(data["profile"], "jp-book");
+            let findings = data["diagnostics"].as_array().unwrap();
+            for code in [
+                "vertical-comparison-fallback",
+                "unsupported-ivs",
+                "missing-glyph",
+                "grid-too-tall",
+            ] {
+                assert_eq!(
+                    findings
+                        .iter()
+                        .filter(|d| d["code"] == code && d["page"] == 1)
+                        .count(),
+                    1,
+                    "{data}"
+                );
+            }
+            assert_eq!(fs::read(&pdf).unwrap(), b"previous");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn markdown_and_law_profiles_drive_real_pagination() {
+        let dir = temp_dir("profiles");
+        let source = dir.join("book.md");
+        let law = dir.join("sample.law.json");
+        fs::write(
+            &source,
+            "---\ntypesetting:\n  profile: jp-book\n---\n日本語",
+        )
+        .unwrap();
+        let mut manuscript: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../examples/legislation/amendment.law.json"
+        ))
+        .unwrap();
+        manuscript["typesetting"] = serde_json::json!({"profile":"jp-diet-bill"});
+        fs::write(&law, serde_json::to_vec(&manuscript).unwrap()).unwrap();
+        for (path, name, pages) in [(&source, "jp-book", 1), (&law, "jp-diet-bill", 5)] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sorane-typeset"))
+                .args(["check", "--font-regular"])
+                .arg(fixture_font("opentype/ipafont-gothic/ipag.ttf"))
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(data["profile"], name);
+            assert_eq!(data["pages"].as_array().unwrap().len(), pages);
+            if name == "jp-book" {
+                assert!(data["pages"][0]["size_pt"]["width_pt"].as_f64().unwrap() < 430.);
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn cli_renders_markdown_to_deterministic_pdf_and_ir_json() {
         let out_dir = temp_dir("md");
         let pdf1 = out_dir.join("book1.pdf");

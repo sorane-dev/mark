@@ -79,6 +79,7 @@ mod theme;
 #[cfg(feature = "diagrams")]
 mod trace;
 mod transcript;
+pub mod typesetting;
 mod typst_export;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
@@ -345,6 +346,19 @@ impl RenderedDocument {
         standalone_html_from_document(&self.document, self.stylesheet.as_ref(), standalone)
     }
 
+    fn checked_standalone_html(
+        &self,
+        standalone: &StandaloneOptions,
+    ) -> Result<String, MetadataError> {
+        if let Some(meta) = &self.document.metadata {
+            crate::typesetting::Settings::from_metadata(meta).map_err(|message| MetadataError {
+                format: meta.format,
+                message,
+            })?;
+        }
+        Ok(self.standalone_html(standalone))
+    }
+
     /// Convert into a [`ThemedDocument`] if a theme stylesheet is attached.
     pub fn into_themed(self) -> Option<ThemedDocument> {
         self.stylesheet.map(|stylesheet| ThemedDocument {
@@ -520,7 +534,7 @@ impl<'a> Renderer<'a> {
         source: &str,
         standalone: &StandaloneOptions,
     ) -> Result<String, MetadataError> {
-        Ok(self.render(source)?.standalone_html(standalone))
+        self.render(source)?.checked_standalone_html(standalone)
     }
 
     /// Render standalone printable HTML5 using host-supplied custom fence renderers and/or cache.
@@ -530,9 +544,8 @@ impl<'a> Renderer<'a> {
         standalone: &StandaloneOptions,
         extensions: &mut RenderExtensions<'_>,
     ) -> Result<String, MetadataError> {
-        Ok(self
-            .render_with_extensions(source, extensions)?
-            .standalone_html(standalone))
+        self.render_with_extensions(source, extensions)?
+            .checked_standalone_html(standalone)
     }
 }
 

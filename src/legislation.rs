@@ -10,6 +10,7 @@ use std::{collections::BTreeSet, fmt::Write};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manuscript {
+    typesetting: Option<crate::typesetting::Settings>,
     law: String,
     citation: String,
     reason: String,
@@ -191,7 +192,26 @@ const PARTS: [(&str, &str); 5] = [
 /// Select all five papers with `None`, or one of `outline`, `bill`, `reason`,
 /// `comparison`, and `references`. Validates the entire manuscript first.
 pub fn render(source: &str, part: Option<&str>, mode: WritingMode) -> Result<String, String> {
+    render_with_profile(source, part, None, Some(mode))
+}
+
+/// Render with CLI overrides, otherwise use the manuscript profile and direction.
+pub fn render_with_profile(
+    source: &str,
+    part: Option<&str>,
+    profile: Option<crate::typesetting::Profile>,
+    mode: Option<WritingMode>,
+) -> Result<String, String> {
     let doc: Manuscript = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let mut settings = profile
+        .map(crate::typesetting::Settings::new)
+        .or(doc.typesetting);
+    if let Some(s) = &mut settings
+        && mode.is_some()
+    {
+        s.writing_mode = mode;
+    }
+    let mode = settings.map(|s| s.mode()).or(mode).unwrap_or_default();
     if [&doc.law, &doc.citation, &doc.reason, &doc.commencement]
         .iter()
         .any(|s| s.trim().is_empty())
@@ -225,6 +245,9 @@ pub fn render(source: &str, part: Option<&str>, mode: WritingMode) -> Result<Str
         "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><title>{title}</title><style>html{{writing-mode:{direction}}}"
     );
     out.push_str(include_str!("../assets/legislation.css"));
+    if let Some(s) = settings {
+        out.push_str(&s.css());
+    }
     out.push_str("</style><body>");
     let mut first = true;
     for (key, name) in PARTS {

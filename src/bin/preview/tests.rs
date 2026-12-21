@@ -390,7 +390,7 @@ fn build_page_html_injects_theme_chrome_and_preserves_header_selectors() {
     assert!(unthemed.contains(r#"data-bg="auto" data-theme-dark="false""#));
     assert!(unthemed.contains(r#"class="bg-toggle""#));
     assert!(unthemed.contains("<b>soraneMark</b><span></span>"));
-    assert!(unthemed.contains("</div><a id=\"export-pdf\" class=\"export-pdf\" href=\"export.pdf\" download>Export PDF</a><small></small></header>"));
+    assert!(unthemed.contains("</div><button id=\"layout-check\" type=\"button\" class=\"export-pdf\">Check layout</button><a id=\"export-pdf\" class=\"export-pdf\" href=\"export.pdf\" download>Export PDF</a><small></small></header>"));
     assert_eq!(unthemed.matches("<header>").count(), 1);
 
     let dark = Theme::from_yaml(include_str!("../../../assets/themes/dark.yaml")).unwrap();

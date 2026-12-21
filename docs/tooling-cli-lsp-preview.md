@@ -9,6 +9,14 @@ section: Reference
 
 Back to [README](../README.md) · [soraneMark 記法完全ガイド (日本語)](sorane-mark-guide.md).
 
+## Japanese typesetting
+
+Use `sorane-render --standalone --typesetting-profile jp-book` for HTML or
+`sorane-typeset check --profile jp-book --font-regular FONT document.md`
+for a JSON layout report. Preview offers **Check layout** using the PDF export
+fonts. The language server checks the front matter settings. See the
+[profile list and validation examples](../examples/legislation/README.md).
+
 ## Use from the command line
 
 Install `sorane-render` from the source repository with Rust 1.96 or newer:
