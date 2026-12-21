@@ -55,7 +55,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 | マージンボックス | `@top-left-corner`, `@top-left`, `@top-center`, `@top-right`, `@top-right-corner`, `@right-top`, `@right-middle`, `@right-bottom`, `@bottom-right-corner`, `@bottom-right`, `@bottom-center`, `@bottom-left`, `@bottom-left-corner`, `@left-bottom`, `@left-middle`, `@left-top` | Phase 2 |
 | `@footnote` | 脚注領域の境界線・余白・配置制御 | Phase 3 |
 | `@font-face` | 埋め込み／ローカルフォント（TTF / OTF / TTC / WOFF2）と `font-family` / `font-weight` / `font-style` / `unicode-range` | Phase 2 |
-| `@counter-style` | 漢数字・丸数字・和暦等の独自カウンタ表記 | Phase 4–5 |
+| `@counter-style` | CSS Counter Styles Level 3（`cyclic`/`fixed`/`symbolic`/`alphabetic`/`numeric`/`additive`/`extends`, `range`/`pad`/`negative`/`prefix`/`suffix`/`fallback`, `hiragana`/`katakana`/`hiragana-iroha`/`katakana-iroha` 等の日本語組込み表記） | Phase 4–5（実装済） |
 
 ### 対応セレクタとカスケード
 
@@ -79,14 +79,14 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 
 - ページ制御: `page`, `size`（`A4`, `A5`, `B5`, `JIS-B5`, `JIS-B4`, `letter`, `landscape`, `portrait`, 任意長さ）, `bleed`, `marks`（Phase 5）
 - 分割制御: `break-before`, `break-after`, `break-inside`（および `page-break-before`, `page-break-after`, `page-break-inside` 互換エイリアス）, `orphans`, `widows`, `box-decoration-break`
-- 生成コンテンツ・カウンタ: `content`（文字列, `attr()`, `string()`, `counter()`, `counters()`, `target-counter()`, `target-text()`, `leader()`, `element()`）, `string-set`, `counter-reset`, `counter-increment`, `quotes`
+- 生成コンテンツ・カウンタ: `content`（文字列, `attr()`, `string()`, `counter()`, `counters()`, `target-counter()`, `target-text()` [`content`/`before`/`after`/`first-letter`・マルチパス収束], `leader()`, `element()`）, `string-set`, `counter-reset`, `counter-set`, `counter-increment`, `@counter-style`（`list-style-type` / `@page` マージンボックス連動）, `quotes`
 - 脚注（Phase 3）: `float: footnote`, `footnote-display`（`block`, `inline`, `compact`）, `footnote-policy`（`auto`, `line`）
 - ページフロート（Phase 5）: `float`（`top`, `bottom`, `block-start`, `block-end`, `inline-start`, `inline-end`, `snap-block`, `left`, `right`, `none`）, `clear`
 
 #### タイポグラフィ・日本語組版・縦書き（Phase 2, 4）
 
 - 基本文字組: `font`, `font-family`, `font-size`, `font-weight`, `font-style`, `font-variant*`, `font-feature-settings`, `line-height`, `letter-spacing`, `word-spacing`, `text-align`, `text-align-last`, `text-indent`, `text-decoration*`, `text-transform`, `vertical-align`, `white-space`, `word-break`, `overflow-wrap`, `hyphens`
-- 縦書き・日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, `ruby-position`, `ruby-align`
+- 縦書き・横書き日本語組版（Phase 4）: `writing-mode`（`horizontal-tb`, `vertical-rl`, `vertical-lr`）, `text-orientation`（`mixed`, `upright`, `sideways`）, `text-combine-upright`（`all`, `none`）, `text-emphasis`（`-webkit-text-emphasis` 互換エイリアス含む）, `line-break`（`strict`, `normal`, `loose`）, `hanging-punctuation`, 横書き2段ルビ・縦書きルビ（`ruby-position: over | under`, `ruby-align: start | center | space-around | space-between`, `<rp>` 非表示, モノルビ対応）
 
 #### 段組み・色・印刷表現（Phase 2, 5）
 
@@ -127,7 +127,7 @@ sorane-mark (Markdown -> HTML / CSS / Metadata IR)
 | `margin_top`, `margin_bottom`, `margin_left`, `margin_right`, `page.margins.*`, `page.size`, `page.columns`, `orientation` 単独指定 | `StandaloneOptions.page_margin` / `page_size` / `columns` | `@page { margin: ...; size: ...; }` / `column-count` | `Supported` |
 | `columns`, `column_separator` | `StandaloneOptions.columns` / `column_separator` | `column-count`, `column-gap`, `column-rule`, `column-span` | `Supported` |
 | `header`, `footer`（`{page}` / `{pages}` 対応）, `even_and_odd_headers`, `watermark` | `@page` マージンボックス、`@page :left/:right`、Base64 SVG Data URI `background-image` | マージンボックス・見開き柱・透かし背景 | `Supported` |
-| `font`, `font_family`, `east_asian_font`, `font_size`, `page_grid`, `page_line_pitch`, `indent_paragraphs`, `hanging_indent`, `cover`, `design_system` | `parse_metadata` は受理するが組版 CSS へ未反映 | `font-family`, `font-size`, `line-height`, `text-indent`, 表紙制御 | `Gap (Phase 1)` |
+| `font`, `font_family`, `east_asian_font`, `font_size`, `page_grid`, `page_line_pitch`, `indent_paragraphs`, `hanging_indent`, `cover`, `design_system` | `StandaloneOptions`（`apply_metadata` / `from_metadata`）で印刷 CSS・メタタグ・`@page cover` 表紙へ反映（サニタイズ済み） | `font-family`, `font-size`, `line-height`, `text-indent`, `padding-inline-start`, `@page cover`, `data-design-system`, `sorane.page-grid` | `Supported` |
 | `sensitivity`, `tlp`, `機密区分` 等の機密ラベル系キー | `StandaloneOptions.classification`、`<meta name="sorane.classification">`、表紙バッジ | `@top-center` / 表紙ラベル | `Supported` |
 
 ### 改ページ・セクション・段組みディレクティブ
@@ -229,5 +229,7 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 - **Pure Rust MathML 2D 組版（PR #62）**: `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<munder>`, `<mover>`, `<munderover>`, `<mtable>`, 伸縮ベクター括弧、大型演算子中央揃え、Plane-1 フォールバック
 - **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（PR #63）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
 - **リリース同梱・WASM サイズ予算・クロス OS `--auto-fonts`（PR #65）**: 配布アーカイブへの `sorane-typeset` 同梱、`@sorane/typeset` WASM サイズ予算ゲート、macOS/Windows フォント候補追加
-- **Gate 5 PDF テキスト抽出/IVS 復元監査・実文書ドッグフーディング修正・残存 `soraneDocs` ギャップ解消**: `taffy` Flex/Grid 内の置換画像・MathML サイズ計測＆重なり解消、`:::finding-summary` / `:::ioc` / `:::timeline` および `::: bibliography <locale>` 対応、Pure Rust `/ToUnicode`・`/ActualText` 抽出による Gate 5 検証スイート（`phase12_audit_and_gate5.rs`）追加
-
+- **Gate 5 PDF テキスト抽出/IVS 復元監査・実文書ドッグフーディング修正・残存 `soraneDocs` ギャップ解消（PR #67）**: `taffy` Flex/Grid 内の置換画像・MathML サイズ計測＆重なり解消、`:::finding-summary` / `:::ioc` / `:::timeline` および `::: bibliography <locale>` 対応、Pure Rust `/ToUnicode`・`/ActualText` 抽出による Gate 5 検証スイート（`phase12_audit_and_gate5.rs`）追加
+- **OpenType `MATH` v1.0 対応・`math/` 分割（PR #70）**: `math.rs` を 5 モジュール（`mod`, `opentype`, `parse`, `operators`, `layout`）へ分割し、`skrifa` 経由の Pure Rust OpenType `MATH` v1.0 テーブルパーサ（`MathConstants`, `italicsCorrection`, `topAccentAttachment`, `MathVariants`）と検証スイート（`phase13_opentype_math.rs`）を追加
+- **モジュール分割・JLREQ §3.1.5/§3.3・GCPM `running()`・一般 CSS Counters（PR #71）**: `style.rs`（`style/{mod,types,cascade,page}.rs`）および `layout/horizontal.rs`（`layout/horizontal/{mod,inline_collect,replaced}.rs`）のモジュール分割、行頭始め括弧半角起こし（JLREQ §3.1.5 / 縦・横）、熟語ルビはみ出し制御（JLREQ §3.3）、`position: running(<ident>)` + `content: element(<ident> [, policy])`、`string()` ポリシー（`first` / `start` / `last` / `first-except`）、スコープ付き CSS Counters（`counter-reset` / `counter-set` / `counter-increment` / `counter()` / `counters()` / カウンタスタイル、`phase14_jlreq_gcpm_counters.rs`）を実装
+- **フロントマター組版キー・表紙・ぶら下げインデント対応**: `font` / `font_family` / `east_asian_font` / `font_size` / `page_grid` / `page_line_pitch` / `indent_paragraphs` / `hanging_indent` / `cover`（`@page cover`） / `design_system`（`gov` / `academic` / `book` / `common` プリセット）を `StandaloneOptions`（`apply_metadata` / `from_metadata`）と `sorane-typeset` CLI に配線し、`sorane-typeset` で横・縦両方の負の `text-indent`（ぶら下げインデント）に対応

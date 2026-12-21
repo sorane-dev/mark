@@ -908,6 +908,86 @@ impl FontBundle {
         }
     }
 
+    /// Read raw bytes of an OpenType table (e.g. `*b"MATH"`) together with the face's `units_per_em`.
+    pub fn raw_table_data(&self, id: FontId, tag: [u8; 4]) -> Option<(Vec<u8>, f32)> {
+        use skrifa::raw::TableProvider as _;
+        let entry = self.faces.get(id.0)?;
+        let font_ref = FontRef::from_index(&entry.data, entry.face_index).ok()?;
+        let data = font_ref.data_for_tag(skrifa::Tag::new(&tag))?;
+        Some((data.as_bytes().to_vec(), entry.units_per_em))
+    }
+
+    /// Look up the nominal OpenType glyph ID mapped from `ch` in the given font face.
+    pub fn glyph_id_for_char(&self, id: FontId, ch: char) -> Option<u16> {
+        let entry = self.faces.get(id.0)?;
+        let font_ref = FontRef::from_index(&entry.data, entry.face_index).ok()?;
+        let gid = font_ref.charmap().map(ch)?;
+        u16::try_from(gid.to_u32()).ok().filter(|&g| g != 0)
+    }
+
+    /// Return `(x_advance_pt, ascent_pt, descent_pt)` for a raw glyph ID at `font_size_pt`.
+    pub fn glyph_advance_and_bounds_pt(
+        &self,
+        id: FontId,
+        glyph_id: u16,
+        font_size_pt: f32,
+    ) -> Option<(f32, f32, f32)> {
+        let entry = self.faces.get(id.0)?;
+        let font_ref = FontRef::from_index(&entry.data, entry.face_index).ok()?;
+        let gm = font_ref.glyph_metrics(Size::new(font_size_pt), LocationRef::default());
+        let gid = skrifa::GlyphId::new(u32::from(glyph_id));
+        let adv = gm.advance_width(gid).unwrap_or(font_size_pt * 0.5);
+        let (asc, desc) = if let Some(bbox) = gm.bounds(gid) {
+            (bbox.y_max.max(0.0), (-bbox.y_min).max(0.0))
+        } else {
+            (
+                entry.ascent_em * font_size_pt,
+                entry.descent_em * font_size_pt,
+            )
+        };
+        Some((adv, asc, desc))
+    }
+
+    /// Select the preferred font face for OpenType `MATH` table metrics.
+    ///
+    /// Prefers the first matching `font_family` face with a `MATH` table, then `FontRole::Regular`
+    /// if it carries a `MATH` table, then any registered face with a `MATH` table, and finally
+    /// `FontRole::Regular` (or `FontId(0)`).
+    pub fn preferred_math_font_id(&self, font_family: Option<&str>) -> Option<FontId> {
+        if self.faces.is_empty() {
+            return None;
+        }
+        let families = font_family.map(parse_font_family_list).unwrap_or_default();
+        for fam in &families {
+            for (idx, f) in self.faces.iter().enumerate() {
+                let matches = f.family.as_deref() == Some(fam.as_str())
+                    || f.aliases.iter().any(|a| a == fam)
+                    || f.open_type_families.iter().any(|a| a == fam);
+                if matches && self.raw_table_data(FontId(idx), *b"MATH").is_some() {
+                    return Some(FontId(idx));
+                }
+            }
+        }
+        if let Some((idx, _)) = self.faces.iter().enumerate().find(|(i, f)| {
+            f.role == FontRole::Regular && self.raw_table_data(FontId(*i), *b"MATH").is_some()
+        }) {
+            return Some(FontId(idx));
+        }
+        if let Some((idx, _)) = self
+            .faces
+            .iter()
+            .enumerate()
+            .find(|(i, _)| self.raw_table_data(FontId(*i), *b"MATH").is_some())
+        {
+            return Some(FontId(idx));
+        }
+        self.faces
+            .iter()
+            .position(|f| f.role == FontRole::Regular)
+            .map(FontId)
+            .or(Some(FontId(0)))
+    }
+
     /// Build a deterministic `usvg::fontdb::Database` containing ONLY fonts from this bundle.
     ///
     /// Never calls `load_system_fonts()`, guaranteeing cross-machine SVG/PDF determinism.

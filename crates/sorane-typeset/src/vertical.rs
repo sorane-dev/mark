@@ -12,8 +12,9 @@ use crate::{
     inline::ColorRgba,
     ja::{
         JlreqCharClass, VerticalOrientation, classify_jlreq, is_hanging_punctuation_end,
-        is_inseparable_pair, is_kinsoku_no_end, is_kinsoku_no_start, iter_ivs_clusters,
-        vertical_orientation, vertical_yakumono_kerning_em,
+        is_inseparable_pair, is_jlreq_opening_bracket, is_kinsoku_no_end, is_kinsoku_no_start,
+        iter_ivs_clusters, ruby_overhang_limit_ruby_em, vertical_orientation,
+        vertical_yakumono_kerning_em,
     },
     style::{HangingPunctuation, LineBreak, RubyAlign, RubyPosition, TextOrientation},
 };
@@ -274,6 +275,18 @@ pub fn layout_vertical_items_with_options(
         return Vec::new();
     }
 
+    let line_start_trim = |cur: &[VAtom], a: &VAtom| -> f32 {
+        if cur.is_empty()
+            && line_break != LineBreak::Anywhere
+            && matches!(a.kind, VAtomKind::Upright { .. })
+            && is_jlreq_opening_bracket(a.first_char)
+        {
+            (a.font_size_pt * 0.5).min((a.advance_pt - a.font_size_pt * 0.5).max(0.0))
+        } else {
+            0.0
+        }
+    };
+
     let mut lines = Vec::new();
     let mut cur: Vec<VAtom> = Vec::new();
     let mut cursor_y = indent;
@@ -284,6 +297,7 @@ pub fn layout_vertical_items_with_options(
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
             lines.push(finish_vertical_line(
                 &cur,
+                line_break,
                 line_height_mult,
                 line_indent,
                 None,
@@ -306,9 +320,11 @@ pub fn layout_vertical_items_with_options(
         let pair_adj = cur
             .last()
             .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
+        let start_trim = line_start_trim(&cur, &atom);
+        let eff_atom_adv = (atom.advance_pt - start_trim).max(0.0);
 
-        if cursor_y + pair_adj + atom.advance_pt <= max_h || cur.is_empty() {
-            cursor_y += pair_adj + atom.advance_pt;
+        if cursor_y + pair_adj + eff_atom_adv <= max_h || cur.is_empty() {
+            cursor_y += pair_adj + eff_atom_adv;
             cur.push(atom);
             continue;
         }
@@ -319,12 +335,13 @@ pub fn layout_vertical_items_with_options(
             && !atoms
                 .peek()
                 .is_some_and(|next| is_kinsoku_no_start(next.first_char, line_break))
-            && cursor_y + pair_adj + atom.advance_pt <= max_h + atom.font_size_pt * 1.05
+            && cursor_y + pair_adj + eff_atom_adv <= max_h + atom.font_size_pt * 1.05
         {
             cur.push(atom);
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
             lines.push(finish_vertical_line(
                 &cur,
+                line_break,
                 line_height_mult,
                 line_indent,
                 None,
@@ -363,6 +380,7 @@ pub fn layout_vertical_items_with_options(
         let justify_target = opts.justify.then_some(max_h);
         lines.push(finish_vertical_line(
             &cur,
+            line_break,
             line_height_mult,
             line_indent,
             justify_target,
@@ -375,7 +393,8 @@ pub fn layout_vertical_items_with_options(
             let adj = cur
                 .last()
                 .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &c));
-            cursor_y += adj + c.advance_pt;
+            let c_trim = line_start_trim(&cur, &c);
+            cursor_y += adj + (c.advance_pt - c_trim).max(0.0);
             cur.push(c);
         }
         // Trim leading ASCII space after wrap.
@@ -387,7 +406,8 @@ pub fn layout_vertical_items_with_options(
             let adj = cur
                 .last()
                 .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
-            cursor_y += adj + atom.advance_pt;
+            let a_trim = line_start_trim(&cur, &atom);
+            cursor_y += adj + (atom.advance_pt - a_trim).max(0.0);
             cur.push(atom);
         }
     }
@@ -396,6 +416,7 @@ pub fn layout_vertical_items_with_options(
         let line_indent = if lines.is_empty() { indent } else { 0.0 };
         lines.push(finish_vertical_line(
             &cur,
+            line_break,
             line_height_mult,
             line_indent,
             None,
@@ -773,8 +794,25 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
     out
 }
 
+fn adjacent_ruby_overhang_cap(
+    adj: &VAtom,
+    ch: char,
+    shared_with_other_ruby: bool,
+    ruby_fs: f32,
+) -> f32 {
+    if !matches!(adj.kind, VAtomKind::Upright { .. }) || adj.has_side_annotation || adj.has_ruby {
+        return 0.0;
+    }
+    let mut cap = ruby_overhang_limit_ruby_em(ch) * ruby_fs;
+    if shared_with_other_ruby {
+        cap *= 0.5;
+    }
+    cap.min(adj.advance_pt * 0.5).max(0.0)
+}
+
 fn finish_vertical_line(
     atoms: &[VAtom],
+    line_break: LineBreak,
     line_height_mult: f32,
     first_line_indent_pt: f32,
     justify_target_h: Option<f32>,
@@ -871,20 +909,43 @@ fn finish_vertical_line(
                         g.y_advance_pt = next_y;
                     }
                 }
-                // Apply JLREQ consecutive-punctuation compression (約物詰め) inside coalesced runs.
+                // Apply JLREQ §3.1.5 line-start opening bracket half-width kerning (行頭始め括弧半角起こし)
+                // and §3.1.4 consecutive-punctuation compression (約物詰め) inside coalesced runs.
                 let clusters = iter_ivs_clusters(&combined);
-                if clusters.len() == shaped.glyphs.len() && clusters.len() >= 2 {
-                    let min_y_adv = -(*font_size_pt * 0.45);
-                    for k in 0..clusters.len() - 1 {
-                        let adj_em =
-                            vertical_yakumono_kerning_em(clusters[k].base, clusters[k + 1].base);
-                        if adj_em < 0.0 {
-                            let cur_y = shaped.glyphs[k].y_advance_pt;
-                            let target = (cur_y + (-adj_em) * *font_size_pt).min(min_y_adv);
-                            let saved = (target - cur_y).max(0.0);
-                            if saved > 0.0 {
-                                shaped.glyphs[k].y_advance_pt = target;
-                                eff_adv = (eff_adv - saved).max(0.0);
+                if clusters.len() == shaped.glyphs.len() && !clusters.is_empty() {
+                    let mut start_yakumono_idx = 0usize;
+                    if i == 0 && line_break != LineBreak::Anywhere {
+                        let leading_open_count = clusters
+                            .iter()
+                            .take_while(|c| is_jlreq_opening_bracket(c.base))
+                            .count();
+                        for g in shaped.glyphs.iter_mut().take(leading_open_count) {
+                            let cur_y = g.y_advance_pt;
+                            let trim =
+                                (*font_size_pt * 0.5).min((-cur_y - *font_size_pt * 0.5).max(0.0));
+                            if trim > 0.0 {
+                                g.y_offset_pt += trim;
+                                g.y_advance_pt += trim;
+                                eff_adv = (eff_adv - trim).max(0.0);
+                            }
+                        }
+                        start_yakumono_idx = leading_open_count.saturating_sub(1);
+                    }
+                    if clusters.len() >= 2 {
+                        let min_y_adv = -(*font_size_pt * 0.45);
+                        for k in start_yakumono_idx..clusters.len() - 1 {
+                            let adj_em = vertical_yakumono_kerning_em(
+                                clusters[k].base,
+                                clusters[k + 1].base,
+                            );
+                            if adj_em < 0.0 {
+                                let cur_y = shaped.glyphs[k].y_advance_pt;
+                                let target = (cur_y + (-adj_em) * *font_size_pt).min(min_y_adv);
+                                let saved = (target - cur_y).max(0.0);
+                                if saved > 0.0 {
+                                    shaped.glyphs[k].y_advance_pt = target;
+                                    eff_adv = (eff_adv - saved).max(0.0);
+                                }
                             }
                         }
                     }
@@ -1055,13 +1116,47 @@ fn finish_vertical_line(
                 ruby_h,
                 ..
             } => {
-                let slot_h = atom.advance_pt;
+                let ruby_fs = (*base_font_size_pt * 0.5).max(5.5);
+                // JLREQ §3.3: allow ruby longer than its base to overhang onto eligible
+                // adjacent characters (up to 1 ruby-em on kana, 0.5 ruby-em on kanji, 0 on punctuation/edges).
+                let (over_before, over_after, eff_slot_h) = if *ruby_h > *base_h {
+                    let half_over = (*ruby_h - *base_h) * 0.5;
+                    let over_b = if i > 0 {
+                        let shared_prev =
+                            i >= 2 && matches!(atoms[i - 2].kind, VAtomKind::Ruby { .. });
+                        half_over.min(adjacent_ruby_overhang_cap(
+                            &atoms[i - 1],
+                            atoms[i - 1].last_char,
+                            shared_prev,
+                            ruby_fs,
+                        ))
+                    } else {
+                        0.0
+                    };
+                    let over_a = if i + 1 < atoms.len() {
+                        let shared_next = i + 2 < atoms.len()
+                            && matches!(atoms[i + 2].kind, VAtomKind::Ruby { .. });
+                        half_over.min(adjacent_ruby_overhang_cap(
+                            &atoms[i + 1],
+                            atoms[i + 1].first_char,
+                            shared_next,
+                            ruby_fs,
+                        ))
+                    } else {
+                        0.0
+                    };
+                    let eff_h = (*ruby_h - over_b - over_a).max(*base_h);
+                    (over_b, over_a, eff_h)
+                } else {
+                    (0.0, 0.0, atom.advance_pt)
+                };
+
                 let n_base: usize = base_runs.iter().map(|(_, _, g, _)| g.len()).sum();
-                let (base_start_off, base_gap_extra) = if *base_h < slot_h && n_base >= 2 {
-                    let u = (slot_h - *base_h) / (2.0 * n_base as f32);
+                let (base_start_off, base_gap_extra) = if *base_h < eff_slot_h && n_base >= 2 {
+                    let u = (eff_slot_h - *base_h) / (2.0 * n_base as f32);
                     (u, 2.0 * u)
                 } else {
-                    (((slot_h - *base_h) * 0.5).max(0.0), 0.0)
+                    (((eff_slot_h - *base_h) * 0.5).max(0.0), 0.0)
                 };
                 let mut by = cursor_y + base_start_off;
                 let mut base_seen = 0usize;
@@ -1095,22 +1190,22 @@ fn finish_vertical_line(
                     by += run_adv;
                 }
 
-                let ruby_fs = (*base_font_size_pt * 0.5).max(5.5);
                 let ruby_cross = match ruby_position {
                     RubyPosition::Over => *base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2,
                     RubyPosition::Under => -(*base_font_size_pt * 0.5 + ruby_fs * 0.5 + 1.2),
                 };
+                let ruby_box_h = eff_slot_h + over_before + over_after;
                 let n_ruby: usize = ruby_runs.iter().map(|(_, _, g, _)| g.len()).sum();
-                let (ruby_start_off, ruby_gap_extra) = if *ruby_h < slot_h && n_ruby >= 2 {
+                let (ruby_start_off, ruby_gap_extra) = if *ruby_h < ruby_box_h && n_ruby >= 2 {
                     match ruby_align {
                         RubyAlign::Start => (0.0, 0.0),
-                        RubyAlign::Center => (((slot_h - *ruby_h) * 0.5).max(0.0), 0.0),
+                        RubyAlign::Center => (((ruby_box_h - *ruby_h) * 0.5).max(0.0), 0.0),
                         RubyAlign::SpaceAround => {
-                            let u = (slot_h - *ruby_h) / (2.0 * n_ruby as f32);
+                            let u = (ruby_box_h - *ruby_h) / (2.0 * n_ruby as f32);
                             (u, 2.0 * u)
                         }
                         RubyAlign::SpaceBetween => {
-                            let g_extra = (slot_h - *ruby_h) / (n_ruby - 1) as f32;
+                            let g_extra = (ruby_box_h - *ruby_h) / (n_ruby - 1) as f32;
                             (0.0, g_extra)
                         }
                     }
@@ -1118,11 +1213,11 @@ fn finish_vertical_line(
                     match ruby_align {
                         RubyAlign::Start => (0.0, 0.0),
                         RubyAlign::Center | RubyAlign::SpaceAround | RubyAlign::SpaceBetween => {
-                            (((slot_h - *ruby_h) * 0.5).max(0.0), 0.0)
+                            (((ruby_box_h - *ruby_h) * 0.5).max(0.0), 0.0)
                         }
                     }
                 };
-                let mut ry = cursor_y + ruby_start_off;
+                let mut ry = cursor_y - over_before + ruby_start_off;
                 let mut ruby_seen = 0usize;
                 for (fid, txt, glyphs, adv) in ruby_runs {
                     let mut g_vec = glyphs.clone();
@@ -1153,7 +1248,7 @@ fn finish_vertical_line(
                     });
                     ry += run_adv;
                 }
-                cursor_y += slot_h;
+                cursor_y += eff_slot_h;
             }
             VAtomKind::Break => {}
         }

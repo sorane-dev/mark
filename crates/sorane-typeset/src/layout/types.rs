@@ -8,9 +8,10 @@ use serde::Serialize;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LogicalBoxTree, ReplacedKind},
+    counter_style::CounterStyleRegistry,
     css::values::{ContentItem, ContentValue, LengthPercentage, PageSize, parse_length_percentage},
     font::{FontId, ShapedGlyph},
-    inline::{PaintColor, ShapedLine, parse_css_paint_color},
+    inline::{InlineSpan, PaintColor, ShapedLine, parse_css_paint_color},
     math::{MathBox, MathPathCmd, MathPrimitive},
     style::{ComputedStyle, FootnotePolicy, PageMarks, PhysicalEdges},
 };
@@ -560,29 +561,245 @@ impl DomClassExt for crate::dom::Dom {
     }
 }
 
-pub(super) fn eval_margin_box_content(
-    content: &ContentValue,
-    running_strings: &BTreeMap<String, String>,
-    display_page: usize,
-    total_pages: usize,
-) -> String {
-    let ContentValue::Items(items) = content else {
-        return String::new();
-    };
-    let mut out = String::new();
-    for item in items {
-        match item {
-            ContentItem::Text(t) => out.push_str(t),
-            ContentItem::StringRef { name, .. } => {
-                if let Some(v) = running_strings.get(name) {
-                    out.push_str(v);
+/// Per-page tracking record for GCPM running strings and running elements.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct RunningEntry<T> {
+    pub(in crate::layout) start: Option<T>,
+    pub(in crate::layout) first: Option<T>,
+    pub(in crate::layout) last: Option<T>,
+}
+
+impl<T> RunningEntry<T> {
+    pub(in crate::layout) fn record(&mut self, value: T)
+    where
+        T: Clone,
+    {
+        if self.first.is_none() {
+            self.first = Some(value.clone());
+        }
+        self.last = Some(value);
+    }
+
+    pub(in crate::layout) fn resolve(&self, policy: &str) -> Option<&T> {
+        match policy {
+            "start" => self.start.as_ref(),
+            "last" => self.last.as_ref().or(self.start.as_ref()),
+            "first-except" => {
+                if self.first.is_some() {
+                    None
+                } else {
+                    self.start.as_ref()
                 }
             }
-            ContentItem::Counter { name, .. } => match name.as_str() {
-                "page" => out.push_str(&display_page.to_string()),
-                "pages" => out.push_str(&total_pages.to_string()),
-                _ => {}
-            },
+            _ => self.first.as_ref().or(self.start.as_ref()),
+        }
+    }
+}
+
+/// Captured inline representation of a GCPM `position: running(<ident>)` element.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct RunningElementData {
+    pub(in crate::layout) text: String,
+    pub(in crate::layout) spans: Vec<InlineSpan>,
+}
+
+/// Scoped CSS Lists & Counters Level 3 counter stack store.
+#[derive(Debug, Clone, Default)]
+pub(in crate::layout) struct CounterState {
+    stacks: BTreeMap<String, Vec<(usize, i32)>>,
+}
+
+impl CounterState {
+    pub(in crate::layout) fn reset(&mut self, name: &str, value: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut()
+            && top.0 == parent_depth
+        {
+            top.1 = value;
+        } else {
+            stack.push((parent_depth, value));
+        }
+    }
+
+    pub(in crate::layout) fn set(&mut self, name: &str, value: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut() {
+            top.1 = value;
+        } else {
+            stack.push((parent_depth, value));
+        }
+    }
+
+    pub(in crate::layout) fn increment(&mut self, name: &str, delta: i32, parent_depth: usize) {
+        let stack = self.stacks.entry(name.to_owned()).or_default();
+        if let Some(top) = stack.last_mut() {
+            top.1 += delta;
+        } else {
+            stack.push((parent_depth, delta));
+        }
+    }
+
+    pub(in crate::layout) fn leave_depth(&mut self, self_depth: usize) {
+        for stack in self.stacks.values_mut() {
+            while stack.last().is_some_and(|&(d, _)| d >= self_depth) {
+                stack.pop();
+            }
+        }
+        self.stacks.retain(|_, stack| !stack.is_empty());
+    }
+
+    pub(in crate::layout) fn current_value(&self, name: &str) -> i32 {
+        self.stacks
+            .get(name)
+            .and_then(|s| s.last())
+            .map_or(0, |&(_, v)| v)
+    }
+
+    pub(in crate::layout) fn all_values(&self, name: &str) -> Vec<i32> {
+        match self.stacks.get(name) {
+            Some(s) if !s.is_empty() => s.iter().map(|&(_, v)| v).collect(),
+            _ => vec![0],
+        }
+    }
+
+    pub(in crate::layout) fn snapshot_values(&self) -> BTreeMap<String, Vec<i32>> {
+        self.stacks
+            .iter()
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(k, s)| (k.clone(), s.iter().map(|&(_, v)| v).collect()))
+            .collect()
+    }
+}
+
+/// Captured text fragments for a box ID used to resolve `target-text()`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::layout) struct AnchorText {
+    /// Text content of the element itself (excluding `::before`/`::after`).
+    pub content: String,
+    /// Generated `::before` text content.
+    pub before: String,
+    /// Generated `::after` text content.
+    pub after: String,
+    /// First extended grapheme/character of `content`.
+    pub first_letter: String,
+}
+
+impl AnchorText {
+    /// Select the text slice requested by `target-text(target, <mode>)`.
+    pub(in crate::layout) fn select(&self, mode: &str) -> &str {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "before" => &self.before,
+            "after" => &self.after,
+            "first-letter" => &self.first_letter,
+            _ => &self.content,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::layout) fn eval_margin_box_spans(
+    content: &ContentValue,
+    running_strings: &BTreeMap<String, RunningEntry<String>>,
+    running_elements: &BTreeMap<String, RunningEntry<RunningElementData>>,
+    page_counters: &BTreeMap<String, Vec<i32>>,
+    counter_styles: &CounterStyleRegistry,
+    display_page: usize,
+    total_pages: usize,
+    font_size_pt: f32,
+    bold: bool,
+    paint: PaintColor,
+) -> Vec<InlineSpan> {
+    let ContentValue::Items(items) = content else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            ContentItem::Text(t) => {
+                if !t.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        t.clone(),
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::StringRef { name, policy } => {
+                if let Some(v) = running_strings.get(name).and_then(|e| e.resolve(policy))
+                    && !v.is_empty()
+                {
+                    out.push(InlineSpan::plain_paint(
+                        v.clone(),
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::Element { name, policy } => {
+                if let Some(el) = running_elements.get(name).and_then(|e| e.resolve(policy)) {
+                    if !el.spans.is_empty() {
+                        out.extend(el.spans.iter().cloned());
+                    } else if !el.text.is_empty() {
+                        out.push(InlineSpan::plain_paint(
+                            el.text.clone(),
+                            font_size_pt,
+                            bold,
+                            false,
+                            paint.clone(),
+                        ));
+                    }
+                }
+            }
+            ContentItem::Counter { name, style } => {
+                let val = match name.as_str() {
+                    "page" => display_page as i32,
+                    "pages" => total_pages as i32,
+                    _ => page_counters
+                        .get(name)
+                        .and_then(|s| s.last())
+                        .copied()
+                        .unwrap_or(0),
+                };
+                let formatted = counter_styles.format_representation(val, style.as_deref());
+                if !formatted.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        formatted,
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
+            ContentItem::Counters {
+                name,
+                separator,
+                style,
+            } => {
+                let vals = page_counters
+                    .get(name)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.as_slice())
+                    .unwrap_or(&[0]);
+                let formatted = vals
+                    .iter()
+                    .map(|&v| counter_styles.format_representation(v, style.as_deref()))
+                    .collect::<Vec<_>>()
+                    .join(separator);
+                if !formatted.is_empty() {
+                    out.push(InlineSpan::plain_paint(
+                        formatted,
+                        font_size_pt,
+                        bold,
+                        false,
+                        paint.clone(),
+                    ));
+                }
+            }
             _ => {}
         }
     }
@@ -825,6 +1042,97 @@ pub(super) fn push_decorated_run(
 ) {
     let x = x_origin + run.inline_offset_pt;
     let by = baseline_y + run.baseline_shift_pt;
+    if let Some(ref ruby) = run.inline_ruby {
+        let fs = run.font_size_pt;
+        let paint = run.effective_paint();
+        if (run.inline_bg.is_some() || run.inline_border.is_some()) && ruby.width_pt > 0.0 {
+            let radius = if run.inline_border.is_some() {
+                2.0
+            } else {
+                0.0
+            };
+            items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: make_rect_item(
+                    RectPt {
+                        x: x - 1.2,
+                        y: by - ruby.ascent_pt - 0.5,
+                        w: ruby.width_pt + 2.4,
+                        h: ruby.ascent_pt + ruby.descent_pt + 1.0,
+                    },
+                    radius,
+                    run.inline_bg.clone(),
+                    run.inline_border.clone().map(|c| (c, 0.5)),
+                ),
+            });
+        }
+        for br in &ruby.base_runs {
+            items.push(TaggedDrawItem {
+                tag: tag.clone(),
+                item: DrawItem::TextRun {
+                    x: x + br.x_pt,
+                    baseline_y: by + br.y_offset_pt,
+                    font_id: br.font_id,
+                    font_size_pt: br.font_size_pt,
+                    color: br.color.clone(),
+                    text: br.text.clone(),
+                    glyphs: br.glyphs.clone(),
+                    advance_pt: br.advance_pt,
+                    rotation_deg: 0.0,
+                    href: run.href.clone(),
+                },
+            });
+        }
+        for rr in &ruby.ruby_runs {
+            items.push(TaggedDrawItem {
+                tag: tag.clone(),
+                item: DrawItem::TextRun {
+                    x: x + rr.x_pt,
+                    baseline_y: by + rr.y_offset_pt,
+                    font_id: rr.font_id,
+                    font_size_pt: rr.font_size_pt,
+                    color: rr.color.clone(),
+                    text: rr.text.clone(),
+                    glyphs: rr.glyphs.clone(),
+                    advance_pt: rr.advance_pt,
+                    rotation_deg: 0.0,
+                    href: run.href.clone(),
+                },
+            });
+        }
+        if ruby.width_pt > 0.0 {
+            let stroke_w = (fs * 0.065).clamp(0.45, 1.2);
+            if run.underline {
+                let y = by + (fs * 0.14).max(1.2);
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: x,
+                        y1: y,
+                        x2: x + ruby.width_pt,
+                        y2: y,
+                        color: paint.clone(),
+                        width_pt: stroke_w,
+                    },
+                });
+            }
+            if run.line_through {
+                let y = by - fs * 0.30;
+                items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1: x,
+                        y1: y,
+                        x2: x + ruby.width_pt,
+                        y2: y,
+                        color: paint,
+                        width_pt: stroke_w,
+                    },
+                });
+            }
+        }
+        return;
+    }
     if let Some(ref math) = run.inline_math {
         if (run.inline_bg.is_some() || run.inline_border.is_some()) && math.width_pt > 0.0 {
             let radius = if run.inline_border.is_some() {

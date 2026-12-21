@@ -173,4 +173,11 @@ fn release_workflow_covers_targets_checksums_and_npm_packaging() {
     assert!(release_yml.contains("ENABLE_NPM_PUBLISH"));
     assert!(release_yml.contains("npm publish --provenance --access public"));
     assert!(!release_yml.contains("sorane-mark-* *.tgz"));
+    assert!(release_yml.contains("--remap-path-prefix"));
+    assert!(release_yml.contains("scripts/check-binary-paths.sh"));
+
+    let ci_yml = std::fs::read_to_string(manifest_dir.join(".github/workflows/ci.yml"))
+        .expect("ci workflow exists");
+    assert!(ci_yml.contains("--remap-path-prefix"));
+    assert!(ci_yml.contains("scripts/check-binary-paths.sh"));
 }

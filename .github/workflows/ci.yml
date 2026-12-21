@@ -366,3 +366,37 @@ jobs:
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
           cargo check --locked -p sorane-typeset --features cli --bin sorane-typeset
+
+  release-binary-paths:
+    name: Release binary path-leak check
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup override set 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "release-paths"
+      - name: Build release binaries with path remapping and check for leaks
+        run: |
+          scripts/check-binary-paths.sh --self-test
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
+          cargo build --locked --release --bin sorane-render
+          cargo build --locked --release --features preview-server --bin sorane-preview
+          cargo build --locked --release --features lsp --bin sorane-lsp
+          cargo build --locked --release -p sorane-typeset --features cli --bin sorane-typeset
+          scripts/check-binary-paths.sh \
+            target/release/sorane-render \
+            target/release/sorane-preview \
+            target/release/sorane-lsp \
+            target/release/sorane-typeset

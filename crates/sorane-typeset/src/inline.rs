@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     box_tree::BoxId,
     font::{FontBundle, FontId, ShapedGlyph},
-    style::{LineBreak, TextAlign, TextAlignLast},
+    style::{LineBreak, RubyAlign, RubyPosition, TextAlign, TextAlignLast},
 };
 
 /// 8-bit sRGBA color literal.
@@ -323,6 +323,71 @@ pub fn parse_css_color(raw: &str) -> Option<ColorRgba> {
     parse_css_paint_color(raw).map(|p| p.to_rgba_fallback())
 }
 
+/// Horizontal 2-tier ruby annotation specification carried on an [`InlineSpan`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InlineRuby {
+    /// Base text (`<rb>` / direct text inside `<ruby>`).
+    pub base_text: String,
+    /// Annotation text (`<rt>`).
+    pub ruby_text: String,
+    /// Placement (`over` or `under`).
+    pub position: RubyPosition,
+    /// Alignment/justification within the wider of base and ruby.
+    pub align: RubyAlign,
+    /// Annotation foreground sRGBA color fallback.
+    pub ruby_color: ColorRgba,
+    /// Optional print-aware annotation paint color.
+    pub ruby_paint: Option<PaintColor>,
+}
+
+/// A single font-homogeneous run inside a [`HorizontalRubyBox`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HorizontalRubyRun {
+    /// Font face identifier inside [`FontBundle`].
+    pub font_id: FontId,
+    /// Font size in points (`pt`).
+    pub font_size_pt: f32,
+    /// Print-aware foreground paint color.
+    pub color: PaintColor,
+    /// UTF-8 text covered by this run.
+    pub text: String,
+    /// Shaped glyphs relative to this run's origin.
+    pub glyphs: Vec<ShapedGlyph>,
+    /// X offset from the ruby box inline-start in points (`pt`).
+    pub x_pt: f32,
+    /// Baseline Y offset relative to the enclosing line baseline (`pt`, negative = above).
+    pub y_offset_pt: f32,
+    /// Advance width of this run in points (`pt`).
+    pub advance_pt: f32,
+}
+
+/// Laid-out horizontal 2-tier ruby box (`<ruby><rb>...</rb><rt>...</rt></ruby>`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HorizontalRubyBox {
+    /// Shaped base runs positioned on the line baseline.
+    pub base_runs: Vec<HorizontalRubyRun>,
+    /// Shaped ruby annotation runs positioned above or below the base.
+    pub ruby_runs: Vec<HorizontalRubyRun>,
+    /// Total inline advance width of the ruby box (`max(base_w, ruby_w)`).
+    pub width_pt: f32,
+    /// Total ascent above the line baseline (`pt`).
+    pub ascent_pt: f32,
+    /// Total descent below the line baseline (`pt`).
+    pub descent_pt: f32,
+    /// Start X offset of the base content relative to box start (`pt`).
+    pub base_start_x_pt: f32,
+    /// Total span width of the base content (`pt`).
+    pub base_width_pt: f32,
+    /// Start X offset of the ruby annotation relative to box start (`pt`).
+    pub ruby_start_x_pt: f32,
+    /// Total span width of the ruby annotation (`pt`).
+    pub ruby_width_pt: f32,
+    /// Ruby placement (`over` or `under`).
+    pub position: RubyPosition,
+    /// Ruby alignment/justification mode.
+    pub align: RubyAlign,
+}
+
 /// One styled inline text span fed into the horizontal line breaker.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InlineSpan {
@@ -366,6 +431,8 @@ pub struct InlineSpan {
     pub leader_pattern: Option<String>,
     /// Optional inline 2D MathML expression (`<math>`).
     pub inline_math: Option<crate::math::MathNode>,
+    /// Optional horizontal 2-tier ruby annotation (`<ruby>`).
+    pub inline_ruby: Option<InlineRuby>,
 }
 
 impl InlineSpan {
@@ -398,6 +465,7 @@ impl InlineSpan {
             footnote_call: None,
             leader_pattern: None,
             inline_math: None,
+            inline_ruby: None,
         }
     }
 
@@ -431,6 +499,7 @@ impl InlineSpan {
             footnote_call: None,
             leader_pattern: None,
             inline_math: None,
+            inline_ruby: None,
         }
     }
 
@@ -475,6 +544,8 @@ pub struct PositionedRun {
     pub letter_spacing_pt: f32,
     /// Optional laid-out inline 2D math expression.
     pub inline_math: Option<crate::math::MathBox>,
+    /// Optional laid-out horizontal 2-tier ruby annotation.
+    pub inline_ruby: Option<HorizontalRubyBox>,
 }
 
 impl PositionedRun {
@@ -594,15 +665,22 @@ fn justify_line_runs(runs: &mut [PositionedRun], max_inline_pt: f32, force_justi
         return width;
     }
 
-    let total_glyphs: usize = runs.iter().map(|r| r.glyphs.len()).sum();
+    let total_glyphs: usize = runs
+        .iter()
+        .filter(|r| r.inline_math.is_none() && r.inline_ruby.is_none())
+        .map(|r| r.glyphs.len())
+        .sum();
     if total_glyphs < 2 {
         return width;
     }
 
-    // Count non-final ASCII space glyphs.
+    // Count non-final ASCII space glyphs (skipping atomic inline math/ruby runs).
     let mut seen = 0usize;
     let mut space_positions = Vec::new();
     for (ri, run) in runs.iter().enumerate() {
+        if run.inline_math.is_some() || run.inline_ruby.is_some() {
+            continue;
+        }
         for (gi, glyph) in run.glyphs.iter().enumerate() {
             let is_last = seen + 1 == total_glyphs;
             if !is_last && is_space_glyph(run, glyph) {
@@ -627,6 +705,9 @@ fn justify_line_runs(runs: &mut [PositionedRun], max_inline_pt: f32, force_justi
             let extra = slack / gaps as f32;
             let mut idx = 0usize;
             for run in runs.iter_mut() {
+                if run.inline_math.is_some() || run.inline_ruby.is_some() {
+                    continue;
+                }
                 for glyph in &mut run.glyphs {
                     if offsets[idx + 1] > offsets[idx] {
                         glyph.x_advance_pt += extra;
@@ -684,6 +765,7 @@ struct PendingLine {
     ascent_pt: f32,
     descent_pt: f32,
     line_height_pt: f32,
+    has_preserve_ws: bool,
 }
 
 fn apply_letter_spacing(
@@ -712,6 +794,7 @@ impl PendingLine {
             ascent_pt: 0.0,
             descent_pt: 0.0,
             line_height_pt: 0.0,
+            has_preserve_ws: false,
         }
     }
 
@@ -727,6 +810,9 @@ impl PendingLine {
         fonts: &FontBundle,
         line_height_override: Option<f32>,
     ) {
+        if span.preserve_whitespace {
+            self.has_preserve_ws = true;
+        }
         if let Some(fc) = span.footnote_call
             && !self.footnote_calls.contains(&fc)
         {
@@ -774,6 +860,7 @@ impl PendingLine {
             inline_border: span.inline_border.clone(),
             letter_spacing_pt: span.letter_spacing_pt,
             inline_math: None,
+            inline_ruby: None,
         });
         self.cursor_x += adv;
     }
@@ -816,13 +903,60 @@ impl PendingLine {
             inline_border: span.inline_border.clone(),
             letter_spacing_pt: 0.0,
             inline_math: Some(math),
+            inline_ruby: None,
+        });
+        self.cursor_x += adv;
+    }
+
+    fn push_ruby_box(
+        &mut self,
+        ruby: HorizontalRubyBox,
+        span: &InlineSpan,
+        line_height_override: Option<f32>,
+    ) {
+        if let Some(fc) = span.footnote_call
+            && !self.footnote_calls.contains(&fc)
+        {
+            self.footnote_calls.push(fc);
+        }
+        let adv = ruby.width_pt;
+        self.ascent_pt = self.ascent_pt.max(ruby.ascent_pt);
+        self.descent_pt = self.descent_pt.max(ruby.descent_pt);
+        let min_lh = line_height_override
+            .map(|mult| span.font_size_pt * mult)
+            .unwrap_or(span.font_size_pt * 1.35);
+        self.line_height_pt = self
+            .line_height_pt
+            .max(min_lh)
+            .max(self.ascent_pt + self.descent_pt + 1.5);
+        self.runs.push(PositionedRun {
+            font_id: FontId(0),
+            font_size_pt: span.font_size_pt,
+            color: span.color,
+            paint: span.paint.clone(),
+            text: String::new(),
+            glyphs: Vec::new(),
+            inline_offset_pt: self.cursor_x,
+            advance_pt: adv,
+            baseline_shift_pt: 0.0,
+            href: span.href.clone(),
+            underline: span.underline,
+            line_through: span.line_through,
+            inline_bg: span.inline_bg.clone(),
+            inline_border: span.inline_border.clone(),
+            letter_spacing_pt: 0.0,
+            inline_math: None,
+            inline_ruby: Some(ruby),
         });
         self.cursor_x += adv;
     }
 
     fn trim_trailing_space(&mut self) {
         while let Some(last) = self.runs.last_mut() {
-            if last.inline_math.is_none() && last.text.chars().all(|c| c == ' ') {
+            if last.inline_math.is_none()
+                && last.inline_ruby.is_none()
+                && last.text.chars().all(|c| c == ' ')
+            {
                 self.cursor_x = (self.cursor_x - last.advance_pt).max(0.0);
                 self.runs.pop();
             } else {
@@ -842,6 +976,8 @@ impl PendingLine {
             if let Some(last) = merged.last_mut()
                 && last.inline_math.is_none()
                 && run.inline_math.is_none()
+                && last.inline_ruby.is_none()
+                && run.inline_ruby.is_none()
                 && last.font_id == run.font_id
                 && (last.font_size_pt - run.font_size_pt).abs() < 0.001
                 && (last.baseline_shift_pt - run.baseline_shift_pt).abs() < 0.01
@@ -864,6 +1000,32 @@ impl PendingLine {
                 last.glyphs = shaped.glyphs;
             } else {
                 merged.push(run);
+            }
+        }
+        // JLREQ §3.1.5: half-width line-start opening bracket kerning (行頭始め括弧半角起こし)
+        // on wrapped prose lines (skip preserve_whitespace / <pre> blocks).
+        if trim_end
+            && !self.has_preserve_ws
+            && let Some(first_run) = merged.first_mut()
+            && first_run.inline_math.is_none()
+            && first_run.inline_ruby.is_none()
+            && !first_run.text.is_empty()
+        {
+            let clusters = crate::ja::iter_ivs_clusters(&first_run.text);
+            if clusters.len() == first_run.glyphs.len() {
+                let leading_open = clusters
+                    .iter()
+                    .take_while(|c| crate::ja::is_jlreq_opening_bracket(c.base))
+                    .count();
+                for g in first_run.glyphs.iter_mut().take(leading_open) {
+                    let trim = (first_run.font_size_pt * 0.5)
+                        .min((g.x_advance_pt - first_run.font_size_pt * 0.5).max(0.0));
+                    if trim > 0.0 {
+                        g.x_offset_pt -= trim;
+                        g.x_advance_pt -= trim;
+                        first_run.advance_pt = (first_run.advance_pt - trim).max(0.0);
+                    }
+                }
             }
         }
         let mut cur_x = 0.0_f32;
@@ -977,6 +1139,7 @@ fn layout_leader_spans(
             inline_border: None,
             letter_spacing_pt: 0.0,
             inline_math: None,
+            inline_ruby: None,
         });
     }
 
@@ -1120,6 +1283,18 @@ pub fn layout_inline_spans_with_break(
 
     let mut iter = spans.iter().peekable();
     while let Some(span) = iter.next() {
+        if let Some(ref ruby) = span.inline_ruby {
+            let ruby_box = layout_horizontal_ruby(ruby, span, fonts);
+            if ruby_box.width_pt <= 0.0 && ruby_box.base_runs.is_empty() {
+                continue;
+            }
+            let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
+            if !cur.is_empty() && cur.cursor_x + ruby_box.width_pt > cur_max_w {
+                flush_line(&mut cur, &mut lines, &mut forced_break_indices, true, false);
+            }
+            cur.push_ruby_box(ruby_box, span, line_height_override);
+            continue;
+        }
         if let Some(ref math_node) = span.inline_math {
             let env = crate::math::MathEnv {
                 base_font_size_pt: span.font_size_pt.clamp(6.0, 48.0),
@@ -1197,9 +1372,9 @@ pub fn layout_inline_spans_with_break(
             // text. In particular an amendment underline must not strand a 。.
             let mut text = collapse_whitespace(&span.text);
             let mut styles = vec![(text.len(), span)];
-            while let Some(next) =
-                iter.next_if(|s| !s.preserve_whitespace && s.inline_math.is_none())
-            {
+            while let Some(next) = iter.next_if(|s| {
+                !s.preserve_whitespace && s.inline_math.is_none() && s.inline_ruby.is_none()
+            }) {
                 text.push_str(&collapse_whitespace(&next.text));
                 styles.push((text.len(), next));
             }
@@ -1238,7 +1413,7 @@ pub fn layout_inline_spans_with_break(
             for r in &mut line.runs {
                 r.inline_offset_pt += line_indent;
             }
-            line.inline_size_pt += line_indent;
+            line.inline_size_pt = (line.inline_size_pt + line_indent).max(0.0);
         }
     }
     lines
@@ -1339,5 +1514,230 @@ fn place_text_chunk(
                 cur.push_run(&s[chunk_start..], fid, span, fonts, line_height_override);
             }
         }
+    }
+}
+
+struct RubyPartStyle<'a> {
+    font_size_pt: f32,
+    font_family: Option<&'a str>,
+    bold: bool,
+    italic: bool,
+    mono: bool,
+    color: &'a PaintColor,
+    letter_spacing_pt: f32,
+}
+
+fn shape_ruby_part(
+    text: &str,
+    style: &RubyPartStyle<'_>,
+    fonts: &FontBundle,
+) -> (Vec<HorizontalRubyRun>, f32, f32, f32) {
+    let mut runs = Vec::new();
+    let mut total_w = 0.0_f32;
+    let mut max_ascent = 0.0_f32;
+    let mut max_descent = 0.0_f32;
+    for (fid, seg) in split_by_font(
+        text,
+        style.font_family,
+        style.bold,
+        style.italic,
+        style.mono,
+        fonts,
+    ) {
+        let mut shaped = fonts.shape_run(fid, seg, style.font_size_pt);
+        let adv = apply_letter_spacing(
+            &mut shaped.glyphs,
+            shaped.advance_pt,
+            style.letter_spacing_pt,
+        );
+        let m = fonts.metrics(fid, style.font_size_pt);
+        max_ascent = max_ascent.max(m.ascent_pt);
+        max_descent = max_descent.max(m.descent_pt);
+        runs.push(HorizontalRubyRun {
+            font_id: fid,
+            font_size_pt: style.font_size_pt,
+            color: style.color.clone(),
+            text: seg.to_owned(),
+            glyphs: shaped.glyphs,
+            x_pt: total_w,
+            y_offset_pt: 0.0,
+            advance_pt: adv,
+        });
+        total_w += adv;
+    }
+    if max_ascent <= 0.0 {
+        max_ascent = style.font_size_pt * 0.85;
+    }
+    if max_descent <= 0.0 {
+        max_descent = style.font_size_pt * 0.25;
+    }
+    (runs, total_w, max_ascent, max_descent)
+}
+
+/// Position and optionally distribute glyphs inside `runs` across `target_w` according to `align`.
+/// Returns `(visual_start_x, visual_span_width)`.
+fn distribute_ruby_runs(
+    runs: &mut [HorizontalRubyRun],
+    target_w: f32,
+    align: RubyAlign,
+) -> (f32, f32) {
+    let natural_w: f32 = runs.iter().map(|r| r.advance_pt).sum();
+    if target_w <= natural_w + 0.001 || runs.is_empty() {
+        let mut x = 0.0_f32;
+        for r in runs.iter_mut() {
+            r.x_pt = x;
+            x += r.advance_pt;
+        }
+        return (0.0, natural_w);
+    }
+    let slack = target_w - natural_w;
+    let total_glyphs: usize = runs.iter().map(|r| r.glyphs.len()).sum();
+    match align {
+        RubyAlign::Start => {
+            let mut x = 0.0_f32;
+            for r in runs.iter_mut() {
+                r.x_pt = x;
+                x += r.advance_pt;
+            }
+            (0.0, natural_w)
+        }
+        RubyAlign::Center => {
+            let lead = slack * 0.5;
+            let mut x = lead;
+            for r in runs.iter_mut() {
+                r.x_pt = x;
+                x += r.advance_pt;
+            }
+            (lead, natural_w)
+        }
+        RubyAlign::SpaceBetween => {
+            if total_glyphs <= 1 {
+                let lead = slack * 0.5;
+                let mut x = lead;
+                for r in runs.iter_mut() {
+                    r.x_pt = x;
+                    x += r.advance_pt;
+                }
+                return (lead, natural_w);
+            }
+            let extra = slack / (total_glyphs - 1) as f32;
+            let mut idx = 0usize;
+            let mut x = 0.0_f32;
+            for r in runs.iter_mut() {
+                r.x_pt = x;
+                for g in &mut r.glyphs {
+                    if idx + 1 < total_glyphs {
+                        g.x_advance_pt += extra;
+                        r.advance_pt += extra;
+                    }
+                    idx += 1;
+                }
+                x += r.advance_pt;
+            }
+            (0.0, x)
+        }
+        RubyAlign::SpaceAround => {
+            if total_glyphs == 0 {
+                return (0.0, 0.0);
+            }
+            let extra = slack / total_glyphs as f32;
+            let lead = extra * 0.5;
+            let mut idx = 0usize;
+            let mut x = lead;
+            for r in runs.iter_mut() {
+                r.x_pt = x;
+                for g in &mut r.glyphs {
+                    if idx + 1 < total_glyphs {
+                        g.x_advance_pt += extra;
+                        r.advance_pt += extra;
+                    }
+                    idx += 1;
+                }
+                x += r.advance_pt;
+            }
+            (lead, (x - lead).max(natural_w))
+        }
+    }
+}
+
+/// Lay out a horizontal 2-tier ruby annotation box (`<ruby><rb>...</rb><rt>...</rt></ruby>`).
+pub fn layout_horizontal_ruby(
+    ruby: &InlineRuby,
+    span: &InlineSpan,
+    fonts: &FontBundle,
+) -> HorizontalRubyBox {
+    let base_fs = span.font_size_pt.max(4.0);
+    let ruby_fs = (base_fs * 0.5).max(4.5);
+    let base_paint = span.effective_paint();
+    let ruby_paint = ruby
+        .ruby_paint
+        .clone()
+        .unwrap_or(PaintColor::Rgba(ruby.ruby_color));
+
+    let (mut base_runs, base_w, base_ascent, base_descent) = shape_ruby_part(
+        &ruby.base_text,
+        &RubyPartStyle {
+            font_size_pt: base_fs,
+            font_family: span.font_family.as_deref(),
+            bold: span.bold,
+            italic: span.italic,
+            mono: span.mono,
+            color: &base_paint,
+            letter_spacing_pt: span.letter_spacing_pt,
+        },
+        fonts,
+    );
+    let (mut ruby_runs, ruby_w, ruby_ascent, ruby_descent) = shape_ruby_part(
+        &ruby.ruby_text,
+        &RubyPartStyle {
+            font_size_pt: ruby_fs,
+            font_family: span.font_family.as_deref(),
+            bold: false,
+            italic: false,
+            mono: false,
+            color: &ruby_paint,
+            letter_spacing_pt: 0.0,
+        },
+        fonts,
+    );
+
+    let box_w = base_w.max(ruby_w);
+    let base_align = if base_w < box_w {
+        RubyAlign::SpaceAround
+    } else {
+        RubyAlign::Start
+    };
+    let (base_start_x_pt, base_width_pt) = distribute_ruby_runs(&mut base_runs, box_w, base_align);
+    let (ruby_start_x_pt, ruby_width_pt) = distribute_ruby_runs(&mut ruby_runs, box_w, ruby.align);
+
+    let gap = (base_fs * 0.08).max(0.6);
+    let (ruby_y, ascent_pt, descent_pt) = match ruby.position {
+        RubyPosition::Over => (
+            -(base_ascent + gap + ruby_descent),
+            base_ascent + gap + ruby_descent + ruby_ascent,
+            base_descent,
+        ),
+        RubyPosition::Under => (
+            base_descent + gap + ruby_ascent,
+            base_ascent,
+            base_descent + gap + ruby_ascent + ruby_descent,
+        ),
+    };
+    for rr in &mut ruby_runs {
+        rr.y_offset_pt = ruby_y;
+    }
+
+    HorizontalRubyBox {
+        base_runs,
+        ruby_runs,
+        width_pt: box_w,
+        ascent_pt,
+        descent_pt,
+        base_start_x_pt,
+        base_width_pt,
+        ruby_start_x_pt,
+        ruby_width_pt,
+        position: ruby.position,
+        align: ruby.align,
     }
 }
