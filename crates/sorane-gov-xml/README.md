@@ -1,6 +1,6 @@
 # sorane-gov-xml
 
-Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]` Japanese official XML reader, pure-Rust XSLT 1.0 form renderer, and optional `sorane-mark` [`FenceRenderer`](../../src/ext.rs) adapter.
+Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]` Japanese official XML reader, pure-Rust XSLT 1.0 form renderer, and optional `sorane-mark` [`FenceRenderer`](https://github.com/sorane-dev/mark/blob/main/src/ext.rs) adapter.
 
 ## Design Principles
 
@@ -72,4 +72,4 @@ const pkg = JSON.parse(await renderPackageJson(zipBytes));
 
 ## License
 
-Licensed under either the [MIT license](../../LICENSE-MIT) or the [Apache License, Version 2.0](../../LICENSE-APACHE), at your option.
+Licensed under either the [MIT license](https://github.com/sorane-dev/mark/blob/main/LICENSE-MIT) or the [Apache License, Version 2.0](https://github.com/sorane-dev/mark/blob/main/LICENSE-APACHE), at your option.
