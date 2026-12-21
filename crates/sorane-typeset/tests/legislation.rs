@@ -318,7 +318,7 @@ fn manuscript_checks_replacements_and_escapes_literal_text() {
 fn five_papers_have_distinct_pages_in_each_direction() {
     use sorane_mark::{WritingMode, legislation::render};
     use sorane_typeset::{
-        layout::{DrawItem, SemanticTag, paginate_document},
+        layout::{DrawItem, SemanticTag, TableCellTag, paginate_document},
         prepare_document,
     };
     let fonts = fonts();
@@ -335,9 +335,14 @@ fn five_papers_have_distinct_pages_in_each_direction() {
         }
         let page = &tree.pages[3];
         assert!(
-            page.items
-                .iter()
-                .any(|it| it.tag == SemanticTag::TableHeaderCell)
+            page.items.iter().any(|item| matches!(
+                (mode, &item.tag),
+                (
+                    WritingMode::Horizontal,
+                    SemanticTag::StructuredTableCell(TableCellTag { header: true, .. })
+                ) | (WritingMode::Vertical, SemanticTag::TableHeaderCell)
+            )),
+            "{mode:?} comparison table header"
         );
         let coords = |word: &str| {
             page.items
