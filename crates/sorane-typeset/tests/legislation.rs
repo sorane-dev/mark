@@ -542,3 +542,169 @@ fn vertical_paragraph_minima_apply_across_bands_and_pages() {
     assert_eq!(counts(0, 11, "widows:4;"), [7, 4]);
     assert_eq!(counts(0, 11, "orphans:15;widows:15;"), [10, 1]);
 }
+
+#[test]
+fn vertical_spacing_recovers_quarter_spaces_before_wrapping() {
+    use sorane_typeset::ja::vertical_yakumono_kerning_em as kern;
+    for pair in [('。', '」'), ('、', '）'), ('」', '・'), ('・', '「')] {
+        assert_eq!(kern(pair.0, pair.1), -0.5);
+    }
+    assert_eq!(kern('・', '」'), 0.);
+    let fonts = fonts();
+    let layout = |height| {
+        layout_vertical_items_with_options(
+            &[vertical("和A文")],
+            height,
+            LineBreak::Strict,
+            HangingPunctuation::None,
+            1.6,
+            Default::default(),
+            &fonts,
+        )
+    };
+    let wide = layout(100.);
+    let h = wide[0].inline_size_pt - 4.;
+    let compact = layout(h);
+    assert_eq!(compact.len(), 1);
+    assert!((compact[0].inline_size_pt - h).abs() < 0.01);
+    for pair in compact[0].runs.windows(2) {
+        assert!(
+            (pair[1].inline_offset_pt - pair[0].inline_offset_pt - pair[0].advance_pt - 1.).abs()
+                < 0.01
+        );
+    }
+    assert_eq!(layout(h - 3.).len(), 2);
+}
+
+#[test]
+fn inline_notes_balance_without_splitting_ivs_or_losing_text() {
+    let fonts = fonts();
+    let note = |text: &str, h| {
+        layout_vertical_items_with_options(
+            &[VerticalInlineItem::Warichu {
+                text: text.into(),
+                font_size_pt: 12.,
+                bold: false,
+                color: ColorRgba::BLACK,
+                href: None,
+            }],
+            h,
+            LineBreak::Strict,
+            HangingPunctuation::None,
+            1.6,
+            Default::default(),
+            &fonts,
+        )
+    };
+    let lines = note("葛\u{E0100}飾区民", 100.);
+    assert_eq!(lines[0].runs[0].text, "葛\u{E0100}飾");
+    assert_eq!(lines[0].runs[1].text, "区民");
+    assert!(lines[0].runs[0].cross_offset_pt > 0. && lines[0].runs[1].cross_offset_pt < 0.);
+    let lines = note("日本語。本文", 100.);
+    assert_ne!(lines[0].runs[1].text.chars().next(), Some('。'));
+    let long = "申出書".repeat(21);
+    let lines = note(&long, 24.);
+    assert!(lines.len() > 1 && lines.iter().all(|l| l.inline_size_pt <= 24.01));
+    assert_eq!(
+        lines
+            .iter()
+            .flat_map(|l| l.runs.iter())
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        long
+    );
+}
+
+#[test]
+fn annotations_and_merged_cells_keep_correspondence() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let html = include_str!("../../../examples/legislation/annotations.html");
+    let fonts = fonts();
+    let tree = paginate_document(&prepare_document(html, &[]), &fonts).unwrap();
+    let runs = tree.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match &it.item {
+            DrawItem::TextRun {
+                text,
+                x,
+                baseline_y,
+                font_size_pt,
+                ..
+            } => Some((text.as_str(), *x, *baseline_y, *font_size_pt)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let pos = |s: &str| runs.iter().find(|r| r.0 == s).unwrap();
+    assert!(pos("えつ").2 < pos("らん").2);
+    assert_eq!(
+        runs.iter()
+            .filter(|r| r.3 == 6. && r.0.chars().count() == 1)
+            .count(),
+        7
+    );
+    let rects = tree.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match &it.item {
+            DrawItem::Rect {
+                rect,
+                stroke: Some(_),
+                ..
+            } => Some(rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rects.len(), 7);
+    assert_eq!(rects[2].h, rects[0].h * 2.);
+    assert_eq!(rects[3].w, rects[4].w);
+    let long = html.replace("書面は窓口に提出する。", &"申".repeat(1400));
+    let tree = paginate_document(&prepare_document(&long, &[]), &fonts).unwrap();
+    assert!(tree.pages.len() > 1);
+    let text = tree
+        .pages
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|it| match &it.item {
+            DrawItem::TextRun { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert_eq!(text.matches('申').count(), 1402);
+    assert_eq!(text.matches("第二条").count(), 2);
+    assert_eq!(text.matches("改正案").count(), tree.pages.len());
+}
+
+#[test]
+fn continuous_comparison_omits_internal_row_rules() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let html = include_str!("../../../examples/legislation/continuous.html");
+    let tree = paginate_document(&prepare_document(html, &[]), &fonts()).unwrap();
+    let items = &tree.pages[0].items;
+    assert_eq!(
+        items
+            .iter()
+            .filter(|it| matches!(
+                it.item,
+                DrawItem::Rect {
+                    stroke: Some(_),
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    assert!(
+        items
+            .iter()
+            .filter(|it| matches!(it.item,DrawItem::Line{y1,y2,..} if y1==y2))
+            .count()
+            >= 9
+    );
+}

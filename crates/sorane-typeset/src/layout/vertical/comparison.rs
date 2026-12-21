@@ -4,8 +4,15 @@ use super::*;
 use crate::style::HangingPunctuation;
 
 const PAD: f32 = 4.;
+struct Cell {
+    lines: Vec<VerticalShapedLine>,
+    tag: SemanticTag,
+    divisions: Vec<usize>,
+}
+
 struct Pair {
-    cells: [(Vec<VerticalShapedLine>, SemanticTag); 2],
+    cells: Vec<Cell>,
+    continuous: bool,
     pitches: Vec<f32>,
 }
 
@@ -38,44 +45,106 @@ impl Paginator<'_> {
         if rows.is_empty() {
             return false;
         }
-        // Validate before emitting anything, so ordinary tables retain their
-        // existing horizontal layout, including merged cells.
-        let mut pairs = Vec::new();
-        for row in rows {
-            let row = self.tree.get(row);
-            let mut cells = row.children.iter().filter(significant).copied();
-            let (Some(upper), Some(lower), None) = (cells.next(), cells.next(), cells.next())
-            else {
+        // Validate the entire grid before painting. One group ends where
+        // neither side has a pending rowspan.
+        let continuous = table
+            .dom_node
+            .is_some_and(|id| self.doc.dom.attr(id, "data-rules") == Some("continuous"));
+        let mut groups = Vec::new();
+        let mut rows = rows.into_iter().peekable();
+        while let Some(id) = rows.next() {
+            let mut ids = self
+                .tree
+                .get(id)
+                .children
+                .iter()
+                .filter(significant)
+                .copied();
+            let Some(first) = ids.next() else {
                 return false;
             };
-            for id in [upper, lower] {
+            let Some(second) = ids.next() else {
                 if !matches!(
-                    self.tree.get(id).kind,
+                    self.tree.get(first).kind,
                     BoxKind::TableCell {
-                        colspan: 1,
+                        colspan: 2,
                         rowspan: 1
                     }
-                ) || !self.comparison_content(id)
+                ) || !self.comparison_content(first)
                 {
                     return false;
                 }
+                groups.push(vec![vec![first]]);
+                continue;
+            };
+            if ids.next().is_some() {
+                return false;
             }
-            pairs.push([upper, lower]);
+            let mut sides = vec![vec![first], vec![second]];
+            let mut left = [0u16; 2];
+            loop {
+                for (i, side) in sides.iter().enumerate() {
+                    if left[i] == 0 {
+                        let id = *side.last().unwrap();
+                        let BoxKind::TableCell {
+                            colspan: 1,
+                            rowspan: n @ 1..,
+                        } = self.tree.get(id).kind
+                        else {
+                            return false;
+                        };
+                        if !self.comparison_content(id) {
+                            return false;
+                        }
+                        left[i] = n;
+                    }
+                    left[i] -= 1;
+                }
+                if left == [0, 0] {
+                    break;
+                }
+                let Some(id) = rows.next() else {
+                    return false;
+                };
+                let mut ids = self
+                    .tree
+                    .get(id)
+                    .children
+                    .iter()
+                    .filter(significant)
+                    .copied();
+                for (i, side) in sides.iter_mut().enumerate() {
+                    if left[i] == 0 {
+                        let Some(id) = ids.next() else {
+                            return false;
+                        };
+                        side.push(id);
+                    }
+                }
+                if ids.next().is_some() {
+                    return false;
+                }
+            }
+            groups.push(sides);
         }
-        let mut pairs = pairs.into_iter().peekable();
+        let mut pairs = groups.into_iter().peekable();
         let header = if pairs.len() > 1
-            && pairs.peek().is_some_and(|ids| {
-                ids.iter()
-                    .all(|&id| self.tree.get(id).tag.as_deref() == Some("th"))
+            && pairs.peek().is_some_and(|sides| {
+                sides.len() == 2
+                    && sides.iter().all(|ids| {
+                        ids.len() == 1 && self.tree.get(ids[0]).tag.as_deref() == Some("th")
+                    })
             }) {
-            Some(self.shape_pair(pairs.next().unwrap(), half))
+            Some(self.shape_pair(pairs.next().unwrap(), half, false))
         } else {
             None
         };
         let header_width = header.as_ref().map_or(0., Pair::width);
         let capacity = self.current.page_content_w() - header_width;
         // Avoid emitting partial output before falling back on a too-small master.
-        let rows: Vec<_> = pairs.map(|ids| self.shape_pair(ids, half)).collect();
+        let rows: Vec<_> = pairs
+            .map(|ids| self.shape_pair(ids, half, continuous))
+            .collect();
         if rows
             .iter()
             .any(|row| row.pitches.iter().any(|p| p + 2. * PAD > capacity))
@@ -124,104 +193,193 @@ impl Paginator<'_> {
         true
     }
 
-    fn shape_pair(&mut self, ids: [BoxId; 2], half: f32) -> Pair {
-        let cells = ids.map(|id| {
-            let cell = self.tree.get(id);
-            let header = cell.tag.as_deref() == Some("th");
+    fn shape_pair(&mut self, sides: Vec<Vec<BoxId>>, half: f32, continuous: bool) -> Pair {
+        let extent = 2. * half / sides.len() as f32;
+        let mut cells = Vec::new();
+        for ids in sides {
+            let mut lines = Vec::new();
+            let mut divisions = Vec::new();
+            let header = ids
+                .iter()
+                .all(|&id| self.tree.get(id).tag.as_deref() == Some("th"));
             let tag = if header {
                 SemanticTag::TableHeaderCell
             } else {
                 SemanticTag::TableDataCell
             };
-            let mut lines = Vec::new();
-            let blocks = if cell
-                .children
-                .iter()
-                .any(|&c| self.tree.get(c).kind.is_block_level())
-            {
-                cell.children.clone()
-            } else {
-                vec![id]
-            };
-            for block in blocks {
-                if matches!(&self.tree.get(block).kind,BoxKind::Text(s) if s.trim().is_empty()) {
-                    continue;
+            for id in ids {
+                if !lines.is_empty() {
+                    divisions.push(lines.len());
                 }
-                let mut items = Vec::new();
-                self.collect_vertical_items(
-                    block,
-                    &mut items,
-                    &VerticalStyleCtx {
-                        bold: header,
-                        ..Default::default()
-                    },
-                );
-                let style = &self.tree.get(block).style;
-                let length = half - 2. * PAD;
-                let start = style
-                    .margin
-                    .inline_start
-                    .to_pt(style.font_size_pt, 12., Some(length))
-                    .unwrap_or(0.)
-                    .clamp(0., length - 24.);
-                let indent = style
-                    .text_indent
-                    .and_then(|v| v.to_pt(style.font_size_pt, 12., Some(length)))
-                    .unwrap_or(0.)
-                    .max(-start);
-                let mut paragraph = layout_vertical_items_with_options(
-                    &items,
-                    length - start,
-                    style.line_break,
-                    HangingPunctuation::None,
-                    resolve_line_height_mult(style.line_height.as_deref(), style.font_size_pt, 1.6),
-                    VerticalLayoutOptions {
-                        first_line_indent_pt: indent,
-                        justify: style.text_align == TextAlign::Justify,
-                    },
-                    self.fonts,
-                );
-                for l in &mut paragraph {
-                    for r in &mut l.runs {
-                        r.inline_offset_pt += start;
+                let before = lines.len();
+                let cell = self.tree.get(id);
+                let blocks = if cell
+                    .children
+                    .iter()
+                    .any(|&c| self.tree.get(c).kind.is_block_level())
+                {
+                    cell.children.clone()
+                } else {
+                    vec![id]
+                };
+                for block in blocks {
+                    if matches!(&self.tree.get(block).kind,BoxKind::Text(s) if s.trim().is_empty())
+                    {
+                        continue;
                     }
-                    l.inline_size_pt += start;
+                    let mut items = Vec::new();
+                    self.collect_vertical_items(
+                        block,
+                        &mut items,
+                        &VerticalStyleCtx {
+                            bold: header,
+                            ..Default::default()
+                        },
+                    );
+                    let style = &self.tree.get(block).style;
+                    let length = extent - 2. * PAD;
+                    let start = style
+                        .margin
+                        .inline_start
+                        .to_pt(style.font_size_pt, 12., Some(length))
+                        .unwrap_or(0.)
+                        .clamp(0., length - 24.);
+                    let indent = style
+                        .text_indent
+                        .and_then(|v| v.to_pt(style.font_size_pt, 12., Some(length)))
+                        .unwrap_or(0.)
+                        .max(-start);
+                    let mut paragraph = layout_vertical_items_with_options(
+                        &items,
+                        length - start,
+                        style.line_break,
+                        HangingPunctuation::None,
+                        resolve_line_height_mult(
+                            style.line_height.as_deref(),
+                            style.font_size_pt,
+                            1.6,
+                        ),
+                        VerticalLayoutOptions {
+                            first_line_indent_pt: indent,
+                            justify: style.text_align == TextAlign::Justify,
+                        },
+                        self.fonts,
+                    );
+                    for l in &mut paragraph {
+                        // Center the visible characters, excluding trailing tracking.
+                        let tracking = if l.runs.last().is_some_and(|r| {
+                            r.cross_offset_pt.abs() < 0.001 && r.rotation_deg == 0.
+                        }) {
+                            style.letter_spacing_pt
+                        } else {
+                            0.
+                        };
+                        let slack = (length - start - l.inline_size_pt + tracking).max(0.);
+                        let offset = start
+                            + match style.text_align {
+                                TextAlign::Center => slack * 0.5,
+                                TextAlign::End => slack,
+                                _ => 0.,
+                            };
+                        for r in &mut l.runs {
+                            r.inline_offset_pt += offset;
+                        }
+                        l.inline_size_pt += start;
+                    }
+                    lines.extend(paragraph);
                 }
-                lines.extend(paragraph);
+                if before == lines.len() {
+                    lines.push(VerticalShapedLine {
+                        runs: Vec::new(),
+                        inline_size_pt: 0.,
+                        line_pitch_pt: 12.,
+                        has_ruby: false,
+                        footnote_calls: Vec::new(),
+                    });
+                }
             }
-            (lines, tag)
-        });
-        let n = cells[0].0.len().max(cells[1].0.len()).max(1);
-        let pitches = (0..n)
+            cells.push(Cell {
+                lines,
+                tag,
+                divisions,
+            });
+        }
+        let n = cells.iter().map(|cell| cell.lines.len()).max().unwrap_or(1);
+        let pitches: Vec<f32> = (0..n)
             .map(|index| {
                 cells
                     .iter()
-                    .filter_map(|(lines, _)| lines.get(index))
+                    .filter_map(|cell| cell.lines.get(index))
                     .map(|l| l.line_pitch_pt)
                     .fold(12_f32, f32::max)
             })
             .collect();
-        Pair { cells, pitches }
+        for cell in &mut cells {
+            for (line, pitch) in cell.lines.iter_mut().zip(&pitches) {
+                line.line_pitch_pt = *pitch;
+            }
+        }
+        Pair {
+            cells,
+            pitches,
+            continuous,
+        }
     }
 
     fn paint_pair(&mut self, pair: &Pair, range: std::ops::Range<usize>, top: f32, half: f32) {
         let width = 2. * PAD + pair.pitches[range.clone()].iter().sum::<f32>();
         let right = self.current.cursor_x;
-        for (side, (lines, tag)) in pair.cells.iter().enumerate() {
+        let half = 2. * half / pair.cells.len() as f32;
+        for (
+            side,
+            Cell {
+                lines,
+                tag,
+                divisions,
+            },
+        ) in pair.cells.iter().enumerate()
+        {
             let offset = top + side as f32 * half;
-            self.current.items.push(TaggedDrawItem {
-                tag: SemanticTag::Artifact,
-                item: DrawItem::Rect {
-                    rect: RectPt {
-                        x: right - width,
-                        y: self.current.vertical_top() + offset,
-                        w: width,
-                        h: half,
+            let y = self.current.vertical_top() + offset;
+            let mut rule = |x1, y1, x2, y2| {
+                self.current.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Line {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        color: PaintColor::Rgba(ColorRgba::BLACK),
+                        width_pt: 0.5,
                     },
-                    fill: None,
-                    stroke: Some((PaintColor::Rgba(ColorRgba::BLACK), 0.5)),
-                },
-            });
+                })
+            };
+            if pair.continuous && pair.cells.len() == 2 {
+                rule(right - width, y, right, y);
+                if side == 1 {
+                    rule(right - width, y + half, right, y + half);
+                }
+            } else {
+                for &idx in divisions {
+                    if idx > range.start && idx < range.end {
+                        let x = right - PAD - pair.pitches[range.start..idx].iter().sum::<f32>();
+                        rule(x, y, x, y + half);
+                    }
+                }
+                self.current.items.push(TaggedDrawItem {
+                    tag: SemanticTag::Artifact,
+                    item: DrawItem::Rect {
+                        rect: RectPt {
+                            x: right - width,
+                            y: self.current.vertical_top() + offset,
+                            w: width,
+                            h: half,
+                        },
+                        fill: None,
+                        stroke: Some((PaintColor::Rgba(ColorRgba::BLACK), 0.5)),
+                    },
+                });
+            }
             self.current.cursor_x = right - PAD;
             self.emit_vertical_lines_paginated(
                 &lines[range.start.min(lines.len())..range.end.min(lines.len())],

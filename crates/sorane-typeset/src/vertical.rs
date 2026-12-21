@@ -114,6 +114,19 @@ pub enum VerticalInlineItem {
         /// Optional hyperlink target URL.
         href: Option<String>,
     },
+    /// Two short parallel columns of smaller text inside the main line.
+    Warichu {
+        /// Plain note without enclosing brackets.
+        text: String,
+        /// Surrounding size.
+        font_size_pt: f32,
+        /// Bold preference.
+        bold: bool,
+        /// Foreground.
+        color: ColorRgba,
+        /// Link target.
+        href: Option<String>,
+    },
     /// Explicit line break (`<br>`).
     LineBreak,
 }
@@ -170,6 +183,11 @@ pub struct VerticalShapedLine {
 
 #[derive(Debug, Clone)]
 enum VAtomKind {
+    Warichu {
+        columns: [Vec<ShapedVerticalSegment>; 2],
+        color: ColorRgba,
+        href: Option<String>,
+    },
     Upright {
         text: String,
         font_id: FontId,
@@ -303,7 +321,7 @@ pub fn layout_vertical_items_with_options(
     }
     let max_h = max_inline_pt.max(24.0);
     let indent = opts.first_line_indent_pt.clamp(-max_h, max_h * 0.5);
-    let atoms = atomize_items(items, fonts);
+    let atoms = atomize_items(items, fonts, max_h);
     if atoms.is_empty() {
         return Vec::new();
     }
@@ -323,6 +341,7 @@ pub fn layout_vertical_items_with_options(
     let mut lines = Vec::new();
     let mut cur: Vec<VAtom> = Vec::new();
     let mut cursor_y = indent;
+    let mut elastic = 0_f32;
 
     let mut atoms = atoms.into_iter().peekable();
     while let Some(atom) = atoms.next() {
@@ -334,10 +353,12 @@ pub fn layout_vertical_items_with_options(
                 line_height_mult,
                 line_indent,
                 None,
+                max_h,
                 fonts,
             ));
             cur.clear();
             cursor_y = 0.0;
+            elastic = 0.;
             continue;
         }
 
@@ -357,6 +378,7 @@ pub fn layout_vertical_items_with_options(
         let eff_atom_adv = (atom.advance_pt - start_trim).max(0.0);
 
         if cursor_y + pair_adj + eff_atom_adv <= max_h || cur.is_empty() {
+            elastic += pair_adj.max(0.);
             cursor_y += pair_adj + eff_atom_adv;
             cur.push(atom);
             continue;
@@ -383,8 +405,15 @@ pub fn layout_vertical_items_with_options(
         {
             cur.push(atom);
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
-            let mut line =
-                finish_vertical_line(&cur, line_break, line_height_mult, line_indent, None, fonts);
+            let mut line = finish_vertical_line(
+                &cur,
+                line_break,
+                line_height_mult,
+                line_indent,
+                None,
+                f32::INFINITY,
+                fonts,
+            );
             if trim
                 && let Some(run) = line
                     .runs
@@ -403,6 +432,16 @@ pub fn layout_vertical_items_with_options(
             lines.push(line);
             cur.clear();
             cursor_y = 0.0;
+            elastic = 0.;
+            continue;
+        }
+
+        // Only the quarter-em gaps at Japanese/Latin boundaries are elastic.
+        // Keep the natural advance until the final set of atoms is known.
+        if line_break == LineBreak::Strict && over <= elastic + pair_adj.max(0.) + 0.001 {
+            elastic += pair_adj.max(0.);
+            cursor_y += pair_adj + eff_atom_adv;
+            cur.push(atom);
             continue;
         }
 
@@ -438,16 +477,19 @@ pub fn layout_vertical_items_with_options(
             line_height_mult,
             line_indent,
             justify_target,
+            max_h,
             fonts,
         ));
         cur.clear();
         cursor_y = 0.0;
+        elastic = 0.;
 
         for c in carried {
             let adj = cur
                 .last()
                 .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &c));
             let c_trim = line_start_trim(&cur, &c);
+            elastic += adj.max(0.);
             cursor_y += adj + (c.advance_pt - c_trim).max(0.0);
             cur.push(c);
         }
@@ -461,6 +503,7 @@ pub fn layout_vertical_items_with_options(
                 .last()
                 .map_or(0.0, |prev| atom_pair_adjustment_pt(prev, &atom));
             let a_trim = line_start_trim(&cur, &atom);
+            elastic += adj.max(0.);
             cursor_y += adj + (atom.advance_pt - a_trim).max(0.0);
             cur.push(atom);
         }
@@ -474,6 +517,7 @@ pub fn layout_vertical_items_with_options(
             line_height_mult,
             line_indent,
             None,
+            max_h,
             fonts,
         ));
     }
@@ -559,10 +603,75 @@ pub(crate) fn combined_baseline(cell: f32, font_size: f32) -> f32 {
     cell * 0.5 + font_size * 0.35
 }
 
-fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom> {
+fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle, max_h: f32) -> Vec<VAtom> {
     let mut out = Vec::new();
     for item in items {
         match item {
+            VerticalInlineItem::Warichu {
+                text,
+                font_size_pt,
+                bold,
+                color,
+                href,
+            } => {
+                let fs = font_size_pt * 0.5;
+                let capacity = (max_h / fs).floor().max(1.) as usize;
+                let boundaries: Vec<_> = icu_segmenter::GraphemeClusterSegmenter::new()
+                    .segment_str(text)
+                    .collect();
+                let count = boundaries.len().saturating_sub(1);
+                let legal = |idx: usize| {
+                    let (a, b) = text.split_at(boundaries[idx]);
+                    let (Some(l), Some(r)) = (a.chars().next_back(), b.chars().next()) else {
+                        return true;
+                    };
+                    !is_kinsoku_no_end(l)
+                        && !is_kinsoku_no_start(r, LineBreak::Strict)
+                        && !is_inseparable_pair(l, r)
+                };
+                let mut start = 0;
+                while start < count {
+                    let max_end = (start + 2 * capacity).min(count);
+                    let end = (start + 1..=max_end)
+                        .rev()
+                        .find(|&idx| legal(idx))
+                        .unwrap_or(max_end);
+                    let mid = start + (end - start).div_ceil(2);
+                    let split = ((start + 1).max(end.saturating_sub(capacity))
+                        ..=(start + capacity).min(end - 1))
+                        .filter(|&idx| legal(idx))
+                        .min_by_key(|idx| idx.abs_diff(mid))
+                        .unwrap_or(mid);
+                    let mut advance = 0_f32;
+                    let columns = [start..split, split..end].map(|range| {
+                        let (runs, h) = shape_vertical_segmented(
+                            &text[boundaries[range.start]..boundaries[range.end]],
+                            fs,
+                            *bold,
+                            false,
+                            fonts,
+                        );
+                        advance = advance.max(h);
+                        runs
+                    });
+                    let slice = &text[boundaries[start]..boundaries[end]];
+                    out.push(VAtom {
+                        kind: VAtomKind::Warichu {
+                            columns,
+                            color: *color,
+                            href: href.clone(),
+                        },
+                        first_char: slice.chars().next().unwrap(),
+                        last_char: slice.chars().next_back().unwrap(),
+                        advance_pt: advance,
+                        font_size_pt: *font_size_pt,
+                        is_single_char: false,
+                        has_side_annotation: false,
+                        has_ruby: false,
+                    });
+                    start = end;
+                }
+            }
             VerticalInlineItem::LineBreak => {
                 out.push(VAtom {
                     kind: VAtomKind::Break,
@@ -849,13 +958,23 @@ fn atomize_items(items: &[VerticalInlineItem], fonts: &FontBundle) -> Vec<VAtom>
                         } else {
                             shaped.advance_pt
                         };
+                        let emphasis = emphasis.filter(|_| {
+                            !c.base.is_whitespace()
+                                && !matches!(
+                                    classify_jlreq(c.base),
+                                    JlreqCharClass::OpeningBracket
+                                        | JlreqCharClass::ClosingBracket
+                                        | JlreqCharClass::CommaPeriod
+                                        | JlreqCharClass::MiddleDot
+                                )
+                        });
                         out.push(VAtom {
                             kind: VAtomKind::Upright {
                                 text: c.slice.to_owned(),
                                 font_id: fid,
                                 font_size_pt: *font_size_pt,
                                 color: *color,
-                                emphasis: *emphasis,
+                                emphasis,
                                 href: href.clone(),
                                 footnote_call: *footnote_call,
                                 underline: *underline,
@@ -902,11 +1021,13 @@ fn finish_vertical_line(
     line_height_mult: f32,
     first_line_indent_pt: f32,
     justify_target_h: Option<f32>,
+    limit: f32,
     fonts: &FontBundle,
 ) -> VerticalShapedLine {
     let mut runs: Vec<VerticalPositionedRun> = Vec::new();
     let mut footnote_calls: Vec<(usize, BoxId)> = Vec::new();
     let mut cursor_y = first_line_indent_pt;
+    let mut gaps = Vec::new();
     let mut max_fs = 10.0_f32;
     let mut has_side = false;
     let mut has_ruby = false;
@@ -918,7 +1039,11 @@ fn finish_vertical_line(
     while i < atoms.len() {
         let atom = &atoms[i];
         if i > 0 {
-            cursor_y += atom_pair_adjustment_pt(&atoms[i - 1], atom);
+            let adj = atom_pair_adjustment_pt(&atoms[i - 1], atom);
+            if adj > 0. && line_break == LineBreak::Strict {
+                gaps.push((runs.len(), adj));
+            }
+            cursor_y += adj;
         }
         max_fs = max_fs.max(atom.font_size_pt);
         has_side |= atom.has_side_annotation;
@@ -977,6 +1102,7 @@ fn finish_vertical_line(
                         && (*nls - *letter_spacing_pt).abs() < 0.001
                     {
                         if let Some(m) = *ne {
+                            has_side = true;
                             emph_marks.push((local_atom_count, m));
                         }
                         combined.push_str(nt);
@@ -1347,11 +1473,54 @@ fn finish_vertical_line(
                 }
                 cursor_y += eff_slot_h;
             }
+            VAtomKind::Warichu {
+                columns,
+                color,
+                href,
+            } => {
+                for (side, column) in columns.iter().enumerate() {
+                    let mut y = cursor_y;
+                    for (fid, text, glyphs, adv) in column {
+                        runs.push(VerticalPositionedRun {
+                            combined_em_pt: None,
+                            font_id: *fid,
+                            font_size_pt: atom.font_size_pt * 0.5,
+                            color: *color,
+                            text: text.clone(),
+                            glyphs: glyphs.clone(),
+                            inline_offset_pt: y,
+                            cross_offset_pt: atom.font_size_pt
+                                * if side == 0 { 0.27 } else { -0.27 },
+                            advance_pt: *adv,
+                            rotation_deg: 0.,
+                            href: href.clone(),
+                            underline: false,
+                            line_through: false,
+                            inline_bg: None,
+                        });
+                        y += adv;
+                    }
+                }
+                cursor_y += atom.advance_pt;
+            }
             VAtomKind::Break => {}
         }
         i += 1;
     }
 
+    if cursor_y > limit && !gaps.is_empty() {
+        let total = gaps.iter().map(|(_, gap)| *gap).sum::<f32>();
+        let ratio = ((cursor_y - limit) / total).min(1.);
+        let mut shift = 0.;
+        let mut gaps = gaps.into_iter().peekable();
+        for (i, run) in runs.iter_mut().enumerate() {
+            while let Some((_, gap)) = gaps.next_if(|(index, _)| *index == i) {
+                shift += gap * ratio;
+            }
+            run.inline_offset_pt -= shift;
+        }
+        cursor_y -= shift;
+    }
     // Vertical justification (`text-align: justify`): distribute column slack across main-column
     // upright glyphs while keeping side emphasis marks (圏点) anchored to their base glyphs.
     if let Some(target_h) = justify_target_h {
