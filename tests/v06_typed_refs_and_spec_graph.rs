@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "lsp")]
+use std::process::Stdio;
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "lsp")]
+use serde_json::json;
 use sorane_mark::{
     ChunkOptions, DiagnosticKind, LintOptions, LintSeverity, RenderOptions,
     SPEC_GRAPH_SCHEMA_VERSION, build_spec_graph, chunk, lint_workspace, render,
@@ -42,7 +46,7 @@ impl Drop for TempDir {
     }
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(all(feature = "lsp", feature = "specifications"))]
 fn spec_fixture(name: &str) -> String {
     fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

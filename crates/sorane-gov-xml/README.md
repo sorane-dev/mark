@@ -54,6 +54,22 @@ cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --jso
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 ```
 
+## WebAssembly (`@sorane/gov-xml`)
+
+Build both `full` (inspection + XSLT 1.0 + ZIP) and `compact` (inspection only) variants:
+
+```sh
+crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
+```
+
+```js
+import { inspectXmlJson, renderXmlWithXslJson, renderPackageJson } from "@sorane/gov-xml";
+
+const summary = JSON.parse(await inspectXmlJson(xmlBytes));
+const rendered = JSON.parse(await renderXmlWithXslJson(xmlBytes, xslBytes));
+const pkg = JSON.parse(await renderPackageJson(zipBytes));
+```
+
 ## License
 
 Licensed under either the [MIT license](../../LICENSE-MIT) or the [Apache License, Version 2.0](../../LICENSE-APACHE), at your option.

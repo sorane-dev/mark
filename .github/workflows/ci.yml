@@ -182,6 +182,59 @@ jobs:
           path: ${{ runner.temp }}/wasm-typeset-sizes
           retention-days: 1
 
+  gov-xml:
+    name: Japanese official XML crate (sorane-gov-xml) & Wasm E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "23"
+      - name: Install Rust and Wasm target
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+          rustup override set 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "gov-xml"
+      - name: Cache wasm-bindgen-cli
+        id: cache-wasm-bindgen
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-0.2.128-${{ runner.os }}-1.96.0
+      - name: Install wasm-bindgen-cli
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
+      - name: Check formatting, lint, docs, wasm32 build, and tests for sorane-gov-xml
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p sorane-gov-xml --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-gov-xml --no-default-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-gov-xml --features xslt --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-gov-xml --features zip --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --all-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --no-default-features
+          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --features wasm --lib
+          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
+          cargo test --locked -p sorane-gov-xml --all-features
+          cargo test --locked -p sorane-gov-xml --no-default-features
+      - name: Build and verify @sorane/gov-xml Wasm package (full and compact)
+        run: |
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
+          cargo build --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
+          crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
+          scripts/check-binary-paths.sh --self-test
+          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
+          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml
+          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml --compact
+
   preview-browser:
     name: Preview UI and Chromium visual checks
     runs-on: ubuntu-latest
@@ -394,13 +447,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: "windows-check"
-      - name: Check CLI, preview, LSP, and typeset binaries on Windows
+      - name: Check CLI, preview, LSP, typeset, and gov-xml binaries on Windows
         shell: bash
         run: |
           cargo check --locked --bin sorane-render
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
           cargo check --locked -p sorane-typeset --features cli --bin sorane-typeset
+          cargo check --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
 
   release-binary-paths:
     name: Release binary path-leak check
@@ -430,8 +484,10 @@ jobs:
           cargo build --locked --release --features preview-server --bin sorane-preview
           cargo build --locked --release --features lsp --bin sorane-lsp
           cargo build --locked --release -p sorane-typeset --features cli --bin sorane-typeset
+          cargo build --locked --release -p sorane-gov-xml --features cli --bin sorane-gov-xml
           scripts/check-binary-paths.sh \
             target/release/sorane-render \
             target/release/sorane-preview \
             target/release/sorane-lsp \
-            target/release/sorane-typeset
+            target/release/sorane-typeset \
+            target/release/sorane-gov-xml

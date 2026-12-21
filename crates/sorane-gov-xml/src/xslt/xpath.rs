@@ -40,6 +40,96 @@ impl Default for DecimalFormat {
     }
 }
 
+/// Name test used by `xsl:strip-space` and `xsl:preserve-space`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceNameTest {
+    /// Matches all elements (`*`, priority `-0.5`).
+    Any,
+    /// Matches all elements in the resolved namespace URI (`prefix:*`, priority `-0.25`).
+    NamespaceWildcard(String),
+    /// Matches a specific element name and optional namespace URI (`local` / `prefix:local`, priority `0.0`).
+    Name {
+        namespace: Option<String>,
+        local: String,
+    },
+}
+
+/// Compiled `xsl:strip-space` or `xsl:preserve-space` rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpaceRule {
+    pub test: SpaceNameTest,
+    pub strip: bool,
+    pub import_precedence: usize,
+    pub priority: f64,
+    pub order: usize,
+}
+
+/// Return true if `node` is a whitespace-only text node that should be stripped under `rules`.
+pub fn should_strip_whitespace_text(node: Node<'_, '_>, rules: &[SpaceRule]) -> bool {
+    if rules.is_empty() || !node.is_text() {
+        return false;
+    }
+    let text = node.text().unwrap_or("");
+    if !text
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        return false;
+    }
+    let Some(parent) = node.parent().filter(Node::is_element) else {
+        return false;
+    };
+    for anc in parent.ancestors() {
+        if anc.is_element()
+            && let Some(val) = anc.attribute((roxmltree::NS_XML_URI, "space"))
+        {
+            if val.trim() == "preserve" {
+                return false;
+            }
+            if val.trim() == "default" {
+                break;
+            }
+        }
+    }
+    let mut best: Option<(usize, f64, bool, usize, bool)> = None;
+    for rule in rules {
+        let matched = match &rule.test {
+            SpaceNameTest::Any => true,
+            SpaceNameTest::NamespaceWildcard(ns) => {
+                parent.tag_name().namespace() == Some(ns.as_str())
+            }
+            SpaceNameTest::Name { namespace, local } => {
+                parent.tag_name().name() == local.as_str()
+                    && parent.tag_name().namespace() == namespace.as_deref()
+            }
+        };
+        if !matched {
+            continue;
+        }
+        // On exact precedence/priority tie, preserve-space beats strip-space, then later declaration order.
+        let score = (
+            rule.import_precedence,
+            rule.priority,
+            !rule.strip,
+            rule.order,
+        );
+        let replace = match best {
+            None => true,
+            Some((bp, bprio, bpres, bord, _)) => {
+                score.0 > bp
+                    || (score.0 == bp && score.1 > bprio)
+                    || (score.0 == bp
+                        && (score.1 - bprio).abs() < f64::EPSILON
+                        && ((score.2 && !bpres) || (score.2 == bpres && score.3 > bord)))
+            }
+        };
+        if replace {
+            best = Some((score.0, score.1, score.2, score.3, rule.strip));
+        }
+    }
+    best.is_some_and(|(_, _, _, _, strip)| strip)
+}
+
 /// Wrapper for either a `roxmltree::Node` or a synthesized attribute node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XNode<'a, 'i> {
@@ -83,6 +173,42 @@ impl<'a, 'i> XNode<'a, 'i> {
                     n.pi().map(|p| p.target).unwrap_or("")
                 } else {
                     ""
+                }
+            }
+        }
+    }
+
+    /// Return the qualified name (`prefix:local` when prefixed, otherwise `local`).
+    pub fn qualified_name(self) -> String {
+        match self {
+            Self::Attr { owner, index } => owner
+                .attributes()
+                .nth(index)
+                .map(|a| {
+                    if let Some(ns) = a.namespace()
+                        && let Some(prefix) = owner.lookup_prefix(ns)
+                        && !prefix.is_empty()
+                    {
+                        format!("{prefix}:{}", a.name())
+                    } else {
+                        a.name().to_owned()
+                    }
+                })
+                .unwrap_or_default(),
+            Self::Node(n) => {
+                if n.is_element() {
+                    if let Some(ns) = n.tag_name().namespace()
+                        && let Some(prefix) = n.lookup_prefix(ns)
+                        && !prefix.is_empty()
+                    {
+                        format!("{prefix}:{}", n.tag_name().name())
+                    } else {
+                        n.tag_name().name().to_owned()
+                    }
+                } else if n.is_pi() {
+                    n.pi().map(|p| p.target.to_owned()).unwrap_or_default()
+                } else {
+                    String::new()
                 }
             }
         }
@@ -219,6 +345,7 @@ pub struct EvalContext<'a, 'i, 'e> {
     pub namespaces: &'e BTreeMap<String, String>,
     pub decimal_formats: &'e BTreeMap<String, DecimalFormat>,
     pub keys: &'e BTreeMap<(String, String), Vec<XNode<'a, 'i>>>,
+    pub space_rules: &'e [SpaceRule],
     pub steps: &'e mut usize,
     pub max_steps: usize,
 }
@@ -296,6 +423,8 @@ pub enum Axis {
     AncestorOrSelf,
     FollowingSibling,
     PrecedingSibling,
+    Following,
+    Preceding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,15 +646,22 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, GovXmlError> {
                     )));
                 }
                 let mut len = first.len_utf8();
-                let mut iter = rest[len..].char_indices().peekable();
+                let tail = &rest[len..];
+                let mut iter = tail.char_indices().peekable();
                 while let Some(&(rel, c)) = iter.peek() {
                     if c == ':' {
                         // Stop before `::` axis separator!
-                        if rest[len + rel..].starts_with("::") {
+                        if tail[rel..].starts_with("::") {
                             break;
                         }
-                        // Allow prefix:* by keeping ':' only if followed by a name char.
-                        let after_colon = &rest[len + rel + 1..];
+                        // Allow prefix:name and prefix:* QName tokens.
+                        let after_colon = &tail[rel + 1..];
+                        if after_colon.starts_with('*') {
+                            len += 2;
+                            iter.next();
+                            iter.next();
+                            break;
+                        }
                         if after_colon.chars().next().is_some_and(is_name_start) {
                             len += 1;
                             iter.next();
@@ -896,6 +1032,8 @@ impl Parser {
                 "ancestor-or-self" => Axis::AncestorOrSelf,
                 "following-sibling" => Axis::FollowingSibling,
                 "preceding-sibling" => Axis::PrecedingSibling,
+                "following" => Axis::Following,
+                "preceding" => Axis::Preceding,
                 other => {
                     return Err(GovXmlError::Xslt(format!(
                         "unsupported XPath axis '{other}::'"
@@ -1118,7 +1256,8 @@ fn eval_steps<'a, 'i, 'e>(
         let mut next = Vec::new();
         for node in current {
             ctx.tick()?;
-            let mut matched = select_axis_nodes(node, step.axis, &step.test, ctx.namespaces);
+            let mut matched =
+                select_axis_nodes(node, step.axis, &step.test, ctx.namespaces, ctx.space_rules);
             for pred in &step.predicates {
                 matched = apply_predicate(matched, pred, ctx)?;
             }
@@ -1170,8 +1309,18 @@ fn select_axis_nodes<'a, 'i>(
     axis: Axis,
     test: &NodeTest,
     namespaces: &BTreeMap<String, String>,
+    space_rules: &[SpaceRule],
 ) -> Vec<XNode<'a, 'i>> {
     let mut out = Vec::new();
+    let push_if_match = |n: Node<'a, 'i>, out: &mut Vec<XNode<'a, 'i>>| {
+        if should_strip_whitespace_text(n, space_rules) {
+            return;
+        }
+        let xn = XNode::Node(n);
+        if matches_test(xn, test, axis, namespaces) {
+            out.push(xn);
+        }
+    };
     match axis {
         Axis::SelfAxis => {
             if matches_test(node, test, Axis::SelfAxis, namespaces) {
@@ -1212,30 +1361,21 @@ fn select_axis_nodes<'a, 'i>(
         Axis::Child => {
             if let XNode::Node(n) = node {
                 for c in n.children() {
-                    let xn = XNode::Node(c);
-                    if matches_test(xn, test, Axis::Child, namespaces) {
-                        out.push(xn);
-                    }
+                    push_if_match(c, &mut out);
                 }
             }
         }
         Axis::Descendant => {
             if let XNode::Node(n) = node {
                 for d in n.descendants().skip(1) {
-                    let xn = XNode::Node(d);
-                    if matches_test(xn, test, Axis::Descendant, namespaces) {
-                        out.push(xn);
-                    }
+                    push_if_match(d, &mut out);
                 }
             }
         }
         Axis::DescendantOrSelf => {
             if let XNode::Node(n) = node {
                 for d in n.descendants() {
-                    let xn = XNode::Node(d);
-                    if matches_test(xn, test, Axis::DescendantOrSelf, namespaces) {
-                        out.push(xn);
-                    }
+                    push_if_match(d, &mut out);
                 }
             }
         }
@@ -1276,23 +1416,50 @@ fn select_axis_nodes<'a, 'i>(
         }
         Axis::FollowingSibling => {
             if let XNode::Node(n) = node {
-                for sib in n.next_siblings() {
-                    let xn = XNode::Node(sib);
-                    if matches_test(xn, test, Axis::FollowingSibling, namespaces) {
-                        out.push(xn);
-                    }
+                for sib in n.next_siblings().skip(1) {
+                    push_if_match(sib, &mut out);
                 }
             }
         }
         Axis::PrecedingSibling => {
             if let XNode::Node(n) = node {
-                for sib in n.prev_siblings() {
-                    let xn = XNode::Node(sib);
-                    if matches_test(xn, test, Axis::PrecedingSibling, namespaces) {
-                        out.push(xn);
+                // Reverse axis: keep closest-first order so positional predicates evaluate per XPath 1.0.
+                for sib in n.prev_siblings().skip(1) {
+                    push_if_match(sib, &mut out);
+                }
+            }
+        }
+        Axis::Following => {
+            let anchor = match node {
+                XNode::Attr { owner, .. } => {
+                    for d in owner.descendants().skip(1) {
+                        push_if_match(d, &mut out);
+                    }
+                    owner
+                }
+                XNode::Node(n) => n,
+            };
+            for a in anchor.ancestors() {
+                for sib in a.next_siblings().skip(1) {
+                    for d in sib.descendants() {
+                        push_if_match(d, &mut out);
                     }
                 }
-                out.reverse();
+            }
+        }
+        Axis::Preceding => {
+            let anchor = match node {
+                XNode::Attr { owner, .. } => owner,
+                XNode::Node(n) => n,
+            };
+            // Reverse axis: yield closest preceding nodes first so positional predicates work per XPath 1.0.
+            for a in anchor.ancestors() {
+                for sib in a.prev_siblings().skip(1) {
+                    let desc: Vec<_> = sib.descendants().collect();
+                    for d in desc.into_iter().rev() {
+                        push_if_match(d, &mut out);
+                    }
+                }
             }
         }
     }
@@ -1306,7 +1473,11 @@ fn matches_test(
     namespaces: &BTreeMap<String, String>,
 ) -> bool {
     match test {
-        NodeTest::Node => true,
+        NodeTest::Node => match axis {
+            Axis::Attribute => matches!(node, XNode::Attr { .. }),
+            Axis::Child => matches!(node, XNode::Node(n) if !n.is_root()),
+            _ => true,
+        },
         NodeTest::Text => matches!(node, XNode::Node(n) if n.is_text()),
         NodeTest::Comment => matches!(node, XNode::Node(n) if n.is_comment()),
         NodeTest::ProcessingInstruction(target) => match node {
@@ -1528,10 +1699,10 @@ fn eval_func<'a, 'i, 'e>(
         "name" => {
             let v = arg_or_self(args, ctx)?;
             let nm = match v {
-                XVal::NodeSet(ns) => ns.first().map(|n| n.local_name()).unwrap_or(""),
-                _ => "",
+                XVal::NodeSet(ns) => ns.first().map(|n| n.qualified_name()).unwrap_or_default(),
+                _ => String::new(),
             };
-            Ok(XVal::String(nm.to_owned()))
+            Ok(XVal::String(nm))
         }
         "string" => Ok(XVal::String(arg_or_self(args, ctx)?.to_xpath_string())),
         "concat" => {
@@ -1760,6 +1931,67 @@ fn eval_func<'a, 'i, 'e>(
             }
             Ok(XVal::NodeSet(matched))
         }
+        "id" => {
+            let expr = args
+                .first()
+                .ok_or_else(|| GovXmlError::Xslt("id() requires 1 argument".into()))?;
+            let val = eval_expr(expr, ctx)?;
+            let mut wanted: BTreeSet<String> = BTreeSet::new();
+            match val {
+                XVal::NodeSet(ns) => {
+                    for n in ns {
+                        for tok in n.string_value().split_whitespace() {
+                            wanted.insert(tok.to_owned());
+                        }
+                    }
+                }
+                other => {
+                    for tok in other.to_xpath_string().split_whitespace() {
+                        wanted.insert(tok.to_owned());
+                    }
+                }
+            }
+            let mut matched = Vec::new();
+            if !wanted.is_empty() {
+                for n in ctx.doc.descendants().filter(Node::is_element) {
+                    let hit = n.attribute("id").is_some_and(|v| wanted.contains(v.trim()))
+                        || n.attribute((roxmltree::NS_XML_URI, "id"))
+                            .is_some_and(|v| wanted.contains(v.trim()));
+                    if hit {
+                        matched.push(XNode::Node(n));
+                    }
+                }
+            }
+            Ok(XVal::NodeSet(matched))
+        }
+        "lang" => {
+            let expr = args
+                .first()
+                .ok_or_else(|| GovXmlError::Xslt("lang() requires 1 argument".into()))?;
+            let target = eval_expr(expr, ctx)?.to_xpath_string().to_ascii_lowercase();
+            let start = match ctx.node {
+                XNode::Attr { owner, .. } => Some(owner),
+                XNode::Node(n) => {
+                    if n.is_element() {
+                        Some(n)
+                    } else {
+                        n.parent()
+                    }
+                }
+            };
+            let found = start.and_then(|s| {
+                s.ancestors().find_map(|anc| {
+                    anc.is_element()
+                        .then(|| anc.attribute((roxmltree::NS_XML_URI, "lang")))
+                        .flatten()
+                })
+            });
+            let ok = found.is_some_and(|raw| {
+                let val = raw.trim().to_ascii_lowercase();
+                !target.is_empty() && (val == target || val.starts_with(&format!("{target}-")))
+            });
+            Ok(XVal::Bool(ok))
+        }
         "document" => Err(GovXmlError::Xslt(
             "XPath document() is disabled in pure-Rust sandbox mode".into(),
         )),
@@ -1935,11 +2167,16 @@ fn matches_step_chain<'a, 'i, 'e>(
                 Axis::Attribute,
                 &step.test,
                 ctx.namespaces,
+                ctx.space_rules,
             ),
             XNode::Node(n) => match n.parent() {
-                Some(p) => {
-                    select_axis_nodes(XNode::Node(p), Axis::Child, &step.test, ctx.namespaces)
-                }
+                Some(p) => select_axis_nodes(
+                    XNode::Node(p),
+                    Axis::Child,
+                    &step.test,
+                    ctx.namespaces,
+                    ctx.space_rules,
+                ),
                 None => vec![node],
             },
         };
