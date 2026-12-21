@@ -1,0 +1,59 @@
+# sorane-gov-xml
+
+Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]` Japanese official XML reader, pure-Rust XSLT 1.0 form renderer, and optional `sorane-mark` [`FenceRenderer`](../../src/ext.rs) adapter.
+
+## Design Principles
+
+- **Zero extra crates.io dependencies**: reuses only crates already pinned in the workspace `Cargo.lock` (`roxmltree`, `encoding_rs`, `miniz_oxide`, `serde`, `serde_json`, `base64`, optional `wasm-bindgen`).
+- **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`; opt in from your host by enabling the `sorane-mark` feature on `sorane-gov-xml`.
+- **Safe by default**: DTD internal subsets rejected (external-only `<!DOCTYPE ... SYSTEM>` stripped), Zip-Slip and decompression-bomb limits enforced, XSLT recursion/step/output budgets enforced, and transformed HTML sanitized for sandboxed iframe rendering (preserving Quirks Mode without forcing `<!doctype html>`).
+
+## Supported Formats
+
+| Format | `DocKind` | Fence Language |
+| --- | --- | --- |
+| e-Gov / Japan Pension Service XML & ZIP (incl. nested ZIP, CP932) | `EgovOfficial` / `EgovPackage` | `egov-xml`, `egov-notice` |
+| NTA e-Tax (`.xtx` / XML) & eLTAX | `Etax` / `Eltax` | `etax`, `eltax` |
+| MynaPortal HL7 CDA 特定健診 & 医療費通知 | `MynaHealthCheck` / `MynaMedicalExpense` | `myna-xml` |
+| JP PINT / UBL 2.1 Invoice & CreditNote | `JpPintInvoice` | `jp-pint` |
+| JMA disaster XML & L-Alert / EDXL | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert` |
+| JPO / WIPO ST.96 & ST.36 patent XML | `JpoPatent` | `jpo-xml` |
+| MLIT/MAFF/municipal CALS/EC XML | `CalsEc` | `cals-xml` |
+| Declarative JSON XML view definitions | `CustomXmlView` | — (`formats::xml_view::apply_xml_view`) |
+| Arbitrary well-formed XML | `GenericXml` | `gov-xml` |
+
+## Feature Flags
+
+| Feature | Purpose |
+| --- | --- |
+| `default` (`xslt`, `zip`) | Pure-Rust XSLT 1.0 engine, HTML sanitizer, and bounded ZIP reader |
+| `xslt` | `XsltEngine` trait, `PureRustXslt1Engine`, `sanitize_form_html`, `render_xml_with_xsl` |
+| `zip` | Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) |
+| `sorane-mark` | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` |
+| `cli` | Builds the `sorane-gov-xml` CLI (`inspect` / `render`) |
+| `wasm` | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` |
+
+## `sorane-mark` Adapter Example
+
+```rust
+use sorane_gov_xml::GovXmlFenceRenderer;
+use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+let renderer = GovXmlFenceRenderer::new();
+let mut ext = RenderExtensions::new().before_builtin(renderer);
+let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?;
+```
+
+Supported fence attributes: `layout=table|svg|markdown|form|source`, `xsl=<rel_path>` (for `layout=form`), and `source=full`.
+
+## CLI Usage
+
+```sh
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
+```
+
+## License
+
+Licensed under either the [MIT license](../../LICENSE-MIT) or the [Apache License, Version 2.0](../../LICENSE-APACHE), at your option.

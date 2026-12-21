@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Clean-room Japanese official XML reader, pure-Rust XSLT 1.0 form renderer,
+//! and optional `sorane-mark` `FenceRenderer` adapter.
+//!
+//! Supported formats:
+//! - e-Gov / Japan Pension Service official notices and ZIP packages (including nested ZIPs & CP932 filenames)
+//! - NTA e-Tax (`.xtx` / XML) and local tax eLTAX
+//! - MynaPortal HL7 CDA 特定健診 and 医療費通知
+//! - JP PINT / UBL 2.1 Invoice & CreditNote
+//! - JMA disaster prevention XML and L-Alert / Public Information Commons EDXL
+//! - JPO / WIPO ST.96 & ST.36 patent XML
+//! - MLIT/MAFF/municipal CALS/EC electronic delivery XML
+//! - Declarative JSON XML view definitions (`xml_view`)
+
+#![forbid(unsafe_code)]
+
+pub mod error;
+pub mod formats;
+pub mod ir;
+#[cfg(feature = "sorane-mark")]
+pub mod mark_adapter;
+#[cfg(feature = "xslt")]
+pub mod package;
+pub mod render;
+#[cfg(feature = "xslt")]
+pub mod sandbox;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub mod wasm;
+pub mod xml_util;
+#[cfg(feature = "xslt")]
+pub mod xslt;
+#[cfg(feature = "zip")]
+pub mod zip;
+
+pub use error::GovXmlError;
+pub use formats::{detect_kind, inspect};
+pub use ir::{
+    DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
+    TableSection,
+};
+#[cfg(feature = "sorane-mark")]
+pub use mark_adapter::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES};
+#[cfg(feature = "xslt")]
+pub use package::{RenderedFormDocument, render_xml_with_xsl};
+#[cfg(all(feature = "xslt", feature = "zip"))]
+pub use package::{RenderedPackage, render_official_package};
+#[cfg(feature = "xslt")]
+pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
+#[cfg(feature = "xslt")]
+pub use xslt::{
+    MemoryResourceResolver, OutputMethod, PureRustXslt1Engine, ResourceResolver, XsltEngine,
+    XsltOptions, XsltOutput, normalize_rel_path,
+};
