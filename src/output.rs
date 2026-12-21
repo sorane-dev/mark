@@ -613,12 +613,34 @@ pub fn build_paged_media_css(
         return STANDALONE_PRINT_CSS.to_owned();
     }
 
-    let size_decl = standalone
+    let page_size = standalone
         .page_size
         .as_deref()
-        .and_then(sanitize_css_page_value)
+        .and_then(sanitize_css_page_value);
+    let size_decl = page_size
+        .as_deref()
         .map(|s| format!("    size: {s};\n"))
         .unwrap_or_default();
+    let named_paper = page_size.as_deref().and_then(|size| {
+        size.split_whitespace().find(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "a0" | "a1"
+                    | "a2"
+                    | "a3"
+                    | "a4"
+                    | "a5"
+                    | "a6"
+                    | "b4"
+                    | "b5"
+                    | "jis-b4"
+                    | "jis-b5"
+                    | "letter"
+                    | "legal"
+                    | "ledger"
+            )
+        })
+    });
     let margin_val = standalone
         .page_margin
         .as_deref()
@@ -648,13 +670,11 @@ pub fn build_paged_media_css(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let tlp_color = match classification {
-        Some("TLP:RED") => Some("#ff2b2b"),
-        Some("TLP:AMBER" | "TLP:AMBER+STRICT") => Some("#ffc000"),
-        Some("TLP:GREEN") => Some("#33ff00"),
-        Some("TLP:CLEAR") => Some("#fff"),
-        _ => None,
-    };
+    let tlp_color = classification
+        .and_then(|label| label.split_whitespace().next())
+        .and_then(tlp_color);
+    let tlp_has_restrictions = tlp_color.is_some()
+        && classification.is_some_and(|label| label.split_whitespace().nth(1).is_some());
     let footer_box = if tlp_color.is_some() {
         "bottom-right"
     } else {
@@ -679,9 +699,10 @@ pub fn build_paged_media_css(
     if let Some(classif) = classification {
         let label = escape_css_string(classif);
         if let Some(color) = tlp_color {
+            let band_width = if tlp_has_restrictions { "78%" } else { "13em" };
             for margin_box in ["top-center", "bottom-center"] {
                 css.push_str(&format!(
-                    "    @{margin_box} {{ content: {label}; font-size: 12pt; font-weight: 700; color: {color}; background: linear-gradient(#000, #000) center / 13em 1.3em no-repeat; print-color-adjust: exact; }}\n"
+                    "    @{margin_box} {{ content: {label}; font-size: 12pt; font-weight: 700; color: {color}; background-color: #000; width: {band_width}; height: 1.3em; print-color-adjust: exact; }}\n"
                 ));
             }
         } else {
@@ -714,12 +735,23 @@ pub fn build_paged_media_css(
     }
     css.push_str("  }\n");
     css.push_str("  @page :first {\n    @top-left { content: none; }\n  }\n");
-    css.push_str("  @page landscape { size: landscape; }\n");
-    css.push_str("  @page portrait { size: portrait; }\n");
-    if standalone.cover_page {
-        css.push_str(
-            "  @page cover { @top-left { content: none; } @top-center { content: none; } @top-right { content: none; } @bottom-left { content: none; } @bottom-center { content: none; } @bottom-right { content: none; } }\n",
+    for orientation in ["landscape", "portrait"] {
+        let size = named_paper.map_or_else(
+            || orientation.to_owned(),
+            |paper| format!("{paper} {orientation}"),
         );
+        css.push_str(&format!("  @page {orientation} {{ size: {size}; }}\n"));
+    }
+    if standalone.cover_page {
+        css.push_str("  @page cover { @top-left { content: none; } @top-right { content: none; } @bottom-left { content: none; } @bottom-right { content: none; }");
+        if tlp_color.is_none() {
+            css.push_str(" @top-center { content: none; } @bottom-center { content: none; }");
+        }
+        css.push_str(" }\n");
+        css.push_str("  #sorane-main-content:empty { display: none; }\n");
+        if tlp_color.is_some() {
+            css.push_str("  .sorane-titlepage-classification { display: none; }\n");
+        }
         css.push_str("  .sorane-titlepage { page: cover; break-after: page; }\n");
     }
     if standalone.spread {
@@ -841,6 +873,9 @@ pub fn build_paged_media_css(
     css.push_str("  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }\n");
     css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
     css.push_str("  thead { display: table-header-group; }\n");
+    css.push_str(
+        "  .sorane-page-landscape table { break-inside: auto; page-break-inside: auto; }\n",
+    );
     css.push_str("  tr, img { break-inside: avoid; page-break-inside: avoid; }\n");
     if standalone.print_link_urls {
         css.push_str("  a[href^=\"http\"]:not(.sorane-link-card)::after { content: \" (\" attr(href) \")\"; font-size: 85%; color: #444; word-break: break-all; }\n");
@@ -860,7 +895,7 @@ pub fn build_paged_media_css(
             "\" (p. \" target-counter(attr(href url), page) \")\""
         };
         css.push_str(&format!(
-            "  a.sorane-xref::after {{ content: {xref_fmt}; font-size: 90%; }}\n"
+            "  a.sorane-xref::after, a.sorane-entity-ref::after, a[href^=\"#sec:\"]::after, a[href^=\"#event-\"]::after {{ content: {xref_fmt}; font-size: 90%; }}\n"
         ));
     }
     css.push_str("  .sorane-tabs { display: block; border: 0; }\n");
@@ -938,7 +973,7 @@ pub struct StandaloneOptions {
     pub indent_paragraphs: Option<String>,
     /// Paragraph hanging indentation (`hanging_indent`, e.g. `"1.5em"`).
     pub hanging_indent: Option<String>,
-    /// Assign `.sorane-titlepage` to a dedicated header/footer-free `@page cover`.
+    /// Assign `.sorane-titlepage` to a dedicated `@page cover` with TLP markings when configured.
     pub cover_page: bool,
     /// Optional design system preset identifier (`design_system`).
     pub design_system: Option<String>,
@@ -1210,6 +1245,16 @@ pub(crate) fn extract_watermark_from_metadata(metadata: &Metadata) -> Option<Str
     })
 }
 
+fn tlp_color(label: &str) -> Option<&'static str> {
+    match label {
+        "TLP:RED" => Some("#ff2b2b"),
+        "TLP:AMBER" | "TLP:AMBER+STRICT" => Some("#ffc000"),
+        "TLP:GREEN" => Some("#33ff00"),
+        "TLP:CLEAR" => Some("#fff"),
+        _ => None,
+    }
+}
+
 pub(crate) fn extract_classification_from_metadata(metadata: &Metadata) -> Option<String> {
     if let Some(val) = extract_string_from_metadata(
         metadata,
@@ -1225,10 +1270,18 @@ pub(crate) fn extract_classification_from_metadata(metadata: &Metadata) -> Optio
     }
     if let Some(tlp) = extract_string_from_metadata(metadata, &["tlp"]) {
         let upper = tlp.to_ascii_uppercase();
-        if upper.starts_with("TLP:") {
-            return Some(upper);
+        let label = if upper.starts_with("TLP:") {
+            upper
+        } else {
+            format!("TLP:{upper}")
+        };
+        if tlp_color(&label).is_some()
+            && let Some(restrictions) =
+                extract_string_from_metadata(metadata, &["tlp_restrictions"])
+        {
+            return Some(format!("{label} — {restrictions}"));
         }
-        return Some(format!("TLP:{upper}"));
+        return Some(label);
     }
     None
 }

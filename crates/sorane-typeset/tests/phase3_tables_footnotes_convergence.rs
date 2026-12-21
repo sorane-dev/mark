@@ -17,7 +17,7 @@ use sorane_mark::{
 };
 use sorane_typeset::{
     font::{FontBundle, FontRole},
-    layout::{DrawItem, PageFragment, SemanticTag},
+    layout::{DrawItem, PageFragment, SemanticTag, TableCellTag},
     pdf::PdfOptions,
     render_html_to_pdf,
 };
@@ -30,25 +30,18 @@ fn fixture_path(name: &str) -> std::path::PathBuf {
 
 fn load_test_fonts() -> FontBundle {
     let mut bundle = FontBundle::new();
+    let root = std::env::var_os("SORANE_TYPESET_TEST_FONTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "/usr/share/fonts".into());
     for (role, path) in [
-        (
-            FontRole::Regular,
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        ),
-        (
-            FontRole::Bold,
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ),
-        (
-            FontRole::Mono,
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        ),
-        (
-            FontRole::CjkFallback,
-            "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
-        ),
+        (FontRole::Regular, "truetype/dejavu/DejaVuSans.ttf"),
+        (FontRole::Bold, "truetype/dejavu/DejaVuSans-Bold.ttf"),
+        (FontRole::Mono, "truetype/dejavu/DejaVuSansMono.ttf"),
+        (FontRole::CjkFallback, "opentype/ipafont-gothic/ipag.ttf"),
     ] {
-        let bytes = fs::read(path).unwrap_or_else(|e| panic!("failed reading font {path}: {e}"));
+        let path = root.join(path);
+        let bytes = fs::read(&path)
+            .unwrap_or_else(|error| panic!("failed reading font {}: {error}", path.display()));
         bundle.add_font(role, bytes, 0).unwrap();
     }
     bundle
@@ -111,7 +104,7 @@ fn phase3_table_colspan_rowspan_and_multipage_thead_repeat() {
     );
     for i in 1..=45 {
         rows_html.push_str(&format!(
-            "<tr><td>Item-{i:02}</td><td>Spec detail for row {i:02} with wrapping text</td><td>Note-{i:02}</td></tr>\n"
+            "<tr id=\"evidence-{i:02}\"><td>Item-{i:02}</td><td>Spec detail for row {i:02} with wrapping text</td><td>Note-{i:02}</td></tr>\n"
         ));
     }
 
@@ -151,12 +144,27 @@ table {{ break-inside: avoid; }}
         tree_a.pages.len()
     );
 
+    assert_eq!(tree_a.anchors["evidence-01"].page_index, 0);
+    assert!(tree_a.anchors["evidence-45"].page_index > 0);
+    for p_idx in [0usize, 1usize] {
+        assert!(tree_a.pages[p_idx].items.iter().any(|ti| matches!(
+            ti.tag,
+            SemanticTag::StructuredTableCell(TableCellTag { header: true, repeated, .. })
+                if repeated == (p_idx != 0)
+        )));
+    }
+
     // 1. thead must repeat on both page 1 and page 2.
     for p_idx in [0usize, 1usize] {
         let hdr_text: String = tree_a.pages[p_idx]
             .items
             .iter()
-            .filter(|ti| ti.tag == SemanticTag::TableHeaderCell)
+            .filter(|ti| {
+                matches!(
+                    ti.tag,
+                    SemanticTag::StructuredTableCell(TableCellTag { header: true, .. })
+                )
+            })
             .filter_map(|ti| match &ti.item {
                 DrawItem::TextRun { text, .. } => Some(text.as_str()),
                 _ => None,
@@ -576,4 +584,58 @@ fn phase3_taffy_grid_and_flex_side_by_side_layout() {
     let (fx1, fy1, _) = find_text_pos(p, "FlexLeft").unwrap();
     let (fx2, fy2, _) = find_text_pos(p, "FlexRight").unwrap();
     assert!((fy1 - fy2).abs() < 6.0 && fx2 > fx1 + 100.0);
+}
+
+#[test]
+fn page_label_paints_a_background_behind_both_margin_boxes() {
+    let fonts = load_test_fonts();
+    let html = r#"<!DOCTYPE html><html><head><style>
+    @page {
+        @top-center { content: "TLP:CLEAR"; color: white; background-color: black; }
+        @bottom-center { content: "TLP:CLEAR"; color: white; background-color: black; }
+    }
+    </style></head><body><p>Incident report</p></body></html>"#;
+    let (layout, _) = render_html_to_pdf(html, &[], &fonts, &PdfOptions::default()).unwrap();
+    let page = &layout.pages[0];
+    let labels: Vec<_> = page
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match &item.item {
+            DrawItem::TextRun {
+                text,
+                x,
+                baseline_y,
+                ..
+            } if text == "TLP:CLEAR" => Some((index, *x, *baseline_y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels.len(), 2);
+    for (index, x, baseline) in labels {
+        assert!(matches!(page.items[index - 1].item,
+            DrawItem::Rect { rect, fill: Some(_), .. }
+            if rect.x < x && rect.y < baseline && baseline < rect.y + rect.h));
+        assert_eq!(page.items[index - 1].tag, SemanticTag::Artifact);
+    }
+}
+
+#[cfg(feature = "svg")]
+#[test]
+fn svg_uses_a_registered_font_when_its_named_face_is_missing() {
+    let opts = usvg::Options {
+        fontdb: load_test_fonts().build_usvg_fontdb(),
+        ..Default::default()
+    };
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50">
+        <text x="5" y="25" font-family="Missing Diagram Font">Graph 観測</text>
+    </svg>"#;
+    let tree = usvg::Tree::from_str(svg, &opts).unwrap();
+    let [usvg::Node::Text(text)] = tree.root().children() else {
+        panic!("expected the SVG text to be shaped");
+    };
+    assert!(
+        text.bounding_box().width() > 40.0,
+        "expected Latin and Japanese glyphs"
+    );
 }

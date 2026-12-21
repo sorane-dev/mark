@@ -994,8 +994,31 @@ impl FontBundle {
     #[cfg(feature = "svg")]
     pub fn build_usvg_fontdb(&self) -> Arc<usvg::fontdb::Database> {
         let mut db = usvg::fontdb::Database::new();
+        let mut regular = None;
+        let mut mono = None;
         for entry in &self.faces {
-            db.load_font_data(entry.data.as_ref().clone());
+            let loaded = db.load_font_source(usvg::fontdb::Source::Binary(entry.data.clone()));
+            let family = loaded
+                .iter()
+                .filter_map(|&id| db.face(id))
+                .find(|face| face.index == entry.face_index)
+                .and_then(|face| face.families.first())
+                .map(|(family, _)| family.clone());
+            match entry.role {
+                FontRole::Regular if regular.is_none() => regular = family,
+                FontRole::Mono if mono.is_none() => mono = family,
+                _ => {}
+            }
+        }
+        // usvg falls back to the generic serif family when a named SVG font is absent.
+        // Resolve generic families from the registered fonts, keeping fallback deterministic.
+        if let Some(family) = regular.or_else(|| {
+            db.faces()
+                .find_map(|face| face.families.first().map(|(family, _)| family.clone()))
+        }) {
+            db.set_serif_family(family.clone());
+            db.set_sans_serif_family(family.clone());
+            db.set_monospace_family(mono.unwrap_or(family));
         }
         Arc::new(db)
     }

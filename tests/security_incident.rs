@@ -159,3 +159,42 @@ events:
     let svg = String::from_utf8(svg).unwrap();
     assert!(svg.contains("Public timeline") && !svg.contains("PRIVATE-FIXTURE"));
 }
+
+#[test]
+fn incident_publication_lint_rejects_references_to_removed_sections_and_events() {
+    let source = r#"[根拠台帳](#sec:evidence) と [検知記録](#event-auth-01)。
+
+:::internal-only
+
+## 根拠台帳 {#sec:evidence}
+
+```incident format=jsonl
+{"datetime":"2026-12-14T00:15:30Z","message":"検知","id":"auth-01"}
+```
+
+:::
+"#;
+    let internal = lint(
+        source,
+        &RenderOptions {
+            audience: Some(Audience::Internal),
+            ..Default::default()
+        },
+        &LintOptions::default(),
+    )
+    .unwrap();
+    assert!(internal.issues.is_empty(), "{:?}", internal.issues);
+    let external = lint(
+        source,
+        &RenderOptions {
+            audience: Some(Audience::External),
+            ..Default::default()
+        },
+        &LintOptions::default(),
+    )
+    .unwrap();
+    for target in ["sec:evidence", "event-auth-01"] {
+        assert!(external.issues.iter().any(|issue| issue.rule == "broken-fragment-link" && issue.message.contains(target)),
+            "{:?}", external.issues);
+    }
+}

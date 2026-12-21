@@ -257,24 +257,64 @@ pub(crate) fn render_print_tree(
     render_tree_mode(config, overview, sections, false)
 }
 
+fn append_fields(html: &mut String, prefix: &str, regular: &str, wide: &str) {
+    if !regular.is_empty() {
+        write!(html, "<dl class=\"{prefix}-fields\">{regular}</dl>").unwrap();
+    }
+    if !wide.is_empty() {
+        write!(
+            html,
+            "<dl class=\"{prefix}-fields {prefix}-fields-wide\">{wide}</dl>"
+        )
+        .unwrap();
+    }
+}
+
+fn tree_field(
+    regular: &mut String,
+    wide: &mut String,
+    label: &str,
+    value: &str,
+    interactive: bool,
+) {
+    let output = if !interactive && value.chars().nth(34).is_some() {
+        wide
+    } else {
+        regular
+    };
+    field(output, label, value);
+}
+
 fn render_tree_mode(
     config: &RenderConfig<'_>,
     overview: &[(&str, &str)],
     sections: &[Section],
     interactive: bool,
 ) -> String {
-    let mut html = preview_open(config);
-    let mut overview_html = String::new();
-    for (label, value) in overview {
-        field(&mut overview_html, label, value);
-    }
-    if !overview_html.is_empty() {
-        writeln!(
-            html,
-            "<dl class=\"{}-fields\">{overview_html}</dl>",
-            config.prefix
+    let mut html = if interactive {
+        preview_open(config)
+    } else {
+        format!(
+            "<section class=\"{}-preview\" aria-label=\"{}\"><p class=\"spec-print-title\">{}</p>\n",
+            config.prefix,
+            escape(config.title),
+            escape(config.title),
         )
-        .unwrap();
+    };
+    let mut overview_html = String::new();
+    let mut wide_overview = String::new();
+    for (label, value) in overview {
+        tree_field(
+            &mut overview_html,
+            &mut wide_overview,
+            label,
+            value,
+            interactive,
+        );
+    }
+    if !overview_html.is_empty() || !wide_overview.is_empty() {
+        append_fields(&mut html, config.prefix, &overview_html, &wide_overview);
+        html.push('\n');
     }
     let show_section = sections.len() == 1;
     for section in sections {
@@ -286,7 +326,11 @@ fn render_tree_mode(
     if interactive && config.include_source {
         append_source_disclosure(&mut html, config);
     }
-    html.push_str("</figure>\n");
+    html.push_str(if interactive {
+        "</figure>\n"
+    } else {
+        "</section>\n"
+    });
     html
 }
 
@@ -395,12 +439,19 @@ fn append_section(
             .filter(|s| interactive && !s.is_empty())
             .map_or_else(String::new, |id| format!(" id=\"{}\"", escape(id)));
         let mut fields_html = String::new();
+        let mut wide_fields = String::new();
         for (label, cell) in field_labels.iter().zip(&entry.cells) {
             match cell {
-                Cell::Text(value) => field(&mut fields_html, label, value),
+                Cell::Text(value) => tree_field(
+                    &mut fields_html,
+                    &mut wide_fields,
+                    label,
+                    value,
+                    interactive,
+                ),
                 Cell::Fields { values, .. } => {
                     for (key, value) in values {
-                        field(&mut fields_html, key, value);
+                        tree_field(&mut fields_html, &mut wide_fields, key, value, interactive);
                     }
                 }
             }
@@ -415,9 +466,7 @@ fn append_section(
             "<{entry_tag} class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><{entry_heading}{entry_heading_class}>{}</{entry_heading}>",
             escape(&entry.name)
         ).unwrap();
-        if !fields_html.is_empty() {
-            write!(html, "<dl class=\"{prefix}-fields\">{fields_html}</dl>").unwrap();
-        }
+        append_fields(html, prefix, &fields_html, &wide_fields);
         writeln!(html, "</{entry_tag}>").unwrap();
     }
     writeln!(html, "</{container}>").unwrap();

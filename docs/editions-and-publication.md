@@ -72,28 +72,56 @@ must apply the same selection themselves.
 
 Set the [TLP 2.0 label](https://www.first.org/tlp/) for the intended sharing
 audience with front matter `tlp`. The standalone print stylesheet places
-recognized TLP labels in every page header and footer. Set the publication
-audience independently through host options. Put whole private fences in `:::internal-only` so their
-records stay out of exported diagrams, tables, and source disclosures.
+recognized labels in every page header and footer. Set `tlp_restrictions` to
+add a short, single-line restriction to both, including the cover. Pin the publication audience
+separately through host options. Put whole private fences and private image
+references in `:::internal-only` so that they are removed before rendering
+tables, SVG, links, and source disclosures.
 
 Create a private UTF-8 deny file with one known private literal per line, such
 as an internal case identifier or hostname. Use the external options above
-when rendering and check the files actually being shared.
+when rendering and check the files actually being shared. The PDF checks use
+Poppler (`pdftotext` and `pdfinfo`) and Python's `pypdf`
+(`python3 -m pip install pypdf`).
 
 ```sh
-sorane-render --options public.json --standalone report.md > report-public.html
+sorane-render --options public.json --standalone --target-counter-pages report.md > report-public.html
 sorane-render --options public.json --resolved-markdown --keep-front-matter report.md > report-public.md
-python3 scripts/check-publication.py --deny-file private-values.txt report-public.html report-public.md report-public.pdf
+sorane-typeset --auto-fonts --pdf-standard pdf-ua1 -o report-public.pdf report-public.html
+python3 scripts/check-publication.py --deny-file private-values.txt --strict-pdf \
+  --expected-tlp TLP:CLEAR --require-tagged report-public.html report-public.md report-public.pdf
 ```
 
-Pass the PDF after printing the external HTML. The checker scans UTF-8
-Markdown, HTML, standalone SVG, and embedded SVG data URLs, including Mark's
-base64 figures. With Poppler installed, it checks PDF extractable text,
-metadata, and links. It exits with 1 for matches and 2 when an inspection
-fails. Diagnostics report the deny-file line number and avoid printing the
-private value. Review screenshots, raster images, PDF attachments, and
-content converted to paths separately. Keep the private deny file out of the
-publication output.
+The checker scans Markdown, HTML, SVG and embedded SVG data URLs, including
+Mark's base64 figures. The PDF inspection scans text, metadata and object
+strings such as bookmark titles, annotation contents, form fields and link
+destinations. `--strict-pdf` rejects attachments, interactive forms, layers,
+active content, non-link annotations, and external links. To permit a
+specific HTTPS host, repeat `--allow-https-host HOST` for each exact host.
+`--expected-tlp` checks the top and bottom of every PDF page. Also pass
+`--expected-tlp-restrictions "…"` when a restriction must appear next to the
+label in both positions.
+`--require-tagged` inspects the structure tree, the ancestry of table cells
+and the presence of figure descriptions. Use those checks alongside the
+renderer and an accessibility review. Review rasterized text and source
+images visually before publishing.
+
+Run the linter with the external options to catch fragment links to sections
+that were removed from that edition.
+
+The checker exits with 1 for findings and 2 when an inspection fails. It
+reports the deny-file line number and avoids printing matching text. Keep the
+private deny file out of the publication output.
+
+For the [sample report](../examples/security-incident.md), run
+`node scripts/check-incident-publication.mjs SORANE_RENDER SORANE_TYPESET OUTPUT_DIRECTORY`
+after building both binaries and installing the Playwright Chromium browser.
+Set `SORANE_REPORT_BROWSER_CHANNEL=chrome` to use installed Chrome. The
+check compares the same selected HTML in Chromium and `sorane-typeset`,
+checks the printed technical appendix and tagged structure, and verifies the
+native page references against the actual target pages. In Chromium, readers
+can follow the internal links and the printed evidence IDs. Set
+`--target-counter-pages` for page numbers in `sorane-typeset`.
 
 ### Targets, includes, catalogs, and project profiles
 

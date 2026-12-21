@@ -14,9 +14,16 @@ use super::{
     Paginator,
     types::{
         DrawItem, MeasuredTableSection, PlacedTableCell, RawTableCell, RectPt, SemanticTag,
-        TaggedDrawItem, collect_plain_text, compute_row_groups,
+        TableCellTag, TaggedDrawItem, collect_plain_text, compute_row_groups,
     },
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct TableBand {
+    pub(super) table: BoxId,
+    pub(super) first_row: usize,
+    pub(super) repeated: bool,
+}
 
 impl Paginator<'_> {
     pub(super) fn place_table_section_grid(
@@ -152,14 +159,14 @@ impl Paginator<'_> {
             .collect()
     }
 
-    pub(super) fn measure_table_section(
+    pub(super) fn measure_table_section<'a>(
         &mut self,
-        row_count: usize,
+        row_ids: &'a [BoxId],
         raw_cells: Vec<RawTableCell>,
         col_widths: &[f32],
         pad: f32,
-    ) -> MeasuredTableSection {
-        let mut row_heights = vec![16.0_f32; row_count];
+    ) -> MeasuredTableSection<'a> {
+        let mut row_heights = vec![16.0_f32; row_ids.len()];
         let mut cells = Vec::with_capacity(raw_cells.len());
         let mut min_heights = Vec::with_capacity(raw_cells.len());
 
@@ -275,7 +282,7 @@ impl Paginator<'_> {
         }
 
         MeasuredTableSection {
-            row_count,
+            row_ids,
             row_heights,
             cells,
         }
@@ -283,8 +290,9 @@ impl Paginator<'_> {
 
     pub(super) fn emit_table_band(
         &mut self,
-        section: &MeasuredTableSection,
+        section: &MeasuredTableSection<'_>,
         rows: std::ops::Range<usize>,
+        band: TableBand,
         base_x: f32,
         col_widths: &[f32],
         pad: f32,
@@ -308,6 +316,16 @@ impl Paginator<'_> {
             acc += section.row_heights[r];
         }
         let band_h = acc;
+        if !band.repeated {
+            for (row, y) in rows.clone().zip(&y_offsets) {
+                let row_box = self.tree.get(section.row_ids[row]);
+                if row_box.html_id.is_some() {
+                    self.current.cursor_y = band_start_y + y;
+                    self.record_anchor(&row_box.clone());
+                }
+            }
+            self.current.cursor_y = band_start_y;
+        }
 
         for cell in &section.cells {
             if !rows.contains(&cell.row) {
@@ -320,7 +338,7 @@ impl Paginator<'_> {
             let end_row = (cell.row + cell.rowspan).min(rows.end);
             let cell_h: f32 = section.row_heights[cell.row..end_row].iter().sum();
             let cell_box = self.tree.get(cell.box_id).clone();
-            if cell_box.html_id.is_some() {
+            if !band.repeated && cell_box.html_id.is_some() {
                 let saved_y = self.current.cursor_y;
                 self.current.cursor_y = cell_y;
                 self.record_anchor(&cell_box);
@@ -333,8 +351,22 @@ impl Paginator<'_> {
                 .as_deref()
                 .and_then(crate::inline::parse_css_paint_color)
                 .or_else(|| cell.is_header.then(|| PaintColor::rgb(240, 243, 248)));
+            let cell_tag = SemanticTag::StructuredTableCell(TableCellTag {
+                table: band.table.0,
+                row: band.first_row + cell.row,
+                column: cell.col,
+                colspan: cell.colspan,
+                rowspan: cell.rowspan,
+                header: cell.is_header,
+                repeated: band.repeated,
+            });
+            let has_text = cell.lines.iter().any(|line| !line.runs.is_empty());
             self.current.items.push(TaggedDrawItem {
-                tag: SemanticTag::Artifact,
+                tag: if has_text {
+                    SemanticTag::Artifact
+                } else {
+                    cell_tag.clone()
+                },
                 item: DrawItem::Rect {
                     rect: RectPt {
                         x: cell_x,
@@ -346,11 +378,6 @@ impl Paginator<'_> {
                     stroke: Some((PaintColor::rgb(190, 198, 210), 0.5)),
                 },
             });
-            let cell_tag = if cell.is_header {
-                SemanticTag::TableHeaderCell
-            } else {
-                SemanticTag::TableDataCell
-            };
             let saved_y = self.current.cursor_y;
             self.current.cursor_y = cell_y + pad;
             for line in &cell.lines {
@@ -420,11 +447,11 @@ impl Paginator<'_> {
             &[&raw_hdr, &raw_body, &raw_ftr],
         );
 
-        let hdr_sec = self.measure_table_section(header_rows.len(), raw_hdr, &col_widths, pad);
-        let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
-        let ftr_sec = self.measure_table_section(footer_rows.len(), raw_ftr, &col_widths, pad);
+        let hdr_sec = self.measure_table_section(&header_rows, raw_hdr, &col_widths, pad);
+        let body_sec = self.measure_table_section(&body_rows, raw_body, &col_widths, pad);
+        let ftr_sec = self.measure_table_section(&footer_rows, raw_ftr, &col_widths, pad);
 
-        let body_groups = compute_row_groups(body_sec.row_count, &body_sec.cells);
+        let body_groups = compute_row_groups(body_sec.row_ids.len(), &body_sec.cells);
         let header_h: f32 = hdr_sec.row_heights.iter().sum();
         let body_h: f32 = body_sec.row_heights.iter().sum();
         let footer_h: f32 = ftr_sec.row_heights.iter().sum();
@@ -467,9 +494,33 @@ impl Paginator<'_> {
         }
         self.update_anchor(b);
 
+        let header_band = TableBand {
+            table: b.id,
+            first_row: 0,
+            repeated: false,
+        };
+        let repeat_band = TableBand {
+            repeated: true,
+            ..header_band
+        };
+        let body_band = TableBand {
+            first_row: hdr_sec.row_ids.len(),
+            ..header_band
+        };
+        let footer_band = TableBand {
+            first_row: hdr_sec.row_ids.len() + body_sec.row_ids.len(),
+            ..header_band
+        };
         if !hdr_sec.cells.is_empty() {
             let base_x = self.current.content_x() + table_x_offset;
-            self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
+            self.emit_table_band(
+                &hdr_sec,
+                0..hdr_sec.row_ids.len(),
+                header_band,
+                base_x,
+                &col_widths,
+                pad,
+            );
         }
 
         let repeat_hdr = !hdr_sec.cells.is_empty();
@@ -479,11 +530,18 @@ impl Paginator<'_> {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
                     let base_x = self.current.content_x() + table_x_offset;
-                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
+                    self.emit_table_band(
+                        &hdr_sec,
+                        0..hdr_sec.row_ids.len(),
+                        repeat_band,
+                        base_x,
+                        &col_widths,
+                        pad,
+                    );
                 }
             }
             let base_x = self.current.content_x() + table_x_offset;
-            self.emit_table_band(&body_sec, group, base_x, &col_widths, pad);
+            self.emit_table_band(&body_sec, group, body_band, base_x, &col_widths, pad);
         }
 
         if !ftr_sec.cells.is_empty() {
@@ -491,11 +549,25 @@ impl Paginator<'_> {
                 self.advance_column_or_page();
                 if repeat_hdr && header_h < self.current.content_h() * 0.5 {
                     let base_x = self.current.content_x() + table_x_offset;
-                    self.emit_table_band(&hdr_sec, 0..hdr_sec.row_count, base_x, &col_widths, pad);
+                    self.emit_table_band(
+                        &hdr_sec,
+                        0..hdr_sec.row_ids.len(),
+                        repeat_band,
+                        base_x,
+                        &col_widths,
+                        pad,
+                    );
                 }
             }
             let base_x = self.current.content_x() + table_x_offset;
-            self.emit_table_band(&ftr_sec, 0..ftr_sec.row_count, base_x, &col_widths, pad);
+            self.emit_table_band(
+                &ftr_sec,
+                0..ftr_sec.row_ids.len(),
+                footer_band,
+                base_x,
+                &col_widths,
+                pad,
+            );
         }
         self.current.cursor_y += if mb > 0.0 { mb } else { 6.0 };
         self.current.mark_col_progress();
