@@ -11,7 +11,7 @@ section: Reference
 
 本ドキュメントは、ブラウザ（Chromium 等）に依存せず Pure Rust で Vivliostyle 相当の書籍・技術書・公文書組版を実現するための **Phase 0 仕様書（Normative Contract）** である。対象を汎用 Web CSS ではなく「組版用 CSS Paged Media サブセット」に限定し、Markdown タグレベルでは `soraneDocs`（`sorane-dev/docs`）との互換性を目標に定める。
 
-法令・議案資料での字下げ、禁則、縦書き新旧対照表の指定方法と制限は[組版見本](../examples/legislation/README.md)を参照。
+共通の改正原稿からの五点セット生成、縦書き段組、字詰め、禁則、新旧対照表の指定方法と制限は[組版見本](../examples/legislation/README.md)を参照。
 
 ## 目的と設計原則
 

@@ -7,10 +7,7 @@ mod replaced;
 
 use crate::{
     box_tree::{BoxId, BoxKind, LayoutBox, ReplacedKind},
-    css::{
-        selector::PseudoElement,
-        values::ContentValue,
-    },
+    css::{selector::PseudoElement, values::ContentValue},
     inline::{
         ColorRgba, InlineLayoutOptions, InlineSpan, PaintColor, ShapedLine, layout_inline_spans,
         layout_inline_spans_with_break, parse_css_paint_color,

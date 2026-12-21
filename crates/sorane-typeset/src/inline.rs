@@ -758,7 +758,126 @@ fn apply_line_alignment(
     }
 }
 
+/// Track the same Japanese pair adjustments during fitting and final shaping.
+/// Positive gaps can be reduced before pushing a whole unit to the next line.
+#[derive(Clone, Copy, Default)]
+struct JapaneseSpacing {
+    previous: Option<(char, f32)>,
+    delta: f32,
+    elastic: f32,
+}
+
+impl JapaneseSpacing {
+    fn consume(&mut self, ch: char, size: f32) -> f32 {
+        use crate::ja::{
+            JlreqCharClass, classify_jlreq, is_jlreq_opening_bracket, is_variation_selector,
+            vertical_yakumono_kerning_em,
+        };
+        if is_variation_selector(ch) {
+            return 0.;
+        }
+        let previous = self.previous.replace((ch, size));
+        let adjustment = if let Some((prev, fs)) = previous {
+            let japanese = |c| classify_jlreq(c) == JlreqCharClass::FullwidthIdeograph;
+            let em = fs.min(size);
+            if (japanese(prev) && ch.is_ascii_alphanumeric())
+                || (japanese(ch) && prev.is_ascii_alphanumeric())
+            {
+                0.25 * em
+            } else {
+                vertical_yakumono_kerning_em(prev, ch) * em
+            }
+        } else if is_jlreq_opening_bracket(ch) {
+            -size * 0.5
+        } else {
+            0.
+        };
+        self.delta += adjustment;
+        self.elastic += adjustment.max(0.);
+        adjustment
+    }
+
+    fn end_space(&self) -> f32 {
+        use crate::ja::{JlreqCharClass, classify_jlreq};
+        match self.previous {
+            Some((ch, fs))
+                if matches!(
+                    classify_jlreq(ch),
+                    JlreqCharClass::ClosingBracket | JlreqCharClass::CommaPeriod
+                ) =>
+            {
+                fs * 0.5
+            }
+            _ => 0.,
+        }
+    }
+}
+
+fn adjust_japanese_runs(runs: &mut [PositionedRun], limit: f32) {
+    let mut spacing = JapaneseSpacing::default();
+    let mut gaps = Vec::new();
+    let mut last = None;
+    for (ri, run) in runs.iter_mut().enumerate() {
+        if run.inline_math.is_some() || run.inline_ruby.is_some() {
+            spacing.previous = Some((' ', 0.));
+            last = None;
+            continue;
+        }
+        let mut cluster = None;
+        for (gi, g) in run.glyphs.iter_mut().enumerate() {
+            if cluster == Some(g.cluster) {
+                continue;
+            }
+            cluster = Some(g.cluster);
+            let Some(ch) = run
+                .text
+                .get(g.cluster as usize..)
+                .and_then(|t| t.chars().next())
+            else {
+                continue;
+            };
+            let shift = spacing.consume(ch, run.font_size_pt).max(-g.x_advance_pt);
+            // Shift the ink and the advance together so subsequent glyphs follow.
+            g.x_offset_pt += shift;
+            g.x_advance_pt += shift;
+            run.advance_pt += shift;
+            if shift > 0. {
+                gaps.push((ri, gi, shift));
+            }
+            last = Some((ri, gi));
+        }
+    }
+    let excess = runs.iter().map(|r| r.advance_pt).sum::<f32>() - limit;
+    if excess <= 0. {
+        return;
+    }
+    let mut needed = excess;
+    // First remove only the trailing blank half of an end mark.
+    if let Some((ri, gi)) = last {
+        let r = &mut runs[ri];
+        let g = &mut r.glyphs[gi];
+        let trim = needed
+            .min(spacing.end_space())
+            .min((g.x_advance_pt - r.font_size_pt * 0.5).max(0.));
+        g.x_advance_pt -= trim;
+        r.advance_pt -= trim;
+        needed -= trim;
+    }
+    if needed > 0. && spacing.elastic > 0. {
+        let ratio = (needed / spacing.elastic).min(1.);
+        for (ri, gi, gap) in gaps {
+            let trim = gap * ratio;
+            let r = &mut runs[ri];
+            r.glyphs[gi].x_offset_pt -= trim;
+            r.glyphs[gi].x_advance_pt -= trim;
+            r.advance_pt -= trim;
+        }
+    }
+}
+
 struct PendingLine {
+    spacing: Option<JapaneseSpacing>,
+    limit: f32,
     runs: Vec<PositionedRun>,
     footnote_calls: Vec<(usize, BoxId)>,
     cursor_x: f32,
@@ -786,8 +905,10 @@ fn apply_letter_spacing(
 }
 
 impl PendingLine {
-    fn new() -> Self {
+    fn new(strict: bool, limit: f32) -> Self {
         Self {
+            spacing: strict.then(JapaneseSpacing::default),
+            limit,
             runs: Vec::new(),
             footnote_calls: Vec::new(),
             cursor_x: 0.0,
@@ -812,6 +933,10 @@ impl PendingLine {
     ) {
         if span.preserve_whitespace {
             self.has_preserve_ws = true;
+        } else if let Some(spacing) = &mut self.spacing {
+            for c in run_text.chars() {
+                self.cursor_x += spacing.consume(c, span.font_size_pt);
+            }
         }
         if let Some(fc) = span.footnote_call
             && !self.footnote_calls.contains(&fc)
@@ -1004,7 +1129,9 @@ impl PendingLine {
         }
         // JLREQ §3.1.5: half-width line-start opening bracket kerning (行頭始め括弧半角起こし)
         // on wrapped prose lines (skip preserve_whitespace / <pre> blocks).
-        if trim_end
+        if self.spacing.is_some() && !self.has_preserve_ws {
+            adjust_japanese_runs(&mut merged, self.limit);
+        } else if trim_end
             && !self.has_preserve_ws
             && let Some(first_run) = merged.first_mut()
             && first_run.inline_math.is_none()
@@ -1265,7 +1392,7 @@ pub fn layout_inline_spans_with_break(
     let segmenter = LineSegmenter::new_for_non_complex_scripts(options);
     let mut lines = Vec::new();
     let mut forced_break_indices = Vec::new();
-    let mut cur = PendingLine::new();
+    let mut cur = PendingLine::new(line_break == LineBreak::Strict, first_max_w);
 
     let flush_line = |cur: &mut PendingLine,
                       lines: &mut Vec<ShapedLine>,
@@ -1273,7 +1400,7 @@ pub fn layout_inline_spans_with_break(
                       trim_end: bool,
                       is_hard_break: bool| {
         if !cur.is_empty() {
-            let finished = std::mem::replace(cur, PendingLine::new());
+            let finished = std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
             if is_hard_break {
                 forced.push(lines.len());
             }
@@ -1291,6 +1418,9 @@ pub fn layout_inline_spans_with_break(
             let cur_max_w = if lines.is_empty() { first_max_w } else { max_w };
             if !cur.is_empty() && cur.cursor_x + ruby_box.width_pt > cur_max_w {
                 flush_line(&mut cur, &mut lines, &mut forced_break_indices, true, false);
+            }
+            if let Some(spacing) = &mut cur.spacing {
+                spacing.previous = Some((' ', 0.));
             }
             cur.push_ruby_box(ruby_box, span, line_height_override);
             continue;
@@ -1317,6 +1447,9 @@ pub fn layout_inline_spans_with_break(
             let avail = if lines.is_empty() { first_max_w } else { max_w };
             if math.width_pt > avail && avail > 12.0 {
                 math.scale(avail / math.width_pt);
+            }
+            if let Some(spacing) = &mut cur.spacing {
+                spacing.previous = Some((' ', 0.));
             }
             cur.push_math_box(math, span, line_height_override);
             continue;
@@ -1473,11 +1606,24 @@ fn place_text_chunk(
             }
         }
         let available = if lines.is_empty() { first_max_w } else { max_w };
-        if !cur.is_empty() && cur.cursor_x + width > available {
-            let finished = std::mem::replace(cur, PendingLine::new());
+        let adjustment = |state: Option<JapaneseSpacing>| {
+            let Some(mut trial) = state.filter(|_| !preserve_ws) else {
+                return 0.;
+            };
+            let before = trial.delta;
+            for &(_, part, span) in &runs {
+                for c in part.chars() {
+                    trial.consume(c, span.font_size_pt);
+                }
+            }
+            trial.delta - before - trial.elastic - trial.end_space()
+        };
+        if !cur.is_empty() && cur.cursor_x + width + adjustment(cur.spacing) > available + 0.001 {
+            let finished = std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
             lines.push(finished.finish(!preserve_ws, fonts));
         }
         let available = if lines.is_empty() { first_max_w } else { max_w };
+        let fits = width + adjustment(cur.spacing) <= available + 0.001;
         for (fid, mut s, span) in runs {
             if !preserve_ws && cur.is_empty() {
                 s = s.trim_start_matches(' ');
@@ -1485,7 +1631,7 @@ fn place_text_chunk(
             if s.is_empty() {
                 continue;
             }
-            if width <= available {
+            if fits {
                 cur.push_run(s, fid, span, fonts, line_height_override);
                 continue;
             }
@@ -1505,7 +1651,8 @@ fn place_text_chunk(
                         cur.push_run(&s[chunk_start..ci], fid, span, fonts, line_height_override);
                         chunk_start = ci;
                     }
-                    let finished = std::mem::replace(cur, PendingLine::new());
+                    let finished =
+                        std::mem::replace(cur, PendingLine::new(cur.spacing.is_some(), max_w));
                     lines.push(finished.finish(false, fonts));
                 }
                 ci = next_end;

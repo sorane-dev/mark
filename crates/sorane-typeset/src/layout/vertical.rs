@@ -2,6 +2,8 @@
 
 //! Vertical writing (`vertical-rl`) pagination, ruby/TCY/emphasis collection, and horizontal islands.
 
+mod comparison;
+
 use base64::Engine as _;
 
 use crate::{
@@ -43,6 +45,34 @@ struct VerticalStyleCtx {
 }
 
 impl Paginator<'_> {
+    pub(super) fn advance_vertical_column(&mut self) {
+        if self.current.grid.index + 1 >= self.current.band_geometry().0 {
+            self.start_new_page(self.current.page_name.clone(), false);
+            return;
+        }
+        self.close_active_frames_for_break();
+        let page = &mut self.current;
+        page.grid.index += 1;
+        page.cursor_x = page.master.size.width_pt - page.master.margin_pt.right;
+        page.island_x = None;
+        page.cursor_y = page.vertical_top();
+        let y = page.vertical_top() - page.grid.gap * 0.5;
+        if let Some((color, width_pt)) = &page.grid.rule {
+            page.items.push(TaggedDrawItem {
+                tag: SemanticTag::Artifact,
+                item: DrawItem::Line {
+                    x1: page.page_content_x(),
+                    x2: page.cursor_x,
+                    y1: y,
+                    y2: y,
+                    color: color.clone(),
+                    width_pt: *width_pt,
+                },
+            });
+        }
+        self.reopen_active_frames_after_break();
+    }
+
     pub(super) fn layout_vertical_box(&mut self, b: &LayoutBox, top_indent_pt: f32) {
         if b.style.writing_mode == WritingMode::HorizontalTb {
             self.layout_horizontal_island(b);
@@ -200,164 +230,6 @@ impl Paginator<'_> {
         self.current.cursor_x -= 8.0;
     }
 
-    // Each HTML row is one correspondence. Reserve the same horizontal
-    // extent above and below the rule, including an entirely empty side.
-    fn try_vertical_comparison(&mut self, table: &LayoutBox, top: f32) -> bool {
-        const PAD: f32 = 4.0;
-        let half = (self.current.vertical_inline_h() - top) / 2.0;
-        if half < 24.0 + PAD * 2.0 {
-            return false;
-        }
-        let significant = |id: &&BoxId| !matches!(&self.tree.get(**id).kind, BoxKind::Text(s) if s.trim().is_empty());
-        let mut rows = Vec::new();
-        for &id in table.children.iter().filter(significant) {
-            let section = self.tree.get(id);
-            match section.kind {
-                BoxKind::TableSection(_) => {
-                    rows.extend(section.children.iter().filter(significant).copied())
-                }
-                BoxKind::TableRow => rows.push(id),
-                _ => return false,
-            }
-        }
-        if rows.is_empty() {
-            return false;
-        }
-        // Validate before emitting anything, so ordinary tables retain their
-        // existing horizontal layout, including merged cells.
-        let mut pairs = Vec::new();
-        for row in rows {
-            let row = self.tree.get(row);
-            let mut cells = row.children.iter().filter(significant).copied();
-            let (Some(upper), Some(lower), None) = (cells.next(), cells.next(), cells.next())
-            else {
-                return false;
-            };
-            for id in [upper, lower] {
-                if !matches!(
-                    self.tree.get(id).kind,
-                    BoxKind::TableCell {
-                        colspan: 1,
-                        rowspan: 1
-                    }
-                ) || !self.comparison_inline_content(id)
-                {
-                    return false;
-                }
-            }
-            pairs.push([upper, lower]);
-        }
-        self.current.island_x = None;
-        let mut first_fragment = true;
-        for pair in pairs {
-            let cells = pair.map(|id| {
-                let mut items = Vec::new();
-                self.collect_vertical_items(id, &mut items, &VerticalStyleCtx::default());
-                let cell = self.tree.get(id);
-                let style = &cell.style;
-                let lines = layout_vertical_items_with_options(
-                    &items,
-                    half - 2.0 * PAD,
-                    style.line_break,
-                    style.hanging_punctuation,
-                    resolve_line_height_mult(style.line_height.as_deref(), style.font_size_pt, 1.6),
-                    VerticalLayoutOptions {
-                        first_line_indent_pt: 0.0,
-                        justify: style.text_align == TextAlign::Justify,
-                    },
-                    self.fonts,
-                );
-                let tag = if cell.tag.as_deref() == Some("th") {
-                    SemanticTag::TableHeaderCell
-                } else {
-                    SemanticTag::TableDataCell
-                };
-                (lines, tag)
-            });
-            let count = cells[0].0.len().max(cells[1].0.len()).max(1);
-            let pitch_at = |index: usize| {
-                cells
-                    .iter()
-                    .filter_map(|(lines, _)| lines.get(index))
-                    .map(|l| l.line_pitch_pt)
-                    .fold(12_f32, f32::max)
-            };
-            // Keep a complete correspondence together when a fresh page can hold it.
-            let whole = 2.0 * PAD + (0..count).map(pitch_at).sum::<f32>();
-            if self.current.has_content
-                && whole > self.current.remaining_block_w()
-                && whole <= self.current.page_content_w()
-            {
-                self.start_new_page(self.current.page_name.clone(), false);
-            }
-            // A wide pair can continue on the next page. Always advance both
-            // sides together, even when one side has already ended.
-            let mut start = 0;
-            while start < count {
-                let mut end = start;
-                let mut width = PAD * 2.0;
-                while end < count {
-                    let pitch = pitch_at(end);
-                    if width + pitch > self.current.remaining_block_w()
-                        && (end > start || self.current.has_content)
-                    {
-                        break;
-                    }
-                    width += pitch;
-                    end += 1;
-                }
-                if end > start {
-                    if first_fragment {
-                        self.update_anchor(table);
-                        first_fragment = false;
-                    }
-                    let right = self.current.cursor_x;
-                    for (side, (lines, tag)) in cells.iter().enumerate() {
-                        let offset = top + side as f32 * half;
-                        self.current.items.push(TaggedDrawItem {
-                            tag: SemanticTag::Artifact,
-                            item: DrawItem::Rect {
-                                rect: RectPt {
-                                    x: right - width,
-                                    y: self.current.content_y() + offset,
-                                    w: width,
-                                    h: half,
-                                },
-                                fill: None,
-                                stroke: Some((PaintColor::Rgba(ColorRgba::BLACK), 0.5)),
-                            },
-                        });
-                        self.current.cursor_x = right - PAD;
-                        self.emit_vertical_lines_paginated(
-                            &lines[start.min(lines.len())..end.min(lines.len())],
-                            tag,
-                            offset + PAD,
-                        );
-                    }
-                    self.current.cursor_x = right - width;
-                    self.current.has_content = true;
-                    start = end;
-                }
-                if start < count {
-                    self.start_new_page(self.current.page_name.clone(), false);
-                }
-            }
-        }
-        self.current.cursor_x -= 6.0;
-        true
-    }
-
-    fn comparison_inline_content(&self, id: BoxId) -> bool {
-        self.tree.get(id).children.iter().all(|&child| {
-            let kind = &self.tree.get(child).kind;
-            !matches!(
-                kind,
-                BoxKind::Replaced(_) | BoxKind::Footnote | BoxKind::Table
-            ) && !kind.is_block_level()
-                && self.comparison_inline_content(child)
-        })
-    }
-
     pub(super) fn layout_vertical_heading(&mut self, b: &LayoutBox, level: u8, top_indent_pt: f32) {
         self.current.island_x = None;
         let plain_title = collect_plain_text(self.tree, b.id).trim().to_owned();
@@ -416,10 +288,12 @@ impl Paginator<'_> {
             0.0,
             self.fonts,
         );
-        let needed_w: f32 = lines.iter().map(|l| l.line_pitch_pt).sum();
+        let needed_w: f32 = lines
+            .iter()
+            .map(|l| self.current.grid_pitch(l.line_pitch_pt))
+            .sum();
         if self.current.has_content && needed_w + 12.0 > self.current.remaining_block_w() {
-            let pn = self.current.page_name.clone();
-            self.start_new_page(pn, false);
+            self.advance_vertical_column();
         }
         self.update_anchor(b);
 
@@ -428,7 +302,7 @@ impl Paginator<'_> {
             level,
             title: display_title,
             page_index: self.current.page_number - 1,
-            y_pt: self.current.content_y() + top_indent_pt,
+            y_pt: self.current.vertical_top() + top_indent_pt,
             html_id: b.html_id.clone(),
         });
 
@@ -515,12 +389,20 @@ impl Paginator<'_> {
             },
             self.fonts,
         );
-        if lines.is_empty() {
+        let Some(first) = lines.first() else {
             return;
+        };
+        if self.current.has_content
+            && self.current.grid_pitch(first.line_pitch_pt)
+                > self.current.remaining_block_w() + 0.001
+        {
+            self.advance_vertical_column();
         }
         self.update_anchor(b);
         self.emit_vertical_lines_paginated(&lines, &tag, eff_top_indent);
-        self.current.cursor_x -= 6.0;
+        if self.current.grid.lines.is_none() {
+            self.current.cursor_x -= 6.0;
+        }
     }
 
     fn collect_vertical_items(
@@ -742,9 +624,16 @@ impl Paginator<'_> {
         top_indent_pt: f32,
     ) {
         for line in lines {
-            if line.line_pitch_pt > self.current.remaining_block_w() && self.current.has_content {
-                let pn = self.current.page_name.clone();
-                self.start_new_page(pn, false);
+            let pitch = if matches!(
+                tag,
+                SemanticTag::TableHeaderCell | SemanticTag::TableDataCell
+            ) {
+                line.line_pitch_pt
+            } else {
+                self.current.grid_pitch(line.line_pitch_pt)
+            };
+            if pitch > self.current.remaining_block_w() + 0.001 && self.current.has_content {
+                self.advance_vertical_column();
             }
             if !line.footnote_calls.is_empty() {
                 let notes: Vec<PreparedFootnote> = line
@@ -767,8 +656,8 @@ impl Paginator<'_> {
                     }
                 }
             }
-            let col_center_x = self.current.cursor_x - line.line_pitch_pt * 0.5;
-            let top_y = self.current.content_y() + top_indent_pt;
+            let col_center_x = self.current.cursor_x - pitch * 0.5;
+            let top_y = self.current.vertical_top() + top_indent_pt;
             for run in &line.runs {
                 let rx = col_center_x + run.cross_offset_pt;
                 let ry = top_y + run.inline_offset_pt;
@@ -837,7 +726,7 @@ impl Paginator<'_> {
                     }
                 }
             }
-            self.current.cursor_x -= line.line_pitch_pt;
+            self.current.cursor_x -= pitch;
             self.current.has_content = true;
         }
     }
@@ -848,21 +737,20 @@ impl Paginator<'_> {
         }
         let band_w = (self.current.content_w() * 0.62).clamp(160.0, self.current.content_w());
         if band_w > self.current.remaining_block_w() && self.current.has_content {
-            let pn = self.current.page_name.clone();
-            self.start_new_page(pn, false);
+            self.advance_vertical_column();
         }
         let band_x = (self.current.cursor_x - band_w).max(self.current.content_x());
         self.current.cursor_x = band_x - 8.0;
         self.current.island_x = Some(band_x);
         self.current.island_w = band_w;
-        self.current.island_y = self.current.content_y();
+        self.current.island_y = self.current.vertical_top();
         (band_x, band_w)
     }
 
     pub(super) fn layout_horizontal_island(&mut self, b: &LayoutBox) {
         let (band_x, band_w) = self.ensure_horizontal_island_band();
         let mut cur_y = self.current.island_y;
-        let max_y = self.current.content_y() + self.current.vertical_inline_h();
+        let max_y = self.current.vertical_top() + self.current.vertical_inline_h();
 
         let tag = b.tag.as_deref().unwrap_or("");
         if matches!(b.kind, BoxKind::Table) {
@@ -899,7 +787,7 @@ impl Paginator<'_> {
             let body_sec = self.measure_table_section(body_rows.len(), raw_body, &col_widths, pad);
             let est_h: f32 =
                 hdr_sec.row_heights.iter().sum::<f32>() + body_sec.row_heights.iter().sum::<f32>();
-            if cur_y + est_h > max_y && cur_y > self.current.content_y() + 1.0 {
+            if cur_y + est_h > max_y && cur_y > self.current.vertical_top() + 1.0 {
                 self.current.island_x = None;
                 let (nbx, _nbw) = self.ensure_horizontal_island_band();
                 cur_y = self.current.island_y;

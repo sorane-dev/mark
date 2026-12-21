@@ -320,11 +320,19 @@ fn apply_matched_decls(
     let wm = style.writing_mode;
     let fs = style.font_size_pt;
 
+    // Physical and logical margins can target the same edge. Apply these in
+    // cascade order so the UA paragraph block gap cannot override margin: 0.
+    let is_margin = |name: &str| name == "margin" || name.starts_with("margin-");
+    for m in matched.iter().filter(|m| is_margin(&m.decl.name)) {
+        let val = resolve_vars(&m.decl.value, &style.custom_properties);
+        apply_property(&mut style, &m.decl.name, &val, wm, fs, root_font_size_pt);
+    }
+
     // Pass 2: apply all remaining declarations in deterministic BTreeMap key order,
     // except apply shorthands before longhands by checking shorthands first.
     let mut deferred_longhands: Vec<(&str, &str)> = Vec::new();
     for (&name, &raw_val) in &winners {
-        if matches!(name, "font-size" | "writing-mode") {
+        if is_margin(name) || matches!(name, "font-size" | "writing-mode") {
             continue;
         }
         if is_shorthand(name) {

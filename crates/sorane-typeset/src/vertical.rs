@@ -329,24 +329,45 @@ pub fn layout_vertical_items_with_options(
             continue;
         }
 
-        // Hanging punctuation (ぶら下がり組) at the bottom edge of a vertical column.
+        // Use the trailing half-em of a fullwidth mark before resorting
+        // to hanging or push-out. Never strand a following closing mark.
+        let over = cursor_y + pair_adj + eff_atom_adv - max_h;
+        let trim = line_break == LineBreak::Strict
+            && hanging != HangingPunctuation::ForceEnd
+            && matches!(atom.kind, VAtomKind::Upright { .. })
+            && matches!(
+                classify_jlreq(atom.first_char),
+                JlreqCharClass::CommaPeriod | JlreqCharClass::ClosingBracket
+            )
+            && over <= atom.font_size_pt * 0.5;
+        let hang = is_hanging_punctuation_end(atom.first_char, hanging)
+            && over <= atom.font_size_pt * 1.05;
         if atom.is_single_char
-            && is_hanging_punctuation_end(atom.first_char, hanging)
+            && (trim || hang)
             && !atoms
                 .peek()
                 .is_some_and(|next| is_kinsoku_no_start(next.first_char, line_break))
-            && cursor_y + pair_adj + eff_atom_adv <= max_h + atom.font_size_pt * 1.05
         {
             cur.push(atom);
             let line_indent = if lines.is_empty() { indent } else { 0.0 };
-            lines.push(finish_vertical_line(
-                &cur,
-                line_break,
-                line_height_mult,
-                line_indent,
-                None,
-                fonts,
-            ));
+            let mut line =
+                finish_vertical_line(&cur, line_break, line_height_mult, line_indent, None, fonts);
+            if trim
+                && let Some(run) = line
+                    .runs
+                    .iter_mut()
+                    .rev()
+                    .find(|r| r.cross_offset_pt.abs() < 0.01)
+                && let Some(glyph) = run.glyphs.last_mut()
+            {
+                let excess = (line.inline_size_pt - max_h)
+                    .max(0.)
+                    .min((-glyph.y_advance_pt - run.font_size_pt * 0.5).max(0.));
+                glyph.y_advance_pt += excess;
+                run.advance_pt -= excess;
+                line.inline_size_pt -= excess;
+            }
+            lines.push(line);
             cur.clear();
             cursor_y = 0.0;
             continue;
@@ -454,7 +475,7 @@ fn atom_pair_adjustment_pt(prev: &VAtom, next: &VAtom) -> f32 {
     if (is_ideographic_end(prev) && is_nonspace_latin_atom(next))
         || (is_nonspace_latin_atom(prev) && is_ideographic_start(next))
     {
-        return 0.20 * base_fs;
+        return 0.25 * base_fs;
     }
     0.0
 }

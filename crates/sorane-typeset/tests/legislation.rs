@@ -219,6 +219,21 @@ fn vertical_comparison_pairs_and_continues_without_losing_text() {
     let long = sample.replace("六時", &"甲".repeat(1100));
     let tree = render(&long);
     assert!(tree.pages.len() > 1);
+    for page in &tree.pages {
+        if page
+            .items
+            .iter()
+            .any(|i| i.tag == SemanticTag::TableDataCell)
+        {
+            assert_eq!(
+                page.items
+                    .iter()
+                    .filter(|i| i.tag == SemanticTag::TableHeaderCell)
+                    .count(),
+                2
+            );
+        }
+    }
     let text: String = tree
         .pages
         .iter()
@@ -231,4 +246,204 @@ fn vertical_comparison_pairs_and_continues_without_losing_text() {
     assert_eq!(text.matches('甲').count(), 1100);
     assert_eq!(text.matches("五時").count(), 1);
     assert_eq!(text.matches("〔新設〕").count(), 1);
+}
+
+#[test]
+fn strict_spacing_fits_before_wrapping() {
+    let fonts = fonts();
+    let layout = |s: &str, width| {
+        layout_inline_spans_with_break(
+            &[InlineSpan::plain(
+                s.into(),
+                12.,
+                false,
+                false,
+                ColorRgba::BLACK,
+            )],
+            width,
+            InlineLayoutOptions::default(),
+            LineBreak::Strict,
+            &fonts,
+        )
+    };
+    let mixed = layout("和A文", 100.);
+    let plain = layout("A", 100.);
+    let base = 24. + plain[0].inline_size_pt;
+    assert!((mixed[0].inline_size_pt - base - 6.).abs() < 0.01);
+    let narrow = layout("和A文", base + 1.);
+    assert_eq!(narrow.len(), 1);
+    assert!((narrow[0].inline_size_pt - base - 1.).abs() < 0.01);
+    let v = layout_vertical_items_with_options(
+        &[vertical("日本。次")],
+        30.,
+        LineBreak::Strict,
+        HangingPunctuation::None,
+        1.5,
+        Default::default(),
+        &fonts,
+    );
+    assert_eq!(v[0].runs[0].text, "日本。");
+    assert_eq!(v[0].inline_size_pt, 30.);
+    assert_eq!(v[0].runs[0].glyphs.last().unwrap().y_advance_pt, -6.);
+    assert_eq!(layout("日本。", 30.)[0].inline_size_pt, 30.);
+    assert_eq!(layout("日本。", 29.).len(), 2);
+    assert_eq!(layout("「甲」「乙」", 60.).len(), 1);
+}
+
+const SOURCE: &str = include_str!("../../../examples/legislation/amendment.law.json");
+
+#[test]
+fn manuscript_checks_replacements_and_escapes_literal_text() {
+    use sorane_mark::{WritingMode::Vertical, legislation::render};
+    let bill = render(SOURCE, Some("bill"), Vertical).unwrap();
+    assert!(bill.contains("第十条第二項中「五時」を「六時」に改める。"));
+    assert!(!bill.contains("<table"));
+    let refs = render(SOURCE, Some("references"), Vertical).unwrap();
+    assert!(refs.contains("三十日") && !refs.contains("六十日"));
+    let marked = render(SOURCE, Some("comparison"), Vertical).unwrap();
+    assert!(marked.contains("<u>六十日</u>") && marked.contains("<u>三十日</u>"));
+    let escaped = render(&SOURCE.replace("資料公開法", "<script>"), None, Vertical).unwrap();
+    assert!(!escaped.contains("<script>") && escaped.contains("&lt;script&gt;"));
+    for bad in [
+        SOURCE.replace("三十日", "六十日"),
+        SOURCE.replace("午前九時", "午前五時"),
+        SOURCE.replace("五時", ""),
+        SOURCE.replace("第十条", "第九条"),
+    ] {
+        assert!(render(&bad, None, Vertical).is_err());
+    }
+}
+
+#[test]
+fn five_papers_have_distinct_pages_in_each_direction() {
+    use sorane_mark::{WritingMode, legislation::render};
+    use sorane_typeset::{
+        layout::{DrawItem, SemanticTag, paginate_document},
+        prepare_document,
+    };
+    let fonts = fonts();
+    for mode in [WritingMode::Horizontal, WritingMode::Vertical] {
+        let html = render(SOURCE, None, mode).unwrap();
+        let tree = paginate_document(&prepare_document(&html, &[]), &fonts).unwrap();
+        assert_eq!(tree.pages.len(), 5);
+        for (page, name) in
+            tree.pages
+                .iter()
+                .zip(["要綱", "法律案", "理由", "新旧対照表", "参照条文"])
+        {
+            assert!(page.items.iter().any(|it|matches!(&it.item,DrawItem::TextRun{text,..} if it.tag==SemanticTag::Heading(1) && text.contains(name))),"{mode:?} {name}");
+        }
+        let page = &tree.pages[3];
+        assert!(
+            page.items
+                .iter()
+                .any(|it| it.tag == SemanticTag::TableHeaderCell)
+        );
+        let coords = |word: &str| {
+            page.items
+                .iter()
+                .find_map(|it| match &it.item {
+                    DrawItem::TextRun {
+                        x,
+                        baseline_y,
+                        text,
+                        ..
+                    } if text.contains(word) => Some((*x, *baseline_y)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let a = coords("（公開期間）");
+        let b = coords("資料の公開期間");
+        match mode {
+            WritingMode::Vertical => assert!(a.0 > b.0),
+            WritingMode::Horizontal => assert!(a.1 < b.1),
+        }
+    }
+}
+
+#[test]
+fn vertical_grid_advances_automatically_then_restarts_on_the_next_page() {
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let html = format!(
+        r#"<style>@page{{size:240pt 360pt;margin:20pt}}
+        html{{writing-mode:vertical-rl}}
+        body{{font-size:10pt;line-height:1.4;column-count:2;column-gap:20pt;column-rule:1pt solid black;
+            --sorane-characters-per-line:8;--sorane-lines-per-column:10;}}
+        </style><p>{}</p>"#,
+        "字".repeat(168)
+    );
+    let tree = paginate_document(&prepare_document(&html, &[]), &fonts()).unwrap();
+    assert_eq!(tree.pages.len(), 2);
+    let runs = |i: usize| {
+        tree.pages[i]
+            .items
+            .iter()
+            .filter_map(|it| match &it.item {
+                DrawItem::TextRun {
+                    x,
+                    baseline_y,
+                    text,
+                    ..
+                } => Some((*x, *baseline_y, text.chars().count())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = runs(0);
+    assert_eq!(first.len(), 20);
+    assert!(first.iter().all(|v| v.2 == 8));
+    assert_eq!(first[0], (210., 20., 8));
+    assert_eq!(first[9], (30., 20., 8));
+    assert_eq!(first[10], (210., 190., 8));
+    assert_eq!(runs(1), vec![first[0]]);
+    assert!(tree.pages[0].items.iter().any(|it| matches!(
+        it.item,
+        DrawItem::Line {
+            y1: 180.,
+            y2: 180.,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn markdown_page_grid_drives_vertical_composition() {
+    use sorane_mark::{StandaloneOptions, WritingMode, render_standalone};
+    use sorane_typeset::{
+        layout::{DrawItem, paginate_document},
+        prepare_document,
+    };
+    let opts = StandaloneOptions {
+        writing_mode: WritingMode::Vertical,
+        columns: Some(2),
+        column_separator: true,
+        print_styles: true,
+        include_title_page: false,
+        ..Default::default()
+    };
+    let source = format!(
+        "---\npage_grid:\n  chars_per_line: 8\n  lines_per_page: 10\n---\n\n{}",
+        "文".repeat(128)
+    );
+    let html = render_standalone(&source, &Default::default(), None, &opts).unwrap();
+    assert!(html.contains("--sorane-characters-per-line: 8;"));
+    let doc = prepare_document(&html, &[]);
+    let tree = paginate_document(&doc, &fonts()).unwrap();
+    assert_eq!(tree.pages.len(), 1);
+    let body: Vec<_> = tree.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match &it.item {
+            DrawItem::TextRun {
+                baseline_y, text, ..
+            } if text.contains('文') => Some((*baseline_y, text.chars().count())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(body.len(), 16, "{body:?}");
+    assert!(body[10].0 > body[9].0 + 200.);
 }
