@@ -129,6 +129,25 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         ),
     ),
     fence_entry!(
+        canonical: "stix",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "STIX 2.1 bundle preview for indicators, observations, sightings, and report references.",
+            &[
+                ("report=", "Show objects related to a report ID"),
+                ("layout=table", "Render object tables"),
+                ("layout=tree", "Render collapsible objects"),
+                ("layout=source", "Show original JSON"),
+                ("source=full", "Include collapsible original JSON"),
+            ]
+        ),
+    ),
+    fence_entry!(
         canonical: "spdx",
         aliases: &[],
         dispatch: P_SPEC,

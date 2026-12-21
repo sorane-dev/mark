@@ -39,6 +39,7 @@ mod fence_blocks;
 #[cfg(any(feature = "grammars", feature = "plantuml"))]
 mod grammar;
 mod highlight;
+mod incident;
 mod inline;
 mod ir;
 mod json_ld_embed;

@@ -245,6 +245,24 @@ pub(crate) fn render_tree(
     overview: &[(&str, &str)],
     sections: &[Section],
 ) -> String {
+    render_tree_mode(config, overview, sections, true)
+}
+
+#[cfg(feature = "specifications")]
+pub(crate) fn render_print_tree(
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+) -> String {
+    render_tree_mode(config, overview, sections, false)
+}
+
+fn render_tree_mode(
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+    interactive: bool,
+) -> String {
     let mut html = preview_open(config);
     let mut overview_html = String::new();
     for (label, value) in overview {
@@ -260,12 +278,12 @@ pub(crate) fn render_tree(
     }
     let show_section = sections.len() == 1;
     for section in sections {
-        append_section(&mut html, config.prefix, section, show_section);
+        append_section(&mut html, config.prefix, section, show_section, interactive);
     }
     if sections.is_empty() {
         html.push_str("<p>No entries in this view.</p>\n");
     }
-    if config.include_source {
+    if interactive && config.include_source {
         append_source_disclosure(&mut html, config);
     }
     html.push_str("</figure>\n");
@@ -325,22 +343,48 @@ fn append_source_pre(html: &mut String, source: &str, lang: &str) {
     .unwrap();
 }
 
-fn append_section(html: &mut String, prefix: &str, section: &Section, show_section: bool) {
+fn append_section(
+    html: &mut String,
+    prefix: &str,
+    section: &Section,
+    show_section: bool,
+    interactive: bool,
+) {
     let open = if show_section { " open" } else { "" };
     let count = section.entries.len();
     let section_id_attr = section
         .id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| interactive && !s.is_empty())
         .map_or_else(String::new, |id| format!(" id=\"{}\"", escape(id)));
+    let (container, heading) = if interactive {
+        ("details", "summary")
+    } else {
+        ("section", "div")
+    };
+    let open = if interactive { open } else { "" };
+    let section_heading_class = if interactive {
+        String::new()
+    } else {
+        format!(" class=\"{prefix}-section-title\"")
+    };
+    let entry_heading_class = if interactive {
+        String::new()
+    } else {
+        format!(" class=\"{prefix}-entry-title\"")
+    };
     writeln!(
         html,
-        "<details class=\"{prefix}-section\"{section_id_attr}{open}><summary>{} <span class=\"{prefix}-count\">({count})</span></summary>",
+        "<{container} class=\"{prefix}-section\"{section_id_attr}{open}><{heading}{section_heading_class}>{} <span class=\"{prefix}-count\">({count})</span></{heading}>",
         escape(&section.title)
     )
     .unwrap();
-    let open_entry = if count == 1 { " open" } else { "" };
+    let open_entry = if interactive && count == 1 {
+        " open"
+    } else {
+        ""
+    };
     let field_labels = section.columns.get(1..).unwrap_or_default();
     for (idx, entry) in section.entries.iter().enumerate() {
         let entry_id_attr = section
@@ -348,7 +392,7 @@ fn append_section(html: &mut String, prefix: &str, section: &Section, show_secti
             .get(idx)
             .and_then(|opt| opt.as_deref())
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| interactive && !s.is_empty())
             .map_or_else(String::new, |id| format!(" id=\"{}\"", escape(id)));
         let mut fields_html = String::new();
         for (label, cell) in field_labels.iter().zip(&entry.cells) {
@@ -361,23 +405,22 @@ fn append_section(html: &mut String, prefix: &str, section: &Section, show_secti
                 }
             }
         }
-        if fields_html.is_empty() {
-            writeln!(
-                html,
-                "<details class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><summary>{}</summary></details>",
-                escape(&entry.name)
-            )
-            .unwrap();
+        let (entry_tag, entry_heading) = if interactive {
+            ("details", "summary")
         } else {
-            writeln!(
-                html,
-                "<details class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><summary>{}</summary><dl class=\"{prefix}-fields\">{fields_html}</dl></details>",
-                escape(&entry.name)
-            )
-            .unwrap();
+            ("div", "div")
+        };
+        write!(
+            html,
+            "<{entry_tag} class=\"{prefix}-entry\"{entry_id_attr}{open_entry}><{entry_heading}{entry_heading_class}>{}</{entry_heading}>",
+            escape(&entry.name)
+        ).unwrap();
+        if !fields_html.is_empty() {
+            write!(html, "<dl class=\"{prefix}-fields\">{fields_html}</dl>").unwrap();
         }
+        writeln!(html, "</{entry_tag}>").unwrap();
     }
-    html.push_str("</details>\n");
+    writeln!(html, "</{container}>").unwrap();
 }
 
 fn field(html: &mut String, label: &str, value: &str) {

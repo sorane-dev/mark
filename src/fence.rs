@@ -462,6 +462,10 @@ fn render_checked(
         })
 }
 
+pub(crate) fn validate_default_input(source: &str, attrs: &str) -> Result<(), String> {
+    validate_input(source, attrs, InputLimit::Default)
+}
+
 fn validate_input(source: &str, attrs: &str, limit: InputLimit) -> Result<(), String> {
     let bounds = match limit {
         InputLimit::Map => Some((2 * 1024 * 1024, None, "map source exceeds 2 MiB")),

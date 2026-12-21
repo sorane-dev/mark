@@ -41,7 +41,7 @@ legacy-word-bibliography = []
 grammars = ["dep:abnf", "dep:railroad"]
 typst-preview = ["dep:typst", "dep:typst-assets", "dep:typst-layout", "dep:typst-svg"]
 plantuml = ["dep:charts-rs", "charts-rs?/plantuml", "dep:oxmaid", "dep:railroad"]
-specifications = ["dep:gherkin", "dep:sqlparser"]
+specifications = ["dep:gherkin", "dep:sqlparser", "dep:unicode-width"]
 browser-mockups = ["dep:turbo-dom-raster"]
 wasm = ["wasm-fences"]
 wasm-fences = ["dep:wasm-bindgen", "oxmaid?/js-date"]
@@ -70,6 +70,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 sqlparser = { version = "0.64", default-features = false, features = ["std"], optional = true }
+time = { version = "0.3.55", default-features = false, features = ["parsing"] }
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 toml_parser = { version = "1.1", default-features = false }
 turbo-dom-raster = { version = "0.8.10", default-features = false, optional = true }

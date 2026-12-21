@@ -36,7 +36,18 @@ const revisions = read("compatibility/revisions.md");
 const dialects = read("compatibility/dialects.md");
 const cards = read("compatibility/manual-cards.md");
 const mermaidLabels = read("compatibility/mermaid-labels.md");
+const incidentReport = [
+  "検知記録 [[event:auth-01]]。", "",
+  '```incident format=csv layout=diagram table=true lang=ja alt="検知の時系列"',
+  "datetime,message,system,id,evidence",
+  "2026-12-14T09:14:30+09:00,警報を受信,運用,auth-01,E-01",
+  "```", "",
+  "```stix preview",
+  '{"type":"bundle","objects":[{"type":"domain-name","id":"domain-name--e45d5cdf-279f-4823-8bd5-d5cbd852fc52","value":"login-check.example"}]}',
+  "```", "",
+].join("\n");
 const cases = [
+  ["Security incident timeline and STIX", incidentReport],
   ["Front matter variables", read("compatibility/variables.md")],
   ["Docusaurus and Zenn manual", dialects],
   ["Link card and standards lists", cards],
@@ -112,6 +123,12 @@ const themeArgs = [
 const nativeThemed = nativeJson(themedSource, themeArgs);
 assert.match(nativeThemed, /"id":9007199254740993/);
 const themed = await loader.renderThemedJson(themedSource, themeYaml, themeTokens, options);
+const incidentDark = readFileSync(new URL("../assets/themes/dark.yaml", import.meta.url), "utf8");
+assertDocument(
+  await loader.renderThemedJson(incidentReport, incidentDark, undefined, options),
+  nativeJson(incidentReport, ["--theme", "dark"]),
+  "Dark incident report",
+);
 assertDocument(themed, nativeThemed, "themed document with localized chart rendering");
 const styled = JSON.parse(themed);
 assert.match(styled.stylesheet.css, /--sm-link: #135b90/);
@@ -779,6 +796,21 @@ if (flags.includes("--browser")) {
     assert.equal(await specSource.locator("pre").isVisible(), true);
     assert.equal(await specSource.locator("code").textContent(), `${openapiSource}\n`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    const printSource = incidentReport.replace("stix preview", "stix preview layout=tree source=full");
+    const printRendered = await render(page, printSource, options);
+    assertDocument(printRendered, nativeJson(printSource), "Chromium STIX tree");
+    await page.evaluate((html) => { document.body.innerHTML = html; }, JSON.parse(printRendered).html);
+    const stixSection = page.locator(".sorane-stix-tree .spec-section");
+    await stixSection.locator(":scope > summary").click();
+    assert.equal(await stixSection.getAttribute("open"), null);
+    const stixPrint = page.locator(".sorane-stix-print");
+    assert.equal(await stixPrint.isVisible(), false);
+    const stixSource = page.locator(".sorane-stix-tree .spec-source");
+    await stixSource.locator("summary").click();
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await stixPrint.getByText("login-check.example", { exact: true }).isVisible(), true);
+    assert.equal(await stixSource.isVisible(), false);
+    await page.emulateMedia({ media: "screen" });
     console.log("Chromium loads only used modules, shares concurrent loads, preserves failed fences, and retries a failed module.");
   } finally {
     await browser.close();

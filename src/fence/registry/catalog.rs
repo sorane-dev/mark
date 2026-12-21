@@ -55,12 +55,28 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         "Milestone / roadmap schedule specification.",
         ATTRS_CATALOG
     ),
-    catalog_entry!(
-        "incident",
-        &["postmortem"],
-        "Incident report",
-        "Incident report timeline and impact summary.",
-        ATTRS_CATALOG
+    fence_entry!(
+        canonical: "incident",
+        aliases: &["postmortem"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("Incident timeline"),
+        catalog: Some("Incident report"),
+        lsp: lsp_doc!(
+            "Incident report table or chronological timeline from incident events.",
+            &[
+                ("format=events", "Read structured YAML/JSON events"),
+                ("format=csv", "Read CSV events"),
+                ("format=jsonl", "Read JSON Lines events"),
+                ("layout=table", "Render a chronological event table"),
+                ("layout=diagram", "Render an SVG timeline by system"),
+                ("table=true", "Include the full table after the diagram"),
+                ("system=", "Filter events by system"),
+                ("lang=ja", "Use Japanese labels"),
+                ("source=full", "Include collapsible event source"),
+            ]
+        ),
     ),
     catalog_entry!(
         "api",
