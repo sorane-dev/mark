@@ -225,7 +225,17 @@ jobs:
           cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --lib
           cargo test --locked -p sorane-gov-xml --all-features
           cargo test --locked -p sorane-gov-xml --no-default-features
-          cargo package --locked -p sorane-gov-xml --no-verify
+          mark_dep_ver=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sorane-gov-xml") | .dependencies[] | select(.name == "sorane-mark") | .req' |
+            sed 's/^\^//')
+          mark_status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'sorane-mark-ci' \
+            "https://crates.io/api/v1/crates/sorane-mark/${mark_dep_ver}" || echo "000")
+          if [[ "$mark_status" == "200" ]]; then
+            cargo package --locked -p sorane-gov-xml --no-verify
+          else
+            echo "::notice::sorane-mark ${mark_dep_ver} is not yet published on crates.io; verifying package file list only"
+            cargo package --locked -p sorane-gov-xml --list >/dev/null
+          fi
       - name: Build and verify @sorane/gov-xml Wasm package (full and compact)
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"

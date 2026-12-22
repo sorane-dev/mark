@@ -1,6 +1,6 @@
 [package]
 name = "sorane-gov-xml"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -38,7 +38,7 @@ miniz_oxide = { version = "0.8", optional = true }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sorane-mark = { version = "0.10.0", path = "../..", default-features = false, optional = true }
+sorane-mark = { version = "0.10.1", path = "../..", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.128", optional = true }

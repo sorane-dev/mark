@@ -48,8 +48,13 @@ const {
   inspectXmlWithViewsJson,
   inspectXmlWithViewsMarkdown,
   inspectXmlWithViewsHtml,
+  listFormatsJson,
+  validateViewJson,
+  matchViewsJson,
   renderXmlWithXslJson,
+  renderXmlWithXslWithViewsJson,
   renderPackageJson,
+  renderPackageWithViewsJson,
 } = await import(pathToFileURL(loaderPath).href);
 
 const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -183,6 +188,43 @@ const viewedHtml = await inspectXmlWithViewsHtml(viewXml, viewDef, { variant });
 assert.ok(viewedMd.includes("基本給付"), `${variant} custom view markdown missing code_map`);
 assert.ok(viewedHtml.includes("50,000円"), `${variant} custom view html missing jpy`);
 
+// Format listing, view validation, and multi-match inspection
+const builtinFormats = JSON.parse(await listFormatsJson({ variant }));
+for (const expectedId of ["egov-law", "fhir-document", "iso20022", "tax-deduction-cert"]) {
+  assert.ok(
+    builtinFormats.some((entry) => entry.id === expectedId),
+    `${variant} listFormatsJson missing built-in id '${expectedId}'`,
+  );
+}
+const customFormats = JSON.parse(await listFormatsJson({ variant, views: [viewDef] }));
+assert.ok(
+  customFormats.some((entry) => entry.id === "example-benefit"),
+  `${variant} listFormatsJson missing custom view id 'example-benefit'`,
+);
+
+const validation = JSON.parse(await validateViewJson(viewDef, { variant }));
+assert.equal(validation.valid, true);
+assert.equal(validation.count, 1);
+assert.deepEqual(validation.ids, ["example-benefit"]);
+await assert.rejects(() => validateViewJson({ version: 99, title: "" }, { variant }));
+
+const noMatch = JSON.parse(await matchViewsJson("<Unrelated/>", [viewDef], { variant }));
+assert.equal(noMatch.status, "none");
+
+const uniqueMatch = JSON.parse(await matchViewsJson(viewXml, [viewDef], { variant }));
+assert.equal(uniqueMatch.status, "unique");
+assert.equal(uniqueMatch.id, "example-benefit");
+assert.equal(uniqueMatch.document?.fields?.[0]?.path, "受給者");
+assert.equal(
+  uniqueMatch.document?.fields?.[0]?.source_path,
+  "/{urn:example:benefit}BenefitNotice[1]/{urn:example:benefit}Recipient[1]",
+);
+
+const viewDefAlt = { ...viewDef, id: "example-benefit-alt", title: "別定義" };
+const multiMatch = JSON.parse(await matchViewsJson(viewXml, [viewDef, viewDefAlt], { variant }));
+assert.equal(multiMatch.status, "multiple");
+assert.deepEqual(multiMatch.ids, ["example-benefit", "example-benefit-alt"]);
+
 // Verify loader.mjs and loader.d.mts export identical function names
 const loaderMjsSrc = readFileSync(loaderPath, "utf8");
 const loaderDtsSrc = readFileSync(resolve(buildDir, "loader.d.mts"), "utf8");
@@ -203,6 +245,11 @@ try {
   await writeFile(xslFile, sampleXsl, "utf8");
 
   if (nativeBinary) {
+    assert.deepEqual(
+      builtinFormats,
+      JSON.parse(runNative(["list-formats", "--json"])),
+      `${variant} list-formats JSON parity mismatch`,
+    );
     assert.deepEqual(
       JSON.parse(xmlJson),
       JSON.parse(runNative(["inspect", xmlFile, "--json"])),
@@ -231,10 +278,18 @@ try {
       /"full" variant/,
     );
     await assert.rejects(
+      () => renderXmlWithXslWithViewsJson(sampleXml, sampleXsl, viewDef, { variant }),
+      /"full" variant/,
+    );
+    await assert.rejects(
       () => renderPackageJson(new Uint8Array([1, 2, 3]), { variant }),
       /"full" variant/,
     );
-    console.log("[compact] inspection parity and full-variant guards OK");
+    await assert.rejects(
+      () => renderPackageWithViewsJson(new Uint8Array([1, 2, 3]), viewDef, { variant }),
+      /"full" variant/,
+    );
+    console.log("[compact] inspection, formats, views, and full-variant guards OK");
   } else {
     const rendered = JSON.parse(await renderXmlWithXslJson(sampleXml, sampleXsl, { variant }));
     assert.equal(rendered.rendered_via_xslt, true);
@@ -249,6 +304,22 @@ try {
       assert.equal(rendered.html, nativeHtml, "full XSLT rendered HTML parity mismatch");
     }
 
+    const viewXsl = `<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="html"/>
+  <xsl:template match="/">
+    <html><body><p>XSL出力OK</p><script>alert(1)</script></body></html>
+  </xsl:template>
+</xsl:stylesheet>`;
+    const renderedWithView = JSON.parse(
+      await renderXmlWithXslWithViewsJson(viewXml, viewXsl, viewDef, { variant }),
+    );
+    assert.equal(renderedWithView.doc_kind, "custom-xml-view");
+    assert.equal(renderedWithView.title, "給付金通知書");
+    assert.equal(renderedWithView.rendered_via_xslt, true);
+    assert.ok(renderedWithView.html.includes("XSL出力OK"));
+    assert.ok(!renderedWithView.html.includes("<script"));
+
     const zipBytes = buildStoredZip([
       { name: "notice.xml", body: sampleXml },
       { name: "notice.xsl", body: sampleXsl },
@@ -257,7 +328,15 @@ try {
     assert.equal(pkg.documents.length, 1);
     assert.equal(pkg.documents[0].rendered_via_xslt, true);
     assert.ok(pkg.documents[0].html.includes("125,000円"));
-    console.log("[full] inspection, XSLT, and ZIP package parity OK");
+
+    const viewZipBytes = buildStoredZip([{ name: "benefit.xml", body: viewXml }]);
+    const viewPkg = JSON.parse(await renderPackageWithViewsJson(viewZipBytes, viewDef, { variant }));
+    assert.equal(viewPkg.documents.length, 1);
+    assert.equal(viewPkg.documents[0].doc_kind, "custom-xml-view");
+    assert.equal(viewPkg.documents[0].title, "給付金通知書");
+    assert.ok(viewPkg.documents[0].html.includes("50,000円"));
+    assert.ok(viewPkg.documents[0].html.includes("基本給付"));
+    console.log("[full] inspection, formats, views, XSLT, and ZIP package parity OK");
   }
 } finally {
   await rm(tmpDir, { recursive: true, force: true });

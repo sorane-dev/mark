@@ -127,6 +127,34 @@ export async function inspectXmlWithViewsHtml(input, views, options = {}) {
 }
 
 /**
+ * List registered format handlers (optionally including custom JSON view definitions)
+ * as a JSON array matching `sorane-gov-xml list-formats --json`.
+ */
+export async function listFormatsJson(options = {}) {
+  const mod = await initGovXml(options);
+  const viewsJson = options.views !== undefined ? serializeViews(options.views) : undefined;
+  return mod.list_formats_json(viewsJson);
+}
+
+/**
+ * Validate one or more declarative JSON view definitions (object, array, or JSON string)
+ * and return `{ valid: true, count, ids }` as JSON.
+ */
+export async function validateViewJson(views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.validate_view_json(serializeViews(views));
+}
+
+/**
+ * Match raw XML bytes against declarative JSON view definitions, returning a discriminated
+ * JSON object with `status` set to `"none"`, `"unique"`, or `"multiple"`.
+ */
+export async function matchViewsJson(input, views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.match_views_json(toBytes(input), serializeViews(views));
+}
+
+/**
  * Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
  * Requires the `"full"` variant.
  */
@@ -142,6 +170,25 @@ export async function renderXmlWithXslJson(xmlInput, xslInput, options = {}) {
 }
 
 /**
+ * Transform a single XML document using an explicit XSL stylesheet and custom JSON view
+ * definitions, returning a JSON summary. Requires the `"full"` variant.
+ */
+export async function renderXmlWithXslWithViewsJson(xmlInput, xslInput, views, options = {}) {
+  const variant = resolveVariant(options.variant);
+  const mod = await initGovXml({ ...options, variant });
+  if (typeof mod.render_xml_with_xsl_with_views_json !== "function") {
+    throw new Error(
+      `renderXmlWithXslWithViewsJson requires the @sorane/gov-xml "full" variant (loaded "${variant}")`,
+    );
+  }
+  return mod.render_xml_with_xsl_with_views_json(
+    toBytes(xmlInput),
+    toBytes(xslInput),
+    serializeViews(views),
+  );
+}
+
+/**
  * Transform and sanitize an official document ZIP package and return a JSON summary object.
  * Requires the `"full"` variant.
  */
@@ -154,4 +201,19 @@ export async function renderPackageJson(zipBytes, options = {}) {
     );
   }
   return mod.render_package_json(toBytes(zipBytes));
+}
+
+/**
+ * Transform and sanitize an official document ZIP package using custom JSON view definitions
+ * and return a JSON summary object. Requires the `"full"` variant.
+ */
+export async function renderPackageWithViewsJson(zipBytes, views, options = {}) {
+  const variant = resolveVariant(options.variant);
+  const mod = await initGovXml({ ...options, variant });
+  if (typeof mod.render_package_with_views_json !== "function") {
+    throw new Error(
+      `renderPackageWithViewsJson requires the @sorane/gov-xml "full" variant (loaded "${variant}")`,
+    );
+  }
+  return mod.render_package_with_views_json(toBytes(zipBytes), serializeViews(views));
 }
