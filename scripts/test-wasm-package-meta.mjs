@@ -253,8 +253,16 @@ for (const fn of [
   "inspectXmlMarkdown",
   "inspectXmlHtml",
   "inspectXmlSvg",
+  "inspectXmlWithViewsJson",
+  "inspectXmlWithViewsMarkdown",
+  "inspectXmlWithViewsHtml",
+  "listFormatsJson",
+  "validateViewJson",
+  "matchViewsJson",
   "renderXmlWithXslJson",
+  "renderXmlWithXslWithViewsJson",
   "renderPackageJson",
+  "renderPackageWithViewsJson",
 ]) {
   assert.ok(
     govXmlLoaderSource.includes(`export async function ${fn}(`),

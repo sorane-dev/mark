@@ -6,8 +6,8 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML read
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | `inspectXml*`, `inspectXmlWithViews*`, `renderXmlWithXslJson`, `renderPackageJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
-| `compact` | `inspectXml*`, `inspectXmlWithViews*` | XML inspection (incl. custom `xml_view` v1/v2 JSON views) only (smaller bundle without XSLT or ZIP) |
+| `full` (default) | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
+| `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
 
 ## Usage
 
@@ -20,11 +20,16 @@ import {
   inspectXmlWithViewsJson,
   inspectXmlWithViewsMarkdown,
   inspectXmlWithViewsHtml,
+  listFormatsJson,
+  validateViewJson,
+  matchViewsJson,
   renderXmlWithXslJson,
+  renderXmlWithXslWithViewsJson,
   renderPackageJson,
+  renderPackageWithViewsJson,
 } from "@sorane/gov-xml";
 
-// Inspect an e-Gov / e-Tax / MynaPortal / JP PINT / JMA / JPO / CALS / MOJ XML document
+// Inspect an e-Gov / e-Tax / MynaPortal / JP PINT / JMA / JPO / CALS / MOJ / Law / FHIR / ISO 20022 XML document
 const summaryJson = await inspectXmlJson(xmlBytes);
 const markdown = await inspectXmlMarkdown(xmlBytes);
 const html = await inspectXmlHtml(xmlBytes);
@@ -35,11 +40,16 @@ const customJson = await inspectXmlWithViewsJson(xmlBytes, viewDef);
 const customMd = await inspectXmlWithViewsMarkdown(xmlBytes, [viewDef]);
 const customHtml = await inspectXmlWithViewsHtml(xmlBytes, viewDef);
 
-// Transform XML with an explicit XSL stylesheet (full variant)
-const renderedJson = await renderXmlWithXslJson(xmlBytes, xslBytes);
+// List registered formats, validate view definitions, and detect multi-match conflicts
+const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));
+const validation = JSON.parse(await validateViewJson(viewDef));
+const matchOutcome = JSON.parse(await matchViewsJson(xmlBytes, [viewDef]));
 
-// Render an official document ZIP package (full variant)
+// Transform XML or ZIP packages with XSL and optional custom views (full variant)
+const renderedJson = await renderXmlWithXslJson(xmlBytes, xslBytes);
+const renderedWithView = await renderXmlWithXslWithViewsJson(xmlBytes, xslBytes, [viewDef]);
 const packageJson = await renderPackageJson(zipBytes);
+const packageWithView = await renderPackageWithViewsJson(zipBytes, [viewDef]);
 
 // Use the smaller inspection-only bundle
 const compactJson = await inspectXmlJson(xmlBytes, { variant: "compact" });

@@ -57,7 +57,8 @@ Supported fence attributes: `layout=table|svg|markdown|form|source`, `xsl=<rel_p
 
 All built-in readers, custom Rust [`XmlFormatHandler`](https://github.com/sorane-dev/mark/blob/main/crates/sorane-gov-xml/src/registry.rs) implementations, and declarative JSON views (`version: 1` or `2`) share a single priority-ordered `FormatRegistry`.
 
-- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`. Schema: [`schemas/xml-view.schema.json`](https://github.com/sorane-dev/mark/blob/main/schemas/xml-view.schema.json).
+- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`. View-extracted `FieldEntry` items retain display labels in `path` and populate canonical namespace/sibling-indexed `source_path` values (`canonical_element_path`). Use `XmlViewMatch` / `match_xml_views*` / `FormatRegistry::match_views*` to distinguish 0, 1, or multiple matching definitions. Schema: [`schemas/xml-view.schema.json`](https://github.com/sorane-dev/mark/blob/main/schemas/xml-view.schema.json).
+- **Public sniffing, bounded parsing & config-aware caching**: `looks_like_xml`, `sniff_head`, `XmlParseOptions`, `DoctypePolicy` (`StripExternal` / `RejectAll`, both keeping `allow_dtd = false`), `parse_xml_with_options`, and `PreparedXml::{from_bytes_with_options, parse_with_options}` are exposed at crate root (compatible with `default-features = false`). `FormatRegistry::config_fingerprint` integrates with `sorane_mark::FenceRenderer::cache_key` so `GovXmlFenceRenderer` never serves stale cached HTML when views change.
 - **Single-pass `PreparedXml` / `ParsedXml` & registry-aware ZIP packages**: built-in handlers reuse a single parsed DOM; `render_xml_with_xsl_with_registry` and `render_official_package_with_registry` route package XML entries through your `FormatRegistry`.
 - **Smart `generic` fallback**: automatically infers titles, key metadata, compact/era dates, and repeating sibling tables for unknown well-formed XMLs.
 
@@ -95,14 +96,24 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 import {
   inspectXmlJson,
   inspectXmlWithViewsJson,
+  listFormatsJson,
+  validateViewJson,
+  matchViewsJson,
   renderXmlWithXslJson,
+  renderXmlWithXslWithViewsJson,
   renderPackageJson,
+  renderPackageWithViewsJson,
 } from "@sorane/gov-xml";
 
 const summary = JSON.parse(await inspectXmlJson(xmlBytes));
 const custom = JSON.parse(await inspectXmlWithViewsJson(xmlBytes, viewDef));
+const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));
+const valid = JSON.parse(await validateViewJson(viewDef));
+const match = JSON.parse(await matchViewsJson(xmlBytes, [viewDef]));
 const rendered = JSON.parse(await renderXmlWithXslJson(xmlBytes, xslBytes));
+const renderedWithView = JSON.parse(await renderXmlWithXslWithViewsJson(xmlBytes, xslBytes, [viewDef]));
 const pkg = JSON.parse(await renderPackageJson(zipBytes));
+const pkgWithView = JSON.parse(await renderPackageWithViewsJson(zipBytes, [viewDef]));
 ```
 
 ## License

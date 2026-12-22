@@ -56,13 +56,45 @@ export function inspectXmlWithViewsHtml(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export interface ListFormatsOptions extends InitGovXmlOptions {
+  views?: GovXmlViewsInput;
+}
+
+export function listFormatsJson(
+  options?: ListFormatsOptions,
+): Promise<string>;
+
+export function validateViewJson(
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
+export function matchViewsJson(
+  input: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function renderXmlWithXslJson(
   xmlInput: GovXmlInput,
   xslInput: GovXmlInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export function renderXmlWithXslWithViewsJson(
+  xmlInput: GovXmlInput,
+  xslInput: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function renderPackageJson(
   zipBytes: GovXmlInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
+export function renderPackageWithViewsJson(
+  zipBytes: GovXmlInput,
+  views: GovXmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
