@@ -14,9 +14,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, extract_stylesheet_href,
-        format_jp_date_node, format_yen_if_integer, inspect_signature_summaries, looks_like_xml,
-        parse_xml_stripped, sniff_head, strip_external_doctype,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, format_jp_date_node, format_yen_if_integer,
+        looks_like_xml, sniff_head,
     },
 };
 
@@ -201,16 +200,21 @@ fn detect_form_code<'a>(doc: &'a roxmltree::Document<'a>) -> Option<&'static str
 
 /// Inspect an NTA electronic tax deduction certificate XML into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let stylesheet_href = extract_stylesheet_href(&text);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed NTA electronic tax deduction certificate XML.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let doc = &parsed.doc;
+    let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
+    let root = parsed.root();
     let ns = root
         .default_namespace()
         .or_else(|| root.tag_name().namespace());
 
-    let form_code = detect_form_code(&doc);
+    let form_code = detect_form_code(doc);
     let title = match form_code.and_then(lookup_form_label) {
         Some(label) => {
             if let Some(code) = form_code {
@@ -222,7 +226,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
         None => format!("電子的控除証明書 ({})", root.tag_name().name()),
     };
 
-    let signatures = inspect_signature_summaries(&doc);
+    let signatures = parsed.signatures();
 
     let mut fields = Vec::new();
     for child in root.children().filter(Node::is_element) {

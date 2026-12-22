@@ -6,9 +6,7 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_XML_NODES, collect_text, decode_xml_bytes, first_descendant_text,
-        inspect_signature_summaries, looks_like_xml, parse_xml_stripped, sniff_head,
-        strip_external_doctype,
+        ParsedXml, PreparedXml, collect_text, first_descendant_text, looks_like_xml, sniff_head,
     },
 };
 
@@ -28,11 +26,15 @@ pub fn is_jpo_xml(data: &[u8]) -> bool {
 
 /// Inspect a JPO / WIPO ST.96 or ST.36 XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
-    let signatures = inspect_signature_summaries(&doc);
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed JPO / WIPO ST.96 or ST.36 XML document.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
+    let signatures = parsed.signatures();
 
     let title = first_descendant_text(root, &["InventionTitle", "invention-title"])
         .unwrap_or_else(|| "特許・実用新案 XML 文書".into());

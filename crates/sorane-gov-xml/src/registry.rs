@@ -101,7 +101,7 @@ impl FormatRegistry {
             priority: 100,
             fences: &["eltax"],
             match_fn: formats::etax::is_eltax_xml,
-            inspect_fn: formats::etax::inspect,
+            inspect_fn: formats::etax::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "tax-deduction-cert",
@@ -110,7 +110,7 @@ impl FormatRegistry {
             priority: 110,
             fences: &["tax-deduction", "kojo-xml"],
             match_fn: formats::deduction_cert::is_deduction_cert_xml,
-            inspect_fn: formats::deduction_cert::inspect,
+            inspect_fn: formats::deduction_cert::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "etax",
@@ -119,7 +119,7 @@ impl FormatRegistry {
             priority: 120,
             fences: &["etax"],
             match_fn: formats::etax::is_etax_xml,
-            inspect_fn: formats::etax::inspect,
+            inspect_fn: formats::etax::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "jp-pint-invoice",
@@ -128,7 +128,7 @@ impl FormatRegistry {
             priority: 200,
             fences: &["jp-pint"],
             match_fn: formats::jp_pint::is_jp_pint_xml,
-            inspect_fn: formats::jp_pint::inspect,
+            inspect_fn: formats::jp_pint::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "myna-health-check",
@@ -137,7 +137,7 @@ impl FormatRegistry {
             priority: 210,
             fences: &["myna-xml"],
             match_fn: formats::myna::is_health_check_xml,
-            inspect_fn: formats::myna::inspect,
+            inspect_fn: formats::myna::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "myna-medical-expense",
@@ -146,7 +146,7 @@ impl FormatRegistry {
             priority: 220,
             fences: &["myna-xml"],
             match_fn: formats::myna::is_medical_expense_xml,
-            inspect_fn: formats::myna::inspect,
+            inspect_fn: formats::myna::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "jma-disaster",
@@ -155,7 +155,7 @@ impl FormatRegistry {
             priority: 230,
             fences: &["jma-xml"],
             match_fn: formats::jma::is_jma_xml,
-            inspect_fn: formats::jma::inspect,
+            inspect_fn: formats::jma::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "l-alert-commons",
@@ -164,7 +164,7 @@ impl FormatRegistry {
             priority: 240,
             fences: &["l-alert"],
             match_fn: formats::jma::is_l_alert_xml,
-            inspect_fn: formats::jma::inspect,
+            inspect_fn: formats::jma::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "jpo-patent",
@@ -173,7 +173,7 @@ impl FormatRegistry {
             priority: 250,
             fences: &["jpo-xml"],
             match_fn: formats::jpo::is_jpo_xml,
-            inspect_fn: formats::jpo::inspect,
+            inspect_fn: formats::jpo::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "cals-ec",
@@ -182,7 +182,7 @@ impl FormatRegistry {
             priority: 260,
             fences: &["cals-xml"],
             match_fn: formats::cals::is_cals_xml,
-            inspect_fn: formats::cals::inspect,
+            inspect_fn: formats::cals::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "moj-touki",
@@ -191,7 +191,7 @@ impl FormatRegistry {
             priority: 300,
             fences: &["moj-touki", "touki-xml"],
             match_fn: formats::moj_touki::is_moj_touki_xml,
-            inspect_fn: formats::moj_touki::inspect,
+            inspect_fn: formats::moj_touki::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "egov-official",
@@ -200,7 +200,7 @@ impl FormatRegistry {
             priority: 400,
             fences: &["egov-xml", "egov-notice"],
             match_fn: formats::egov::is_egov_xml,
-            inspect_fn: formats::egov::inspect_xml,
+            inspect_fn: formats::egov::inspect_xml_parsed,
         });
         reg.register(GenericFallbackHandler);
         reg
@@ -394,7 +394,7 @@ impl FormatRegistry {
         }
         #[cfg(feature = "zip")]
         if crate::zip::is_zip_bytes(bytes) {
-            return formats::egov::inspect_zip(bytes);
+            return formats::egov::inspect_zip_with_registry(bytes, self);
         }
         #[cfg(not(feature = "zip"))]
         if bytes.starts_with(b"PK\x03\x04") {
@@ -477,7 +477,7 @@ struct BuiltinHandler {
     priority: u16,
     fences: &'static [&'static str],
     match_fn: fn(&[u8]) -> bool,
-    inspect_fn: fn(&[u8]) -> Result<GovDocument, GovXmlError>,
+    inspect_fn: fn(&ParsedXml<'_>) -> Result<GovDocument, GovXmlError>,
 }
 
 impl XmlFormatHandler for BuiltinHandler {
@@ -506,7 +506,7 @@ impl XmlFormatHandler for BuiltinHandler {
     }
 
     fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
-        (self.inspect_fn)(parsed.bytes)
+        (self.inspect_fn)(parsed)
     }
 }
 

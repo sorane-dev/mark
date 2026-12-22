@@ -8,11 +8,7 @@ use roxmltree::Node;
 use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue},
-    xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, extract_stylesheet_href,
-        inspect_signature_summaries, looks_like_xml, parse_xml_stripped, sniff_head,
-        strip_external_doctype,
-    },
+    xml_util::{DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, looks_like_xml, sniff_head},
 };
 
 #[cfg(feature = "zip")]
@@ -87,7 +83,10 @@ pub fn is_egov_zip(data: &[u8]) -> bool {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".xml") {
             has_xml = true;
-            if is_egov_xml(bytes) {
+            if is_egov_xml(bytes)
+                || crate::formats::moj_touki::is_moj_touki_xml(bytes)
+                || crate::formats::deduction_cert::is_deduction_cert_xml(bytes)
+            {
                 return true;
             }
         } else if lower.ends_with(".xsl") || lower.ends_with(".xslt") {
@@ -99,17 +98,21 @@ pub fn is_egov_zip(data: &[u8]) -> bool {
 
 /// Inspect a standalone e-Gov XML document into a [`GovDocument`].
 pub fn inspect_xml(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let stylesheet_href = extract_stylesheet_href(&text);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_xml_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed standalone e-Gov XML document.
+pub(crate) fn inspect_xml_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
+    let root = parsed.root();
 
     let mut fields = Vec::new();
     for child in root.children().filter(Node::is_element) {
         collect_fields(child, "", &mut fields);
     }
-    let signatures = inspect_signature_summaries(&doc);
+    let signatures = parsed.signatures();
 
     let mut metadata = Vec::new();
     for &key in HIGHLIGHT_KEYS {
@@ -158,9 +161,20 @@ pub fn inspect_xml(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     })
 }
 
-/// Inspect an e-Gov official document ZIP package (including 1 level of nested ZIPs).
+/// Inspect an e-Gov official document ZIP package (including 1 level of nested ZIPs)
+/// using the default built-in [`crate::FormatRegistry`].
 #[cfg(feature = "zip")]
 pub fn inspect_zip(data: &[u8]) -> Result<GovDocument, GovXmlError> {
+    inspect_zip_with_registry(data, crate::registry::FormatRegistry::default_builtin())
+}
+
+/// Inspect an official document ZIP package (including 1 level of nested ZIPs),
+/// dispatching each XML entry through `registry`.
+#[cfg(feature = "zip")]
+pub fn inspect_zip_with_registry(
+    data: &[u8],
+    registry: &crate::registry::FormatRegistry,
+) -> Result<GovDocument, GovXmlError> {
     let archive = ZipArchive::open(data)?;
     let expanded = archive.expand_nested_zips(1)?;
 
@@ -193,7 +207,7 @@ pub fn inspect_zip(data: &[u8]) -> Result<GovDocument, GovXmlError> {
             ]);
         } else if kind_hint == "xml" {
             xml_count += 1;
-            match inspect_xml(bytes) {
+            match registry.inspect(bytes) {
                 Ok(doc) => {
                     if first_title.is_none() {
                         first_title = Some(doc.title.clone());
@@ -291,13 +305,15 @@ pub(crate) fn classify_entry_kind(lower_path: &str) -> &'static str {
 
 #[cfg(feature = "zip")]
 fn inspect_xsl_summary(bytes: &[u8]) -> (Option<String>, usize) {
-    let text = decode_xml_bytes(bytes);
-    let clean = strip_external_doctype(&text);
-    let Ok(doc) = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES) else {
+    let Ok(prepared) = PreparedXml::from_bytes(bytes) else {
         return (None, 0);
     };
-    let version = doc.root_element().attribute("version").map(str::to_owned);
-    let templates = doc
+    let Ok(parsed) = prepared.parse(bytes) else {
+        return (None, 0);
+    };
+    let version = parsed.root().attribute("version").map(str::to_owned);
+    let templates = parsed
+        .doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "template")
         .count();

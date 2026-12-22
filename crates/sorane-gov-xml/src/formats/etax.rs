@@ -8,9 +8,7 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, format_jp_date_node,
-        inspect_signature_summaries, looks_like_xml, parse_xml_stripped, sniff_head,
-        strip_external_doctype,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, format_jp_date_node, looks_like_xml, sniff_head,
     },
 };
 
@@ -34,10 +32,14 @@ pub fn is_eltax_xml(data: &[u8]) -> bool {
 
 /// Inspect an e-Tax or eLTAX XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed e-Tax or eLTAX XML document without re-decoding or re-parsing.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
     let ns = root.default_namespace().unwrap_or("");
     let kind = if ns.contains("eltax.jp") {
         DocKind::Eltax
@@ -91,7 +93,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
         collect_fields(child, "", &mut fields);
     }
 
-    let signatures = inspect_signature_summaries(&doc);
+    let signatures = parsed.signatures();
     let title = if kind == DocKind::Eltax {
         format!("eLTAX 申告データ ({})", root.tag_name().name())
     } else {

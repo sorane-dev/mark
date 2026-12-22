@@ -8,9 +8,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, child_by_local, child_text, decode_xml_bytes,
-        first_descendant_text, inspect_signature_summaries, looks_like_xml, parse_xml_stripped,
-        sniff_head, strip_external_doctype,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_by_local, child_text,
+        first_descendant_text, looks_like_xml, sniff_head,
     },
 };
 
@@ -36,13 +35,17 @@ pub fn is_medical_expense_xml(data: &[u8]) -> bool {
 
 /// Inspect a MynaPortal health check CDA or medical expense notice XML.
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
-    let signatures = inspect_signature_summaries(&doc);
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
 
-    if is_health_check_xml(data) {
+/// Inspect a pre-parsed MynaPortal health check CDA or medical expense notice XML.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
+    let signatures = parsed.signatures();
+
+    if is_health_check_xml(parsed.bytes) {
         Ok(inspect_cda(root, signatures))
     } else {
         Ok(inspect_medical(root, signatures))

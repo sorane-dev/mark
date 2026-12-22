@@ -48,9 +48,11 @@ pub use ir::{
 #[cfg(feature = "sorane-mark")]
 pub use mark_adapter::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES};
 #[cfg(feature = "xslt")]
-pub use package::{RenderedFormDocument, render_xml_with_xsl};
+pub use package::{RenderedFormDocument, render_xml_with_xsl, render_xml_with_xsl_with_registry};
 #[cfg(all(feature = "xslt", feature = "zip"))]
-pub use package::{RenderedPackage, render_official_package};
+pub use package::{
+    RenderedPackage, render_official_package, render_official_package_with_registry,
+};
 pub use registry::{FormatRegistry, XmlFormatHandler};
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};

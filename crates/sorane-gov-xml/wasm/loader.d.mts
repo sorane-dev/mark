@@ -33,6 +33,29 @@ export function inspectXmlSvg(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export type GovXmlViewsInput =
+  | string
+  | Record<string, unknown>
+  | Array<Record<string, unknown>>;
+
+export function inspectXmlWithViewsJson(
+  input: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
+export function inspectXmlWithViewsMarkdown(
+  input: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
+export function inspectXmlWithViewsHtml(
+  input: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function renderXmlWithXslJson(
   xmlInput: GovXmlInput,
   xslInput: GovXmlInput,

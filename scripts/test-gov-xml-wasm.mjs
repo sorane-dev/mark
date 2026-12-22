@@ -46,6 +46,8 @@ const {
   inspectXmlHtml,
   inspectXmlSvg,
   inspectXmlWithViewsJson,
+  inspectXmlWithViewsMarkdown,
+  inspectXmlWithViewsHtml,
   renderXmlWithXslJson,
   renderPackageJson,
 } = await import(pathToFileURL(loaderPath).href);
@@ -176,6 +178,21 @@ assert.equal(viewed.kind, "custom-xml-view", `${variant} custom view kind mismat
 assert.equal(viewed.format_id, "example-benefit", `${variant} custom view format_id mismatch`);
 assert.equal(viewed.sections[0]?.rows[0]?.[0], "基本給付", `${variant} code_map mismatch`);
 assert.equal(viewed.sections[0]?.rows[0]?.[1], "50,000円", `${variant} jpy format mismatch`);
+const viewedMd = await inspectXmlWithViewsMarkdown(viewXml, viewDef, { variant });
+const viewedHtml = await inspectXmlWithViewsHtml(viewXml, viewDef, { variant });
+assert.ok(viewedMd.includes("基本給付"), `${variant} custom view markdown missing code_map`);
+assert.ok(viewedHtml.includes("50,000円"), `${variant} custom view html missing jpy`);
+
+// Verify loader.mjs and loader.d.mts export identical function names
+const loaderMjsSrc = readFileSync(loaderPath, "utf8");
+const loaderDtsSrc = readFileSync(resolve(buildDir, "loader.d.mts"), "utf8");
+const mjsExports = [...loaderMjsSrc.matchAll(/^export\s+(?:async\s+)?function\s+(\w+)/gm)]
+  .map((m) => m[1])
+  .sort();
+const dtsExports = [...loaderDtsSrc.matchAll(/^export\s+function\s+(\w+)/gm)]
+  .map((m) => m[1])
+  .sort();
+assert.deepEqual(mjsExports, dtsExports, "loader.mjs and loader.d.mts function exports drifted");
 
 const tmpDir = await mkdtemp(join(tmpdir(), "sorane-gov-xml-wasm-"));
 try {

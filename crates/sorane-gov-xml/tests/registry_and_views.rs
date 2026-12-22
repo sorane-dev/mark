@@ -316,3 +316,115 @@ fn sorane_mark_adapter_uses_custom_registry_view_and_fence_language() {
     assert!(rendered.html.contains("カスタムフェンステスト"));
     assert!(rendered.html.contains("55,000円"));
 }
+
+#[test]
+fn xml_view_schema_covers_all_fixture_keys_and_value_formats() {
+    let schema_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/xml-view.schema.json");
+    let schema_text = fs::read_to_string(&schema_path).expect("read xml-view.schema.json");
+    let schema: serde_json::Value = serde_json::from_str(&schema_text).expect("parse schema JSON");
+
+    assert_eq!(
+        schema.get("$schema").and_then(|v| v.as_str()),
+        Some("https://json-schema.org/draft/2020-12/schema")
+    );
+    let props = schema
+        .get("properties")
+        .and_then(|v| v.as_object())
+        .expect("schema properties");
+    let defs = schema
+        .get("$defs")
+        .and_then(|v| v.as_object())
+        .expect("schema $defs");
+    let root_props = defs["rootMatcher"]["properties"]
+        .as_object()
+        .expect("rootMatcher properties");
+    let formats = defs["valueFormat"]["enum"]
+        .as_array()
+        .expect("valueFormat enum");
+    assert_eq!(formats.len(), 4);
+    for expected in ["jp-era-date", "compact-date", "jpy", "comma-int"] {
+        assert!(formats.iter().any(|v| v.as_str() == Some(expected)));
+    }
+
+    let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for entry in fs::read_dir(&fixtures_root).expect("read fixtures dir") {
+        let dir = entry.expect("entry").path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let view: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("view.json")).expect("read view.json"))
+                .expect("parse view.json");
+        for key in view.as_object().expect("view obj").keys() {
+            assert!(
+                props.contains_key(key),
+                "schema missing top-level property '{key}' from {:?}",
+                dir
+            );
+        }
+        for key in view["root"].as_object().expect("root obj").keys() {
+            assert!(
+                root_props.contains_key(key),
+                "schema missing rootMatcher property '{key}' from {:?}",
+                dir
+            );
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_validate_view_and_list_formats() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_sorane-gov-xml");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/municipal_allowance/view.json");
+
+    let ok_out = Command::new(bin)
+        .args(["validate-view", fixture.to_str().unwrap()])
+        .output()
+        .expect("run validate-view");
+    assert!(
+        ok_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&ok_out.stdout).contains("OK: 1 view definition(s) valid"));
+
+    let bad_path =
+        std::env::temp_dir().join(format!("sorane-bad-view-{}.json", std::process::id()));
+    fs::write(
+        &bad_path,
+        r#"{"version": 99, "title": "", "root": {}, "entries": []}"#,
+    )
+    .unwrap();
+    let bad_out = Command::new(bin)
+        .args(["validate-view", bad_path.to_str().unwrap()])
+        .output()
+        .expect("run validate-view on invalid file");
+    let _ = fs::remove_file(&bad_path);
+    assert!(!bad_out.status.success());
+
+    let list_out = Command::new(bin)
+        .args([
+            "list-formats",
+            "--json",
+            "--view",
+            fixture.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run list-formats");
+    assert!(
+        list_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let list_json: serde_json::Value =
+        serde_json::from_slice(&list_out.stdout).expect("parse list-formats JSON");
+    let items = list_json.as_array().expect("formats array");
+    assert!(items.iter().any(|v| v["id"] == "municipal-allowance"));
+    assert!(items.iter().any(|v| v["id"] == "moj-touki"));
+    assert!(items.iter().any(|v| v["id"] == "tax-deduction-cert"));
+}
