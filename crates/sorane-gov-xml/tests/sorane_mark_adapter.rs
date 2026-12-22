@@ -304,3 +304,55 @@ fn layout_form_with_swapped_resolver_is_not_cached_stale() {
     }
     assert_eq!(cache.len(), 0);
 }
+
+#[test]
+fn renders_examples_gov_xml_showcase_with_zero_diagnostics() {
+    use std::{fs, path::Path};
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir.join("../..");
+    if !workspace_root.join("Cargo.toml").is_file() {
+        // Skip when unpacked outside the workspace (for example, from a crates.io tarball).
+        return;
+    }
+
+    let showcase_path = workspace_root.join("examples/gov-xml-showcase.md");
+    assert!(
+        showcase_path.is_file(),
+        "missing showcase file: {}",
+        showcase_path.display()
+    );
+
+    let md = fs::read_to_string(&showcase_path).expect("read gov-xml-showcase.md");
+    let renderer = GovXmlFenceRenderer::new();
+    let mut ext = RenderExtensions::new().before_builtin(renderer);
+    let doc = render_with_extensions(&md, &RenderOptions::default(), &mut ext)
+        .expect("render gov-xml-showcase.md");
+
+    assert!(
+        doc.diagnostics.is_empty(),
+        "unexpected diagnostics in examples/gov-xml-showcase.md: {:?}",
+        doc.diagnostics
+    );
+
+    for expected in [
+        "sorane-gov-doc",
+        "sorane-gov-source-disclosure",
+        r#"<figure class="sorane-gov-svg"><svg "#,
+        "資格取得確認および標準報酬決定通知書（サンプル）",
+        "e-Tax",
+        "LIFE-2026-001",
+        "登記完了証（不動産登記）",
+        "INV-2026-0099",
+        "処方箋（サンプル）",
+        "ZEDI-20261222-001",
+        "気象特別警報・警報・注意報（サンプル）",
+        "架空デジタル行政手続モデル法",
+        "GRANT-2026-042",
+    ] {
+        assert!(
+            doc.html.contains(expected),
+            "rendered examples/gov-xml-showcase.md missing {expected:?}"
+        );
+    }
+}

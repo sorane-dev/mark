@@ -7,7 +7,7 @@ section: Guides
 
 # soraneMark 記法完全ガイド
 
-[README](../README.md) に戻る / 英語版リファレンス: [Syntax Quick Reference](syntax-reference.md) ・ [Editions and Publication](editions-and-publication.md) ・ [Diagrams and Fences](diagrams-and-fences.md) ・ [Themes and WebAssembly](themes-and-wasm.md) ・ [CLI, LSP, Preview, and Testing](tooling-cli-lsp-preview.md)
+[README](../README.md) に戻る / 英語版リファレンス: [Syntax Quick Reference](syntax-reference.md) ・ [Editions and Publication](editions-and-publication.md) ・ [Diagrams and Fences](diagrams-and-fences.md) ・ [Themes and WebAssembly](themes-and-wasm.md) ・ [CLI, LSP, Preview, and Testing](tooling-cli-lsp-preview.md) ・ [Japanese Official XML (`sorane-gov-xml`)](gov-xml-guide.md)
 
 `soraneMark`（クレート名 `sorane-mark` / ライブラリ名 `sorane_mark`）は、CommonMark 0.31.2 および GFM を土台に、日本語組版・単一ソース出版制御・相互参照と学術引用・純粋 Rust 製の図表および機械可読仕様プレビュー・AI 向け構造化出力・品質 Lint を統合した Markdown 処理系です。ネイティブ Rust / CLI / LSP / ライブプレビュー / WebAssembly の全ターゲットで同一のパース規約と出力契約を共有します。
 

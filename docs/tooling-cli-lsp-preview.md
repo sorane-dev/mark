@@ -436,6 +436,25 @@ See [crates/sorane-typeset/README.md](../crates/sorane-typeset/README.md) and
 [crates/sorane-typeset/wasm/README.md](../crates/sorane-typeset/wasm/README.md) for the full
 library, CLI, and `@sorane/typeset` WebAssembly reference.
 
+## Japanese official XML inspection and XSLT rendering (`sorane-gov-xml`)
+
+For inspecting Japanese official XML documents and ZIP packages, validating declarative
+`xml_view` v1/v2 definitions, listing registered formats, and rendering official `.xsl`
+forms with a pure-Rust XSLT 1.0 engine, use the companion
+[`crates/sorane-gov-xml`](../crates/sorane-gov-xml/README.md) crate and CLI:
+
+```sh
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
+cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
+cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json
+```
+
+See the [Japanese Official XML and XSLT 1.0 Guide](gov-xml-guide.md),
+[crates/sorane-gov-xml/README.md](../crates/sorane-gov-xml/README.md), and
+[crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for the
+complete Rust, CLI, `sorane-mark` adapter, and `@sorane/gov-xml` WebAssembly reference.
+
 ## Regression tests
 
 Run native library and CLI tests from this checkout. The suite
@@ -482,14 +501,16 @@ The authored Rust tests run offline once their dependencies have been fetched.
 
 ## Releases
 
-Update the version in `Cargo.toml` and refresh `Cargo.lock`. After CI passes
-on `main`, push the matching tag, for example `v0.1.1`. The [publish workflow](../.github/workflows/publish.yml)
-checks the tag and the successful CI run for its commit, then publishes the crate using
+Update the version in `Cargo.toml` (and companion crate manifests such as
+`crates/sorane-gov-xml/Cargo.toml` when releasing them together) and refresh `Cargo.lock`.
+After CI passes on `main`, push the matching tag, for example `v0.10.1`. The
+[publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
+run for its commit, then publishes the crates (`sorane-mark` and `sorane-gov-xml`) using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
 builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
-`@sorane/mark` Wasm tarball and `SHA256SUMS.txt` on GitHub Releases (with opt-in npm Trusted Publishing
-when `ENABLE_NPM_PUBLISH` is set). Run workflows manually from `main` to verify builds
-without cutting a release tag.
+`@sorane/mark`, `@sorane/typeset`, and `@sorane/gov-xml` Wasm tarballs and `SHA256SUMS.txt`
+on GitHub Releases (with opt-in npm Trusted Publishing when `ENABLE_NPM_PUBLISH` is set).
+Run workflows manually from `main` to verify builds without cutting a release tag.
 To rebuild and publish GitHub Release assets for an existing tag, dispatch the
 release workflow from `main` with `release_tag` set to that tag.
