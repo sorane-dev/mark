@@ -40,7 +40,8 @@ Inspection surfaces the subject, issuer, Japanese CA hint (JPKI / MOJ Legal Affa
 | `zip` | Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) |
 | `sorane-mark` | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` |
 | `signature-verification` | Enables XMLDSig and optional offline certificate validation |
-| `cli` | Builds the `sorane-gov-xml` CLI, including `verify` |
+| `pdf-signature-verification` | Adds the PDF parser and PDF signature verification |
+| `cli` | Builds the `sorane-gov-xml` CLI, including XML, ZIP and PDF `verify` |
 | `wasm` | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` |
 
 ## `sorane-mark` Adapter Example
@@ -86,6 +87,7 @@ cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --vie
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-application.zip
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-document.pdf
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem --intermediate issuing-ca.pem --at 2026-12-23T00:00:00Z
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
@@ -107,6 +109,17 @@ requires a signed certificate binding and applicable offline revocation evidence
 for both the TSA and the document signer. The supported timestamp profile uses
 DER CMS, SHA-2 imprints and ESSCertIDv2. XML signing-time metadata does not
 determine the validation clock.
+
+PDF verification reads unencrypted PDFs and follows AcroForm signature fields
+to indirect signature dictionaries. It checks the two signed byte ranges against
+the signed revision, including that the excluded bytes are exactly the hex
+string containing that dictionary's `Contents`. Supported subfilters are
+`ETSI.CAdES.detached`, `adbe.pkcs7.detached`, and `ETSI.RFC3161`. The report
+shows whether each signature covers the current file or an earlier revision.
+CLI success requires a document signature covering the current file. Separate
+document timestamps are reported as time evidence for their own revision.
+PDF modification permissions and validation material from DSS are outside this
+verification profile.
 
 ## WebAssembly (`@sorane/gov-xml`)
 

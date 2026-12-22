@@ -28,8 +28,9 @@ default = ["xslt", "zip"]
 xslt = ["dep:base64"]
 zip = ["dep:miniz_oxide"]
 sorane-mark = ["dep:sorane-mark"]
-cli = ["xslt", "zip", "signature-verification", "dep:pem-rfc7468", "dep:time"]
+cli = ["xslt", "zip", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
 wasm = ["dep:wasm-bindgen"]
+pdf-signature-verification = ["signature-verification", "dep:lopdf"]
 signature-verification = [
     "dep:base64",
     "dep:bergshamra-c14n",
@@ -66,6 +67,10 @@ sorane-mark = { version = "0.10.2", path = "../..", default-features = false, op
 time = { version = "0.3", features = ["parsing"], optional = true }
 x509-cert = { version = "0.3.2", default-features = false, optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lopdf = { version = "0.48", default-features = false, optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+lopdf = { version = "0.48", default-features = false, features = ["wasm_js"], optional = true }
 js-sys = { version = "=0.3.105", optional = true }
 wasm-bindgen = { version = "=0.2.128", optional = true }

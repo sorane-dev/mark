@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 mod cms;
 #[cfg(feature = "zip")]
 pub mod egov;
+#[cfg(feature = "pdf-signature-verification")]
+pub mod pdf;
 pub mod pki;
 pub mod timestamp;
 pub mod xml;

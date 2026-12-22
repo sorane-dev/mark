@@ -59,7 +59,7 @@ impl EgovZipVerification {
 /// Verify e-Gov signatures in `kousei.xml` and timestamp-suffixed configuration XML.
 ///
 /// Detached references resolve only to a sibling filename inside the opened ZIP.
-/// Files are hashed as stored, without opening or reserializing their contents.
+/// Files are hashed as original entry bytes, before text decoding or parsing.
 pub fn verify_egov_zip(
     bytes: &[u8],
     validator: Option<&CertificateValidator>,
