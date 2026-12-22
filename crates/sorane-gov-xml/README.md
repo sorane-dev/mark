@@ -99,6 +99,15 @@ and at least one covered file. Check the coverage list against the files you
 expect to be signed. With `--trust-anchor`, all reported signatures must also
 pass the requested certificate checks.
 
+XML reports include any supported XAdES `SignatureTimeStamp` checks. The
+`--tsa-trust-anchor`, `--tsa-intermediate`, `--tsa-crl`, and `--tsa-ocsp` flags
+configure a separate TSA trust policy. Supplying a TSA anchor requires a trusted
+timestamp per signature for a successful CLI exit. Historical signer validation
+requires a signed certificate binding and applicable offline revocation evidence
+for both the TSA and the document signer. The supported timestamp profile uses
+DER CMS, SHA-2 imprints and ESSCertIDv2. XML signing-time metadata does not
+determine the validation clock.
+
 ## WebAssembly (`@sorane/gov-xml`)
 
 Build both `full` (inspection, XMLDSig verification, XSLT 1.0, ZIP) and `compact` (inspection only) variants.

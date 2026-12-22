@@ -25,8 +25,10 @@ use x509_cert::{
 };
 
 use super::{
-    SignatureCheck, SignerTrust,
-    pki::{CertificatePathReport, CertificatePathStatus, CertificateValidator, RevocationStatus},
+    SignatureCheck, SignatureValidation, SignerTrust,
+    pki::CertificatePathReport,
+    pki::CertificateValidator,
+    timestamp::{TimestampEvidence, signer_paths},
 };
 use crate::{
     GovXmlError,
@@ -104,6 +106,12 @@ pub struct XmlSignatureVerification {
     /// Path and revocation evidence when a certificate validator was supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate_path: Option<CertificatePathReport>,
+    /// XAdES timestamps over the canonicalized SignatureValue element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timestamps: Vec<TimestampEvidence>,
+    /// Certificate assessment at TSA-authenticated time, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub historical_certificate_path: Option<CertificatePathReport>,
 }
 
 impl XmlSignatureVerification {
@@ -127,7 +135,7 @@ impl XmlSignatureVerification {
 /// Results describe local integrity. PKI trust, XAdES policy, and referenced
 /// manifests require additional validation. No external resources are resolved.
 pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml(bytes, None, None)
+    verify_xml_signatures_with_policy(bytes, SignatureValidation::default())
 }
 
 /// Verify XML signature integrity and assess the matching document-signing certificate
@@ -139,7 +147,21 @@ pub fn verify_xml_signatures_with_trust(
     bytes: &[u8],
     validator: &CertificateValidator,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml(bytes, Some(validator), None)
+    verify_xml_signatures_with_policy(
+        bytes,
+        SignatureValidation {
+            signer: Some(validator),
+            tsa: None,
+        },
+    )
+}
+
+/// Verify standalone XML with separately configured signer and TSA trust.
+pub fn verify_xml_signatures_with_policy(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml(bytes, policy, None)
 }
 
 pub(super) type PackageDigest<'a> =
@@ -147,7 +169,7 @@ pub(super) type PackageDigest<'a> =
 
 pub(super) fn verify_xml(
     bytes: &[u8],
-    validator: Option<&CertificateValidator>,
+    policy: SignatureValidation<'_>,
     mut package_digest: Option<&mut PackageDigest<'_>>,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
@@ -201,7 +223,7 @@ pub(super) fn verify_xml(
                 signature,
                 &mut count,
                 reference_limit,
-                validator,
+                policy,
                 &mut package_digest,
             )
         })
@@ -214,7 +236,7 @@ fn verify_signature(
     signature: NodeId,
     count: &mut usize,
     reference_limit: usize,
-    validator: Option<&CertificateValidator>,
+    policy: SignatureValidation<'_>,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
     let mut result = XmlSignatureVerification {
@@ -225,6 +247,8 @@ fn verify_signature(
         signer_trust: SignerTrust::NotEvaluated,
         xades_signer_certificate: None,
         certificate_path: None,
+        timestamps: Vec::new(),
+        historical_certificate_path: None,
     };
     let Ok(signed_info) = required_child(doc, signature, "SignedInfo") else {
         return Ok(result);
@@ -257,6 +281,7 @@ fn verify_signature(
     match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
         Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
+            result.timestamps = xades::timestamps(doc, signature, policy.tsa);
             let key_match = match certificates.matching.as_slice() {
                 [der] => Some(hex::encode(Sha256::digest(der))),
                 _ => None,
@@ -271,7 +296,7 @@ fn verify_signature(
                 && *check != SignatureCheck::Match
             {
                 result.matching_certificate_sha256 = key_match;
-                if let Some(validator) = validator {
+                if let Some(validator) = policy.signer {
                     result.certificate_path = Some(validator.indeterminate(
                         "XAdES signer certificate binding could not be established",
                     ));
@@ -289,19 +314,28 @@ fn verify_signature(
             };
             result.matching_certificate_sha256 =
                 unique_signer.map(|der| hex::encode(Sha256::digest(der)));
-            if let Some(validator) = validator {
-                let report = match unique_signer {
-                    Some(der) => validator.validate_signer(der, &certificates.other),
-                    None => validator
-                        .indeterminate("multiple embedded certificates match the signature key"),
+            if let Some(validator) = policy.signer {
+                let interval = (result.integrity_matches()
+                    && result.xades_signer_certificate == Some(SignatureCheck::Match))
+                .then(|| {
+                    result
+                        .timestamps
+                        .iter()
+                        .filter_map(TimestampEvidence::trusted_interval)
+                        .min_by_key(|&(_, end)| end)
+                })
+                .flatten();
+                let (report, historical) = match unique_signer {
+                    Some(der) => signer_paths(validator, der, &certificates.other, interval),
+                    None => (
+                        validator.indeterminate(
+                            "multiple embedded certificates match the signature key",
+                        ),
+                        None,
+                    ),
                 };
-                result.signer_trust = match (report.status, report.revocation) {
-                    (CertificatePathStatus::Rejected, _) | (_, RevocationStatus::Revoked) => {
-                        SignerTrust::Rejected
-                    }
-                    _ if report.meets_trust_requirements() => SignerTrust::PathValidated,
-                    _ => SignerTrust::Indeterminate,
-                };
+                result.signer_trust = SignerTrust::from_path(&report);
+                result.historical_certificate_path = historical;
                 result.certificate_path = Some(report);
             }
         }

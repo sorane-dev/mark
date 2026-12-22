@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    SignatureCheck,
+    SignatureCheck, SignatureValidation,
     pki::CertificateValidator,
     xml::{
         MAX_XML_SIGNATURE_INPUT_BYTES, XmlReferenceTarget, XmlSignatureVerification, verify_xml,
@@ -64,6 +64,20 @@ pub fn verify_egov_zip(
     bytes: &[u8],
     validator: Option<&CertificateValidator>,
 ) -> Result<EgovZipVerification, GovXmlError> {
+    verify_egov_zip_with_policy(
+        bytes,
+        SignatureValidation {
+            signer: validator,
+            tsa: None,
+        },
+    )
+}
+
+/// Verify an e-Gov ZIP with separate document-signing and timestamping trust policies.
+pub fn verify_egov_zip_with_policy(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+) -> Result<EgovZipVerification, GovXmlError> {
     if bytes.len() > MAX_EGOV_ZIP_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(
             "compressed e-Gov ZIP limit exceeded".into(),
@@ -113,7 +127,7 @@ pub fn verify_egov_zip(
             });
             digest.clone().map(Some)
         };
-        let mut signatures = verify_xml(&xml, validator, Some(&mut resolve))?;
+        let mut signatures = verify_xml(&xml, policy, Some(&mut resolve))?;
         for signature in &mut signatures {
             let matches = signature.integrity_matches();
             for reference in &mut signature.references {

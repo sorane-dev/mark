@@ -14,14 +14,15 @@ use sorane_gov_xml::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
     signature::{
-        egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip},
+        SignatureValidation,
+        egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
         pki::{
             CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
             MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
+            TimestampValidator,
         },
-        xml::MAX_XML_SIGNATURE_INPUT_BYTES,
+        xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
     },
-    verify_xml_signatures, verify_xml_signatures_with_trust,
     xml_util::escape_html,
     zip::is_zip_bytes,
 };
@@ -69,6 +70,7 @@ fn print_usage() {
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml verify <file.xml|file.zip> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
@@ -79,6 +81,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
     let mut path = None;
     let mut at = None;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
+    let mut tsa = CertificateValidationOptions::new(0, Vec::new());
     let mut remaining_bytes = MAX_TOTAL_TRUST_INPUT_BYTES;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
@@ -96,6 +99,14 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
             "--crl" => (&mut options.crls, "X509 CRL", MAX_REVOCATION_EVIDENCE_BYTES),
             "--ocsp" => (
                 &mut options.ocsp_responses,
+                "OCSP RESPONSE",
+                MAX_REVOCATION_EVIDENCE_BYTES,
+            ),
+            "--tsa-trust-anchor" => (&mut tsa.trust_anchors, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--tsa-intermediate" => (&mut tsa.intermediates, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--tsa-crl" => (&mut tsa.crls, "X509 CRL", MAX_REVOCATION_EVIDENCE_BYTES),
+            "--tsa-ocsp" => (
+                &mut tsa.ocsp_responses,
                 "OCSP RESPONSE",
                 MAX_REVOCATION_EVIDENCE_BYTES,
             ),
@@ -135,15 +146,25 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
     }
     let path = path.ok_or("missing input file path")?;
     let trust_requested = !options.trust_anchors.is_empty();
+    let tsa_requested = !tsa.trust_anchors.is_empty();
     if !trust_requested
-        && (at.is_some()
-            || remaining_bytes != MAX_TOTAL_TRUST_INPUT_BYTES
+        && (!options.intermediates.is_empty()
+            || !options.crls.is_empty()
+            || !options.ocsp_responses.is_empty()
             || options.require_revocation)
     {
         return Err("certificate validation options require --trust-anchor".into());
     }
+    if !tsa_requested
+        && (!tsa.intermediates.is_empty() || !tsa.crls.is_empty() || !tsa.ocsp_responses.is_empty())
+    {
+        return Err("timestamp validation options require --tsa-trust-anchor".into());
+    }
+    if at.is_some() && !trust_requested && !tsa_requested {
+        return Err("--at requires certificate or timestamp trust anchors".into());
+    }
     let bytes = read_limited_file(path, MAX_EGOV_ZIP_INPUT_BYTES)?;
-    let validator = if trust_requested {
+    if trust_requested || tsa_requested {
         options.verification_time_unix_seconds = match at {
             Some(value) => value,
             None => SystemTime::now()
@@ -151,12 +172,27 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
                 .map_err(|err| err.to_string())?
                 .as_secs(),
         };
-        Some(CertificateValidator::new(&options).map_err(|err| err.to_string())?)
-    } else {
-        None
+        tsa.verification_time_unix_seconds = options.verification_time_unix_seconds;
+    }
+    let validator = trust_requested
+        .then(|| CertificateValidator::new(&options))
+        .transpose()
+        .map_err(|err| err.to_string())?;
+    let tsa = tsa_requested
+        .then(|| TimestampValidator::new(&tsa))
+        .transpose()
+        .map_err(|err| err.to_string())?;
+    let policy = SignatureValidation {
+        signer: validator.as_ref(),
+        tsa: tsa.as_ref(),
     };
     let signature_matches = |sig: &sorane_gov_xml::signature::xml::XmlSignatureVerification| {
         sig.integrity_matches()
+            && (!tsa_requested
+                || sig
+                    .timestamps
+                    .iter()
+                    .any(|stamp| stamp.trusted_interval().is_some()))
             && (!trust_requested
                 || sig
                     .certificate_path
@@ -164,7 +200,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
                     .is_some_and(|path| path.meets_trust_requirements()))
     };
     if is_zip_bytes(&bytes) || bytes.starts_with(b"PK\x05\x06") {
-        let report = verify_egov_zip(&bytes, validator.as_ref()).map_err(|err| err.to_string())?;
+        let report = verify_egov_zip_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
         let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
         println!("{json}");
         return Ok(
@@ -186,12 +222,8 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
             "'{path}' exceeds the {MAX_XML_SIGNATURE_INPUT_BYTES}-byte XML input limit"
         ));
     }
-    let signatures = if let Some(validator) = &validator {
-        verify_xml_signatures_with_trust(&bytes, validator)
-    } else {
-        verify_xml_signatures(&bytes)
-    }
-    .map_err(|err| err.to_string())?;
+    let signatures =
+        verify_xml_signatures_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
     let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
     println!("{json}");
     if signatures.is_empty() || !signatures.iter().all(signature_matches) {

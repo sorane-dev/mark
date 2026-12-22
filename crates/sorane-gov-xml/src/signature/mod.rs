@@ -4,9 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
+mod cms;
 #[cfg(feature = "zip")]
 pub mod egov;
 pub mod pki;
+pub mod timestamp;
 pub mod xml;
 
 /// Result of one check against the supplied document bytes.
@@ -35,4 +37,24 @@ pub enum SignerTrust {
     Rejected,
     /// A path or requested revocation checks could not be completed.
     Indeterminate,
+}
+
+/// Explicit trust configuration shared by document formats.
+#[derive(Default, Clone, Copy)]
+pub struct SignatureValidation<'a> {
+    /// Trust configuration for document signers.
+    pub signer: Option<&'a pki::CertificateValidator>,
+    /// Separate trust configuration for timestamp authorities.
+    pub tsa: Option<&'a pki::TimestampValidator>,
+}
+
+impl SignerTrust {
+    pub(super) fn from_path(report: &pki::CertificatePathReport) -> Self {
+        use pki::{CertificatePathStatus, RevocationStatus};
+        match (report.status, report.revocation) {
+            (CertificatePathStatus::Rejected, _) | (_, RevocationStatus::Revoked) => Self::Rejected,
+            _ if report.meets_trust_requirements() => Self::PathValidated,
+            _ => Self::Indeterminate,
+        }
+    }
 }
