@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[cfg(feature = "specifications")]
-use std::fs;
 use std::{
     collections::BTreeMap,
     io::Write,
-    path::PathBuf,
     process::{Command, Stdio},
 };
+#[cfg(feature = "specifications")]
+use std::{fs, path::PathBuf};
 
 use serde_json::Value;
 #[cfg(not(feature = "specifications"))]

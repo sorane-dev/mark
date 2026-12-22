@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "specifications")]
 use std::{
     collections::BTreeMap,
     fs,
@@ -16,8 +17,10 @@ use sorane_mark::{
     render_standalone,
 };
 
+#[cfg(feature = "specifications")]
 struct TempDir(PathBuf);
 
+#[cfg(feature = "specifications")]
 impl TempDir {
     fn new(prefix: &str) -> Self {
         let nanos = SystemTime::now()
@@ -37,6 +40,7 @@ impl TempDir {
     }
 }
 
+#[cfg(feature = "specifications")]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -51,6 +55,7 @@ fn spec_fixture(name: &str) -> String {
     fs::read_to_string(path).unwrap()
 }
 
+#[cfg(feature = "specifications")]
 fn run_cli(args: &[&str], stdin: Option<&str>) -> std::process::Output {
     let bin = env!("CARGO_BIN_EXE_sorane-render");
     let mut cmd = Command::new(bin);
