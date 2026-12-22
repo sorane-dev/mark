@@ -6,7 +6,8 @@ use std::{env, fs, path::Path, process::ExitCode};
 
 use sorane_gov_xml::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
-    render_official_package, render_xml_with_xsl, xml_util::escape_html,
+    render_official_package_with_registry, render_xml_with_xsl_with_registry,
+    xml_util::escape_html,
 };
 
 fn main() -> ExitCode {
@@ -43,10 +44,25 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>]\n\
+         \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
+}
+
+fn build_registry(view_files: &[&str], views_dirs: &[&str]) -> Result<FormatRegistry, String> {
+    let mut reg = FormatRegistry::builtin();
+    for dir in views_dirs {
+        reg.register_views_dir(Path::new(dir))
+            .map_err(|e| e.to_string())?;
+    }
+    for vf in view_files {
+        let text =
+            fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
+        reg.register_views_json_str(&text)
+            .map_err(|e| format!("invalid view '{vf}': {e}"))?;
+    }
+    Ok(reg)
 }
 
 fn run_validate_view(args: &[String]) -> Result<(), String> {
@@ -95,17 +111,7 @@ fn run_list_formats(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    let mut reg = FormatRegistry::builtin();
-    for dir in views_dirs {
-        reg.register_views_dir(Path::new(dir))
-            .map_err(|e| e.to_string())?;
-    }
-    for vf in view_files {
-        let text =
-            fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
-        reg.register_views_json_str(&text)
-            .map_err(|e| format!("invalid view '{vf}': {e}"))?;
-    }
+    let reg = build_registry(&view_files, &views_dirs)?;
 
     if json {
         let entries: Vec<serde_json::Value> = reg
@@ -176,17 +182,7 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
             .inspect(&bytes)
             .map_err(|e| e.to_string())?
     } else {
-        let mut reg = FormatRegistry::builtin();
-        for dir in views_dirs {
-            reg.register_views_dir(Path::new(dir))
-                .map_err(|e| e.to_string())?;
-        }
-        for vf in view_files {
-            let text =
-                fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
-            reg.register_views_json_str(&text)
-                .map_err(|e| format!("invalid view '{vf}': {e}"))?;
-        }
+        let reg = build_registry(&view_files, &views_dirs)?;
         reg.inspect(&bytes).map_err(|e| e.to_string())?
     };
     let out = match mode {
@@ -203,6 +199,8 @@ fn run_render(args: &[String]) -> Result<(), String> {
     let mut input: Option<&str> = None;
     let mut xsl_path: Option<&str> = None;
     let mut out_dir: Option<&str> = None;
+    let mut view_files: Vec<&str> = Vec::new();
+    let mut views_dirs: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -213,6 +211,14 @@ fn run_render(args: &[String]) -> Result<(), String> {
             "--out-dir" => {
                 i += 1;
                 out_dir = Some(args.get(i).ok_or("--out-dir requires a path")?.as_str());
+            }
+            "--view" => {
+                i += 1;
+                view_files.push(args.get(i).ok_or("--view requires a path")?.as_str());
+            }
+            "--views-dir" => {
+                i += 1;
+                views_dirs.push(args.get(i).ok_or("--views-dir requires a path")?.as_str());
             }
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             path => {
@@ -227,15 +233,30 @@ fn run_render(args: &[String]) -> Result<(), String> {
 
     let path = input.ok_or("missing input file path")?;
     let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let custom_reg = if view_files.is_empty() && views_dirs.is_empty() {
+        None
+    } else {
+        Some(build_registry(&view_files, &views_dirs)?)
+    };
+    let registry = custom_reg
+        .as_ref()
+        .unwrap_or_else(|| FormatRegistry::default_builtin());
     let engine = PureRustXslt1Engine::new();
     let xslt_opts = XsltOptions::default();
     let sandbox_opts = SandboxOptions::default();
 
     if let Some(xsl) = xsl_path {
         let xsl_bytes = fs::read(xsl).map_err(|e| format!("failed to read '{xsl}': {e}"))?;
-        let rendered =
-            render_xml_with_xsl(&bytes, &xsl_bytes, None, &engine, &xslt_opts, &sandbox_opts)
-                .map_err(|e| e.to_string())?;
+        let rendered = render_xml_with_xsl_with_registry(
+            &bytes,
+            &xsl_bytes,
+            None,
+            &engine,
+            &xslt_opts,
+            &sandbox_opts,
+            registry,
+        )
+        .map_err(|e| e.to_string())?;
         if let Some(dir) = out_dir {
             fs::create_dir_all(dir).map_err(|e| format!("failed to create '{dir}': {e}"))?;
             fs::write(
@@ -249,8 +270,9 @@ fn run_render(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let pkg = render_official_package(&bytes, &engine, &xslt_opts, &sandbox_opts)
-        .map_err(|e| e.to_string())?;
+    let pkg =
+        render_official_package_with_registry(&bytes, &engine, &xslt_opts, &sandbox_opts, registry)
+            .map_err(|e| e.to_string())?;
     if let Some(dir) = out_dir {
         let out_path = Path::new(dir);
         fs::create_dir_all(out_path).map_err(|e| format!("failed to create '{dir}': {e}"))?;

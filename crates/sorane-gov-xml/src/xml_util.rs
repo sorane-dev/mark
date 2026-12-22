@@ -22,11 +22,68 @@ pub const DEFAULT_MAX_FIELDS: usize = 500;
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const XADES_NS_PREFIX: &str = "http://uri.etsi.org/01903/";
 
+#[derive(Clone, Copy)]
+enum Utf16Endian {
+    Le,
+    Be,
+}
+
+fn detect_utf16(data: &[u8]) -> Option<(Utf16Endian, &[u8])> {
+    if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
+        return Some((Utf16Endian::Le, rest));
+    }
+    if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
+        return Some((Utf16Endian::Be, rest));
+    }
+    if data.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
+        return Some((Utf16Endian::Le, data));
+    }
+    if data.starts_with(&[0x00, 0x3C, 0x00, 0x3F]) {
+        return Some((Utf16Endian::Be, data));
+    }
+    None
+}
+
+fn has_iso_2022_jp_escape(data: &[u8]) -> bool {
+    data.windows(3)
+        .any(|w| matches!(w, b"\x1b$B" | b"\x1b(B" | b"\x1b$@" | b"\x1b$("))
+}
+
+fn decode_utf8_prefix(bytes: &[u8]) -> Option<&str> {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => Some(s),
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok(),
+        Err(_) => None,
+    }
+}
+
+fn decode_with_declared_encoding(data: &[u8], declared: &str, prefix_safe: bool) -> Option<String> {
+    let lower = declared.to_ascii_lowercase();
+    match lower.as_str() {
+        "utf-8" | "utf8" => {
+            if prefix_safe {
+                decode_utf8_prefix(data).map(str::to_owned)
+            } else {
+                std::str::from_utf8(data).ok().map(str::to_owned)
+            }
+        }
+        "shift_jis" | "shift-jis" | "sjis" | "cp932" | "ms932" | "windows-31j" | "x-sjis"
+        | "csshiftjis" => Some(SHIFT_JIS.decode(data).0.into_owned()),
+        "euc-jp" | "euc_jp" | "xeucjp" | "x-euc-jp" => Some(EUC_JP.decode(data).0.into_owned()),
+        "iso-2022-jp" | "csiso2022jp" => Some(ISO_2022_JP.decode(data).0.into_owned()),
+        "utf-16le" => Some(UTF_16LE.decode_without_bom_handling(data).0.into_owned()),
+        "utf-16be" => Some(UTF_16BE.decode_without_bom_handling(data).0.into_owned()),
+        "utf-16" => Some(UTF_16LE.decode(data).0.into_owned()),
+        _ => encoding_rs::Encoding::for_label(lower.as_bytes())
+            .map(|enc| enc.decode(data).0.into_owned()),
+    }
+}
+
 /// Decode raw XML bytes into UTF-8 text.
 ///
-/// Honors UTF-8/UTF-16 BOMs and `<?xml ... encoding="..."?>` declarations
-/// (including `Shift_JIS`, `CP932`, `MS932`, `Windows-31J`, `EUC-JP`, `ISO-2022-JP`,
-/// `UTF-16LE`, `UTF-16BE`). Falls back to UTF-8, ISO-2022-JP escape detection, or Shift_JIS.
+/// Honors UTF-8/UTF-16 BOMs, BOM-less UTF-16 `<?` declarations, and `<?xml ... encoding="..."?>`
+/// declarations (including `Shift_JIS`, `CP932`, `MS932`, `Windows-31J`, `EUC-JP`, `ISO-2022-JP`,
+/// `UTF-16LE`, `UTF-16BE`). Falls back to ISO-2022-JP escape detection, UTF-8, or Shift_JIS.
 pub fn decode_xml_bytes(data: &[u8]) -> String {
     if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         if let Ok(s) = std::str::from_utf8(rest) {
@@ -34,72 +91,77 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
         }
         return SHIFT_JIS.decode(rest).0.into_owned();
     }
-    if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
-        return UTF_16LE.decode_without_bom_handling(rest).0.into_owned();
-    }
-    if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
-        return UTF_16BE.decode_without_bom_handling(rest).0.into_owned();
-    }
-
-    if let Some(declared) = sniff_xml_declared_encoding(data) {
-        let lower = declared.to_ascii_lowercase();
-        match lower.as_str() {
-            "utf-8" | "utf8" => {
-                if let Ok(s) = std::str::from_utf8(data) {
-                    return s.to_owned();
-                }
-            }
-            "shift_jis" | "shift-jis" | "sjis" | "cp932" | "ms932" | "windows-31j" | "x-sjis"
-            | "csshiftjis" => {
-                return SHIFT_JIS.decode(data).0.into_owned();
-            }
-            "euc-jp" | "euc_jp" | "xeucjp" | "x-euc-jp" => {
-                return EUC_JP.decode(data).0.into_owned();
-            }
-            "iso-2022-jp" | "csiso2022jp" => {
-                return ISO_2022_JP.decode(data).0.into_owned();
-            }
-            "utf-16le" => return UTF_16LE.decode_without_bom_handling(data).0.into_owned(),
-            "utf-16be" => return UTF_16BE.decode_without_bom_handling(data).0.into_owned(),
-            "utf-16" => return UTF_16LE.decode(data).0.into_owned(),
-            _ => {
-                if let Some(enc) = encoding_rs::Encoding::for_label(lower.as_bytes()) {
-                    return enc.decode(data).0.into_owned();
-                }
-            }
-        }
+    if let Some((endian, rest)) = detect_utf16(data) {
+        return match endian {
+            Utf16Endian::Le => UTF_16LE.decode_without_bom_handling(rest).0.into_owned(),
+            Utf16Endian::Be => UTF_16BE.decode_without_bom_handling(rest).0.into_owned(),
+        };
     }
 
+    if let Some(declared) = sniff_xml_declared_encoding(data)
+        && let Some(decoded) = decode_with_declared_encoding(data, &declared, false)
+    {
+        return decoded;
+    }
+
+    if has_iso_2022_jp_escape(data) {
+        return ISO_2022_JP.decode(data).0.into_owned();
+    }
     if let Ok(s) = std::str::from_utf8(data) {
         return s.to_owned();
-    }
-    if data
-        .windows(3)
-        .any(|w| w == b"\x1b$B" || w == b"\x1b(B" || w == b"\x1b$@" || w == b"\x1b$(")
-    {
-        return ISO_2022_JP.decode(data).0.into_owned();
     }
     SHIFT_JIS.decode(data).0.into_owned()
 }
 
-/// Decode a UTF-8 or Shift_JIS text prefix purely for lightweight format sniffing.
+/// Decode a bounded text prefix purely for lightweight format sniffing.
 pub(crate) fn sniff_head(data: &[u8], max_bytes: usize) -> String {
-    let slice = &data[..data.len().min(max_bytes)];
-    let slice = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(slice);
-    if let Ok(s) = std::str::from_utf8(slice) {
-        return s.to_owned();
+    if let Some((endian, rest)) = detect_utf16(data) {
+        let len = rest.len().min(max_bytes.saturating_mul(2)) & !1;
+        let slice = &rest[..len];
+        return match endian {
+            Utf16Endian::Le => UTF_16LE.decode_without_bom_handling(slice).0.into_owned(),
+            Utf16Endian::Be => UTF_16BE.decode_without_bom_handling(slice).0.into_owned(),
+        };
     }
-    if let Some(declared) = sniff_xml_declared_encoding(slice) {
-        let lower = declared.to_ascii_lowercase();
-        if lower == "euc-jp" || lower == "euc_jp" {
-            return EUC_JP.decode(slice).0.into_owned();
+    if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        let slice = &rest[..rest.len().min(max_bytes)];
+        if let Some(s) = decode_utf8_prefix(slice) {
+            return s.to_owned();
         }
+        return SHIFT_JIS.decode(slice).0.into_owned();
+    }
+
+    let slice = &data[..data.len().min(max_bytes)];
+    if let Some(declared) = sniff_xml_declared_encoding(slice)
+        && let Some(decoded) = decode_with_declared_encoding(slice, &declared, true)
+    {
+        return decoded;
+    }
+    if has_iso_2022_jp_escape(slice) {
+        return ISO_2022_JP.decode(slice).0.into_owned();
+    }
+    if let Some(s) = decode_utf8_prefix(slice) {
+        return s.to_owned();
     }
     SHIFT_JIS.decode(slice).0.into_owned()
 }
 
-/// Return true if raw bytes begin with an optional UTF-8 BOM and whitespace followed by `<`.
+/// Return true if raw bytes begin with an optional UTF-8/UTF-16 BOM and whitespace followed by `<`.
 pub(crate) fn looks_like_xml(data: &[u8]) -> bool {
+    if let Some((endian, rest)) = detect_utf16(data) {
+        let (chunks, _) = rest.as_chunks::<2>();
+        return chunks
+            .iter()
+            .copied()
+            .find(|&unit| match endian {
+                Utf16Endian::Le => !matches!(unit, [b' ' | b'\t' | b'\r' | b'\n', 0]),
+                Utf16Endian::Be => !matches!(unit, [0, b' ' | b'\t' | b'\r' | b'\n']),
+            })
+            .is_some_and(|unit| match endian {
+                Utf16Endian::Le => unit == [b'<', 0],
+                Utf16Endian::Be => unit == [0, b'<'],
+            });
+    }
     let rest = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
     rest.iter()
         .copied()

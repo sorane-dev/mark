@@ -77,6 +77,7 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
 ```
 
 ## WebAssembly (`@sorane/gov-xml`)

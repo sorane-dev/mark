@@ -236,3 +236,96 @@ fn inspects_etax_eltax_myna_jp_pint_jma_jpo_and_xml_view() {
     assert_eq!(view_doc.kind, DocKind::CustomXmlView);
     assert!(view_doc.to_markdown().contains("1,234,567 円"));
 }
+
+fn encode_utf16_le(s: &str, bom: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len() * 2 + 2);
+    if bom {
+        out.extend_from_slice(&[0xFF, 0xFE]);
+    }
+    for unit in s.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+fn encode_utf16_be(s: &str, bom: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len() * 2 + 2);
+    if bom {
+        out.extend_from_slice(&[0xFE, 0xFF]);
+    }
+    for unit in s.encode_utf16() {
+        out.extend_from_slice(&unit.to_be_bytes());
+    }
+    out
+}
+
+#[test]
+fn detects_and_inspects_utf16_eucjp_iso2022jp_and_utf8_boundary_xml() {
+    let sample = r#"<?xml version="1.0" encoding="UTF-16"?>
+<公文書>
+  <通知書名称>標準報酬月額決定通知書</通知書名称>
+  <発行機関>日本年金機構</発行機関>
+</公文書>"#;
+
+    for bytes in [
+        encode_utf16_le(sample, true),
+        encode_utf16_be(sample, true),
+        encode_utf16_le(sample, false),
+        encode_utf16_be(sample, false),
+    ] {
+        assert_eq!(detect_kind(&bytes), Some(DocKind::EgovOfficial));
+        let doc = inspect(&bytes).expect("inspect UTF-16 XML");
+        assert_eq!(doc.kind, DocKind::EgovOfficial);
+        assert_eq!(doc.title, "標準報酬月額決定通知書");
+    }
+
+    assert_eq!(detect_kind(&[0xFF, 0xFE, b'A', 0x00]), None);
+    assert_eq!(detect_kind(&[0xFE, 0xFF, 0x00, b'A']), None);
+
+    let euc_xml = r#"<?xml version="1.0" encoding="EUC-JP"?>
+<公文書>
+  <通知書名称>資格取得確認通知書</通知書名称>
+  <発行機関>日本年金機構</発行機関>
+</公文書>"#;
+    let (euc_bytes, _, had_errors) = encoding_rs::EUC_JP.encode(euc_xml);
+    assert!(!had_errors);
+    assert_eq!(detect_kind(&euc_bytes), Some(DocKind::EgovOfficial));
+    let euc_doc = inspect(&euc_bytes).expect("inspect EUC-JP XML");
+    assert_eq!(euc_doc.title, "資格取得確認通知書");
+
+    let iso_declared = r#"<?xml version="1.0" encoding="ISO-2022-JP"?>
+<公文書>
+  <通知書名称>報酬月額算定通知書</通知書名称>
+  <発行機関>日本年金機構</発行機関>
+</公文書>"#;
+    let (iso_decl_bytes, _, had_errors) = encoding_rs::ISO_2022_JP.encode(iso_declared);
+    assert!(!had_errors);
+    assert_eq!(detect_kind(&iso_decl_bytes), Some(DocKind::EgovOfficial));
+    let iso_decl_doc = inspect(&iso_decl_bytes).expect("inspect declared ISO-2022-JP XML");
+    assert_eq!(iso_decl_doc.title, "報酬月額算定通知書");
+
+    let iso_undeclared = r#"<?xml version="1.0"?>
+<公文書>
+  <通知書名称>賞与支払届受理通知書</通知書名称>
+  <発行機関>日本年金機構</発行機関>
+</公文書>"#;
+    let (iso_raw_bytes, _, had_errors) = encoding_rs::ISO_2022_JP.encode(iso_undeclared);
+    assert!(!had_errors);
+    assert_eq!(detect_kind(&iso_raw_bytes), Some(DocKind::EgovOfficial));
+    let iso_raw_doc = inspect(&iso_raw_bytes).expect("inspect undeclared ISO-2022-JP XML");
+    assert_eq!(iso_raw_doc.title, "賞与支払届受理通知書");
+
+    // Place a 3-byte UTF-8 character across byte offset 4096 so sniff_head(data, 4096) splits it.
+    let prefix = r#"<?xml version="1.0" encoding="UTF-8"?>
+<公文書><通知書名称>境界テスト通知書</通知書名称><備考>"#;
+    let mut boundary_xml = String::from(prefix);
+    assert!(boundary_xml.len() < 4095);
+    boundary_xml.push_str(&"a".repeat(4095 - boundary_xml.len()));
+    boundary_xml.push('あ');
+    boundary_xml.push_str("</備考></公文書>");
+    let boundary_bytes = boundary_xml.as_bytes();
+    assert!(std::str::from_utf8(&boundary_bytes[..4096]).is_err());
+    assert_eq!(detect_kind(boundary_bytes), Some(DocKind::EgovOfficial));
+    let boundary_doc = inspect(boundary_bytes).expect("inspect UTF-8 boundary XML");
+    assert_eq!(boundary_doc.title, "境界テスト通知書");
+}

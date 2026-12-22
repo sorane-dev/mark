@@ -2,6 +2,12 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.2.1] - 2026-12-22
+
+- **Fixed (XML Encoding Sniffing & Detection):** Recognized UTF-16LE/BE (both BOM and BOM-less `<?`) in `looks_like_xml`, `decode_xml_bytes`, and `sniff_head`, fixed `decode_xml_bytes` ordering so ISO-2022-JP escape detection runs before UTF-8 validation, handled declared encodings and ISO-2022-JP in `sniff_head`, and prevented `SHIFT_JIS` fallback when a multi-byte UTF-8 character straddles the sniff boundary (`src/xml_util.rs`).
+- **Fixed & Changed (CLI Registry Wiring & Doctests):** Extracted shared `build_registry` helper in `sorane-gov-xml` CLI, wired repeatable `--view` / `--views-dir` flags into `render` (via `render_xml_with_xsl_with_registry` / `render_official_package_with_registry`), and added runnable feature-independent crate-level doctests in `src/lib.rs`.
+- **Changed (Quality Hardening, #90):** Synced Wasm `loader.d.mts` & `wasm/README.md` with export parity checks (`scripts/test-gov-xml-wasm.mjs`); switched all built-in handlers to single-pass `inspect_parsed(&ParsedXml)` with registry-aware ZIP/package renderers (`egov::inspect_zip_with_registry`, `render_xml_with_xsl_with_registry`, `render_official_package_with_registry`); added `fuzz/fuzz_targets/gov_xml.rs`; hardened XSLT HTML/CSS sanitization in `src/sandbox.rs` (`tests/xslt_sandbox_hardening.rs`); and added `schemas/xml-view.schema.json` plus CLI `validate-view` and `list-formats` commands.
+
 ## [sorane-gov-xml 0.2.0] - 2026-12-22
 
 - **Added (`FormatRegistry` & `XmlFormatHandler`):** Priority-ordered format handler registry unifying all 13 built-in Japanese official XML readers, custom Rust handlers, and declarative JSON view definitions under a single dispatch pipeline (`register_view`, `register_view_json`, `register_views_json_str`, `register_views_dir`), wired through `formats::detect_kind`/`inspect`, `GovXmlFenceRenderer::with_registry`, CLI (`--view` / `--views-dir`), and Wasm (`inspectXmlWithViewsJson`/`Markdown`/`Html`) (#88).
