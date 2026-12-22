@@ -3,12 +3,14 @@
 //! Schema detection and structured inspection for Japanese official XML formats.
 
 pub mod cals;
+pub mod deduction_cert;
 pub mod egov;
 pub mod etax;
 pub mod generic;
 pub mod jma;
 pub mod jp_pint;
 pub mod jpo;
+pub mod moj_touki;
 pub mod myna;
 pub mod xml_view;
 
@@ -36,6 +38,9 @@ pub fn detect_kind(bytes: &[u8]) -> Option<DocKind> {
     if etax::is_eltax_xml(bytes) {
         return Some(DocKind::Eltax);
     }
+    if deduction_cert::is_deduction_cert_xml(bytes) {
+        return Some(DocKind::TaxDeductionCert);
+    }
     if etax::is_etax_xml(bytes) {
         return Some(DocKind::Etax);
     }
@@ -59,6 +64,9 @@ pub fn detect_kind(bytes: &[u8]) -> Option<DocKind> {
     }
     if cals::is_cals_xml(bytes) {
         return Some(DocKind::CalsEc);
+    }
+    if moj_touki::is_moj_touki_xml(bytes) {
+        return Some(DocKind::MojTouki);
     }
     if egov::is_egov_xml(bytes) {
         return Some(DocKind::EgovOfficial);
@@ -92,12 +100,14 @@ pub fn inspect(bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
     }
 
     match detect_kind(bytes) {
+        Some(DocKind::TaxDeductionCert) => deduction_cert::inspect(bytes),
         Some(DocKind::Etax | DocKind::Eltax) => etax::inspect(bytes),
         Some(DocKind::JpPintInvoice) => jp_pint::inspect(bytes),
         Some(DocKind::MynaHealthCheck | DocKind::MynaMedicalExpense) => myna::inspect(bytes),
         Some(DocKind::JmaDisaster | DocKind::LAlertCommons) => jma::inspect(bytes),
         Some(DocKind::JpoPatent) => jpo::inspect(bytes),
         Some(DocKind::CalsEc) => cals::inspect(bytes),
+        Some(DocKind::MojTouki) => moj_touki::inspect(bytes),
         Some(DocKind::EgovOfficial) => egov::inspect_xml(bytes),
         Some(DocKind::GenericXml) => generic::inspect(bytes),
         Some(DocKind::EgovPackage | DocKind::CustomXmlView) | None => Err(GovXmlError::XmlParse(

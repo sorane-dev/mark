@@ -389,9 +389,14 @@ pub fn inspect_signature_summaries(doc: &Document<'_>) -> Vec<SignatureSummary> 
         let c14n_method = first_desc_attr(sig, "CanonicalizationMethod", "Algorithm");
         let signature_method = first_desc_attr(sig, "SignatureMethod", "Algorithm");
         let x509_subject_name = first_desc_text(sig, "X509SubjectName");
-        let has_x509_certificate = sig
-            .descendants()
-            .any(|n| is_xmldsig_or_local(n, "X509Certificate"));
+        let x509_cert_b64 = first_desc_text(sig, "X509Certificate");
+        let has_x509_certificate = x509_cert_b64.is_some()
+            || sig
+                .descendants()
+                .any(|n| is_xmldsig_or_local(n, "X509Certificate"));
+        let x509_cert = x509_cert_b64
+            .as_deref()
+            .and_then(crate::x509::parse_x509_base64);
 
         let references = sig
             .descendants()
@@ -443,6 +448,7 @@ pub fn inspect_signature_summaries(doc: &Document<'_>) -> Vec<SignatureSummary> 
             references,
             x509_subject_name,
             has_x509_certificate,
+            x509_cert,
             has_xades,
             xades_signing_time,
             xades_has_signing_certificate,

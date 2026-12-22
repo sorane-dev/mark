@@ -129,6 +129,34 @@ impl GovDocument {
                         "なし"
                     }
                 );
+                if let Some(cert) = sig.x509_cert.as_ref() {
+                    if let Some(hint) = cert.authority_hint.as_deref() {
+                        let _ = writeln!(md, "| 認証局種別 | {} |", escape_md_cell(hint));
+                    }
+                    if let Some(subject) = cert.subject.as_deref() {
+                        let _ =
+                            writeln!(md, "| 証明書主体 (Subject) | {} |", escape_md_cell(subject));
+                    }
+                    if let Some(issuer) = cert.issuer.as_deref() {
+                        let _ =
+                            writeln!(md, "| 証明書発行者 (Issuer) | {} |", escape_md_cell(issuer));
+                    }
+                    if let Some(serial) = cert.serial_number.as_deref() {
+                        let _ = writeln!(md, "| シリアル番号 | `{}` |", escape_md_cell(serial));
+                    }
+                    if cert.not_before.is_some() || cert.not_after.is_some() {
+                        let _ = writeln!(
+                            md,
+                            "| 有効期間 | {} 〜 {} |",
+                            escape_md_cell(cert.not_before.as_deref().unwrap_or("-")),
+                            escape_md_cell(cert.not_after.as_deref().unwrap_or("-"))
+                        );
+                    }
+                    if let Some(alg) = cert.signature_algorithm.as_deref() {
+                        let _ =
+                            writeln!(md, "| 証明書署名アルゴリズム | `{}` |", escape_md_cell(alg));
+                    }
+                }
                 if sig.has_xades {
                     let _ = writeln!(
                         md,
@@ -263,6 +291,80 @@ impl GovDocument {
                 );
             }
             html.push_str("</tbody></table></section>");
+        }
+
+        if !self.signatures.is_empty() {
+            html.push_str(
+                r#"<section class="sorane-gov-section sorane-gov-signatures"><h4>電子署名・証明書メタデータ</h4>"#,
+            );
+            for (idx, sig) in self.signatures.iter().enumerate() {
+                let _ = write!(html, "<h5>署名 {}（未検証）</h5>", idx + 1);
+                html.push_str(r#"<dl class="sorane-gov-sig-meta">"#);
+                if let Some(m) = sig.signature_method.as_deref() {
+                    let _ = write!(
+                        html,
+                        "<dt>署名アルゴリズム</dt><dd><code>{}</code></dd>",
+                        escape_html(short_algorithm_name(m))
+                    );
+                }
+                if let Some(c) = sig.c14n_method.as_deref() {
+                    let _ = write!(
+                        html,
+                        "<dt>正規化 (C14N)</dt><dd><code>{}</code></dd>",
+                        escape_html(short_algorithm_name(c))
+                    );
+                }
+                if let Some(cert) = sig.x509_cert.as_ref() {
+                    if let Some(hint) = cert.authority_hint.as_deref() {
+                        let _ = write!(html, "<dt>認証局種別</dt><dd>{}</dd>", escape_html(hint));
+                    }
+                    if let Some(subject) = cert.subject.as_deref() {
+                        let _ = write!(
+                            html,
+                            "<dt>証明書主体 (Subject)</dt><dd>{}</dd>",
+                            escape_html(subject)
+                        );
+                    }
+                    if let Some(issuer) = cert.issuer.as_deref() {
+                        let _ = write!(
+                            html,
+                            "<dt>証明書発行者 (Issuer)</dt><dd>{}</dd>",
+                            escape_html(issuer)
+                        );
+                    }
+                    if let Some(serial) = cert.serial_number.as_deref() {
+                        let _ = write!(
+                            html,
+                            "<dt>シリアル番号</dt><dd><code>{}</code></dd>",
+                            escape_html(serial)
+                        );
+                    }
+                    if cert.not_before.is_some() || cert.not_after.is_some() {
+                        let _ = write!(
+                            html,
+                            "<dt>有効期間</dt><dd>{} 〜 {}</dd>",
+                            escape_html(cert.not_before.as_deref().unwrap_or("-")),
+                            escape_html(cert.not_after.as_deref().unwrap_or("-"))
+                        );
+                    }
+                } else if let Some(sub) = sig.x509_subject_name.as_deref() {
+                    let _ = write!(html, "<dt>X.509 Subject</dt><dd>{}</dd>", escape_html(sub));
+                }
+                if sig.has_xades {
+                    let _ = write!(
+                        html,
+                        "<dt>XAdES</dt><dd>あり（署名時刻: {} / タイムスタンプ: {}）</dd>",
+                        escape_html(sig.xades_signing_time.as_deref().unwrap_or("-")),
+                        if sig.xades_has_timestamp {
+                            "あり"
+                        } else {
+                            "なし"
+                        }
+                    );
+                }
+                html.push_str("</dl>");
+            }
+            html.push_str("</section>");
         }
 
         if !self.diagnostics.is_empty() {
