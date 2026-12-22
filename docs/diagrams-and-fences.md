@@ -499,3 +499,9 @@ still renders as code.
 The previews accept UTF-8 with an optional BOM. Each source is limited to
 1 MiB, the rendered HTML to 2 MiB, the tree to 32 levels, and the table to 1,000
 fields. CSV and TSV count each header and data cell toward that limit.
+
+For specialized Japanese official XML formats (e-Gov, e-Tax, eLTAX, NTA deduction
+certificates, MOJ registration, MynaPortal/FHIR, JP PINT, ISO 20022/ZEDI, JMA/L-Alert,
+e-Gov Law XML, JPO, and CALS/EC), pure-Rust XSLT 1.0 form rendering, and ZIP package
+support, opt in to the companion crate `sorane-gov-xml` via
+[Japanese Official XML and XSLT 1.0 Guide](gov-xml-guide.md).

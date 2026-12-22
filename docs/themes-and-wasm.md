@@ -110,6 +110,10 @@ document, while page chrome and webfont delivery belong to the host.
   - `fence_cache_key(source, info, theme)` computes a deterministic 128-bit
     SHA-256 key covering crate version, active feature flags, theme fingerprint,
     fence info, and source.
+  - Custom renderers override `FenceRenderer::cache_key` to return a
+    configuration-scoped key or `None` to bypass caching when state is opaque
+    (used by `GovXmlFenceRenderer` and `@sorane/gov-xml`; see the
+    [Japanese Official XML and XSLT 1.0 Guide](gov-xml-guide.md)).
 - **Core Wasm AI, chunking, and lint exports**: the core Wasm module exposes
   `export_ai_markdown_json`, `generate_llms_txt`, `chunks_json` / `chunksJson`,
   `resolve_markdown` / `resolveMarkdown`, and `lint_json` / `lintJson`
