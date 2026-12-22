@@ -13,6 +13,49 @@
 //! - JPO / WIPO ST.96 & ST.36 patent XML
 //! - MLIT/MAFF/municipal CALS/EC electronic delivery XML
 //! - Declarative JSON XML view definitions (`xml_view`)
+//!
+//! # Examples
+//!
+//! Inspect a built-in Japanese official XML format (e-Tax):
+//!
+//! ```
+//! use sorane_gov_xml::{DocKind, inspect};
+//!
+//! let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+//! <DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/shotoku">
+//!   <IT><ZEIMUSHO>Test Tax Office</ZEIMUSHO></IT>
+//! </DATA>"#;
+//!
+//! let doc = inspect(xml)?;
+//! assert_eq!(doc.kind, DocKind::Etax);
+//! assert_eq!(doc.format_id.as_deref(), Some("etax"));
+//! assert!(!doc.to_markdown().is_empty());
+//! # Ok::<(), sorane_gov_xml::GovXmlError>(())
+//! ```
+//!
+//! Register a declarative `xml_view` v2 definition on [`FormatRegistry`]:
+//!
+//! ```
+//! use sorane_gov_xml::{DocKind, FormatRegistry};
+//!
+//! let view_json = r#"{
+//!   "version": 2,
+//!   "id": "demo-notice",
+//!   "title": "Demo Notice",
+//!   "root": { "name": "DemoNotice" },
+//!   "entries": [
+//!     { "kind": "field", "path": ["Amount"], "label": "Amount", "format": "jpy" }
+//!   ]
+//! }"#;
+//!
+//! let registry = FormatRegistry::builtin().with_view_json(view_json.as_bytes())?;
+//! let xml = br#"<DemoNotice><Amount>12500</Amount></DemoNotice>"#;
+//! let doc = registry.inspect(xml)?;
+//! assert_eq!(doc.kind, DocKind::CustomXmlView);
+//! assert_eq!(doc.format_id.as_deref(), Some("demo-notice"));
+//! assert_eq!(doc.metadata[0].value, "12,500円");
+//! # Ok::<(), sorane_gov_xml::GovXmlError>(())
+//! ```
 
 #![forbid(unsafe_code)]
 

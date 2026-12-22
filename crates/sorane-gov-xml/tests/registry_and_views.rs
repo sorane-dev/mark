@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "cli")]
+mod common;
+
 use std::{fs, path::Path};
 
 use serde::Deserialize;
@@ -427,4 +430,75 @@ fn cli_validate_view_and_list_formats() {
     assert!(items.iter().any(|v| v["id"] == "municipal-allowance"));
     assert!(items.iter().any(|v| v["id"] == "moj-touki"));
     assert!(items.iter().any(|v| v["id"] == "tax-deduction-cert"));
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_render_accepts_view_flag_for_zip_and_xsl() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_sorane-gov-xml");
+    let fixture_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/municipal_allowance");
+    let view_path = fixture_dir.join("view.json");
+    let xml_path = fixture_dir.join("input.xml");
+    let xml_bytes = fs::read(&xml_path).expect("read fixture XML");
+
+    let zip_bytes = common::build_zip(&[(b"notice.xml", true, &xml_bytes)]);
+    let tmp_dir = std::env::temp_dir().join(format!("sorane-cli-render-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let zip_path = tmp_dir.join("package.zip");
+    let xsl_path = tmp_dir.join("simple.xsl");
+    fs::write(&zip_path, &zip_bytes).unwrap();
+    fs::write(
+        &xsl_path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:template match="/">
+    <html><body><h1>XSL出力OK</h1><script>alert(1)</script></body></html>
+  </xsl:template>
+</xsl:stylesheet>"#,
+    )
+    .unwrap();
+
+    let zip_out = Command::new(bin)
+        .args([
+            "render",
+            zip_path.to_str().unwrap(),
+            "--view",
+            view_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run render zip with --view");
+    assert!(
+        zip_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&zip_out.stderr)
+    );
+    let zip_html = String::from_utf8_lossy(&zip_out.stdout);
+    assert!(zip_html.contains("令和8年度 児童手当支給決定通知書"));
+    assert!(zip_html.contains("120,000円"));
+
+    let xsl_out = Command::new(bin)
+        .args([
+            "render",
+            xml_path.to_str().unwrap(),
+            "--xsl",
+            xsl_path.to_str().unwrap(),
+            "--view",
+            view_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run render xml with --xsl and --view");
+    assert!(
+        xsl_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&xsl_out.stderr)
+    );
+    let xsl_html = String::from_utf8_lossy(&xsl_out.stdout);
+    assert!(xsl_html.contains("XSL出力OK"));
+    assert!(!xsl_html.contains("<script"));
+
+    let _ = fs::remove_dir_all(&tmp_dir);
 }
