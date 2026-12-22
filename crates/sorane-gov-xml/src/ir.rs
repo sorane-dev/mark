@@ -14,8 +14,12 @@ pub enum DocKind {
     EgovPackage,
     /// NTA e-Tax (`.xtx` / XML) tax filing document.
     Etax,
+    /// NTA standard electronic tax deduction certificate XML (`TEG800`–`TEG912`, `HSZ941`).
+    TaxDeductionCert,
     /// Local tax eLTAX XML filing document.
     Eltax,
+    /// MOJ online registration and deposit XML (登記完了証・登記識別情報・不動産/商業登記・供託).
+    MojTouki,
     /// MynaPortal HL7 CDA 特定健診 result XML.
     MynaHealthCheck,
     /// MynaPortal 医療費通知 XML.
@@ -43,7 +47,9 @@ impl DocKind {
             Self::EgovOfficial => "e-Gov 電子公文書 / 申請書",
             Self::EgovPackage => "e-Gov 電子公文書パッケージ (ZIP)",
             Self::Etax => "e-Tax 国税電子申告 XML",
+            Self::TaxDeductionCert => "電子的控除証明書 XML (国税庁標準)",
             Self::Eltax => "eLTAX 地方税電子申告 XML",
+            Self::MojTouki => "法務省 登記・供託オンライン申請 XML",
             Self::MynaHealthCheck => "特定健康診査結果 (HL7 CDA)",
             Self::MynaMedicalExpense => "医療費通知 XML",
             Self::JpPintInvoice => "JP PINT / UBL インボイス",
@@ -62,7 +68,9 @@ impl DocKind {
             Self::EgovOfficial => "egov-official",
             Self::EgovPackage => "egov-package",
             Self::Etax => "etax",
+            Self::TaxDeductionCert => "tax-deduction-cert",
             Self::Eltax => "eltax",
+            Self::MojTouki => "moj-touki",
             Self::MynaHealthCheck => "myna-health-check",
             Self::MynaMedicalExpense => "myna-medical-expense",
             Self::JpPintInvoice => "jp-pint-invoice",
@@ -116,6 +124,33 @@ pub struct SignatureReference {
     pub transforms: Vec<String>,
 }
 
+/// Non-cryptographic display metadata parsed from an embedded X.509 DER certificate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct X509CertSummary {
+    /// Certificate serial number as colon-separated uppercase hex.
+    pub serial_number: Option<String>,
+    /// Formatted Subject Distinguished Name (e.g., `CN=..., O=..., C=JP`).
+    pub subject: Option<String>,
+    /// Subject Common Name (`CN`).
+    pub subject_cn: Option<String>,
+    /// Subject Organization (`O`).
+    pub subject_org: Option<String>,
+    /// Formatted Issuer Distinguished Name.
+    pub issuer: Option<String>,
+    /// Issuer Common Name (`CN`).
+    pub issuer_cn: Option<String>,
+    /// Issuer Organization (`O`).
+    pub issuer_org: Option<String>,
+    /// Recognized Japanese public / government CA label, if matched.
+    pub authority_hint: Option<String>,
+    /// Validity start timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub not_before: Option<String>,
+    /// Validity end timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub not_after: Option<String>,
+    /// Certificate signature algorithm name or dotted OID.
+    pub signature_algorithm: Option<String>,
+}
+
 /// Metadata summary of an XMLDSig / XAdES signature (no cryptographic verification).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignatureSummary {
@@ -131,6 +166,9 @@ pub struct SignatureSummary {
     pub x509_subject_name: Option<String>,
     /// Whether an `<X509Certificate>` element is present.
     pub has_x509_certificate: bool,
+    /// Parsed metadata from the first embedded `<X509Certificate>` DER payload, if valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x509_cert: Option<X509CertSummary>,
     /// Whether XAdES qualifying properties are present.
     pub has_xades: bool,
     /// Declared XAdES `<SigningTime>` value, if present.

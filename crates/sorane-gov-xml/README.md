@@ -14,6 +14,8 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | --- | --- | --- |
 | e-Gov / Japan Pension Service XML & ZIP (incl. nested ZIP, CP932) | `EgovOfficial` / `EgovPackage` | `egov-xml`, `egov-notice` |
 | NTA e-Tax (`.xtx` / XML) & eLTAX | `Etax` / `Eltax` | `etax`, `eltax` |
+| NTA electronic tax deduction certificates (`TEG800`–`TEG912`, `HSZ941`) | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` |
+| MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証) | `MojTouki` | `moj-touki`, `touki-xml` |
 | MynaPortal HL7 CDA 特定健診 & 医療費通知 | `MynaHealthCheck` / `MynaMedicalExpense` | `myna-xml` |
 | JP PINT / UBL 2.1 Invoice & CreditNote | `JpPintInvoice` | `jp-pint` |
 | JMA disaster XML & L-Alert / EDXL | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert` |
@@ -21,6 +23,8 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | MLIT/MAFF/municipal CALS/EC XML | `CalsEc` | `cals-xml` |
 | Declarative JSON XML view definitions | `CustomXmlView` | — (`formats::xml_view::apply_xml_view`) |
 | Arbitrary well-formed XML | `GenericXml` | `gov-xml` |
+
+Embedded `<X509Certificate>` elements inside XMLDSig signatures are decoded in pure Rust (zero extra dependencies, metadata only — no cryptographic verification) to surface Subject, Issuer, Japanese CA hint (JPKI / MOJ Legal Affairs Bureau / LGPKI / GPKI / NTA / JPS), serial number, validity period, and signature algorithm.
 
 ## Feature Flags
 

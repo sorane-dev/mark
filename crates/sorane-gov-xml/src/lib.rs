@@ -5,7 +5,8 @@
 //!
 //! Supported formats:
 //! - e-Gov / Japan Pension Service official notices and ZIP packages (including nested ZIPs & CP932 filenames)
-//! - NTA e-Tax (`.xtx` / XML) and local tax eLTAX
+//! - NTA e-Tax (`.xtx` / XML), electronic tax deduction certificates (`TEG800`–`TEG912`, `HSZ941`), and local tax eLTAX
+//! - MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証)
 //! - MynaPortal HL7 CDA 特定健診 and 医療費通知
 //! - JP PINT / UBL 2.1 Invoice & CreditNote
 //! - JMA disaster prevention XML and L-Alert / Public Information Commons EDXL
@@ -27,6 +28,7 @@ pub mod render;
 pub mod sandbox;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub mod wasm;
+pub mod x509;
 pub mod xml_util;
 #[cfg(feature = "xslt")]
 pub mod xslt;
@@ -37,7 +39,7 @@ pub use error::GovXmlError;
 pub use formats::{detect_kind, inspect};
 pub use ir::{
     DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
-    TableSection,
+    TableSection, X509CertSummary,
 };
 #[cfg(feature = "sorane-mark")]
 pub use mark_adapter::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES};

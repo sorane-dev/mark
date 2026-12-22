@@ -112,7 +112,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     })
 }
 
-fn format_date_node(node: Node<'_, '_>) -> Option<String> {
+pub(crate) fn format_date_node(node: Node<'_, '_>) -> Option<String> {
     let mut yyyy = None;
     let mut era = None;
     let mut yy = None;
