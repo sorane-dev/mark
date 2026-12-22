@@ -48,4 +48,5 @@ wasm-bindgen = { version = "=0.2.128", optional = true }
 
 [dev-dependencies]
 hayro = "0.7"
+sorane-gov-xml = { path = "../sorane-gov-xml" }
 sorane-mark = { path = "../.." }

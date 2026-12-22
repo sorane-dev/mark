@@ -14,7 +14,9 @@ use crate::{
     xml_util::{DEFAULT_MAX_XML_NODES, parse_xml_stripped, strip_external_doctype},
     xslt::{
         OutputMethod, ResourceResolver, XsltEngine, XsltOptions, XsltOutput, normalize_rel_path,
-        serialize::{OutNode, detect_output_method, serialize_nodes_with_doctype},
+        serialize::{
+            OutNode, detect_output_method, nodes_plain_text, serialize_nodes_with_doctype,
+        },
         xpath::{
             DecimalFormat, EvalContext, Expr, PatternBranch, SpaceNameTest, SpaceRule, XNode, XVal,
             eval_expr, matches_pattern_branch, node_string_value, parse_expr, parse_pattern,
@@ -59,6 +61,7 @@ impl XsltEngine for PureRustXslt1Engine {
             options,
             steps: 0,
             keys: build_keys(&xml_doc, &sheet, options.max_steps)?,
+            active_templates: Vec::new(),
         };
 
         let mut global_vars = BTreeMap::new();
@@ -82,6 +85,7 @@ impl XsltEngine for PureRustXslt1Engine {
             XNode::Node(xml_doc.root()),
             1,
             1,
+            None,
             None,
             &global_vars,
             &BTreeMap::new(),
@@ -171,6 +175,13 @@ struct WithParam {
     namespaces: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumberLevel {
+    Single,
+    Any,
+    Multiple,
+}
+
 enum Instr {
     LiteralElem {
         tag: String,
@@ -194,6 +205,7 @@ enum Instr {
         with_params: Vec<WithParam>,
         namespaces: BTreeMap<String, String>,
     },
+    ApplyImports,
     CallTemplate {
         name: String,
         with_params: Vec<WithParam>,
@@ -235,8 +247,10 @@ enum Instr {
         body: Vec<Instr>,
     },
     Number {
+        value: Option<Expr>,
         count: Option<Vec<PatternBranch>>,
-        level_any: bool,
+        from: Option<Vec<PatternBranch>>,
+        level: NumberLevel,
         format: String,
         namespaces: BTreeMap<String, String>,
     },
@@ -635,6 +649,7 @@ fn compile_node(
                     namespaces: ns_map,
                 }))
             }
+            "apply-imports" => Ok(Some(Instr::ApplyImports)),
             "call-template" => {
                 let name = node
                     .attribute("name")
@@ -749,15 +764,29 @@ fn compile_node(
                 body: compile_children(node, exclude_prefixes, sheet)?,
             })),
             "number" => {
+                let value = match node.attribute("value") {
+                    Some(v) => Some(parse_expr(v)?),
+                    None => None,
+                };
                 let count = match node.attribute("count") {
                     Some(c) => Some(parse_pattern(c)?),
                     None => None,
                 };
-                let level_any = node.attribute("level") == Some("any");
+                let from = match node.attribute("from") {
+                    Some(f) => Some(parse_pattern(f)?),
+                    None => None,
+                };
+                let level = match node.attribute("level") {
+                    Some("any") => NumberLevel::Any,
+                    Some("multiple") => NumberLevel::Multiple,
+                    _ => NumberLevel::Single,
+                };
                 let format = node.attribute("format").unwrap_or("1").to_owned();
                 Ok(Some(Instr::Number {
+                    value,
                     count,
-                    level_any,
+                    from,
+                    level,
                     format,
                     namespaces: ns_map,
                 }))
@@ -934,6 +963,7 @@ struct Runtime<'a, 'i, 's> {
     options: &'s XsltOptions,
     steps: usize,
     keys: BTreeMap<(String, String), Vec<XNode<'a, 'i>>>,
+    active_templates: Vec<(usize, Option<String>)>,
 }
 
 fn build_keys<'a, 'i>(
@@ -1072,7 +1102,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
             &mut attrs,
             depth + 1,
         )?;
-        Ok(XVal::String(nodes_plain_text(&temp)))
+        Ok(temp_to_xval(temp))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1113,6 +1143,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         position: usize,
         last: usize,
         mode: Option<&str>,
+        max_precedence: Option<usize>,
         global_vars: &BTreeMap<String, XVal<'a, 'i>>,
         params: &BTreeMap<String, XVal<'a, 'i>>,
         out: &mut Vec<OutNode>,
@@ -1130,6 +1161,11 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         let mut best: Option<(usize, f64, usize, usize)> = None;
         for (idx, tpl) in self.sheet.templates.iter().enumerate() {
             if tpl.mode.as_deref() != mode {
+                continue;
+            }
+            if let Some(limit) = max_precedence
+                && tpl.import_precedence >= limit
+            {
                 continue;
             }
             for branch in &tpl.match_branches {
@@ -1183,7 +1219,9 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 )?;
                 local_vars.insert(p.name.clone(), val);
             }
-            return self.exec_body(
+            self.active_templates
+                .push((tpl.import_precedence, tpl.mode.clone()));
+            let res = self.exec_body(
                 &tpl.body,
                 node,
                 node,
@@ -1194,6 +1232,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 elem_attrs,
                 depth + 1,
             );
+            self.active_templates.pop();
+            return res;
         }
 
         // XSLT 1.0 built-in template rules
@@ -1224,6 +1264,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         i + 1,
                         total,
                         mode,
+                        None,
                         global_vars,
                         &BTreeMap::new(),
                         out,
@@ -1325,7 +1366,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     &mut attrs,
                     depth + 1,
                 )?;
-                XVal::String(nodes_plain_text(&temp))
+                temp_to_xval(temp)
             };
             out.insert(wp.name.clone(), val);
         }
@@ -1608,7 +1649,6 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     self.sort_nodes(&mut nodes, sorts, current_node, &local_vars)?;
                     let total = nodes.len();
                     for (i, n) in nodes.into_iter().enumerate() {
-                        let mut dummy = Vec::new();
                         self.exec_body(
                             body,
                             n,
@@ -1617,7 +1657,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             total,
                             &local_vars,
                             out,
-                            &mut dummy,
+                            elem_attrs,
                             depth + 1,
                         )?;
                     }
@@ -1670,8 +1710,25 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             i + 1,
                             total,
                             mode.as_deref(),
+                            None,
                             &local_vars,
                             &params,
+                            out,
+                            elem_attrs,
+                            depth + 1,
+                        )?;
+                    }
+                }
+                Instr::ApplyImports => {
+                    if let Some((prec, mode)) = self.active_templates.last().cloned() {
+                        self.apply_templates_to_node(
+                            node,
+                            position,
+                            last,
+                            mode.as_deref(),
+                            Some(prec),
+                            &local_vars,
+                            &BTreeMap::new(),
                             out,
                             elem_attrs,
                             depth + 1,
@@ -1711,7 +1768,6 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         )?;
                         callee_vars.insert(p.name.clone(), val);
                     }
-                    let mut dummy = Vec::new();
                     self.exec_body(
                         &tpl.body,
                         node,
@@ -1720,7 +1776,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         last,
                         &callee_vars,
                         out,
-                        &mut dummy,
+                        elem_attrs,
                         depth + 1,
                     )?;
                 }
@@ -1730,7 +1786,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 } => match node {
                     XNode::Attr { owner, index } => {
                         if let Some(a) = owner.attributes().nth(index) {
-                            elem_attrs.push((a.name().to_owned(), a.value().to_owned()));
+                            upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
                         }
                     }
                     XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
@@ -1801,6 +1857,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                                 copy_xnode(item, &self.sheet.space_rules, out, elem_attrs);
                             }
                         }
+                        XVal::Rtf(nodes) => out.extend(nodes),
                         other => out.push(OutNode::Text {
                             text: other.to_xpath_string(),
                             disable_escaping: false,
@@ -1808,16 +1865,45 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     }
                 }
                 Instr::Number {
+                    value,
                     count,
-                    level_any,
+                    from,
+                    level,
                     format,
                     namespaces,
                 } => {
-                    let num = self.compute_number(node, count.as_deref(), *level_any, namespaces);
-                    out.push(OutNode::Text {
-                        text: format_xslt_number(num, format),
-                        disable_escaping: false,
-                    });
+                    let nums = if let Some(expr) = value {
+                        let n = self
+                            .eval_xpath(
+                                expr,
+                                node,
+                                current_node,
+                                position,
+                                last,
+                                &local_vars,
+                                namespaces,
+                            )?
+                            .to_xpath_number();
+                        if n.is_finite() && n >= 0.5 {
+                            vec![(n + 0.5).floor() as usize]
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        self.compute_numbers(
+                            node,
+                            count.as_deref(),
+                            from.as_deref(),
+                            *level,
+                            namespaces,
+                        )
+                    };
+                    if !nums.is_empty() {
+                        out.push(OutNode::Text {
+                            text: format_xslt_number(&nums, format),
+                            disable_escaping: false,
+                        });
+                    }
                 }
             }
         }
@@ -1883,64 +1969,159 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         Ok(())
     }
 
-    fn compute_number(
+    fn node_matches_patterns(
         &mut self,
-        node: XNode<'a, 'i>,
+        n: Node<'a, 'i>,
+        branches: &[PatternBranch],
+        namespaces: &BTreeMap<String, String>,
+    ) -> bool {
+        let empty_vars = BTreeMap::new();
+        let xn = XNode::Node(n);
+        let mut ctx = EvalContext {
+            doc: self.xml_doc,
+            node: xn,
+            current_node: xn,
+            position: 1,
+            last: 1,
+            vars: &empty_vars,
+            namespaces,
+            decimal_formats: &self.sheet.decimal_formats,
+            keys: &self.keys,
+            space_rules: &self.sheet.space_rules,
+            steps: &mut self.steps,
+            max_steps: self.options.max_steps,
+        };
+        branches
+            .iter()
+            .any(|b| matches_pattern_branch(xn, b, &mut ctx).unwrap_or(false))
+    }
+
+    fn count_preceding_siblings(
+        &mut self,
+        target: Node<'a, 'i>,
         count: Option<&[PatternBranch]>,
-        level_any: bool,
+        from: Option<&[PatternBranch]>,
         namespaces: &BTreeMap<String, String>,
     ) -> usize {
-        let XNode::Node(target) = node else {
-            return 1;
-        };
-        let empty_vars = BTreeMap::new();
-        let matches = |n: Node<'a, 'i>, rt: &mut Self| -> bool {
-            if let Some(branches) = count {
-                let xn = XNode::Node(n);
-                let mut ctx = EvalContext {
-                    doc: rt.xml_doc,
-                    node: xn,
-                    current_node: xn,
-                    position: 1,
-                    last: 1,
-                    vars: &empty_vars,
-                    namespaces,
-                    decimal_formats: &rt.sheet.decimal_formats,
-                    keys: &rt.keys,
-                    space_rules: &rt.sheet.space_rules,
-                    steps: &mut rt.steps,
-                    max_steps: rt.options.max_steps,
-                };
-                branches
-                    .iter()
-                    .any(|b| matches_pattern_branch(xn, b, &mut ctx).unwrap_or(false))
-            } else {
-                n.is_element()
-                    && target.is_element()
-                    && n.tag_name().name() == target.tag_name().name()
-            }
-        };
-
-        if level_any {
-            let mut n = 0usize;
-            for d in self.xml_doc.descendants() {
-                if matches(d, self) {
-                    n += 1;
-                }
-                if d.id() == target.id() {
-                    break;
-                }
-            }
-            return n.max(1);
-        }
-
         let mut n = 1usize;
         for sib in target.prev_siblings().skip(1) {
-            if matches(sib, self) {
+            if let Some(fb) = from
+                && self.node_matches_patterns(sib, fb, namespaces)
+            {
+                break;
+            }
+            let hit = if let Some(cb) = count {
+                self.node_matches_patterns(sib, cb, namespaces)
+            } else {
+                sib.is_element()
+                    && target.is_element()
+                    && sib.tag_name().name() == target.tag_name().name()
+            };
+            if hit {
                 n += 1;
             }
         }
         n
+    }
+
+    fn compute_numbers(
+        &mut self,
+        node: XNode<'a, 'i>,
+        count: Option<&[PatternBranch]>,
+        from: Option<&[PatternBranch]>,
+        level: NumberLevel,
+        namespaces: &BTreeMap<String, String>,
+    ) -> Vec<usize> {
+        let XNode::Node(target) = node else {
+            return vec![1];
+        };
+
+        match level {
+            NumberLevel::Any => {
+                let mut n = 0usize;
+                for d in self.xml_doc.descendants() {
+                    if let Some(fb) = from
+                        && self.node_matches_patterns(d, fb, namespaces)
+                    {
+                        n = 0;
+                    }
+                    let hit = if let Some(cb) = count {
+                        self.node_matches_patterns(d, cb, namespaces)
+                    } else {
+                        d.is_element()
+                            && target.is_element()
+                            && d.tag_name().name() == target.tag_name().name()
+                    };
+                    if hit {
+                        n += 1;
+                    }
+                    if d.id() == target.id() {
+                        break;
+                    }
+                }
+                if n == 0 { Vec::new() } else { vec![n] }
+            }
+            NumberLevel::Multiple => {
+                let mut ancestors = Vec::new();
+                for anc in target.ancestors() {
+                    if let Some(fb) = from
+                        && self.node_matches_patterns(anc, fb, namespaces)
+                    {
+                        break;
+                    }
+                    if anc.is_element() {
+                        ancestors.push(anc);
+                    }
+                }
+                ancestors.reverse();
+                let mut nums = Vec::new();
+                for anc in ancestors {
+                    let hit = if let Some(cb) = count {
+                        self.node_matches_patterns(anc, cb, namespaces)
+                    } else {
+                        anc.tag_name().name() == target.tag_name().name()
+                    };
+                    if hit {
+                        nums.push(self.count_preceding_siblings(anc, count, from, namespaces));
+                    }
+                }
+                nums
+            }
+            NumberLevel::Single => {
+                let mut selected = None;
+                for anc in target.ancestors() {
+                    let is_from =
+                        from.is_some_and(|fb| self.node_matches_patterns(anc, fb, namespaces));
+                    let is_match = if let Some(cb) = count {
+                        self.node_matches_patterns(anc, cb, namespaces)
+                    } else {
+                        anc.id() == target.id()
+                    };
+                    if is_match {
+                        selected = Some(anc);
+                        break;
+                    }
+                    if is_from {
+                        break;
+                    }
+                }
+                match selected {
+                    Some(el) => vec![self.count_preceding_siblings(el, count, from, namespaces)],
+                    None => Vec::new(),
+                }
+            }
+        }
+    }
+}
+
+fn temp_to_xval<'a, 'i>(temp: Vec<OutNode>) -> XVal<'a, 'i> {
+    if temp
+        .iter()
+        .any(|n| matches!(n, OutNode::Element { .. } | OutNode::Comment(_)))
+    {
+        XVal::Rtf(temp)
+    } else {
+        XVal::String(nodes_plain_text(&temp))
     }
 }
 
@@ -1961,7 +2142,7 @@ fn copy_xnode(
     match node {
         XNode::Attr { owner, index } => {
             if let Some(a) = owner.attributes().nth(index) {
-                elem_attrs.push((a.name().to_owned(), a.value().to_owned()));
+                upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
             }
         }
         XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
@@ -1998,25 +2179,108 @@ fn copy_xnode(
     }
 }
 
-fn nodes_plain_text(nodes: &[OutNode]) -> String {
-    let mut out = String::new();
-    for node in nodes {
-        match node {
-            OutNode::Text { text, .. } => out.push_str(text),
-            OutNode::Element { children, .. } => out.push_str(&nodes_plain_text(children)),
-            OutNode::Comment(_) => {}
+fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut seps: Vec<&str> = Vec::new();
+    let mut suffix = "";
+
+    let is_fmt_char = |c: char| matches!(c, '0'..='9' | 'a' | 'A' | 'i' | 'I');
+    let mut idx = 0usize;
+    let bytes = fmt.as_bytes();
+    while idx < bytes.len() {
+        let ch = fmt[idx..].chars().next().unwrap();
+        if is_fmt_char(ch) {
+            break;
+        }
+        idx += ch.len_utf8();
+    }
+    let prefix = &fmt[..idx];
+
+    while idx < bytes.len() {
+        let tok_start = idx;
+        while idx < bytes.len() {
+            let ch = fmt[idx..].chars().next().unwrap();
+            if !is_fmt_char(ch) {
+                break;
+            }
+            idx += ch.len_utf8();
+        }
+        tokens.push(&fmt[tok_start..idx]);
+        let sep_start = idx;
+        while idx < bytes.len() {
+            let ch = fmt[idx..].chars().next().unwrap();
+            if is_fmt_char(ch) {
+                break;
+            }
+            idx += ch.len_utf8();
+        }
+        if idx < bytes.len() {
+            seps.push(&fmt[sep_start..idx]);
+        } else {
+            suffix = &fmt[sep_start..idx];
         }
     }
+
+    if tokens.is_empty() {
+        tokens.push("1");
+    }
+
+    let mut out = String::from(prefix);
+    for (i, &n) in nums.iter().enumerate() {
+        if i > 0 {
+            let sep = if i - 1 < seps.len() {
+                seps[i - 1]
+            } else {
+                seps.last().copied().unwrap_or(".")
+            };
+            out.push_str(sep);
+        }
+        let tok = tokens
+            .get(i)
+            .or_else(|| tokens.last())
+            .copied()
+            .unwrap_or("1");
+        out.push_str(&format_single_token(n, tok));
+    }
+    out.push_str(suffix);
     out
 }
 
-fn format_xslt_number(n: usize, fmt: &str) -> String {
-    if fmt.starts_with('0') && fmt.bytes().all(|b| b == b'0' || b == b'1') {
-        return format!("{n:0>width$}", width = fmt.len());
+fn format_single_token(n: usize, tok: &str) -> String {
+    if tok.starts_with('0') && tok.bytes().all(|b| b == b'0' || b == b'1') {
+        return format!("{n:0>width$}", width = tok.len());
     }
-    match fmt {
+    match tok {
         "a" if (1..=26).contains(&n) => ((b'a' + (n as u8 - 1)) as char).to_string(),
         "A" if (1..=26).contains(&n) => ((b'A' + (n as u8 - 1)) as char).to_string(),
+        "i" if (1..=3999).contains(&n) => to_roman(n, false),
+        "I" if (1..=3999).contains(&n) => to_roman(n, true),
         _ => n.to_string(),
     }
+}
+
+fn to_roman(mut n: usize, uppercase: bool) -> String {
+    const TABLE: &[(usize, &str, &str)] = &[
+        (1000, "M", "m"),
+        (900, "CM", "cm"),
+        (500, "D", "d"),
+        (400, "CD", "cd"),
+        (100, "C", "c"),
+        (90, "XC", "xc"),
+        (50, "L", "l"),
+        (40, "XL", "xl"),
+        (10, "X", "x"),
+        (9, "IX", "ix"),
+        (5, "V", "v"),
+        (4, "IV", "iv"),
+        (1, "I", "i"),
+    ];
+    let mut out = String::new();
+    for &(val, up, low) in TABLE {
+        while n >= val {
+            out.push_str(if uppercase { up } else { low });
+            n -= val;
+        }
+    }
+    out
 }

@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::{Document, Node};
 
-use crate::error::GovXmlError;
+use crate::{
+    error::GovXmlError,
+    xslt::serialize::{OutNode, nodes_plain_text},
+};
 
 /// Decimal formatting symbols configured via `xsl:decimal-format`.
 #[derive(Debug, Clone)]
@@ -256,6 +259,7 @@ pub fn node_string_value(node: Node<'_, '_>) -> String {
 #[derive(Debug, Clone)]
 pub enum XVal<'a, 'i> {
     NodeSet(Vec<XNode<'a, 'i>>),
+    Rtf(Vec<OutNode>),
     String(String),
     Number(f64),
     Bool(bool),
@@ -266,6 +270,7 @@ impl<'a, 'i> XVal<'a, 'i> {
     pub fn to_xpath_string(&self) -> String {
         match self {
             Self::String(s) => s.clone(),
+            Self::Rtf(nodes) => nodes_plain_text(nodes),
             Self::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
             Self::Number(n) => format_xpath_number(*n),
             Self::NodeSet(nodes) => nodes.first().map(|n| n.string_value()).unwrap_or_default(),
@@ -278,6 +283,7 @@ impl<'a, 'i> XVal<'a, 'i> {
             Self::Bool(b) => *b,
             Self::Number(n) => !n.is_nan() && *n != 0.0,
             Self::String(s) => !s.is_empty(),
+            Self::Rtf(_) => true,
             Self::NodeSet(nodes) => !nodes.is_empty(),
         }
     }
@@ -294,6 +300,7 @@ impl<'a, 'i> XVal<'a, 'i> {
                 }
             }
             Self::String(s) => parse_xpath_number(s),
+            Self::Rtf(nodes) => parse_xpath_number(&nodes_plain_text(nodes)),
             Self::NodeSet(_) => parse_xpath_number(&self.to_xpath_string()),
         }
     }
@@ -1592,6 +1599,10 @@ fn compare_values(op: BinOp, l: &XVal<'_, '_>, r: &XVal<'_, '_>) -> bool {
                 .iter()
                 .any(|x| cmp_nums(op, parse_xpath_number(&x.string_value()), *n)),
             XVal::String(s) => a.iter().any(|x| cmp_strings(op, &x.string_value(), s)),
+            XVal::Rtf(nodes) => {
+                let s = nodes_plain_text(nodes);
+                a.iter().any(|x| cmp_strings(op, &x.string_value(), &s))
+            }
             XVal::NodeSet(_) => unreachable!(),
         },
         (other, XVal::NodeSet(b)) => {
@@ -1991,6 +2002,120 @@ fn eval_func<'a, 'i, 'e>(
                 !target.is_empty() && (val == target || val.starts_with(&format!("{target}-")))
             });
             Ok(XVal::Bool(ok))
+        }
+        "system-property" => {
+            let expr = args
+                .first()
+                .ok_or_else(|| GovXmlError::Xslt("system-property() requires 1 argument".into()))?;
+            let qname = eval_expr(expr, ctx)?.to_xpath_string();
+            let qname = qname.trim();
+            let (is_xslt_ns, local) = match qname.split_once(':') {
+                Some((prefix, local)) => {
+                    let ns = ctx.namespaces.get(prefix).map(String::as_str);
+                    (
+                        ns == Some("http://www.w3.org/1999/XSL/Transform") || prefix == "xsl",
+                        local,
+                    )
+                }
+                None => (false, qname),
+            };
+            let val = if is_xslt_ns {
+                match local {
+                    "version" => "1.0",
+                    "vendor" => "sorane-gov-xml",
+                    "vendor-url" => "https://sorane.dev",
+                    _ => "",
+                }
+            } else {
+                ""
+            };
+            Ok(XVal::String(val.to_owned()))
+        }
+        "function-available" => {
+            let expr = args.first().ok_or_else(|| {
+                GovXmlError::Xslt("function-available() requires 1 argument".into())
+            })?;
+            let qname = eval_expr(expr, ctx)?.to_xpath_string();
+            let qname = qname.trim();
+            let available = !qname.contains(':')
+                && matches!(
+                    qname,
+                    "last"
+                        | "position"
+                        | "current"
+                        | "true"
+                        | "false"
+                        | "count"
+                        | "local-name"
+                        | "namespace-uri"
+                        | "name"
+                        | "string"
+                        | "concat"
+                        | "starts-with"
+                        | "contains"
+                        | "substring-before"
+                        | "substring-after"
+                        | "substring"
+                        | "string-length"
+                        | "normalize-space"
+                        | "translate"
+                        | "boolean"
+                        | "not"
+                        | "number"
+                        | "sum"
+                        | "floor"
+                        | "ceiling"
+                        | "round"
+                        | "format-number"
+                        | "generate-id"
+                        | "key"
+                        | "id"
+                        | "lang"
+                        | "system-property"
+                        | "function-available"
+                        | "element-available"
+                );
+            Ok(XVal::Bool(available))
+        }
+        "element-available" => {
+            let expr = args.first().ok_or_else(|| {
+                GovXmlError::Xslt("element-available() requires 1 argument".into())
+            })?;
+            let qname = eval_expr(expr, ctx)?.to_xpath_string();
+            let qname = qname.trim();
+            let available = match qname.split_once(':') {
+                Some((prefix, local)) => {
+                    let ns = ctx.namespaces.get(prefix).map(String::as_str);
+                    (ns == Some("http://www.w3.org/1999/XSL/Transform") || prefix == "xsl")
+                        && matches!(
+                            local,
+                            "value-of"
+                                | "apply-templates"
+                                | "apply-imports"
+                                | "call-template"
+                                | "for-each"
+                                | "if"
+                                | "choose"
+                                | "when"
+                                | "otherwise"
+                                | "variable"
+                                | "param"
+                                | "with-param"
+                                | "copy"
+                                | "copy-of"
+                                | "element"
+                                | "attribute"
+                                | "comment"
+                                | "number"
+                                | "text"
+                                | "sort"
+                                | "fallback"
+                                | "message"
+                        )
+                }
+                None => false,
+            };
+            Ok(XVal::Bool(available))
         }
         "document" => Err(GovXmlError::Xslt(
             "XPath document() is disabled in pure-Rust sandbox mode".into(),

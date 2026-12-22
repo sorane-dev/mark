@@ -273,3 +273,16 @@ fn escape_xml_text(s: &str) -> String {
     }
     out
 }
+
+/// Concatenate the plain-text content of a result-tree node list (skipping comments).
+pub(crate) fn nodes_plain_text(nodes: &[OutNode]) -> String {
+    let mut out = String::new();
+    for node in nodes {
+        match node {
+            OutNode::Text { text, .. } => out.push_str(text),
+            OutNode::Element { children, .. } => out.push_str(&nodes_plain_text(children)),
+            OutNode::Comment(_) => {}
+        }
+    }
+    out
+}
