@@ -45,6 +45,7 @@ const {
   inspectXmlMarkdown,
   inspectXmlHtml,
   inspectXmlSvg,
+  inspectXmlWithViewsJson,
   renderXmlWithXslJson,
   renderPackageJson,
 } = await import(pathToFileURL(loaderPath).href);
@@ -146,6 +147,35 @@ const xmlSvg = await inspectXmlSvg(sampleXml, { variant });
 assert.ok(xmlMd.includes("決定通知書"), `${variant} markdown missing title`);
 assert.ok(xmlHtml.includes("決定通知書"), `${variant} html missing title`);
 assert.ok(xmlSvg.includes("<svg"), `${variant} svg missing <svg`);
+
+const viewXml = `<?xml version="1.0" encoding="UTF-8"?>
+<BenefitNotice xmlns="urn:example:benefit">
+  <Recipient>テスト 花子</Recipient>
+  <Row><Kind>1</Kind><Amount>50000</Amount></Row>
+</BenefitNotice>`;
+const viewDef = {
+  version: 2,
+  id: "example-benefit",
+  title: "給付金通知書",
+  root: { namespace_prefix: "urn:example:benefit", names: ["BenefitNotice"] },
+  entries: [
+    { kind: "field", path: ["Recipient"], label: "受給者" },
+    {
+      kind: "table",
+      path: ["Row"],
+      title: "内訳",
+      columns: [
+        { path: ["Kind"], label: "区分", code_map: { "1": "基本給付" } },
+        { path: ["Amount"], label: "金額", format: "jpy" },
+      ],
+    },
+  ],
+};
+const viewed = JSON.parse(await inspectXmlWithViewsJson(viewXml, viewDef, { variant }));
+assert.equal(viewed.kind, "custom-xml-view", `${variant} custom view kind mismatch`);
+assert.equal(viewed.format_id, "example-benefit", `${variant} custom view format_id mismatch`);
+assert.equal(viewed.sections[0]?.rows[0]?.[0], "基本給付", `${variant} code_map mismatch`);
+assert.equal(viewed.sections[0]?.rows[0]?.[1], "50,000円", `${variant} jpy format mismatch`);
 
 const tmpDir = await mkdtemp(join(tmpdir(), "sorane-gov-xml-wasm-"));
 try {

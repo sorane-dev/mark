@@ -111,6 +111,7 @@ fn inspect_cda(root: Node<'_, '_>, signatures: Vec<crate::ir::SignatureSummary>)
 
     GovDocument {
         kind: DocKind::MynaHealthCheck,
+        format_id: Some("myna-health-check".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
@@ -186,6 +187,7 @@ fn inspect_medical(
 
     GovDocument {
         kind: DocKind::MynaMedicalExpense,
+        format_id: Some("myna-medical-expense".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),

@@ -162,6 +162,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::MojTouki,
+        format_id: Some("moj-touki".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: ns.filter(|s| !s.is_empty()).map(str::to_owned),

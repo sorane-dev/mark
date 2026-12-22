@@ -144,6 +144,7 @@ pub fn inspect_xml(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::EgovOfficial,
+        format_id: Some("egov-official".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
@@ -259,6 +260,7 @@ pub fn inspect_zip(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::EgovPackage,
+        format_id: Some("egov-package".into()),
         title,
         root_element: "package".into(),
         namespace: None,

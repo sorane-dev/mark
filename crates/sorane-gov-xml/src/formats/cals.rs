@@ -118,6 +118,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::CalsEc,
+        format_id: Some("cals-ec".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),

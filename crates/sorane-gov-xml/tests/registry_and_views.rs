@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::{fs, path::Path};
+
+use serde::Deserialize;
+use sorane_gov_xml::{
+    DocKind, FormatRegistry, GovDocument, GovXmlError, ParsedXml, XmlFormatHandler,
+    formats::xml_view::apply_xml_view, inspect,
+};
+
+#[derive(Deserialize)]
+struct ExpectedKv {
+    label: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct ExpectedField {
+    path: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct ExpectedFixture {
+    kind: String,
+    format_id: String,
+    title: String,
+    stylesheet_href: Option<String>,
+    #[serde(default)]
+    metadata: Vec<ExpectedKv>,
+    #[serde(default)]
+    fields_contains: Vec<ExpectedField>,
+    section_title: Option<String>,
+    #[serde(default)]
+    section_rows: Vec<Vec<String>>,
+}
+
+#[test]
+fn fixture_driven_v2_views_match_golden_expectations() {
+    let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut dirs: Vec<_> = fs::read_dir(&fixtures_root)
+        .expect("read fixtures dir")
+        .map(|e| e.expect("dir entry").path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    assert!(!dirs.is_empty(), "expected at least one fixture directory");
+
+    for dir in dirs {
+        let name = dir.file_name().unwrap().to_string_lossy();
+        let view_json = fs::read(dir.join("view.json")).expect("read view.json");
+        let input_xml = fs::read(dir.join("input.xml")).expect("read input.xml");
+        let expected: ExpectedFixture =
+            serde_json::from_slice(&fs::read(dir.join("expected.json")).expect("read expected"))
+                .expect("parse expected.json");
+
+        let mut reg = FormatRegistry::builtin();
+        reg.register_view_json(&view_json).expect("register view");
+
+        assert_eq!(
+            reg.detect_kind(&input_xml),
+            Some(DocKind::CustomXmlView),
+            "detect_kind failed for fixture '{name}'"
+        );
+        let doc = reg.inspect(&input_xml).expect("inspect fixture");
+        assert_eq!(
+            doc.kind.as_str(),
+            expected.kind,
+            "kind mismatch in '{name}'"
+        );
+        assert_eq!(
+            doc.format_id.as_deref(),
+            Some(expected.format_id.as_str()),
+            "format_id mismatch in '{name}'"
+        );
+        assert_eq!(doc.title, expected.title, "title mismatch in '{name}'");
+        assert_eq!(
+            doc.stylesheet_href, expected.stylesheet_href,
+            "stylesheet_href mismatch in '{name}'"
+        );
+        for kv in &expected.metadata {
+            assert!(
+                doc.metadata
+                    .iter()
+                    .any(|m| m.label == kv.label && m.value == kv.value),
+                "missing metadata {:?} in '{name}': {:?}",
+                (kv.label.as_str(), kv.value.as_str()),
+                doc.metadata
+            );
+        }
+        for f in &expected.fields_contains {
+            assert!(
+                doc.fields
+                    .iter()
+                    .any(|entry| entry.path == f.path && entry.value == f.value),
+                "missing field {:?} in '{name}': {:?}",
+                (f.path.as_str(), f.value.as_str()),
+                doc.fields
+            );
+        }
+        if let Some(sec_title) = expected.section_title.as_deref() {
+            let section = doc
+                .sections
+                .iter()
+                .find(|s| s.title == sec_title)
+                .unwrap_or_else(|| panic!("missing section '{sec_title}' in '{name}'"));
+            assert_eq!(section.rows, expected.section_rows);
+        }
+
+        let md = doc.to_markdown();
+        assert!(md.contains(&expected.title));
+        let html = doc.to_html();
+        assert!(html.contains(&expected.title));
+    }
+}
+
+#[test]
+fn register_views_dir_loads_single_and_array_json_views() {
+    let dir = std::env::temp_dir().join(format!("sorane-gov-xml-views-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let single = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/municipal_allowance/view.json"),
+    )
+    .unwrap();
+    let array = r#"[
+      {
+        "version": 2,
+        "id": "demo-array-view",
+        "title": "配列定義テスト",
+        "root": { "name": "ArrayDemo" },
+        "entries": [
+          { "kind": "field", "path": ["Val"], "label": "値", "format": "comma-int" }
+        ]
+      }
+    ]"#;
+    fs::write(dir.join("01_single.json"), single).unwrap();
+    fs::write(dir.join("02_array.json"), array).unwrap();
+    fs::write(dir.join("ignored.txt"), "not json").unwrap();
+
+    let mut reg = FormatRegistry::builtin();
+    let count = reg.register_views_dir(&dir).expect("register_views_dir");
+    assert_eq!(count, 2);
+
+    let xml = b"<ArrayDemo><Val>1234567</Val></ArrayDemo>";
+    let doc = reg.inspect(xml).expect("inspect ArrayDemo");
+    assert_eq!(doc.format_id.as_deref(), Some("demo-array-view"));
+    assert_eq!(doc.metadata[0].value, "1,234,567");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn xml_view_v1_registers_into_format_registry_and_stays_compatible() {
+    let v1_json = r#"{
+      "version": 1,
+      "title": "V1通知",
+      "root": { "namespace": "urn:example:v1", "name": "LegacyNotice" },
+      "entries": [
+        { "kind": "field", "path": ["Total"], "label": "合計", "unit": "円", "group_digits": true }
+      ]
+    }"#
+    .as_bytes();
+    let xml = br#"<LegacyNotice xmlns="urn:example:v1"><Total>98765</Total></LegacyNotice>"#;
+
+    let direct = apply_xml_view(xml, v1_json).expect("direct apply_xml_view");
+    assert_eq!(direct.kind, DocKind::CustomXmlView);
+    assert_eq!(direct.metadata[0].value, "98,765 円");
+
+    let reg = FormatRegistry::builtin()
+        .with_view_json(v1_json)
+        .expect("register v1 view");
+    let via_reg = reg.inspect(xml).expect("inspect v1 via registry");
+    assert_eq!(via_reg.kind, DocKind::CustomXmlView);
+    assert_eq!(via_reg.metadata[0].value, "98,765 円");
+}
+
+struct OverrideEtaxHandler;
+
+impl XmlFormatHandler for OverrideEtaxHandler {
+    fn id(&self) -> &str {
+        "custom-etax-override"
+    }
+
+    fn label(&self) -> &str {
+        "カスタム e-Tax 上書きハンドラ"
+    }
+
+    fn doc_kind(&self) -> DocKind {
+        DocKind::CustomXmlView
+    }
+
+    fn priority(&self) -> u16 {
+        10
+    }
+
+    fn fence_languages(&self) -> &[&str] {
+        &["custom-etax"]
+    }
+
+    fn matches_bytes(&self, bytes: &[u8]) -> bool {
+        std::str::from_utf8(bytes).is_ok_and(|s| s.contains("CustomOverride"))
+    }
+
+    fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+        Ok(GovDocument {
+            kind: DocKind::CustomXmlView,
+            format_id: Some(self.id().to_owned()),
+            title: "上書き成功".into(),
+            root_element: parsed.root().tag_name().name().to_owned(),
+            namespace: parsed.root().default_namespace().map(str::to_owned),
+            stylesheet_href: parsed.stylesheet_href.map(str::to_owned),
+            metadata: Vec::new(),
+            sections: Vec::new(),
+            fields: Vec::new(),
+            signatures: parsed.signatures(),
+            package_entries: Vec::new(),
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn custom_rust_handler_overrides_builtin_by_priority() {
+    let xml = br#"<?xml version="1.0"?>
+<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/shotoku"><CustomOverride>1</CustomOverride></DATA>"#;
+
+    let builtin_doc = inspect(xml).expect("builtin inspect");
+    assert_eq!(builtin_doc.kind, DocKind::Etax);
+    assert_eq!(builtin_doc.format_id.as_deref(), Some("etax"));
+
+    let custom_reg = FormatRegistry::builtin().with_handler(OverrideEtaxHandler);
+    let custom_doc = custom_reg.inspect(xml).expect("custom inspect");
+    assert_eq!(custom_doc.kind, DocKind::CustomXmlView);
+    assert_eq!(
+        custom_doc.format_id.as_deref(),
+        Some("custom-etax-override")
+    );
+    assert_eq!(custom_doc.title, "上書き成功");
+    assert!(custom_reg.supports_fence_language("custom-etax"));
+}
+
+#[test]
+fn generic_fallback_auto_extracts_title_metadata_dates_and_repeating_table() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="unknown.xsl"?>
+<CustomOfficialDoc>
+  <件名>未知の文書サンプル</件名>
+  <発行機関>架空市役所</発行機関>
+  <発行年月日>20261201</発行年月日>
+  <基準日><era>5</era><yy>8</yy><mm>11</mm><dd>30</dd></基準日>
+  <Records>
+    <Row><項目>A</項目><数値>100</数値></Row>
+    <Row><項目>B</項目><数値>200</数値></Row>
+  </Records>
+</CustomOfficialDoc>"#
+        .as_bytes();
+
+    let doc = inspect(xml).expect("inspect generic XML");
+    assert_eq!(doc.kind, DocKind::GenericXml);
+    assert_eq!(doc.format_id.as_deref(), Some("generic-xml"));
+    assert_eq!(doc.title, "未知の文書サンプル");
+    assert_eq!(doc.stylesheet_href.as_deref(), Some("unknown.xsl"));
+    assert!(
+        doc.metadata
+            .iter()
+            .any(|kv| kv.label == "発行機関" && kv.value == "架空市役所")
+    );
+    assert!(
+        doc.metadata
+            .iter()
+            .any(|kv| kv.label == "発行年月日" && kv.value == "2026-12-01")
+    );
+    assert!(
+        doc.fields
+            .iter()
+            .any(|f| f.path == "基準日" && f.value == "令和8年11月30日")
+    );
+    let table = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "明細一覧")
+        .expect("auto-extracted repeating table");
+    assert_eq!(table.rows.len(), 2);
+}
+
+#[cfg(feature = "sorane-mark")]
+#[test]
+fn sorane_mark_adapter_uses_custom_registry_view_and_fence_language() {
+    use sorane_gov_xml::GovXmlFenceRenderer;
+    use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+    let view_json = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/municipal_allowance/view.json"),
+    )
+    .unwrap();
+    let reg = FormatRegistry::builtin()
+        .with_view_json(&view_json)
+        .expect("register allowance view");
+
+    let md = r#"```allowance-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<AllowanceNotice xmlns="https://example.lg.jp/schema/allowance/v2">
+  <Header><NoticeTitle>カスタムフェンステスト</NoticeTitle></Header>
+  <Summary><TotalAmount>55000</TotalAmount></Summary>
+</AllowanceNotice>
+```
+"#;
+
+    let renderer = GovXmlFenceRenderer::new().with_registry(&reg);
+    let mut ext = RenderExtensions::new().before_builtin(renderer);
+    let rendered = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+        .expect("render custom fence");
+    assert!(rendered.html.contains(r#"data-gov-kind="custom-xml-view""#));
+    assert!(rendered.html.contains("カスタムフェンステスト"));
+    assert!(rendered.html.contains("55,000円"));
+}

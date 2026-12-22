@@ -5,7 +5,7 @@
 use std::{env, fs, path::Path, process::ExitCode};
 
 use sorane_gov_xml::{
-    PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag, inspect,
+    FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package, render_xml_with_xsl, xml_util::escape_html,
 };
 
@@ -40,7 +40,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
-         \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg]\n\
+         \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>]"
     );
 }
@@ -48,12 +48,23 @@ fn print_usage() {
 fn run_inspect(args: &[String]) -> Result<(), String> {
     let mut input: Option<&str> = None;
     let mut mode = "markdown";
-    for arg in args {
-        match arg.as_str() {
+    let mut view_files: Vec<&str> = Vec::new();
+    let mut views_dirs: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
             "--json" => mode = "json",
             "--html" => mode = "html",
             "--svg" => mode = "svg",
             "--markdown" | "--md" => mode = "markdown",
+            "--view" => {
+                i += 1;
+                view_files.push(args.get(i).ok_or("--view requires a path")?.as_str());
+            }
+            "--views-dir" => {
+                i += 1;
+                views_dirs.push(args.get(i).ok_or("--views-dir requires a path")?.as_str());
+            }
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             path => {
                 if input.is_some() {
@@ -62,10 +73,28 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
                 input = Some(path);
             }
         }
+        i += 1;
     }
     let path = input.ok_or("missing input file path")?;
     let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
-    let doc = inspect(&bytes).map_err(|e| e.to_string())?;
+    let doc = if view_files.is_empty() && views_dirs.is_empty() {
+        FormatRegistry::default_builtin()
+            .inspect(&bytes)
+            .map_err(|e| e.to_string())?
+    } else {
+        let mut reg = FormatRegistry::builtin();
+        for dir in views_dirs {
+            reg.register_views_dir(Path::new(dir))
+                .map_err(|e| e.to_string())?;
+        }
+        for vf in view_files {
+            let text =
+                fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
+            reg.register_views_json_str(&text)
+                .map_err(|e| format!("invalid view '{vf}': {e}"))?;
+        }
+        reg.inspect(&bytes).map_err(|e| e.to_string())?
+    };
     let out = match mode {
         "json" => serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?,
         "html" => doc.to_html(),
