@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 #[cfg(feature = "lsp")]
 use sorane_mark::lsp_scan_source_entities;
 #[cfg(feature = "specifications")]
-use sorane_mark::{AiMarkdownOptions, export_ai_markdown, render_fence};
+use sorane_mark::{AiMarkdownOptions, export_ai_markdown, extract_specs, render, render_fence};
 use sorane_mark::{
     LintOptions, LintProfile, LintSeverity, RenderOptions, RuleLevel, StandaloneOptions, analyze,
-    build_spec_graph, extract_specs, lint, render, render_standalone,
+    build_spec_graph, lint, render_standalone,
 };
 
 #[cfg(feature = "specifications")]
