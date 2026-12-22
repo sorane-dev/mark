@@ -54,8 +54,8 @@ Supported fence attributes: `layout=table|svg|markdown|form|source`, `xsl=<rel_p
 
 All built-in readers, custom Rust [`XmlFormatHandler`](https://github.com/sorane-dev/mark/blob/main/crates/sorane-gov-xml/src/registry.rs) implementations, and declarative JSON views (`version: 1` or `2`) share a single priority-ordered `FormatRegistry`.
 
-- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`.
-- **Single-pass `PreparedXml` / `ParsedXml`**: decode, strip external DOCTYPEs, extract `<?xml-stylesheet?>`, and parse once across handlers.
+- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`. Schema: [`schemas/xml-view.schema.json`](https://github.com/sorane-dev/mark/blob/main/schemas/xml-view.schema.json).
+- **Single-pass `PreparedXml` / `ParsedXml` & registry-aware ZIP packages**: built-in handlers reuse a single parsed DOM; `render_xml_with_xsl_with_registry` and `render_official_package_with_registry` route package XML entries through your `FormatRegistry`.
 - **Smart `generic` fallback**: automatically infers titles, key metadata, compact/era dates, and repeating sibling tables for unknown well-formed XMLs.
 
 ```rust
@@ -73,6 +73,8 @@ let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view views/custom.json --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --views-dir views/
+cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
+cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 ```

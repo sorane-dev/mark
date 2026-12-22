@@ -58,9 +58,30 @@ pub fn render_xml_with_xsl(
     xslt_opts: &XsltOptions,
     sandbox_opts: &SandboxOptions,
 ) -> Result<RenderedFormDocument, GovXmlError> {
+    render_xml_with_xsl_with_registry(
+        xml_bytes,
+        xsl_bytes,
+        resolver,
+        engine,
+        xslt_opts,
+        sandbox_opts,
+        crate::registry::FormatRegistry::default_builtin(),
+    )
+}
+
+/// Transform a single XML document using an explicit XSL stylesheet, summarizing XML with `registry`.
+pub fn render_xml_with_xsl_with_registry(
+    xml_bytes: &[u8],
+    xsl_bytes: &[u8],
+    resolver: Option<&dyn ResourceResolver>,
+    engine: &dyn XsltEngine,
+    xslt_opts: &XsltOptions,
+    sandbox_opts: &SandboxOptions,
+    registry: &crate::registry::FormatRegistry,
+) -> Result<RenderedFormDocument, GovXmlError> {
     let xml_text = decode_xml_bytes(xml_bytes);
     let xsl_text = decode_xml_bytes(xsl_bytes);
-    let summary = formats::inspect(xml_bytes)?;
+    let summary = registry.inspect(xml_bytes)?;
     let xslt_out = engine.transform(&xml_text, &xsl_text, resolver, xslt_opts)?;
     let sanitized_html = sanitize_form_html(&xslt_out.content, sandbox_opts);
     let mut diagnostics = xslt_out.warnings;
@@ -78,7 +99,7 @@ pub fn render_xml_with_xsl(
     })
 }
 
-/// Open an e-Gov official document ZIP package (including nested ZIPs), resolve each XML's
+/// Open an official document ZIP package (including nested ZIPs), resolve each XML's
 /// `<?xml-stylesheet?>` XSL, transform via `engine`, and sanitize the resulting HTML forms.
 ///
 /// Missing stylesheets or XSLT errors degrade gracefully to structured summary HTML for the
@@ -89,6 +110,24 @@ pub fn render_official_package(
     engine: &dyn XsltEngine,
     xslt_opts: &XsltOptions,
     sandbox_opts: &SandboxOptions,
+) -> Result<RenderedPackage, GovXmlError> {
+    render_official_package_with_registry(
+        zip_bytes,
+        engine,
+        xslt_opts,
+        sandbox_opts,
+        crate::registry::FormatRegistry::default_builtin(),
+    )
+}
+
+/// Open an official document ZIP package and inspect each XML entry through `registry`.
+#[cfg(feature = "zip")]
+pub fn render_official_package_with_registry(
+    zip_bytes: &[u8],
+    engine: &dyn XsltEngine,
+    xslt_opts: &XsltOptions,
+    sandbox_opts: &SandboxOptions,
+    registry: &crate::registry::FormatRegistry,
 ) -> Result<RenderedPackage, GovXmlError> {
     let archive = crate::zip::ZipArchive::open(zip_bytes)?;
     let expanded = archive.expand_nested_zips(1)?;
@@ -126,7 +165,7 @@ pub fn render_official_package(
     for (path, bytes) in xml_files {
         let base_dir = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
         let xml_text = decode_xml_bytes(bytes);
-        let summary = match formats::inspect(bytes) {
+        let summary = match registry.inspect(bytes) {
             Ok(doc) => doc,
             Err(err) => {
                 pkg_diags.push(format!("'{path}' の解析に失敗しました: {err}"));

@@ -6,9 +6,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, child_by_local, child_text, decode_xml_bytes,
-        first_descendant_text, inspect_signature_summaries, looks_like_xml, parse_xml_stripped,
-        sniff_head, strip_external_doctype,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_by_local, child_text,
+        first_descendant_text, looks_like_xml, sniff_head,
     },
 };
 
@@ -35,13 +34,17 @@ pub fn is_l_alert_xml(data: &[u8]) -> bool {
 
 /// Inspect a JMA or L-Alert XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
-    let signatures = inspect_signature_summaries(&doc);
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
 
-    if is_jma_xml(data) {
+/// Inspect a pre-parsed JMA or L-Alert XML document.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
+    let signatures = parsed.signatures();
+
+    if is_jma_xml(parsed.bytes) {
         let control = child_by_local(root, "Control");
         let head = child_by_local(root, "Head");
 

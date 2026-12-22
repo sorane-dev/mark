@@ -7,10 +7,7 @@ use roxmltree::Node;
 use crate::{
     error::GovXmlError,
     ir::{DocKind, GovDocument, KeyValue, TableSection},
-    xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, inspect_signature_summaries,
-        looks_like_xml, parse_xml_stripped, sniff_head, strip_external_doctype,
-    },
+    xml_util::{DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, looks_like_xml, sniff_head},
 };
 
 const CALS_MARKERS: &[&str] = &[
@@ -40,11 +37,15 @@ type RecordGroup = (String, Vec<RecordPairs>);
 
 /// Inspect a CALS/EC XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let text = decode_xml_bytes(data);
-    let clean = strip_external_doctype(&text);
-    let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
-    let root = doc.root_element();
-    let signatures = inspect_signature_summaries(&doc);
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed CALS/EC XML document.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
+    let signatures = parsed.signatures();
 
     let mut metadata = Vec::new();
     let mut groups: Vec<RecordGroup> = Vec::new();

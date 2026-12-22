@@ -26,6 +26,8 @@ fn run(args: &[String]) -> Result<(), String> {
     match cmd {
         "inspect" => run_inspect(&args[1..]),
         "render" => run_render(&args[1..]),
+        "validate-view" => run_validate_view(&args[1..]),
+        "list-formats" => run_list_formats(&args[1..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
@@ -41,8 +43,100 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>]"
+         \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>]\n\
+         \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
+         \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
+}
+
+fn run_validate_view(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("validate-view requires at least one file or directory path".into());
+    }
+    let mut reg = FormatRegistry::empty();
+    let mut count = 0usize;
+    for arg in args {
+        if arg.starts_with('-') {
+            return Err(format!("unknown flag '{arg}'"));
+        }
+        let path = Path::new(arg);
+        if path.is_dir() {
+            count += reg.register_views_dir(path).map_err(|e| e.to_string())?;
+        } else {
+            let text =
+                fs::read_to_string(path).map_err(|e| format!("failed to read '{arg}': {e}"))?;
+            count += reg
+                .register_views_json_str(&text)
+                .map_err(|e| format!("invalid view '{arg}': {e}"))?;
+        }
+    }
+    println!("OK: {count} view definition(s) valid");
+    Ok(())
+}
+
+fn run_list_formats(args: &[String]) -> Result<(), String> {
+    let mut json = false;
+    let mut view_files: Vec<&str> = Vec::new();
+    let mut views_dirs: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json = true,
+            "--view" => {
+                i += 1;
+                view_files.push(args.get(i).ok_or("--view requires a path")?.as_str());
+            }
+            "--views-dir" => {
+                i += 1;
+                views_dirs.push(args.get(i).ok_or("--views-dir requires a path")?.as_str());
+            }
+            flag => return Err(format!("unknown flag '{flag}'")),
+        }
+        i += 1;
+    }
+
+    let mut reg = FormatRegistry::builtin();
+    for dir in views_dirs {
+        reg.register_views_dir(Path::new(dir))
+            .map_err(|e| e.to_string())?;
+    }
+    for vf in view_files {
+        let text =
+            fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
+        reg.register_views_json_str(&text)
+            .map_err(|e| format!("invalid view '{vf}': {e}"))?;
+    }
+
+    if json {
+        let entries: Vec<serde_json::Value> = reg
+            .handlers()
+            .map(|h| {
+                serde_json::json!({
+                    "priority": h.priority(),
+                    "id": h.id(),
+                    "kind": h.doc_kind().as_str(),
+                    "label": h.label(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("| Priority | ID | Kind | Label |");
+        println!("| ---: | --- | --- | --- |");
+        for h in reg.handlers() {
+            println!(
+                "| {} | `{}` | `{}` | {} |",
+                h.priority(),
+                h.id(),
+                h.doc_kind().as_str(),
+                h.label()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn run_inspect(args: &[String]) -> Result<(), String> {
