@@ -2,14 +2,14 @@
 
 //! Bounded XML decoding, DTD-safe parsing, stylesheet discovery, and XMLDSig metadata inspection.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_16BE, UTF_16LE};
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::{
     error::GovXmlError,
-    ir::{SignatureReference, SignatureSummary},
+    ir::{FieldEntry, SignatureReference, SignatureSummary, TableSection},
 };
 
 /// Default maximum XML payload size accepted by inspection and rendering (16 MiB).
@@ -570,5 +570,346 @@ pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
         format!("{head}…")
     } else {
         head
+    }
+}
+
+/// Owned, decoded, DTD-stripped XML buffer prepared for single-pass parsing across handlers.
+#[derive(Debug, Clone)]
+pub struct PreparedXml {
+    /// Decoded UTF-8 XML text.
+    pub text: String,
+    /// XML text with any external-only `<!DOCTYPE ...>` declaration stripped.
+    pub clean: String,
+    /// Declared prolog `<?xml-stylesheet href="..."?>` relative reference, if valid.
+    pub stylesheet_href: Option<String>,
+    /// Bounded UTF-8 prefix (up to 4096 bytes on a char boundary) for fast matching.
+    pub head: String,
+}
+
+impl PreparedXml {
+    /// Decode raw XML bytes, enforce size limits, extract stylesheet href, and strip external DOCTYPE.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, GovXmlError> {
+        if bytes.is_empty() {
+            return Err(GovXmlError::XmlParse("empty input".into()));
+        }
+        if bytes.len() > DEFAULT_MAX_XML_BYTES {
+            return Err(GovXmlError::SizeLimit(format!(
+                "XML exceeds {DEFAULT_MAX_XML_BYTES} bytes"
+            )));
+        }
+        let text = decode_xml_bytes(bytes);
+        let stylesheet_href = extract_stylesheet_href(&text);
+        let clean = strip_external_doctype(&text).into_owned();
+        let head = take_utf8_prefix(&text, 4096).to_owned();
+        Ok(Self {
+            text,
+            clean,
+            stylesheet_href,
+            head,
+        })
+    }
+
+    /// Parse the prepared XML into a borrowed [`ParsedXml`] DOM context.
+    pub fn parse<'a>(&'a self, bytes: &'a [u8]) -> Result<ParsedXml<'a>, GovXmlError> {
+        let doc = parse_xml_stripped(&self.clean, DEFAULT_MAX_XML_NODES)?;
+        Ok(ParsedXml {
+            bytes,
+            text: &self.text,
+            head: &self.head,
+            stylesheet_href: self.stylesheet_href.as_deref(),
+            doc,
+        })
+    }
+}
+
+/// Borrowed single-pass XML inspection context shared across [`crate::XmlFormatHandler`] implementations.
+pub struct ParsedXml<'a> {
+    /// Original raw input bytes.
+    pub bytes: &'a [u8],
+    /// Decoded UTF-8 XML text.
+    pub text: &'a str,
+    /// Bounded UTF-8 prefix (up to 4096 bytes).
+    pub head: &'a str,
+    /// Declared prolog `<?xml-stylesheet href="..."?>` reference, if any.
+    pub stylesheet_href: Option<&'a str>,
+    /// Parsed `roxmltree` document.
+    pub doc: Document<'a>,
+}
+
+impl ParsedXml<'_> {
+    /// Return the document root element.
+    pub fn root(&self) -> Node<'_, '_> {
+        self.doc.root_element()
+    }
+
+    /// Inspect XMLDSig / XAdES signature metadata (including embedded X.509 certificate metadata).
+    pub fn signatures(&self) -> Vec<SignatureSummary> {
+        inspect_signature_summaries(&self.doc)
+    }
+}
+
+fn take_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Format an e-Tax / Japanese government structured date element (`<yyyy>/<mm>/<dd>` or `<era>/<yy>/<mm>/<dd>`).
+pub fn format_jp_date_node(node: Node<'_, '_>) -> Option<String> {
+    let mut yyyy = None;
+    let mut era = None;
+    let mut yy = None;
+    let mut mm = None;
+    let mut dd = None;
+    let mut has_child = false;
+
+    for child in node.children().filter(Node::is_element) {
+        has_child = true;
+        let val = child.text().map(str::trim).unwrap_or("");
+        match child.tag_name().name() {
+            "yyyy" => yyyy = Some(val),
+            "era" => era = Some(val),
+            "yy" => yy = Some(val),
+            "mm" => mm = Some(val),
+            "dd" => dd = Some(val),
+            _ => return None,
+        }
+    }
+    if !has_child {
+        return None;
+    }
+    if let Some(y) = yyyy {
+        return Some(match (mm, dd) {
+            (Some(m), Some(d)) => format!("{y}-{m:0>2}-{d:0>2}"),
+            (Some(m), None) => format!("{y}-{m:0>2}"),
+            _ => y.to_owned(),
+        });
+    }
+    if let (Some(e), Some(y)) = (era, yy) {
+        let era_name = match e {
+            "1" => "明治",
+            "2" => "大正",
+            "3" => "昭和",
+            "4" => "平成",
+            "5" => "令和",
+            _ => "元号",
+        };
+        return Some(match (mm, dd) {
+            (Some(m), Some(d)) => format!("{era_name}{y}年{m}月{d}日"),
+            (Some(m), None) => format!("{era_name}{y}年{m}月"),
+            _ => format!("{era_name}{y}年"),
+        });
+    }
+    None
+}
+
+/// Format a valid compact 8-digit date (`YYYYMMDD`) as ISO `YYYY-MM-DD`.
+pub fn format_compact_date(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month: u32 = s[4..6].parse().ok()?;
+    let day: u32 = s[6..8].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(format!("{}-{}-{}", &s[0..4], &s[4..6], &s[6..8]))
+}
+
+/// Insert ASCII thousands separators into an optional-sign integer string (up to 15 digits).
+pub fn group_integer_digits(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let (sign, digits) = match trimmed.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", trimmed),
+    };
+    if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return trimmed.to_owned();
+    }
+    let mut out = String::with_capacity(sign.len() + digits.len() + digits.len() / 3);
+    out.push_str(sign);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Format an integer string as comma-grouped Japanese yen (`120,000円`).
+///
+/// Leaves strings already ending in `円` or non-integer strings unchanged.
+pub fn format_yen_if_integer(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.ends_with('円') {
+        return trimmed.to_owned();
+    }
+    let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    if !digits.is_empty() && digits.len() <= 15 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{}円", group_integer_digits(trimmed))
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Collect bounded flattened leaf fields below `root`, skipping `<Signature>` subtrees.
+pub fn collect_leaf_fields(
+    root: Node<'_, '_>,
+    max_fields: usize,
+    format_dates: bool,
+) -> Vec<FieldEntry> {
+    let mut out = Vec::new();
+    for child in root.children().filter(Node::is_element) {
+        collect_leaf_fields_inner(child, "", max_fields, format_dates, &mut out);
+        if out.len() >= max_fields {
+            break;
+        }
+    }
+    out
+}
+
+fn collect_leaf_fields_inner(
+    node: Node<'_, '_>,
+    prefix: &str,
+    max_fields: usize,
+    format_dates: bool,
+    out: &mut Vec<FieldEntry>,
+) {
+    if out.len() >= max_fields {
+        return;
+    }
+    let name = node.tag_name().name();
+    if name == "Signature" {
+        return;
+    }
+    let path = if prefix.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{prefix}/{name}")
+    };
+    if format_dates && let Some(date) = format_jp_date_node(node) {
+        out.push(FieldEntry { path, value: date });
+        return;
+    }
+    let mut has_child = false;
+    for child in node.children().filter(Node::is_element) {
+        has_child = true;
+        collect_leaf_fields_inner(child, &path, max_fields, format_dates, out);
+        if out.len() >= max_fields {
+            return;
+        }
+    }
+    if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(FieldEntry {
+            path,
+            value: val.to_owned(),
+        });
+    }
+}
+
+/// Automatically extract the largest repeating structured sibling group below `root` into a [`TableSection`].
+pub fn extract_repeating_table(
+    root: Node<'_, '_>,
+    title: &str,
+    max_rows: usize,
+    max_cols: usize,
+) -> Option<TableSection> {
+    let mut best_group: Option<Vec<Node<'_, '_>>> = None;
+
+    for parent in root.descendants().filter(Node::is_element) {
+        if parent.tag_name().name() == "Signature"
+            || parent
+                .ancestors()
+                .any(|a| a.is_element() && a.tag_name().name() == "Signature")
+        {
+            continue;
+        }
+        let mut by_tag: BTreeMap<&str, Vec<Node<'_, '_>>> = BTreeMap::new();
+        for child in parent.children().filter(Node::is_element) {
+            let tag = child.tag_name().name();
+            if tag == "Signature" {
+                continue;
+            }
+            if child.children().any(|n| n.is_element()) && format_jp_date_node(child).is_none() {
+                by_tag.entry(tag).or_default().push(child);
+            }
+        }
+        for nodes in by_tag.into_values() {
+            if nodes.len() < 2 {
+                continue;
+            }
+            let current_best = best_group.as_ref().map_or(0, Vec::len);
+            if nodes.len() > current_best {
+                best_group = Some(nodes);
+            }
+        }
+    }
+
+    let nodes = best_group?;
+    let mut headers: Vec<String> = Vec::new();
+    let mut parsed_rows: Vec<BTreeMap<String, String>> = Vec::new();
+
+    for node in nodes.into_iter().take(max_rows) {
+        let mut row_map = BTreeMap::new();
+        collect_row_kv(node, "", &mut row_map);
+        if row_map.is_empty() {
+            continue;
+        }
+        for k in row_map.keys() {
+            if headers.len() < max_cols && !headers.contains(k) {
+                headers.push(k.clone());
+            }
+        }
+        parsed_rows.push(row_map);
+    }
+
+    if headers.is_empty() || parsed_rows.is_empty() {
+        return None;
+    }
+
+    let rows = parsed_rows
+        .into_iter()
+        .map(|map| {
+            headers
+                .iter()
+                .map(|h| map.get(h).cloned().unwrap_or_else(|| "-".into()))
+                .collect()
+        })
+        .collect();
+
+    Some(TableSection {
+        title: title.to_owned(),
+        headers,
+        rows,
+    })
+}
+
+fn collect_row_kv(node: Node<'_, '_>, prefix: &str, out: &mut BTreeMap<String, String>) {
+    for child in node.children().filter(Node::is_element) {
+        let name = child.tag_name().name();
+        if name == "Signature" {
+            continue;
+        }
+        let key = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if let Some(date) = format_jp_date_node(child) {
+            out.entry(key).or_insert(date);
+            continue;
+        }
+        if child.children().any(|n| n.is_element()) {
+            collect_row_kv(child, &key, out);
+        } else if let Some(val) = child.text().map(str::trim).filter(|s| !s.is_empty()) {
+            out.entry(key).or_insert_with(|| val.to_owned());
+        }
     }
 }

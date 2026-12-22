@@ -4,7 +4,7 @@
 
 use sorane_mark::{FenceContext, FenceError, FenceRenderer};
 
-use crate::{error::GovXmlError, formats, ir::GovDocument, xml_util::escape_html};
+use crate::{error::GovXmlError, ir::GovDocument, registry::FormatRegistry, xml_util::escape_html};
 
 #[cfg(feature = "xslt")]
 use crate::{
@@ -36,14 +36,13 @@ pub const SUPPORTED_FENCE_LANGUAGES: &[&str] = &[
 /// structured HTML tables, summary SVGs, rendered Markdown, escaped source, or (with the
 /// `xslt` feature) sandboxed XSLT-transformed HTML forms.
 pub struct GovXmlFenceRenderer<'a> {
+    registry: Option<&'a FormatRegistry>,
     #[cfg(feature = "xslt")]
     resolver: Option<&'a dyn ResourceResolver>,
     #[cfg(feature = "xslt")]
     engine: Option<&'a dyn XsltEngine>,
     #[cfg(feature = "xslt")]
     xslt_options: XsltOptions,
-    #[cfg(not(feature = "xslt"))]
-    _marker: std::marker::PhantomData<&'a ()>,
 }
 
 impl Default for GovXmlFenceRenderer<'_> {
@@ -56,6 +55,7 @@ impl<'a> GovXmlFenceRenderer<'a> {
     /// Create a default [`GovXmlFenceRenderer`].
     pub const fn new() -> Self {
         Self {
+            registry: None,
             #[cfg(feature = "xslt")]
             resolver: None,
             #[cfg(feature = "xslt")]
@@ -67,9 +67,13 @@ impl<'a> GovXmlFenceRenderer<'a> {
                 max_output_bytes: 8 * 1024 * 1024,
                 allow_document_fn: false,
             },
-            #[cfg(not(feature = "xslt"))]
-            _marker: std::marker::PhantomData,
         }
+    }
+
+    /// Override the [`FormatRegistry`] used to recognize fence languages and inspect XML payloads.
+    pub fn with_registry(mut self, registry: &'a FormatRegistry) -> Self {
+        self.registry = Some(registry);
+        self
     }
 
     /// Attach an in-package [`ResourceResolver`] used by `layout=form` to load `.xsl` files.
@@ -92,12 +96,17 @@ impl<'a> GovXmlFenceRenderer<'a> {
         self.xslt_options = options;
         self
     }
+
+    fn active_registry(&self) -> &FormatRegistry {
+        self.registry
+            .unwrap_or_else(|| FormatRegistry::default_builtin())
+    }
 }
 
 impl FenceRenderer for GovXmlFenceRenderer<'_> {
     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
         let lang = ctx.language.trim().to_ascii_lowercase();
-        if !SUPPORTED_FENCE_LANGUAGES.contains(&lang.as_str()) {
+        if !self.active_registry().supports_fence_language(&lang) {
             return None;
         }
         Some(self.render_inner(&lang, ctx.info, ctx.source))
@@ -164,17 +173,8 @@ impl GovXmlFenceRenderer<'_> {
     }
 
     fn inspect_for_lang(&self, lang: &str, source: &str) -> Result<GovDocument, GovXmlError> {
-        let bytes = source.as_bytes();
-        match lang {
-            "egov-xml" | "egov-notice" => formats::egov::inspect_xml(bytes),
-            "etax" | "eltax" => formats::etax::inspect(bytes),
-            "myna-xml" => formats::myna::inspect(bytes),
-            "jp-pint" => formats::jp_pint::inspect(bytes),
-            "jma-xml" | "l-alert" => formats::jma::inspect(bytes),
-            "jpo-xml" => formats::jpo::inspect(bytes),
-            "cals-xml" => formats::cals::inspect(bytes),
-            _ => formats::inspect(bytes),
-        }
+        self.active_registry()
+            .inspect_for_fence(lang, source.as_bytes())
     }
 
     #[cfg(feature = "xslt")]

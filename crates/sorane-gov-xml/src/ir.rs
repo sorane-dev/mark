@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Recognized official document category.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DocKind {
@@ -197,6 +198,9 @@ pub struct PackageEntry {
 pub struct GovDocument {
     /// Detected document classification.
     pub kind: DocKind,
+    /// Stable format handler or declarative view identifier (e.g. `"tax-deduction-cert"`, `"custom-notice"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_id: Option<String>,
     /// Document title or procedure name.
     pub title: String,
     /// Root XML element local name (or `package` for ZIP archives).

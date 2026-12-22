@@ -23,6 +23,7 @@ pub mod ir;
 pub mod mark_adapter;
 #[cfg(feature = "xslt")]
 pub mod package;
+pub mod registry;
 pub mod render;
 #[cfg(feature = "xslt")]
 pub mod sandbox;
@@ -36,7 +37,10 @@ pub mod xslt;
 pub mod zip;
 
 pub use error::GovXmlError;
-pub use formats::{detect_kind, inspect};
+pub use formats::{
+    detect_kind, inspect,
+    xml_view::{TableColumn, ValueFormat, ViewEntry, XmlViewDefinition},
+};
 pub use ir::{
     DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
     TableSection, X509CertSummary,
@@ -47,8 +51,10 @@ pub use mark_adapter::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES};
 pub use package::{RenderedFormDocument, render_xml_with_xsl};
 #[cfg(all(feature = "xslt", feature = "zip"))]
 pub use package::{RenderedPackage, render_official_package};
+pub use registry::{FormatRegistry, XmlFormatHandler};
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
+pub use xml_util::{ParsedXml, PreparedXml};
 #[cfg(feature = "xslt")]
 pub use xslt::{
     MemoryResourceResolver, OutputMethod, PureRustXslt1Engine, ResourceResolver, XsltEngine,

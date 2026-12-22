@@ -95,6 +95,37 @@ export async function inspectXmlSvg(input, options = {}) {
   return mod.inspect_xml_svg(toBytes(input));
 }
 
+function serializeViews(views) {
+  if (typeof views === "string") return views;
+  if (views && typeof views === "object") return JSON.stringify(views);
+  throw new TypeError("views must be a JSON string, view object, or array of view objects");
+}
+
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions (single object, array, or JSON string)
+ * and return a JSON-serialized `GovDocument`.
+ */
+export async function inspectXmlWithViewsJson(input, views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.inspect_xml_with_views_json(toBytes(input), serializeViews(views));
+}
+
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
+ */
+export async function inspectXmlWithViewsMarkdown(input, views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.inspect_xml_with_views_markdown(toBytes(input), serializeViews(views));
+}
+
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered HTML summary markup.
+ */
+export async function inspectXmlWithViewsHtml(input, views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.inspect_xml_with_views_html(toBytes(input), serializeViews(views));
+}
+
 /**
  * Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
  * Requires the `"full"` variant.

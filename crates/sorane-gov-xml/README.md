@@ -50,10 +50,29 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 Supported fence attributes: `layout=table|svg|markdown|form|source`, `xsl=<rel_path>` (for `layout=form`), and `source=full`.
 
+## Extensibility (`FormatRegistry` & `xml_view` v2)
+
+All built-in readers, custom Rust [`XmlFormatHandler`](https://github.com/sorane-dev/mark/blob/main/crates/sorane-gov-xml/src/registry.rs) implementations, and declarative JSON views (`version: 1` or `2`) share a single priority-ordered `FormatRegistry`.
+
+- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`.
+- **Single-pass `PreparedXml` / `ParsedXml`**: decode, strip external DOCTYPEs, extract `<?xml-stylesheet?>`, and parse once across handlers.
+- **Smart `generic` fallback**: automatically infers titles, key metadata, compact/era dates, and repeating sibling tables for unknown well-formed XMLs.
+
+```rust
+use sorane_gov_xml::{FormatRegistry, GovXmlFenceRenderer};
+
+let mut registry = FormatRegistry::builtin();
+registry.register_views_dir(std::path::Path::new("views"))?;
+let doc = registry.inspect(xml_bytes)?;
+let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
+```
+
 ## CLI Usage
 
 ```sh
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view views/custom.json --json
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 ```
@@ -67,9 +86,15 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 ```
 
 ```js
-import { inspectXmlJson, renderXmlWithXslJson, renderPackageJson } from "@sorane/gov-xml";
+import {
+  inspectXmlJson,
+  inspectXmlWithViewsJson,
+  renderXmlWithXslJson,
+  renderPackageJson,
+} from "@sorane/gov-xml";
 
 const summary = JSON.parse(await inspectXmlJson(xmlBytes));
+const custom = JSON.parse(await inspectXmlWithViewsJson(xmlBytes, viewDef));
 const rendered = JSON.parse(await renderXmlWithXslJson(xmlBytes, xslBytes));
 const pkg = JSON.parse(await renderPackageJson(zipBytes));
 ```

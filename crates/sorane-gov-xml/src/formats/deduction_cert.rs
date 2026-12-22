@@ -12,12 +12,11 @@ use roxmltree::Node;
 
 use crate::{
     error::GovXmlError,
-    formats::etax::format_date_node,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, extract_stylesheet_href,
-        inspect_signature_summaries, looks_like_xml, parse_xml_stripped, sniff_head,
-        strip_external_doctype,
+        format_jp_date_node, format_yen_if_integer, inspect_signature_summaries, looks_like_xml,
+        parse_xml_stripped, sniff_head, strip_external_doctype,
     },
 };
 
@@ -305,6 +304,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::TaxDeductionCert,
+        format_id: Some("tax-deduction-cert".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: ns.filter(|s| !s.is_empty()).map(str::to_owned),
@@ -325,28 +325,6 @@ fn is_amount_key(key: &str) -> bool {
         .any(|hint| lower.contains(&hint.to_ascii_lowercase()) || key.contains(hint))
 }
 
-fn format_yen_if_integer(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.ends_with('円') || trimmed.is_empty() {
-        return trimmed.to_owned();
-    }
-    let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
-    if !digits.is_empty() && digits.len() <= 15 && digits.bytes().all(|b| b.is_ascii_digit()) {
-        let sign = if trimmed.starts_with('-') { "-" } else { "" };
-        let mut rev = String::with_capacity(digits.len() + digits.len() / 3);
-        for (i, ch) in digits.chars().rev().enumerate() {
-            if i > 0 && i % 3 == 0 {
-                rev.push(',');
-            }
-            rev.push(ch);
-        }
-        let formatted: String = rev.chars().rev().collect();
-        format!("{sign}{formatted}円")
-    } else {
-        trimmed.to_owned()
-    }
-}
-
 fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     if out.len() >= DEFAULT_MAX_FIELDS {
         return;
@@ -360,7 +338,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     } else {
         format!("{prefix}/{name}")
     };
-    if let Some(date) = format_date_node(node) {
+    if let Some(date) = format_jp_date_node(node) {
         out.push(FieldEntry { path, value: date });
         return;
     }
@@ -396,7 +374,7 @@ fn extract_repeating_detail_section(root: Node<'_, '_>) -> Option<TableSection> 
             if tag == "Signature" {
                 continue;
             }
-            if child.children().any(|n| n.is_element()) && format_date_node(child).is_none() {
+            if child.children().any(|n| n.is_element()) && format_jp_date_node(child).is_none() {
                 by_tag.entry(tag).or_default().push(child);
             }
         }
@@ -461,7 +439,7 @@ fn collect_row_kv(node: Node<'_, '_>, prefix: &str, out: &mut BTreeMap<String, S
         } else {
             format!("{prefix}/{name}")
         };
-        if let Some(date) = format_date_node(child) {
+        if let Some(date) = format_jp_date_node(child) {
             out.entry(key).or_insert(date);
             continue;
         }

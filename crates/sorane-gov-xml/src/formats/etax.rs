@@ -8,8 +8,9 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, inspect_signature_summaries,
-        looks_like_xml, parse_xml_stripped, sniff_head, strip_external_doctype,
+        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_NODES, decode_xml_bytes, format_jp_date_node,
+        inspect_signature_summaries, looks_like_xml, parse_xml_stripped, sniff_head,
+        strip_external_doctype,
     },
 };
 
@@ -97,8 +98,11 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
         format!("e-Tax 申告データ ({})", root.tag_name().name())
     };
 
+    let format_id = Some(kind.as_str().to_owned());
+
     Ok(GovDocument {
         kind,
+        format_id,
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: (!ns.is_empty()).then(|| ns.to_owned()),
@@ -110,54 +114,6 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
         package_entries: Vec::new(),
         diagnostics: Vec::new(),
     })
-}
-
-pub(crate) fn format_date_node(node: Node<'_, '_>) -> Option<String> {
-    let mut yyyy = None;
-    let mut era = None;
-    let mut yy = None;
-    let mut mm = None;
-    let mut dd = None;
-    let mut has_child = false;
-
-    for child in node.children().filter(Node::is_element) {
-        has_child = true;
-        let val = child.text().map(str::trim).unwrap_or("");
-        match child.tag_name().name() {
-            "yyyy" => yyyy = Some(val),
-            "era" => era = Some(val),
-            "yy" => yy = Some(val),
-            "mm" => mm = Some(val),
-            "dd" => dd = Some(val),
-            _ => return None,
-        }
-    }
-    if !has_child {
-        return None;
-    }
-    if let Some(y) = yyyy {
-        return Some(match (mm, dd) {
-            (Some(m), Some(d)) => format!("{y}-{m:0>2}-{d:0>2}"),
-            (Some(m), None) => format!("{y}-{m:0>2}"),
-            _ => y.to_owned(),
-        });
-    }
-    if let (Some(e), Some(y)) = (era, yy) {
-        let era_name = match e {
-            "1" => "明治",
-            "2" => "大正",
-            "3" => "昭和",
-            "4" => "平成",
-            "5" => "令和",
-            _ => "元号",
-        };
-        return Some(match (mm, dd) {
-            (Some(m), Some(d)) => format!("{era_name}{y}年{m}月{d}日"),
-            (Some(m), None) => format!("{era_name}{y}年{m}月"),
-            _ => format!("{era_name}{y}年"),
-        });
-    }
-    None
 }
 
 fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
@@ -173,7 +129,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     } else {
         format!("{prefix}/{name}")
     };
-    if let Some(date) = format_date_node(node) {
+    if let Some(date) = format_jp_date_node(node) {
         out.push(FieldEntry { path, value: date });
         return;
     }

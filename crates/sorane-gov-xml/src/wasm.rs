@@ -32,6 +32,34 @@ pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
     Ok(doc.to_summary_svg())
 }
 
+fn inspect_with_views_inner(bytes: &[u8], views_json: &str) -> Result<crate::GovDocument, JsValue> {
+    let mut reg = crate::FormatRegistry::builtin();
+    reg.register_views_json_str(views_json)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    reg.inspect(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw XML or ZIP bytes with one or more custom JSON view definitions (object or array)
+/// and return a JSON-serialized [`crate::GovDocument`].
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    let doc = inspect_with_views_inner(bytes, views_json)?;
+    serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_markdown(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    Ok(inspect_with_views_inner(bytes, views_json)?.to_markdown())
+}
+
+/// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered HTML summary markup.
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_html(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    Ok(inspect_with_views_inner(bytes, views_json)?.to_html())
+}
+
 /// Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
 #[cfg(feature = "xslt")]
 #[wasm_bindgen]

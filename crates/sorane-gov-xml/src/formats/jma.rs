@@ -109,6 +109,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
         Ok(GovDocument {
             kind: DocKind::JmaDisaster,
+            format_id: Some("jma-disaster".into()),
             title,
             root_element: root.tag_name().name().to_owned(),
             namespace: root.default_namespace().map(str::to_owned),
@@ -140,6 +141,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
         }
         Ok(GovDocument {
             kind: DocKind::LAlertCommons,
+            format_id: Some("l-alert-commons".into()),
             title,
             root_element: root.tag_name().name().to_owned(),
             namespace: root.default_namespace().map(str::to_owned),

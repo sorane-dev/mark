@@ -151,6 +151,7 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
     Ok(GovDocument {
         kind: DocKind::JpPintInvoice,
+        format_id: Some("jp-pint-invoice".into()),
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
