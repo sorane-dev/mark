@@ -272,6 +272,36 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 ```
 
+## Standalone Local Document Viewer
+
+Build a single HTML file with Rust 1.96, Node.js, and `wasm-bindgen` 0.2.128.
+The build also uses `wasm-opt` when it is available.
+
+```sh
+rustup target add --toolchain 1.96.0 wasm32-unknown-unknown
+rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
+```
+
+Open `target/local-document-viewer.html` in a browser. The HTML embeds its
+WebAssembly engine. You can move it to another directory and use it there
+without a server. Choose or drop an XML, XTX, e-Gov ZIP, or PDF file. The viewer
+processes the files in a local worker. XML and XML forms from the ZIP appear
+beside the verification results. The PDF button opens the original PDF bytes
+in the browser’s PDF viewer.
+
+The results distinguish digest and signature matches from signer trust,
+timestamps, and the portion of the file that was signed. Expand the trust
+settings to pass local DER or PEM trust anchors, intermediate certificates,
+CRLs, and OCSP responses. Configure the signer and TSA separately. The optional
+verification date uses the browser’s local timezone. Use **JSONを保存** to
+export the full report.
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium
+node scripts/test-local-document-viewer.mjs
+```
+
 ## WebAssembly Reference (`@sorane/gov-xml`)
 
 Build both WebAssembly variants using the build script.

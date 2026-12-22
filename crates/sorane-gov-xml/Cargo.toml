@@ -30,6 +30,7 @@ zip = ["dep:miniz_oxide"]
 sorane-mark = ["dep:sorane-mark"]
 cli = ["xslt", "zip", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
 wasm = ["dep:wasm-bindgen"]
+local-viewer = ["wasm", "xslt", "zip", "pdf-signature-verification"]
 pdf-signature-verification = ["signature-verification", "dep:lopdf"]
 signature-verification = [
     "dep:base64",

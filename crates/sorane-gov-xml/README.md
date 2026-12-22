@@ -121,6 +121,19 @@ document timestamps are reported as time evidence for their own revision.
 PDF modification permissions and validation material from DSS are outside this
 verification profile.
 
+## Standalone Local Viewer
+
+From a soraneMark source checkout, build a single HTML file for local XML,
+e-Gov ZIP and PDF inspection and signature verification.
+
+```sh
+rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
+```
+
+Open `target/local-document-viewer.html` in your browser. See the
+[viewer guide](../../docs/gov-xml-guide.md#standalone-local-document-viewer) for
+trust inputs and the browser smoke test.
+
 ## WebAssembly (`@sorane/gov-xml`)
 
 Build both `full` (inspection, XMLDSig verification, XSLT 1.0, ZIP) and `compact` (inspection only) variants.
