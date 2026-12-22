@@ -110,6 +110,25 @@ impl<'a> GovXmlFenceRenderer<'a> {
 }
 
 impl FenceRenderer for GovXmlFenceRenderer<'_> {
+    fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
+        let lang = ctx.language.trim().to_ascii_lowercase();
+        if !self.active_registry().supports_fence_language(&lang) {
+            return None;
+        }
+        #[cfg(feature = "xslt")]
+        {
+            let layout = parse_attr(ctx.info, "layout")
+                .unwrap_or("table")
+                .to_ascii_lowercase();
+            if layout == "form" && (self.resolver.is_some() || self.engine.is_some()) {
+                return None;
+            }
+        }
+        self.active_registry()
+            .config_fingerprint()
+            .map(|fp| format!("sorane-gov-xml-v1:{fp}"))
+    }
+
     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
         let lang = ctx.language.trim().to_ascii_lowercase();
         if !self.active_registry().supports_fence_language(&lang) {

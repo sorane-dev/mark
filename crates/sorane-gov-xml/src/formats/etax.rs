@@ -132,7 +132,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         format!("{prefix}/{name}")
     };
     if let Some(date) = format_jp_date_node(node) {
-        out.push(FieldEntry { path, value: date });
+        out.push(FieldEntry::new(path, date));
         return;
     }
     let mut has_child = false;
@@ -141,9 +141,6 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         collect_fields(child, &path, out);
     }
     if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(FieldEntry {
-            path,
-            value: val.to_owned(),
-        });
+        out.push(FieldEntry::new(path, val));
     }
 }

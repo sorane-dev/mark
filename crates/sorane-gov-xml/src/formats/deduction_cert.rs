@@ -356,7 +356,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         format!("{prefix}/{name}")
     };
     if let Some(date) = format_jp_date_node(node) {
-        out.push(FieldEntry { path, value: date });
+        out.push(FieldEntry::new(path, date));
         return;
     }
     let mut has_child = false;
@@ -370,7 +370,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         } else {
             val.to_owned()
         };
-        out.push(FieldEntry { path, value });
+        out.push(FieldEntry::new(path, value));
     }
 }
 

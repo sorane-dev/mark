@@ -502,3 +502,251 @@ fn cli_render_accepts_view_flag_for_zip_and_xsl() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn xml_view_preserves_display_labels_and_distinguishes_source_paths() {
+    use sorane_gov_xml::formats::xml_view::apply_xml_view;
+
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Root xmlns="urn:example:default" xmlns:a="urn:example:a" xmlns:b="urn:example:b">
+  <a:Value>100</a:Value>
+  <b:Value>200</b:Value>
+  <Value>300</Value>
+  <Item>
+    <Name>First</Name>
+    <Name>Second</Name>
+  </Item>
+  <Item>
+    <Name>Third</Name>
+  </Item>
+</Root>"#;
+
+    let view_json = r#"{
+  "version": 2,
+  "id": "ns-sibling-test",
+  "title": "Namespace & Sibling Path Test",
+  "namespaces": {
+    "a": "urn:example:a",
+    "b": "urn:example:b",
+    "d": "urn:example:default"
+  },
+  "root": { "namespace": "urn:example:default", "name": "Root" },
+  "entries": [
+    { "kind": "field", "path": ["a:Value"], "label": "値", "format": "jpy" },
+    { "kind": "field", "path": ["b:Value"], "label": "値", "format": "jpy" },
+    { "kind": "field", "path": ["d:Value"], "label": "値", "format": "jpy" },
+    {
+      "kind": "group",
+      "path": ["Item"],
+      "label": "明細",
+      "entries": [
+        { "kind": "field", "path": ["Name"], "label": "名称" }
+      ]
+    }
+  ]
+}"#
+    .as_bytes();
+
+    let doc = apply_xml_view(xml, view_json).expect("apply view");
+    assert_eq!(doc.fields.len(), 8);
+
+    // Display labels remain unchanged (all three mapped Value entries share label "値").
+    assert_eq!(doc.fields[0].path, "値");
+    assert_eq!(doc.fields[0].value, "100円");
+    assert_eq!(
+        doc.fields[0].source_path.as_deref(),
+        Some("/{urn:example:default}Root[1]/{urn:example:a}Value[1]")
+    );
+
+    assert_eq!(doc.fields[1].path, "値");
+    assert_eq!(doc.fields[1].value, "200円");
+    assert_eq!(
+        doc.fields[1].source_path.as_deref(),
+        Some("/{urn:example:default}Root[1]/{urn:example:b}Value[1]")
+    );
+
+    assert_eq!(doc.fields[2].path, "値");
+    assert_eq!(doc.fields[2].value, "300円");
+    assert_eq!(
+        doc.fields[2].source_path.as_deref(),
+        Some("/{urn:example:default}Root[1]/{urn:example:default}Value[1]")
+    );
+
+    // Repeating groups and same-named sibling leaves are uniquely addressed.
+    assert_eq!(doc.fields[3].path, "明細 1");
+    assert_eq!(
+        doc.fields[3].source_path.as_deref(),
+        Some("/{urn:example:default}Root[1]/{urn:example:default}Item[1]")
+    );
+    assert_eq!(doc.fields[4].path, "名称");
+    assert_eq!(doc.fields[4].value, "First");
+    assert_eq!(
+        doc.fields[4].source_path.as_deref(),
+        Some(
+            "/{urn:example:default}Root[1]/{urn:example:default}Item[1]/{urn:example:default}Name[1]"
+        )
+    );
+    assert_eq!(doc.fields[5].path, "名称");
+    assert_eq!(doc.fields[5].value, "Second");
+    assert_eq!(
+        doc.fields[5].source_path.as_deref(),
+        Some(
+            "/{urn:example:default}Root[1]/{urn:example:default}Item[1]/{urn:example:default}Name[2]"
+        )
+    );
+    assert_eq!(doc.fields[6].path, "明細 2");
+    assert_eq!(
+        doc.fields[6].source_path.as_deref(),
+        Some("/{urn:example:default}Root[1]/{urn:example:default}Item[2]")
+    );
+    assert_eq!(doc.fields[7].path, "名称");
+    assert_eq!(doc.fields[7].value, "Third");
+    assert_eq!(
+        doc.fields[7].source_path.as_deref(),
+        Some(
+            "/{urn:example:default}Root[1]/{urn:example:default}Item[2]/{urn:example:default}Name[1]"
+        )
+    );
+
+    // JSON keeps existing display fields and adds source_path.
+    let json: serde_json::Value = serde_json::to_value(&doc).expect("serialize doc");
+    assert_eq!(json["fields"][0]["path"], "値");
+    assert_eq!(json["fields"][0]["value"], "100円");
+    assert_eq!(
+        json["fields"][0]["source_path"],
+        "/{urn:example:default}Root[1]/{urn:example:a}Value[1]"
+    );
+
+    // Non-view documents omit source_path to preserve existing JSON shape.
+    let non_view = sorane_gov_xml::inspect(br#"<Plain><Item>x</Item></Plain>"#).unwrap();
+    let non_view_json: serde_json::Value = serde_json::to_value(&non_view).unwrap();
+    assert!(non_view_json["fields"][0].get("source_path").is_none());
+}
+
+#[test]
+fn xml_view_unmapped_fields_and_no_namespace_source_paths() {
+    use sorane_gov_xml::formats::xml_view::apply_xml_view;
+
+    let xml = br#"<Plain><Item>a</Item><Item>b</Item></Plain>"#;
+    let view_json = br#"{
+  "version": 2,
+  "id": "unmapped-test",
+  "title": "Unmapped Test",
+  "include_unmapped_fields": true,
+  "root": { "name": "Plain" },
+  "entries": []
+}"#;
+    let doc = apply_xml_view(xml, view_json).expect("apply view");
+    assert_eq!(doc.fields.len(), 2);
+    assert_eq!(doc.fields[0].path, "Item");
+    assert_eq!(
+        doc.fields[0].source_path.as_deref(),
+        Some("/Plain[1]/Item[1]")
+    );
+    assert_eq!(doc.fields[1].path, "Item");
+    assert_eq!(
+        doc.fields[1].source_path.as_deref(),
+        Some("/Plain[1]/Item[2]")
+    );
+}
+
+#[test]
+fn match_views_distinguishes_none_unique_and_multiple_while_preserving_priority() {
+    use sorane_gov_xml::{
+        DoctypePolicy, XmlParseOptions, XmlViewDefinition, XmlViewMatch, match_xml_views,
+        match_xml_views_with_options,
+    };
+
+    let def_a: XmlViewDefinition = serde_json::from_str(
+        r#"{
+          "version": 2,
+          "id": "shared-view-a",
+          "title": "View A",
+          "priority": 20,
+          "root": { "name": "Notice" },
+          "entries": [{ "kind": "field", "path": ["Title"], "label": "タイトル" }]
+        }"#,
+    )
+    .unwrap();
+    let def_b: XmlViewDefinition = serde_json::from_str(
+        r#"{
+          "version": 2,
+          "id": "shared-view-b",
+          "title": "View B",
+          "priority": 10,
+          "root": { "name": "Notice" },
+          "entries": [{ "kind": "field", "path": ["Title"], "label": "タイトル" }]
+        }"#,
+    )
+    .unwrap();
+    let def_other: XmlViewDefinition = serde_json::from_str(
+        r#"{
+          "version": 2,
+          "id": "other-view",
+          "title": "Other",
+          "root": { "name": "Different" },
+          "entries": []
+        }"#,
+    )
+    .unwrap();
+
+    let xml = br#"<Notice><Title>Hello</Title></Notice>"#;
+    let unmatched = br#"<Unrelated><Body>x</Body></Unrelated>"#;
+
+    assert_eq!(
+        match_xml_views(unmatched, &[def_a.clone(), def_b.clone()]).unwrap(),
+        XmlViewMatch::None
+    );
+
+    match match_xml_views(xml, &[def_a.clone(), def_other.clone()]).unwrap() {
+        XmlViewMatch::Unique { id, document } => {
+            assert_eq!(id, "shared-view-a");
+            assert_eq!(document.title, "View A");
+            assert_eq!(
+                document.fields[0].source_path.as_deref(),
+                Some("/Notice[1]/Title[1]")
+            );
+        }
+        other => panic!("expected unique match, got {other:?}"),
+    }
+
+    assert_eq!(
+        match_xml_views(xml, &[def_a.clone(), def_b.clone(), def_other]).unwrap(),
+        XmlViewMatch::Multiple {
+            ids: vec!["shared-view-a".into(), "shared-view-b".into()]
+        }
+    );
+
+    // FormatRegistry::match_views evaluates in dispatch order (priority 10 before 20)
+    // and FormatRegistry::inspect preserves existing priority selection.
+    let mut reg = FormatRegistry::builtin();
+    reg.register_view(def_a).unwrap();
+    reg.register_view(def_b).unwrap();
+    assert_eq!(
+        reg.match_views(xml).unwrap(),
+        XmlViewMatch::Multiple {
+            ids: vec!["shared-view-b".into(), "shared-view-a".into()]
+        }
+    );
+    let inspected = reg.inspect(xml).unwrap();
+    assert_eq!(inspected.format_id.as_deref(), Some("shared-view-b"));
+    assert_eq!(inspected.title, "View B");
+
+    // Options-aware matching enforces DOCTYPE rejection when requested.
+    let xml_with_dtd =
+        br#"<!DOCTYPE Notice SYSTEM "notice.dtd"><Notice><Title>Hi</Title></Notice>"#;
+    let defs: Vec<XmlViewDefinition> = vec![
+        serde_json::from_str(
+            r#"{ "version": 2, "id": "dtd-check", "title": "DTD Check", "root": { "name": "Notice" }, "entries": [] }"#,
+        )
+        .unwrap(),
+    ];
+    assert!(
+        match_xml_views_with_options(
+            xml_with_dtd,
+            &defs,
+            XmlParseOptions::default().with_doctype_policy(DoctypePolicy::RejectAll),
+        )
+        .is_err()
+    );
+}

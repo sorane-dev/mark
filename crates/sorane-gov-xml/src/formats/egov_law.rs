@@ -110,10 +110,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             {
                 let text = normalize_whitespace(&collect_text(el));
                 if !text.is_empty() {
-                    fields.push(FieldEntry {
-                        path: label.to_owned(),
-                        value: truncate_chars(&text, MAX_BODY_CHARS),
-                    });
+                    fields.push(FieldEntry::new(
+                        label,
+                        truncate_chars(&text, MAX_BODY_CHARS),
+                    ));
                 }
             }
         }

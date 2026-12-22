@@ -22,6 +22,18 @@ pub struct FenceContext<'a> {
 /// a code block). Returning `Some(Ok(html))` replaces the block with HTML, and
 /// `Some(Err(err))` falls back to escaped code with an `InvalidFence` diagnostic.
 pub trait FenceRenderer {
+    /// Return a deterministic cache key fragment describing this renderer's configuration for
+    /// `ctx`, or `None` to exclude its output from [`FenceCache`].
+    ///
+    /// Returning `Some(key)` opts into cross-call caching keyed by `(ctx, key)`. Callers should
+    /// include a renderer-specific prefix (e.g. `"my-renderer-v1:..."`) and encode any
+    /// configuration that can affect the rendered HTML. Returning `None` (the default for closures
+    /// and unkeyed custom renderers) prevents stale cached HTML when extension configuration
+    /// changes while reusing a shared [`FenceCache`].
+    fn cache_key(&self, _ctx: &FenceContext<'_>) -> Option<String> {
+        None
+    }
+
     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>>;
 }
 
@@ -446,7 +458,7 @@ fn active_feature_mask() -> u32 {
 fn hash_key_parts(
     theme_fp: u64,
     theme_tokens: Option<&str>,
-    ext_tag: Option<(usize, usize)>,
+    ext_tag: Option<(&str, &str)>,
     info: &str,
     source: &str,
 ) -> String {
@@ -468,10 +480,10 @@ fn hash_key_parts(
     } else {
         feed(b"no-tokens");
     }
-    if let Some((before_len, after_len)) = ext_tag {
+    if let Some((stage, renderer_key)) = ext_tag {
         feed(b"custom");
-        feed(&(before_len as u64).to_le_bytes());
-        feed(&(after_len as u64).to_le_bytes());
+        feed(stage.as_bytes());
+        feed(renderer_key.as_bytes());
     } else {
         feed(b"builtin");
     }
@@ -492,15 +504,26 @@ fn hash_key_parts(
 ///
 /// ```rust
 /// use sorane_mark::{
-///     FenceContext, MemoryFenceCache, RenderExtensions, RenderOptions, render_with_extensions,
+///     FenceContext, FenceError, FenceRenderer, MemoryFenceCache, RenderExtensions, RenderOptions,
+///     render_with_extensions,
 /// };
+///
+/// struct CalloutRenderer;
+///
+/// impl FenceRenderer for CalloutRenderer {
+///     fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
+///         (ctx.language == "callout").then(|| "callout-v1".into())
+///     }
+///
+///     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
+///         (ctx.language == "callout")
+///             .then(|| Ok(format!("<aside>{}</aside>", ctx.source.trim())))
+///     }
+/// }
 ///
 /// let mut cache = MemoryFenceCache::new();
 /// let mut ext = RenderExtensions::new()
-///     .before_builtin(|ctx: &FenceContext<'_>| {
-///         (ctx.language == "callout")
-///             .then(|| Ok(format!("<aside>{}</aside>", ctx.source.trim())))
-///     })
+///     .before_builtin(CalloutRenderer)
 ///     .with_cache(&mut cache);
 /// let doc = render_with_extensions("```callout\nNote\n```\n", &RenderOptions::default(), &mut ext)?;
 /// assert!(doc.html.contains("<aside>Note</aside>"));
@@ -550,24 +573,9 @@ impl<'a> RenderExtensions<'a> {
         info: &str,
         theme: Option<&Theme>,
     ) -> Option<Result<String, FenceError>> {
-        let has_custom = self.has_custom_renderers();
-        if !has_custom && !crate::fence::is_builtin_fence(info) {
+        let is_builtin = crate::fence::is_builtin_fence(info);
+        if !self.has_custom_renderers() && !is_builtin {
             return None;
-        }
-        let ext_tag = has_custom.then_some((self.before_builtin.len(), self.after_builtin.len()));
-        let key = self.cache.as_ref().map(|_| {
-            hash_key_parts(
-                theme.map_or(0, Theme::fingerprint),
-                None,
-                ext_tag,
-                info,
-                source,
-            )
-        });
-        if let (Some(cache), Some(key)) = (self.cache.as_deref_mut(), key.as_deref())
-            && let Some(html) = cache.get(key)
-        {
-            return Some(Ok(html));
         }
 
         let language = info.split_whitespace().next().unwrap_or_default();
@@ -578,35 +586,85 @@ impl<'a> RenderExtensions<'a> {
             source,
             theme,
         };
+        let theme_fp = theme.map_or(0, Theme::fingerprint);
 
-        let mut result = None;
-        for renderer in &mut self.before_builtin {
-            if let Some(output) = renderer.render_fence(&ctx) {
-                result = Some(output);
-                break;
-            }
+        if let Some(output) = resolve_custom_stage(
+            &mut self.before_builtin,
+            "before",
+            &ctx,
+            theme_fp,
+            &mut self.cache,
+        ) {
+            return Some(output);
         }
-        if result.is_none() {
-            result = match theme {
+
+        if is_builtin {
+            let key = self
+                .cache
+                .as_ref()
+                .map(|_| hash_key_parts(theme_fp, None, None, info, source));
+            if let (Some(cache), Some(key)) = (self.cache.as_deref_mut(), key.as_deref())
+                && let Some(html) = cache.get(key)
+            {
+                return Some(Ok(html));
+            }
+            let result = match theme {
                 Some(theme) => render_fence_with_theme(source, info, theme),
                 None => render_fence(source, info),
             };
-        }
-        if result.is_none() {
-            for renderer in &mut self.after_builtin {
-                if let Some(output) = renderer.render_fence(&ctx) {
-                    result = Some(output);
-                    break;
-                }
+            if let (Some(cache), Some(key), Some(Ok(html))) =
+                (self.cache.as_deref_mut(), key, &result)
+            {
+                cache.insert(key, html.clone());
+            }
+            if let Some(output) = result {
+                return Some(output);
             }
         }
 
-        if let (Some(cache), Some(key), Some(Ok(html))) = (self.cache.as_deref_mut(), key, &result)
-        {
-            cache.insert(key, html.clone());
-        }
-        result
+        resolve_custom_stage(
+            &mut self.after_builtin,
+            "after",
+            &ctx,
+            theme_fp,
+            &mut self.cache,
+        )
     }
+}
+
+fn resolve_custom_stage(
+    renderers: &mut [Box<dyn FenceRenderer + '_>],
+    stage: &str,
+    ctx: &FenceContext<'_>,
+    theme_fp: u64,
+    cache: &mut Option<&mut dyn FenceCache>,
+) -> Option<Result<String, FenceError>> {
+    for renderer in renderers {
+        let key = cache
+            .as_ref()
+            .and_then(|_| renderer.cache_key(ctx))
+            .map(|rk| {
+                hash_key_parts(
+                    theme_fp,
+                    None,
+                    Some((stage, rk.as_str())),
+                    ctx.info,
+                    ctx.source,
+                )
+            });
+        if let (Some(cache), Some(key)) = (cache.as_deref_mut(), key.as_deref())
+            && let Some(html) = cache.get(key)
+        {
+            return Some(Ok(html));
+        }
+        if let Some(output) = renderer.render_fence(ctx) {
+            if let (Some(cache), Some(key), Ok(html)) = (cache.as_deref_mut(), key, &output) {
+                cache.insert(key, html.clone());
+            }
+            return Some(output);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

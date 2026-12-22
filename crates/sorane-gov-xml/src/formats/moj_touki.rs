@@ -220,10 +220,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         collect_fields(child, &path, out);
     }
     if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(FieldEntry {
-            path,
-            value: val.to_owned(),
-        });
+        out.push(FieldEntry::new(path, val));
     }
 }
 

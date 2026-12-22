@@ -114,7 +114,13 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
 }
 
 /// Decode a bounded text prefix purely for lightweight format sniffing.
-pub(crate) fn sniff_head(data: &[u8], max_bytes: usize) -> String {
+///
+/// Honors UTF-8/UTF-16 BOMs, BOM-less UTF-16 `<?` declarations, and `<?xml ... encoding="..."?>`
+/// declarations (including `Shift_JIS`/`CP932`, `EUC-JP`, and `ISO-2022-JP`), falling back to
+/// ISO-2022-JP escape detection, char-boundary-safe UTF-8 prefix decoding, and Shift_JIS.
+/// For UTF-16 inputs, up to `max_bytes` UTF-16 code units (at most `max_bytes * 2` raw bytes)
+/// are decoded.
+pub fn sniff_head(data: &[u8], max_bytes: usize) -> String {
     if let Some((endian, rest)) = detect_utf16(data) {
         let len = rest.len().min(max_bytes.saturating_mul(2)) & !1;
         let slice = &rest[..len];
@@ -146,8 +152,9 @@ pub(crate) fn sniff_head(data: &[u8], max_bytes: usize) -> String {
     SHIFT_JIS.decode(slice).0.into_owned()
 }
 
-/// Return true if raw bytes begin with an optional UTF-8/UTF-16 BOM and whitespace followed by `<`.
-pub(crate) fn looks_like_xml(data: &[u8]) -> bool {
+/// Return true if raw bytes begin with an optional UTF-8/UTF-16 BOM and ASCII whitespace
+/// followed by `<` (including BOM-less UTF-16LE/BE `<?` declarations).
+pub fn looks_like_xml(data: &[u8]) -> bool {
     if let Some((endian, rest)) = detect_utf16(data) {
         let (chunks, _) = rest.as_chunks::<2>();
         return chunks
@@ -287,41 +294,126 @@ fn find_doctype_start(xml: &str) -> Option<usize> {
     None
 }
 
-/// Parse XML safely with DTDs disabled and a hard node budget.
+/// Policy controlling how `<!DOCTYPE ...>` declarations are handled during XML parsing.
+///
+/// External DTD fetching and entity resolution (`allow_dtd = false`) are always disabled
+/// in both modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DoctypePolicy {
+    /// Strip external-only `<!DOCTYPE ...>` declarations before parsing while rejecting
+    /// declarations that contain an internal DTD subset (`[`).
+    #[default]
+    StripExternal,
+    /// Reject any `<!DOCTYPE ...>` declaration (including external-only declarations).
+    RejectAll,
+}
+
+/// Resource limits and DOCTYPE handling policy for bounded XML parsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XmlParseOptions {
+    /// Maximum accepted XML input size in bytes.
+    pub max_bytes: usize,
+    /// Maximum XML node count passed to `roxmltree`.
+    pub max_nodes: u32,
+    /// Handling policy for `<!DOCTYPE ...>` declarations.
+    pub doctype_policy: DoctypePolicy,
+}
+
+impl Default for XmlParseOptions {
+    fn default() -> Self {
+        Self {
+            max_bytes: DEFAULT_MAX_XML_BYTES,
+            max_nodes: DEFAULT_MAX_XML_NODES,
+            doctype_policy: DoctypePolicy::StripExternal,
+        }
+    }
+}
+
+impl XmlParseOptions {
+    /// Create parse options with caller-specified byte and node limits and the default
+    /// [`DoctypePolicy::StripExternal`] policy.
+    pub const fn new(max_bytes: usize, max_nodes: u32) -> Self {
+        Self {
+            max_bytes,
+            max_nodes,
+            doctype_policy: DoctypePolicy::StripExternal,
+        }
+    }
+
+    /// Override the maximum accepted input size in bytes.
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Override the maximum XML node count passed to `roxmltree`.
+    pub const fn with_max_nodes(mut self, max_nodes: u32) -> Self {
+        self.max_nodes = max_nodes;
+        self
+    }
+
+    /// Override the `<!DOCTYPE ...>` handling policy.
+    pub const fn with_doctype_policy(mut self, doctype_policy: DoctypePolicy) -> Self {
+        self.doctype_policy = doctype_policy;
+        self
+    }
+}
+
+/// Parse XML safely with DTDs disabled and a hard node budget using default byte limits and
+/// [`DoctypePolicy::StripExternal`].
 ///
 /// External-only `<!DOCTYPE ... SYSTEM "...">` declarations are stripped prior to parsing,
 /// while declarations containing internal subsets (`<!DOCTYPE ... [ ... ]>`) are rejected.
 pub fn parse_xml_safe(xml: &str, max_nodes: u32) -> Result<Document<'_>, GovXmlError> {
-    if xml.len() > DEFAULT_MAX_XML_BYTES {
+    parse_xml_with_options(xml, XmlParseOptions::default().with_max_nodes(max_nodes))
+}
+
+/// Parse XML safely with DTDs disabled and caller-specified limits and [`DoctypePolicy`].
+///
+/// Under [`DoctypePolicy::StripExternal`], external-only `<!DOCTYPE ...>` declarations are
+/// handled seamlessly when already stripped; if an unstripped external `<!DOCTYPE>` is present,
+/// this returns an error instructing callers to use [`PreparedXml::from_bytes_with_options`]
+/// or [`strip_external_doctype`] first. Under [`DoctypePolicy::RejectAll`], any `<!DOCTYPE>`
+/// is rejected directly by `roxmltree`.
+pub fn parse_xml_with_options(
+    xml: &str,
+    options: XmlParseOptions,
+) -> Result<Document<'_>, GovXmlError> {
+    if xml.len() > options.max_bytes {
         return Err(GovXmlError::SizeLimit(format!(
-            "XML exceeds {DEFAULT_MAX_XML_BYTES} bytes"
+            "XML exceeds {} bytes",
+            options.max_bytes
         )));
     }
-    let clean = strip_external_doctype(xml);
-    // Keep the borrowed path whenever possible; for owned stripped XML we must reject via
-    // a helper or parse from the owned string in callers. Here we handle external DOCTYPE
-    // seamlessly by checking Cow::Borrowed vs Owned.
-    match clean {
-        Cow::Borrowed(s) => Document::parse_with_options(
-            s,
-            ParsingOptions {
-                allow_dtd: false,
-                nodes_limit: max_nodes,
-                ..ParsingOptions::default()
-            },
-        )
-        .map_err(|e| GovXmlError::XmlParse(e.to_string())),
-        Cow::Owned(_) => Err(GovXmlError::XmlParse(
-            "caller must call strip_external_doctype before parse_xml_safe when an external DOCTYPE is present".into(),
-        )),
+    match options.doctype_policy {
+        DoctypePolicy::RejectAll => {
+            parse_xml_stripped_with_limits(xml, options.max_bytes, options.max_nodes)
+        }
+        DoctypePolicy::StripExternal => match strip_external_doctype(xml) {
+            Cow::Borrowed(s) => {
+                parse_xml_stripped_with_limits(s, options.max_bytes, options.max_nodes)
+            }
+            Cow::Owned(_) => Err(GovXmlError::XmlParse(
+                "caller must call strip_external_doctype before parse_xml_safe when an external DOCTYPE is present".into(),
+            )),
+        },
     }
 }
 
 /// Parse XML strictly from an already-stripped `&str` with DTDs disabled and a node budget.
+#[cfg_attr(not(feature = "xslt"), allow(dead_code))]
 pub(crate) fn parse_xml_stripped(xml: &str, max_nodes: u32) -> Result<Document<'_>, GovXmlError> {
-    if xml.len() > DEFAULT_MAX_XML_BYTES {
+    parse_xml_stripped_with_limits(xml, DEFAULT_MAX_XML_BYTES, max_nodes)
+}
+
+fn parse_xml_stripped_with_limits(
+    xml: &str,
+    max_bytes: usize,
+    max_nodes: u32,
+) -> Result<Document<'_>, GovXmlError> {
+    if xml.len() > max_bytes {
         return Err(GovXmlError::SizeLimit(format!(
-            "XML exceeds {DEFAULT_MAX_XML_BYTES} bytes"
+            "XML exceeds {max_bytes} bytes"
         )));
     }
     Document::parse_with_options(
@@ -649,19 +741,32 @@ pub struct PreparedXml {
 }
 
 impl PreparedXml {
-    /// Decode raw XML bytes, enforce size limits, extract stylesheet href, and strip external DOCTYPE.
+    /// Decode raw XML bytes, enforce default size limits, extract stylesheet href, and strip
+    /// external-only `<!DOCTYPE ...>` declarations.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, GovXmlError> {
+        Self::from_bytes_with_options(bytes, XmlParseOptions::default())
+    }
+
+    /// Decode raw XML bytes with caller-specified size limits and [`DoctypePolicy`].
+    pub fn from_bytes_with_options(
+        bytes: &[u8],
+        options: XmlParseOptions,
+    ) -> Result<Self, GovXmlError> {
         if bytes.is_empty() {
             return Err(GovXmlError::XmlParse("empty input".into()));
         }
-        if bytes.len() > DEFAULT_MAX_XML_BYTES {
+        if bytes.len() > options.max_bytes {
             return Err(GovXmlError::SizeLimit(format!(
-                "XML exceeds {DEFAULT_MAX_XML_BYTES} bytes"
+                "XML exceeds {} bytes",
+                options.max_bytes
             )));
         }
         let text = decode_xml_bytes(bytes);
         let stylesheet_href = extract_stylesheet_href(&text);
-        let clean = strip_external_doctype(&text).into_owned();
+        let clean = match options.doctype_policy {
+            DoctypePolicy::StripExternal => strip_external_doctype(&text).into_owned(),
+            DoctypePolicy::RejectAll => text.clone(),
+        };
         let head = take_utf8_prefix(&text, 4096).to_owned();
         Ok(Self {
             text,
@@ -671,9 +776,28 @@ impl PreparedXml {
         })
     }
 
-    /// Parse the prepared XML into a borrowed [`ParsedXml`] DOM context.
+    /// Parse the prepared XML into a borrowed [`ParsedXml`] DOM context using default limits
+    /// and [`DoctypePolicy::StripExternal`].
     pub fn parse<'a>(&'a self, bytes: &'a [u8]) -> Result<ParsedXml<'a>, GovXmlError> {
-        let doc = parse_xml_stripped(&self.clean, DEFAULT_MAX_XML_NODES)?;
+        self.parse_with_options(bytes, XmlParseOptions::default())
+    }
+
+    /// Parse the prepared XML into a borrowed [`ParsedXml`] DOM context using caller-specified
+    /// byte/node limits and [`DoctypePolicy`].
+    ///
+    /// When [`DoctypePolicy::RejectAll`] is selected, parsing runs against [`Self::text`] so
+    /// any `<!DOCTYPE ...>` declaration (even if previously stripped from [`Self::clean`]) is
+    /// rejected with `allow_dtd = false`.
+    pub fn parse_with_options<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        options: XmlParseOptions,
+    ) -> Result<ParsedXml<'a>, GovXmlError> {
+        let src = match options.doctype_policy {
+            DoctypePolicy::StripExternal => &self.clean,
+            DoctypePolicy::RejectAll => &self.text,
+        };
+        let doc = parse_xml_stripped_with_limits(src, options.max_bytes, options.max_nodes)?;
         Ok(ParsedXml {
             bytes,
             text: &self.text,
@@ -821,15 +945,80 @@ pub fn format_yen_if_integer(raw: &str) -> String {
     }
 }
 
+/// Compute a canonical source element path distinguishing XML namespace URI and 1-based
+/// sibling index among element siblings sharing the same expanded `(namespace, local_name)`.
+///
+/// Examples:
+/// - `/Root[1]/Item[2]`
+/// - `/{urn:example:a}Root[1]/{urn:example:b}Item[1]`
+pub fn canonical_element_path(node: Node<'_, '_>) -> String {
+    let mut chain: Vec<Node<'_, '_>> = node.ancestors().filter(Node::is_element).collect();
+    chain.reverse();
+
+    let mut out = String::new();
+    for el in chain {
+        let tag = el.tag_name();
+        let ns = tag.namespace().filter(|u| !u.is_empty());
+        let local = tag.name();
+        let mut pos = 1usize;
+        if let Some(parent) = el.parent() {
+            for sibling in parent.children().filter(Node::is_element) {
+                if sibling.id() == el.id() {
+                    break;
+                }
+                let stag = sibling.tag_name();
+                if stag.name() == local && stag.namespace().filter(|u| !u.is_empty()) == ns {
+                    pos += 1;
+                }
+            }
+        }
+        out.push('/');
+        if let Some(uri) = ns {
+            out.push('{');
+            out.push_str(uri);
+            out.push('}');
+        }
+        out.push_str(local);
+        out.push('[');
+        out.push_str(&pos.to_string());
+        out.push(']');
+    }
+    out
+}
+
 /// Collect bounded flattened leaf fields below `root`, skipping `<Signature>` subtrees.
 pub fn collect_leaf_fields(
     root: Node<'_, '_>,
     max_fields: usize,
     format_dates: bool,
 ) -> Vec<FieldEntry> {
+    collect_leaf_fields_impl(root, max_fields, format_dates, false)
+}
+
+pub(crate) fn collect_leaf_fields_with_source_paths(
+    root: Node<'_, '_>,
+    max_fields: usize,
+    format_dates: bool,
+) -> Vec<FieldEntry> {
+    collect_leaf_fields_impl(root, max_fields, format_dates, true)
+}
+
+fn collect_leaf_fields_impl(
+    root: Node<'_, '_>,
+    max_fields: usize,
+    format_dates: bool,
+    include_source_path: bool,
+) -> Vec<FieldEntry> {
     let mut out = Vec::new();
     for child in root.children().filter(Node::is_element) {
-        collect_leaf_fields_inner(child, "", max_fields, format_dates, &mut out);
+        collect_leaf_fields_inner(
+            child,
+            "",
+            max_fields,
+            format_dates,
+            include_source_path,
+            &mut out,
+        );
         if out.len() >= max_fields {
             break;
         }
@@ -842,6 +1031,7 @@ fn collect_leaf_fields_inner(
     prefix: &str,
     max_fields: usize,
     format_dates: bool,
+    include_source_path: bool,
     out: &mut Vec<FieldEntry>,
 ) {
     if out.len() >= max_fields {
@@ -857,21 +1047,35 @@ fn collect_leaf_fields_inner(
         format!("{prefix}/{name}")
     };
     if format_dates && let Some(date) = format_jp_date_node(node) {
-        out.push(FieldEntry { path, value: date });
+        let source_path = include_source_path.then(|| canonical_element_path(node));
+        out.push(FieldEntry {
+            path,
+            value: date,
+            source_path,
+        });
         return;
     }
     let mut has_child = false;
     for child in node.children().filter(Node::is_element) {
         has_child = true;
-        collect_leaf_fields_inner(child, &path, max_fields, format_dates, out);
+        collect_leaf_fields_inner(
+            child,
+            &path,
+            max_fields,
+            format_dates,
+            include_source_path,
+            out,
+        );
         if out.len() >= max_fields {
             return;
         }
     }
     if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
+        let source_path = include_source_path.then(|| canonical_element_path(node));
         out.push(FieldEntry {
             path,
             value: val.to_owned(),
+            source_path,
         });
     }
 }
