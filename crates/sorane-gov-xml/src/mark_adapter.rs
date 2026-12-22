@@ -25,10 +25,16 @@ pub const SUPPORTED_FENCE_LANGUAGES: &[&str] = &[
     "moj-touki",
     "touki-xml",
     "myna-xml",
+    "fhir-xml",
+    "jp-fhir",
     "jp-pint",
     "jma-xml",
     "l-alert",
+    "egov-law-xml",
+    "law-xml",
     "jpo-xml",
+    "iso20022",
+    "zengin-xml",
     "cals-xml",
 ];
 

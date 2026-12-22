@@ -35,6 +35,12 @@ pub enum DocKind {
     JpoPatent,
     /// MLIT/MAFF/municipal CALS/EC electronic delivery XML.
     CalsEc,
+    /// e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`).
+    EgovLaw,
+    /// HL7 FHIR R4 / JP Core clinical XML document (`Bundle`, `Composition`, `MedicationRequest`, etc.).
+    FhirDocument,
+    /// ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`, `pain.002`, `camt.052`–`054`).
+    Iso20022,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -58,6 +64,9 @@ impl DocKind {
             Self::LAlertCommons => "Lアラート / 公共情報コモンズ",
             Self::JpoPatent => "特許庁 / WIPO XML 公報・出願",
             Self::CalsEc => "CALS/EC 電子納品 XML",
+            Self::EgovLaw => "e-Gov 法令標準 XML",
+            Self::FhirDocument => "HL7 FHIR / JP Core 医療文書 XML",
+            Self::Iso20022 => "ISO 20022 / 全銀 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -79,6 +88,9 @@ impl DocKind {
             Self::LAlertCommons => "l-alert-commons",
             Self::JpoPatent => "jpo-patent",
             Self::CalsEc => "cals-ec",
+            Self::EgovLaw => "egov-law",
+            Self::FhirDocument => "fhir-document",
+            Self::Iso20022 => "iso20022",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }

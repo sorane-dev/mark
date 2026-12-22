@@ -2,9 +2,9 @@
 
 //! Reader for NTA electronic tax deduction certificates (電子的控除証明書等).
 //!
-//! Covers standard e-Tax deduction certificate XML forms (`TEG800`–`TEG860`,
-//! `TEG900`, `TEG910`, `TEG912`, and `HSZ941`) using the
-//! `http://xml.e-tax.nta.go.jp/XSD/kyotsu` namespace or matching form root tags.
+//! Covers standard e-Tax deduction certificate and MynaPortal-linked payment report XML forms
+//! (`TEG800`–`TEG860`, `TEG900`, `TEG910`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`,
+//! and `HSZ941`) using the `http://xml.e-tax.nta.go.jp/XSD/kyotsu` namespace or matching form root tags.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +30,13 @@ const FORM_LABELS: &[(&str, &str)] = &[
     ("TEG860", "国民年金保険料控除証明書"),
     ("TEG900", "住宅取得資金に係る借入金の年末残高等証明書"),
     ("TEG910", "年末調整のための住宅借入金等特別控除証明書"),
+    ("TEG911", "年末調整のための住宅借入金等特別控除証明書"),
     ("TEG912", "年末調整のための住宅借入金等特別控除証明書"),
+    ("TEG913", "年末調整のための住宅借入金等特別控除証明書"),
+    ("HSZ361", "生命保険契約等の一時金の支払調書"),
+    ("HSZ401", "損害保険契約等の満期返戻金等の支払調書"),
+    ("HSZ831", "生命保険契約等の年金の支払調書"),
+    ("HSZ841", "損害保険契約等の年金の支払調書"),
     ("HSZ941", "住宅取得資金に係る借入金等の年末残高等調書"),
 ];
 
@@ -57,6 +63,7 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
         ],
         "発行日",
     ),
+    (&["保険金等支払日", "寄附年月日"], "支払日・寄附日"),
     (
         &["nensho", "nenbun", "taishoNen", "対象年分", "証明年分"],
         "対象年分",
@@ -68,6 +75,7 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
             "契約者氏名",
             "寄附者氏名",
             "支払者氏名",
+            "受取人氏名",
             "氏名",
             "納税者氏名",
         ],
@@ -81,11 +89,13 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
             "issuerNM",
             "保険会社名",
             "寄附先名称",
+            "自治体名",
             "発行機関",
             "金融機関名称",
         ],
         "発行機関",
     ),
+    (&["支払者名称"], "支払者"),
     (
         &[
             "koujoGaku",
@@ -94,10 +104,13 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
             "控除対象額",
             "証明金額",
             "合計金額",
+            "支払金額",
+            "払込保険料等",
             "年末残高",
         ],
         "証明金額・控除額",
     ),
+    (&["源泉徴収税額", "gensenZeigaku"], "源泉徴収税額"),
 ];
 
 const AMOUNT_HINT_KEYS: &[&str] = &[

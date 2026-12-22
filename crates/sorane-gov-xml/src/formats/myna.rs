@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Reader for MynaPortal HL7 CDA 特定健診 and 医療費通知 XML documents.
+//! Reader for MynaPortal HL7 CDA 特定健診・電子処方箋 and 医療費通知 XML documents.
 
 use roxmltree::Node;
 
@@ -8,12 +8,12 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_by_local, child_text,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_by_local, child_text, collect_text,
         first_descendant_text, looks_like_xml, sniff_head,
     },
 };
 
-/// Return true if bytes look like an HL7 CDA 特定健診 XML document.
+/// Return true if bytes look like an HL7 CDA 特定健診 or 電子処方箋 XML document.
 pub fn is_health_check_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
@@ -44,18 +44,49 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let signatures = parsed.signatures();
+    let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
 
     if is_health_check_xml(parsed.bytes) {
-        Ok(inspect_cda(root, signatures))
+        Ok(inspect_cda(root, stylesheet_href, signatures))
     } else {
         Ok(inspect_medical(root, signatures))
     }
 }
 
-fn inspect_cda(root: Node<'_, '_>, signatures: Vec<crate::ir::SignatureSummary>) -> GovDocument {
+fn first_nested_text(root: Node<'_, '_>, container: &str, path: &[&str]) -> Option<String> {
+    let mut current = root
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == container)?;
+    for &step in path {
+        current = current
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == step)?;
+    }
+    let text = collect_text(current);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+fn inspect_cda(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
     let title =
         first_descendant_text(root, &["title"]).unwrap_or_else(|| "特定健康診査結果".into());
     let mut metadata = Vec::new();
+    if let Some(doc_type) = child_by_local(root, "code").and_then(|c| c.attribute("displayName"))
+        && !doc_type.trim().is_empty()
+    {
+        metadata.push(KeyValue {
+            label: "文書種別".into(),
+            value: doc_type.trim().to_owned(),
+        });
+    }
     if let Some(dt) = child_by_local(root, "effectiveTime").and_then(|n| n.attribute("value")) {
         metadata.push(KeyValue {
             label: "実施日".into(),
@@ -70,6 +101,18 @@ fn inspect_cda(root: Node<'_, '_>, signatures: Vec<crate::ir::SignatureSummary>)
         metadata.push(KeyValue {
             label: "受診券・識別番号".into(),
             value: id.to_owned(),
+        });
+    }
+    if let Some(patient) = first_nested_text(root, "recordTarget", &["patient", "name"]) {
+        metadata.push(KeyValue {
+            label: "患者氏名".into(),
+            value: patient,
+        });
+    }
+    if let Some(org) = first_nested_text(root, "author", &["representedOrganization", "name"]) {
+        metadata.push(KeyValue {
+            label: "作成機関".into(),
+            value: org,
         });
     }
 
@@ -103,12 +146,73 @@ fn inspect_cda(root: Node<'_, '_>, signatures: Vec<crate::ir::SignatureSummary>)
         obs_rows.push(vec![code.to_owned(), name.to_owned(), val]);
     }
 
+    let mut med_rows = Vec::new();
+    for sa in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "substanceAdministration")
+    {
+        if med_rows.len() >= DEFAULT_MAX_FIELDS {
+            break;
+        }
+        let material = child_by_local(sa, "consumable").and_then(|c| {
+            c.descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "manufacturedMaterial")
+        });
+        let mat_code = material.and_then(|m| child_by_local(m, "code"));
+        let code = mat_code.and_then(|c| c.attribute("code")).unwrap_or("-");
+        let drug_name = mat_code
+            .and_then(|c| c.attribute("displayName"))
+            .map(str::to_owned)
+            .or_else(|| {
+                material
+                    .and_then(|m| child_by_local(m, "name"))
+                    .map(collect_text)
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_else(|| "-".into());
+
+        let mut dosage_parts = Vec::new();
+        if let Some(dose) = child_by_local(sa, "doseQuantity")
+            && let Some(val) = dose.attribute("value")
+        {
+            match dose.attribute("unit") {
+                Some(u) if !u.is_empty() => dosage_parts.push(format!("{val} {u}")),
+                _ => dosage_parts.push(val.to_owned()),
+            }
+        }
+        if let Some(route) =
+            child_by_local(sa, "routeCode").and_then(|r| r.attribute("displayName"))
+            && !route.trim().is_empty()
+        {
+            dosage_parts.push(route.trim().to_owned());
+        }
+        if let Some(text) = child_by_local(sa, "text")
+            .map(collect_text)
+            .filter(|s| !s.trim().is_empty())
+        {
+            dosage_parts.push(text.trim().to_owned());
+        }
+        let dosage = if dosage_parts.is_empty() {
+            "-".into()
+        } else {
+            dosage_parts.join(" / ")
+        };
+        med_rows.push(vec![code.to_owned(), drug_name.trim().to_owned(), dosage]);
+    }
+
     let mut sections = Vec::new();
     if !obs_rows.is_empty() {
         sections.push(TableSection {
             title: "検査結果 (observation)".into(),
             headers: vec!["コード".into(), "項目名".into(), "測定値".into()],
             rows: obs_rows,
+        });
+    }
+    if !med_rows.is_empty() {
+        sections.push(TableSection {
+            title: "処方・投薬 (substanceAdministration)".into(),
+            headers: vec!["コード".into(), "薬品名".into(), "用量・用法".into()],
+            rows: med_rows,
         });
     }
 
@@ -118,7 +222,7 @@ fn inspect_cda(root: Node<'_, '_>, signatures: Vec<crate::ir::SignatureSummary>)
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
-        stylesheet_href: None,
+        stylesheet_href,
         metadata,
         sections,
         fields: Vec::new(),
