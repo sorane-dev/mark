@@ -114,6 +114,11 @@ function signerRows(view, signature) {
 function xmlSignature(report, title) {
   const view = card(title);
   checkRow(view.table, "署名値", report.signature_value);
+  const digests = report.references.map((reference) => reference.digest.status);
+  const invalid = ["mismatch", "unavailable", "unsupported"].find((status) => digests.includes(status));
+  const referenceStatus = invalid ?? (digests.length ? "match" : "unavailable");
+  row(view.table, "参照データ", pill(checks[referenceStatus]));
+
   if (report.xades_signer_certificate) {
     checkRow(view.table, "XAdES証明書の結合", report.xades_signer_certificate);
   }
@@ -157,8 +162,9 @@ function showReport(result) {
   }
   const report = result.report;
   if (result.kind === "zip") {
-    const signatures = report.sources.flatMap(({ name, signatures }) =>
-      signatures.map((signature, index) => xmlSignature(signature, `${name} · 署名 ${index + 1}`)));
+    const signatures = report.sources.flatMap(({ name, issued_document, signatures }) =>
+      signatures.map((signature, index) => xmlSignature(signature,
+        `${name} · ${issued_document ? "鑑XMLの署名" : "署名"} ${index + 1}`)));
     const scope = card("ZIP内のファイル");
     scope.table.remove();
     listDetails(scope.result, "署名との照合が一致したファイル", report.covered_entries,
@@ -166,7 +172,7 @@ function showReport(result) {
     listDetails(scope.result, "一致を確認していないファイル", report.uncovered_entries,
       (li, file) => { li.textContent = file; });
     body.append(scope.result, ...signatures);
-    if (!signatures.length) body.append(element("p", "e-Govの構成情報に検証対象の署名が見つかりませんでした。", "message"));
+    if (!signatures.length) body.append(element("p", "申請の構成情報XMLや、公文書の鑑XMLに検証対象の署名が見つかりませんでした。", "message"));
   } else {
     if (!report.length) body.append(element("p", "検証対象の署名が見つかりませんでした。", "message"));
     body.append(...report.map((signature, index) =>

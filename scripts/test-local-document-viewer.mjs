@@ -133,6 +133,21 @@ try {
   await page.locator("#preview-select").selectOption({ label: "application.xml" });
   await expect(document).toContainText("Example");
 
+  await input.setInputFiles({
+    name: "issued.zip", mimeType: "application/zip",
+    buffer: storedZip([
+      ["delivery.zip", storedZip([
+        ["documents/cover.xml", await readFile(fixture("egov-issued-cover.xml"))],
+        ["documents/添付.txt", Buffer.from("Different attachment")],
+      ])],
+    ]),
+  });
+  await done();
+  await expect(report).toContainText("delivery/documents/cover.xml · 鑑XMLの署名");
+  await expect(report).toContainText("不一致");
+  await expect(report).toContainText("署名との照合が一致したファイル（0）");
+  await expect(document).toContainText("合成した鑑XML");
+
   // A different document must replace both the signature result and the preview.
   const xml = await readFile(fixture("timestamp/signed.xml"), "utf8");
   await input.setInputFiles({

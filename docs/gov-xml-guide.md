@@ -26,7 +26,7 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
-| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov application ZIPs and PDF. |
+| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov ZIPs and PDF. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
 ## Supported Japanese Official XML Formats and Dispatch Precedence
@@ -76,14 +76,21 @@ The validator checks paths to the supplied anchors, validity windows, usage cons
 
 Pass issuer CRLs with `--crl` or OCSP responses with `--ocsp`. Supplying either requests revocation checks for every certificate below the anchor. Use `--require-revocation` to require evidence even when no files are available. The report distinguishes `good`, `revoked`, `unknown`, and `not_checked`. With trust options the CLI also requires satisfactory path and requested revocation results for a zero exit code. Trust inputs are local and neither the system root store nor certificate-provided URLs are consulted.
 
-#### e-Gov application ZIPs
+#### e-Gov application and issued-document ZIPs
 
-`verify application.zip` checks signatures in `kousei.xml` and
-`kousei<17-digit timestamp>.xml`. A detached reference is resolved by exact
-filename within the same ZIP directory and checked against the original entry
-contents. The report lists `covered_entries` and `uncovered_entries`. Review
-these lists against the files you expect to be signed. The Rust entry points are
-`signature::egov::verify_egov_zip` and `verify_egov_zip_with_policy`.
+`verify application.zip` checks application signatures in `kousei.xml` and
+`kousei<17-digit timestamp>.xml`. It also recognizes the signed `DOC` cover XML
+in issued official documents, including bulk downloads with one level of
+nested ZIPs. Each detached reference is resolved by exact filename in the
+same archive and directory as its source XML, then checked against the
+original entry bytes. For issued cover XML, an ID fragment must resolve to
+one element even when unrelated fields repeat the same attribute value.
+
+The report includes `covered_entries` and `uncovered_entries` along with
+the per-reference digest results. A cover signature value and body digest can
+match while a referenced attachment fails its digest check. The Rust entry
+points are `signature::egov::verify_egov_zip` and
+`verify_egov_zip_with_policy`.
 
 #### RFC 3161 and PDF verification
 
@@ -284,7 +291,7 @@ rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
 
 Open `target/local-document-viewer.html` in a browser. The HTML embeds its
 WebAssembly engine. You can move it to another directory and use it there
-without a server. Choose or drop an XML, XTX, e-Gov ZIP, or PDF file. The viewer
+without a server. Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file. The viewer
 processes the files in a local worker. XML and XML forms from the ZIP appear
 beside the verification results. The PDF button opens the original PDF bytes
 in the browser’s PDF viewer.
