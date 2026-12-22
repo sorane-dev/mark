@@ -140,6 +140,15 @@ impl FormatRegistry {
             inspect_fn: formats::myna::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "fhir-document",
+            label: "HL7 FHIR / JP Core 医療文書 XML",
+            kind: DocKind::FhirDocument,
+            priority: 215,
+            fences: &["fhir-xml", "jp-fhir"],
+            match_fn: formats::fhir::is_fhir_xml,
+            inspect_fn: formats::fhir::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "myna-medical-expense",
             label: "医療費通知 XML",
             kind: DocKind::MynaMedicalExpense,
@@ -167,6 +176,16 @@ impl FormatRegistry {
             inspect_fn: formats::jma::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "egov-law",
+            label: "e-Gov 法令標準 XML",
+            kind: DocKind::EgovLaw,
+            priority: 245,
+            // Avoid claiming "egov-law" so sorane-mark's built-in egov-law fence is not shadowed.
+            fences: &["egov-law-xml", "law-xml"],
+            match_fn: formats::egov_law::is_egov_law_xml,
+            inspect_fn: formats::egov_law::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "jpo-patent",
             label: "特許庁 / WIPO XML 公報・出願",
             kind: DocKind::JpoPatent,
@@ -174,6 +193,15 @@ impl FormatRegistry {
             fences: &["jpo-xml"],
             match_fn: formats::jpo::is_jpo_xml,
             inspect_fn: formats::jpo::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "iso20022",
+            label: "ISO 20022 / 全銀 XML",
+            kind: DocKind::Iso20022,
+            priority: 255,
+            fences: &["iso20022", "zengin-xml"],
+            match_fn: formats::iso20022::is_iso20022_xml,
+            inspect_fn: formats::iso20022::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "cals-ec",

@@ -5,8 +5,11 @@
 pub mod cals;
 pub mod deduction_cert;
 pub mod egov;
+pub mod egov_law;
 pub mod etax;
+pub mod fhir;
 pub mod generic;
+pub mod iso20022;
 pub mod jma;
 pub mod jp_pint;
 pub mod jpo;
