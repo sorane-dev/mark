@@ -26,6 +26,7 @@ use x509_cert::{
 
 use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
+    certificate::EmbeddedCertificate,
     pki::CertificatePathReport,
     pki::CertificateValidator,
     timestamp::{TimestampEvidence, signer_paths},
@@ -96,6 +97,9 @@ pub struct XmlSignatureVerification {
     pub signature_value: SignatureCheck,
     /// SHA-256 of the embedded certificate that supplied the matching key.
     pub matching_certificate_sha256: Option<String>,
+    /// Display attributes of embedded certificates and their relationship to the signature key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded_certificates: Vec<EmbeddedCertificate>,
     /// Digest results for direct SignedInfo references.
     pub references: Vec<XmlReferenceCheck>,
     /// Whether a verified reference covers the direct BODY of an issued cover XML.
@@ -361,6 +365,7 @@ fn verify_signature(
         id: attr(doc, signature, "Id").map(str::to_owned),
         signature_value: unavailable("expected one SignedInfo element"),
         matching_certificate_sha256: None,
+        embedded_certificates: Vec::new(),
         references: Vec::new(),
         covers_issued_body: false,
         signer_trust: SignerTrust::NotEvaluated,
@@ -400,6 +405,8 @@ fn verify_signature(
     match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
         Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
+            result.embedded_certificates =
+                EmbeddedCertificate::for_signers(&certificates.matching, &certificates.other);
             result.timestamps = xades::timestamps(doc, signature, policy.tsa);
             let key_match = match certificates.matching.as_slice() {
                 [der] => Some(hex::encode(Sha256::digest(der))),

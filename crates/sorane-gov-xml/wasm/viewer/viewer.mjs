@@ -34,6 +34,7 @@ let generation = 0;
 let worker;
 let workerUrl;
 let documents = [];
+let hasPreview = false;
 let pdfUrl;
 let reportUrl;
 let dragDepth = 0;
@@ -85,15 +86,72 @@ function listDetails(root, title, items, render, expanded = false) {
   root.append(details);
 }
 
-function timestampRow(table, stamp) {
+function timestampRow(view, stamp) {
   const path = stamp.certificate_path;
   const trusted = stamp.check.status === "match" && path?.status === "validated" && path.revocation === "good";
   const time = stamp.generation_time_unix_seconds;
   row(
-    table, "タイムスタンプ",
+    view.table, "タイムスタンプ",
     pill(trusted ? ["時刻を確認済み", "ok"] : stamp.check.status === "match" ? ["信頼未確定", "unknown"] : checks[stamp.check.status]),
     [time != null ? when.format(time * 1000) : "", stamp.check.reason, path?.reason].filter(Boolean).join("　"),
   );
+  certificateDetails(view.result, stamp.embedded_certificates, undefined, "タイムスタンプ局の");
+}
+
+const usageNames = {
+  "1.3.6.1.5.5.7.3.3": "コード署名",
+  "1.3.6.1.5.5.7.3.4": "メール保護",
+  "1.3.6.1.5.5.7.3.8": "タイムスタンプ",
+  "1.3.6.1.5.5.7.3.9": "OCSP署名",
+  "1.3.6.1.5.5.7.3.36": "文書署名",
+};
+const keyAlgorithms = {
+  "1.2.840.113549.1.1.1": "RSA",
+  "1.2.840.10045.2.1": "EC",
+  "1.3.101.112": "Ed25519",
+  "1.3.101.113": "Ed448",
+};
+
+function identifier(oid, labels) {
+  return labels[oid] ? `${labels[oid]}（${oid}）` : oid;
+}
+
+function certificateDetails(root, certificates = [], selected, prefix = "") {
+  for (const cert of certificates) {
+    const info = cert.identity;
+    const role = cert.sha256 === selected
+      ? "署名者"
+      : cert.matching_key ? "署名鍵が一致" : "同梱";
+    const title = info.subject_cn || info.subject_org || info.subject;
+    const details = element("details", null, "result-details cert-details");
+    const label = `${prefix}証明書の属性（${role}）`;
+    details.append(element("summary", title ? `${label} · ${title}` : label));
+    const table = element("dl", null, "result-rows");
+    const fields = [
+      ["主体", info.subject],
+      ["発行者", info.issuer],
+      ["主体の組織", info.subject_org],
+      ["発行者の組織", info.issuer_org],
+      ["有効期間", [info.not_before, info.not_after].filter(Boolean).join(" ～ ")],
+      ["CA証明書", cert.ca == null ? null : cert.ca ? "はい" : "いいえ"],
+      ["主体名と発行者名", cert.self_issued ? "同一" : "異なる"],
+      ["鍵用途", cert.key_usage?.join(", ")],
+      ["拡張鍵用途", cert.extended_key_usage.map((oid) => identifier(oid, usageNames)).join(", ")],
+      ["証明書ポリシー", cert.policies.join(", ")],
+      ["公開鍵の方式", identifier(cert.public_key_algorithm, keyAlgorithms)],
+      ["証明書の署名方式", info.signature_algorithm],
+      ["シリアル番号", info.serial_number],
+      ["主体鍵識別子", cert.subject_key_identifier],
+      ["発行者鍵識別子", cert.authority_key_identifier],
+      ["SHA-256", cert.sha256],
+    ];
+    for (const [name, value] of fields) if (value) row(table, name, value);
+    details.append(table);
+    if (/^DemoMin[0-9]+$/i.test(info.issuer_org ?? "")) {
+      details.append(element("p", `発行者に検証環境の名称（${info.issuer_org}）が記載されています。`, "cert-hint"));
+    }
+    root.append(details);
+  }
 }
 
 function signerRows(view, signature) {
@@ -107,7 +165,8 @@ function signerRows(view, signature) {
       li.title = cert.sha256;
     });
   }
-  if (signature.matching_certificate_sha256) {
+  certificateDetails(view.result, signature.embedded_certificates, signature.matching_certificate_sha256);
+  if (!signature.embedded_certificates?.length && signature.matching_certificate_sha256) {
     row(view.table, "署名証明書 SHA-256", element("code", signature.matching_certificate_sha256));
   }
 }
@@ -124,7 +183,7 @@ function xmlSignature(report, title) {
     checkRow(view.table, "XAdES証明書の結合", report.xades_signer_certificate);
   }
   signerRows(view, report);
-  for (const stamp of report.timestamps ?? []) timestampRow(view.table, stamp);
+  for (const stamp of report.timestamps ?? []) timestampRow(view, stamp);
   listDetails(view.result, "参照先とダイジェスト", report.references, (li, ref) => {
     const target = ref.target;
     const label = target?.kind === "document"
@@ -150,7 +209,7 @@ function pdfSignature(report) {
   if (report.byte_range) row(view.table, "ByteRange", element("code", report.byte_range.join(" ")));
   if (report.sub_filter) row(view.table, "署名形式", report.sub_filter);
   if (!report.document_timestamp) signerRows(view, report);
-  if (report.timestamp) timestampRow(view.table, report.timestamp);
+  if (report.timestamp) timestampRow(view, report.timestamp);
   return view.result;
 }
 
@@ -201,52 +260,95 @@ function showSelectedPreview() {
   const html = selected.html;
   const doctype = /^\s*<!doctype [^>]*>/i.exec(html)?.[0] ?? "";
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
-  const padding = selected.structured ? "<style>@media screen { body { padding: 14px; } }</style>" : "";
-  $("preview-frame").srcdoc = doctype + policy + padding + html.slice(doctype.length);
+  const layout = selected.structured
+    ? `<style>@media screen {
+        body { padding: clamp(8px, 2vw, 24px); background: #e7ebef; }
+        .sorane-gov-doc { box-sizing: border-box; max-width: 1240px; margin: auto; min-height: calc(100vh - clamp(16px, 4vw, 48px)); padding: clamp(13px, 4vw, 45px); background: white; box-shadow: 0 1px 3px #26364435; }
+        .sorane-gov-kind { display: none !important; }
+        td, dd { overflow-wrap: anywhere; }
+      }</style>`
+    : "";
+  $("preview-frame").srcdoc = doctype + policy + layout + html.slice(doctype.length);
   $("preview-frame").hidden = false;
 }
 
 function showPreview(result) {
   const message = $("preview-message");
   if (result.previewError) {
-    message.textContent = `プレビューを作成できませんでした。 ${result.previewError}`;
+    message.textContent = `文書を表示できませんでした。 ${result.previewError}`;
     return;
   }
   if (result.kind === "pdf") {
     pdfUrl = URL.createObjectURL(new Blob([currentFile], { type: "application/pdf" }));
     $("pdf-open").href = pdfUrl;
     $("pdf-open").hidden = false;
-    message.textContent = "PDF本体はブラウザーのPDFビューアで開けます。署名の対象範囲は署名検証の結果で確認できます。";
+    if (navigator.pdfViewerEnabled) {
+      $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
+      $("pdf-frame").hidden = false;
+    } else {
+      message.textContent = "「PDFを別タブで開く」から文書を表示できます。";
+    }
     return;
   }
   documents = result.preview?.documents ?? [];
   if (!documents.length) {
     message.textContent = "表示できるXML文書がありません。";
-  } else {
-    $("preview-select").replaceChildren(...documents.map((doc, index) => {
-      const option = element("option", doc.path || currentFile.name);
-      option.value = String(index);
-      return option;
-    }));
-    $("preview-picker").hidden = result.kind !== "zip";
-    showSelectedPreview();
+    return;
   }
-  for (const diagnostic of result.preview?.diagnostics ?? []) {
-    message.append(element("p", diagnostic));
+  $("preview-select").replaceChildren(...documents.map((doc, index) => {
+    const option = element("option", doc.path || currentFile.name);
+    option.value = String(index);
+    return option;
+  }));
+  const cover = result.report?.sources?.find((source) => source.issued_document && source.signatures.length);
+  if (cover) {
+    const index = documents.findIndex((doc) => doc.path === cover.name);
+    if (index >= 0) $("preview-select").value = String(index);
   }
+  $("preview-picker").hidden = documents.length < 2;
+  showSelectedPreview();
 }
 
-function clearOutput() {
-  for (const url of [pdfUrl, reportUrl]) {
-    if (url) URL.revokeObjectURL(url);
-  }
-  pdfUrl = reportUrl = undefined;
-  for (const key of ["export-report", "pdf-open"]) $(key).removeAttribute("href");
-  for (const key of ["export-report", "pdf-open", "preview-picker", "preview-frame", "panes"]) $(key).hidden = true;
-  $("preview-frame").removeAttribute("srcdoc");
+function showMetadata(result) {
+  const table = $("metadata");
+  row(table, "ファイル名", currentFile.name);
+  row(table, "形式", types[result.kind]);
+  row(table, "サイズ", `${fmt.format(currentFile.size)} バイト`);
+  if (result.kind === "zip") row(table, "表示できる文書", fmt.format(documents.length));
+  for (const diagnostic of result.preview?.diagnostics ?? []) row(table, "診断", diagnostic);
+  $("document-information").hidden = false;
+}
+
+function clearReport() {
+  if (reportUrl) URL.revokeObjectURL(reportUrl);
+  reportUrl = undefined;
+  $("export-report").removeAttribute("href");
+  $("export-report").hidden = true;
   $("report").replaceChildren();
+}
+
+function clearPreview() {
+  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  pdfUrl = undefined;
+  hasPreview = false;
+  $("pdf-open").removeAttribute("href");
+  $("pdf-frame").removeAttribute("src");
+  $("preview-frame").removeAttribute("srcdoc");
+  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "document-information"]) $(key).hidden = true;
   $("preview-message").replaceChildren();
+  $("metadata").replaceChildren();
   documents = [];
+}
+
+function setStatus(text, visible = true) {
+  $("status").classList.toggle("visually-hidden", !visible);
+  $("status").textContent = text;
+}
+
+function setDetails(open) {
+  $("workspace").toggleAttribute("data-details", open);
+  $("details-panel").hidden = !open;
+  $("toggle-details").setAttribute("aria-expanded", String(open));
 }
 
 function trustFiles(id) {
@@ -342,16 +444,17 @@ async function verificationInput(file, time) {
 
 async function verify() {
   stopWorker();
-  clearOutput();
+  clearReport();
+  const previewNeeded = !hasPreview;
   const revision = generation;
   const requestedTime = $("verification-time").value;
   const time = Math.floor((requestedTime ? new Date(requestedTime).getTime() : Date.now()) / 1000);
   if (!Number.isSafeInteger(time) || time <= 0) {
-    $("status").textContent = "検証日時は1970年以降の有効な日時を指定してください。";
+    setStatus("検証日時は1970年以降の有効な日時を指定してください。");
     return;
   }
 
-  $("status").textContent = "文書を読み込み、署名を確認しています…";
+  setStatus("文書を読み込み、署名を確認しています…");
   $("cancel").hidden = false;
   $("verify").disabled = true;
   try {
@@ -367,34 +470,39 @@ async function verify() {
       if (generation !== revision) return;
       stopWorker();
       if (result.fatalError) {
-        $("status").textContent = result.fatalError;
+        setStatus(result.fatalError);
         return;
       }
-      $("file-meta").textContent = `${types[result.kind]} · ${fmt.format(currentFile.size)} バイト`;
-      $("panes").hidden = false;
       showReport(result);
-      showPreview(result);
-      $("status").textContent = result.verificationError ? "署名検証を実行できませんでした。" : "処理が完了しました。";
+      if (previewNeeded) {
+        showPreview(result);
+        showMetadata(result);
+        hasPreview = true;
+      }
+      setStatus(result.verificationError ? "署名検証を実行できませんでした。" : "処理が完了しました。", Boolean(result.verificationError));
     };
     worker.onerror = (error) => {
       if (generation !== revision) return;
       stopWorker();
-      $("status").textContent = `検証エンジンが処理を完了できませんでした。 ${error.message}`;
+      setStatus(`検証エンジンが処理を完了できませんでした。 ${error.message}`);
     };
     const transfer = [input.bytes, ...(input.signer ?? []).flat(), ...(input.tsa ?? []).flat()];
-    worker.postMessage(input, transfer.map((bytes) => bytes.buffer));
+    worker.postMessage({ ...input, previewNeeded }, transfer.map((bytes) => bytes.buffer));
   } catch (error) {
     if (generation !== revision) return;
     stopWorker();
-    $("status").textContent = error.message;
+    setStatus(error.message);
   }
 }
 
 function openFile(file) {
   if (!file) return;
+  clearPreview();
   currentFile = file;
   $("file-name").textContent = file.name;
-  $("file-meta").textContent = `${fmt.format(file.size)} バイト`;
+  $("file-name").title = file.name;
+  $("file-name").hidden = false;
+  $("empty-state").hidden = true;
   verify();
 }
 
@@ -420,6 +528,18 @@ $("use-public-trust").addEventListener("change", () => {
   if (currentFile) verify();
 });
 
+$("toggle-details").addEventListener("click", () => setDetails($("details-panel").hidden));
+$("close-details").addEventListener("click", () => {
+  setDetails(false);
+  $("toggle-details").focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("details-panel").hidden) {
+    setDetails(false);
+    $("toggle-details").focus();
+  }
+});
+
 $("document-file").addEventListener("change", ({ target }) => {
   openFile(target.files[0]);
   target.value = "";
@@ -427,7 +547,7 @@ $("document-file").addEventListener("change", ({ target }) => {
 $("verify").addEventListener("click", verify);
 $("cancel").addEventListener("click", () => {
   stopWorker();
-  $("status").textContent = "処理を中止しました。";
+  setStatus("処理を中止しました。");
 });
 $("preview-select").addEventListener("change", showSelectedPreview);
 
@@ -450,6 +570,6 @@ document.addEventListener("drop", (event) => {
   if (event.dataTransfer.files.length === 1) {
     openFile(event.dataTransfer.files[0]);
   } else {
-    $("status").textContent = "一度に開ける文書は1件です。";
+    setStatus("一度に開ける文書は1件です。");
   }
 });

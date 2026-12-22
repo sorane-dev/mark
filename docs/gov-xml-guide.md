@@ -291,10 +291,11 @@ rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
 
 Open `target/local-document-viewer.html` in a browser. The HTML embeds its
 WebAssembly engine. You can move it to another directory and use it there
-without a server. Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file. The viewer
-processes the files in a local worker. XML and XML forms from the ZIP appear
-beside the verification results. The PDF button opens the original PDF bytes
-in the browser’s PDF viewer.
+without a server. Choose or drop an XML, XTX, e-Gov application or
+issued-document ZIP, or PDF file. The document occupies the viewer surface.
+Open **署名・詳細** to see verification results, file metadata, export the
+report, or change trust settings. PDFs render in place in browsers with a
+built-in PDF viewer. **PDFを別タブで開く** opens the original PDF bytes.
 
 The results distinguish digest and signature matches from signer trust,
 timestamps, and the portion of the file that was signed. The default preset
@@ -304,6 +305,12 @@ checks their published SHA-256 fingerprints at build time. The preset only
 configures the document signer. The output records the selected preset and
 its fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
 [LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm)
+
+Expand a certificate entry to inspect the subject, issuer, validity,
+key usage, policy OIDs, key identifiers and fingerprint. Certificates whose
+keys match the signature are marked separately from other certificates
+included in the document. These attributes are available when a signer
+certificate path could not be established.
 
 Expand the trust settings to disable the preset or add local DER or PEM
 anchors, intermediate certificates, CRLs, and OCSP responses. Configure

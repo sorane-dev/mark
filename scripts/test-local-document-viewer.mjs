@@ -65,6 +65,28 @@ try {
 
   await input.setInputFiles(fixture("timestamp/signed.xml"));
   await done();
+  await expect(page.locator("#details-panel")).toBeHidden();
+  await expect(page.getByText("文書プレビュー", { exact: true })).toHaveCount(0);
+  const canvas = await page.locator("#preview-frame").boundingBox();
+  const viewport = page.viewportSize();
+  assert.equal(canvas.width, viewport.width);
+  assert.ok(canvas.height >= viewport.height - 60);
+  await page.locator("#toggle-details").click();
+  await expect(page.locator("#details-panel")).toBeVisible();
+  assert.ok((await page.locator("#preview-frame").boundingBox()).width < canvas.width);
+  const identity = report.locator(".cert-details").filter({
+    has: page.getByText("証明書の属性（署名者） · Synthetic signer", { exact: true }),
+  });
+  await expect(identity.locator("dl")).toBeHidden();
+  await identity.locator("summary").click();
+  await expect(identity).toContainText("Synthetic signature root");
+  await expect(identity).toContainText("digitalSignature");
+  await page.locator("#document-information summary").click();
+  await expect(page.locator("#metadata")).toContainText("signed.xml");
+  await page.locator("#close-details").click();
+  await expect(page.locator("#details-panel")).toBeHidden();
+  assert.equal((await page.locator("#preview-frame").boundingBox()).width, viewport.width);
+  await page.locator("#toggle-details").click();
   await expect(report).toContainText("信頼未確定");
   await expect(document).toContainText("Synthetic timestamped document");
   await expect(document).not.toContainText("未検証");
@@ -80,7 +102,7 @@ try {
   assert.equal(presetOutput.report[0].certificate_path.status, "indeterminate");
   assert.equal(presetOutput.report[0].certificate_path.revocation, "not_checked");
 
-  const settings = page.locator(".settings > summary");
+  const settings = page.locator("#trust-settings > summary");
   await settings.click();
   await page.locator("#use-public-trust").uncheck();
   await done();
@@ -108,6 +130,7 @@ try {
   const download = await downloadPromise;
   const output = JSON.parse(await readFile(await download.path(), "utf8"));
   assert.equal(output.report[0].historical_certificate_path.revocation, "good");
+  assert.equal(output.report[0].embedded_certificates[0].identity.issuer_cn, "Synthetic signature root");
   assert.equal(output.trust_anchor_preset, undefined);
 
   const pdf = await readFile(fixture("timestamp/signed.pdf"));
@@ -118,6 +141,10 @@ try {
   await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
+  if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
+    await expect(page.locator("#pdf-frame")).toBeVisible();
+    await expect(page.locator("#pdf-frame")).toHaveAttribute("src", /^blob:/);
+  }
 
   await input.setInputFiles({
     name: "updated.pdf", mimeType: "application/pdf",

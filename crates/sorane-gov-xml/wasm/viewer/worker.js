@@ -16,7 +16,7 @@ function preview(bytes, kind) {
 }
 
 self.onmessage = async ({ data }) => {
-  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust } = data;
+  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust, previewNeeded } = data;
   try {
     await wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
     const result = { kind, usesPublicTrust };
@@ -29,7 +29,7 @@ self.onmessage = async ({ data }) => {
       result.verificationError = errorText(error);
     }
     try {
-      result.preview = preview(bytes, kind);
+      if (previewNeeded) result.preview = preview(bytes, kind);
     } catch (error) {
       result.previewError = errorText(error);
     }
