@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "zip")]
+pub mod egov;
 pub mod pki;
 pub mod xml;
 

@@ -85,10 +85,19 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-application.zip
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem --intermediate issuing-ca.pem --at 2026-12-23T00:00:00Z
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
 ```
+
+For e-Gov application ZIPs, `verify` checks configuration files named `kousei.xml`
+or `kousei<17-digit timestamp>.xml`. Detached references identify sibling ZIP
+entries by exact filename. The report lists both the entries covered by matching
+signatures and the other entries. A successful exit requires matching signatures
+and at least one covered file. Check the coverage list against the files you
+expect to be signed. With `--trust-anchor`, all reported signatures must also
+pass the requested certificate checks.
 
 ## WebAssembly (`@sorane/gov-xml`)
 

@@ -14,6 +14,7 @@ use sorane_gov_xml::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
     signature::{
+        egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip},
         pki::{
             CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
             MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
@@ -22,6 +23,7 @@ use sorane_gov_xml::{
     },
     verify_xml_signatures, verify_xml_signatures_with_trust,
     xml_util::escape_html,
+    zip::is_zip_bytes,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -66,7 +68,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 sorane-gov-xml verify <file.xml> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20 sorane-gov-xml verify <file.xml|file.zip> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
@@ -116,7 +118,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             input => {
                 if path.replace(input).is_some() {
-                    return Err("expected a single XML input path".into());
+                    return Err("expected a single input path".into());
                 }
                 continue;
             }
@@ -131,7 +133,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
         remaining_bytes -= der.len();
         group.push(der);
     }
-    let path = path.ok_or("missing XML input file path")?;
+    let path = path.ok_or("missing input file path")?;
     let trust_requested = !options.trust_anchors.is_empty();
     if !trust_requested
         && (at.is_some()
@@ -140,8 +142,8 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
     {
         return Err("certificate validation options require --trust-anchor".into());
     }
-    let bytes = read_limited_file(path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
-    let signatures = if trust_requested {
+    let bytes = read_limited_file(path, MAX_EGOV_ZIP_INPUT_BYTES)?;
+    let validator = if trust_requested {
         options.verification_time_unix_seconds = match at {
             Some(value) => value,
             None => SystemTime::now()
@@ -149,24 +151,50 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
                 .map_err(|err| err.to_string())?
                 .as_secs(),
         };
-        let validator = CertificateValidator::new(&options).map_err(|err| err.to_string())?;
-        verify_xml_signatures_with_trust(&bytes, &validator)
+        Some(CertificateValidator::new(&options).map_err(|err| err.to_string())?)
+    } else {
+        None
+    };
+    let signature_matches = |sig: &sorane_gov_xml::signature::xml::XmlSignatureVerification| {
+        sig.integrity_matches()
+            && (!trust_requested
+                || sig
+                    .certificate_path
+                    .as_ref()
+                    .is_some_and(|path| path.meets_trust_requirements()))
+    };
+    if is_zip_bytes(&bytes) || bytes.starts_with(b"PK\x05\x06") {
+        let report = verify_egov_zip(&bytes, validator.as_ref()).map_err(|err| err.to_string())?;
+        let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
+        println!("{json}");
+        return Ok(
+            if report.integrity_matches()
+                && report
+                    .sources
+                    .iter()
+                    .flat_map(|source| &source.signatures)
+                    .all(signature_matches)
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            },
+        );
+    }
+    if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
+        return Err(format!(
+            "'{path}' exceeds the {MAX_XML_SIGNATURE_INPUT_BYTES}-byte XML input limit"
+        ));
+    }
+    let signatures = if let Some(validator) = &validator {
+        verify_xml_signatures_with_trust(&bytes, validator)
     } else {
         verify_xml_signatures(&bytes)
     }
     .map_err(|err| err.to_string())?;
     let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
     println!("{json}");
-    if signatures.is_empty()
-        || signatures.iter().any(|sig| {
-            !sig.integrity_matches()
-                || (trust_requested
-                    && !sig
-                        .certificate_path
-                        .as_ref()
-                        .is_some_and(|p| p.meets_trust_requirements()))
-        })
-    {
+    if signatures.is_empty() || !signatures.iter().all(signature_matches) {
         Ok(ExitCode::FAILURE)
     } else {
         Ok(ExitCode::SUCCESS)
