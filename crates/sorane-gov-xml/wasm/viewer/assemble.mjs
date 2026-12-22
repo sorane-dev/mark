@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
@@ -12,9 +13,19 @@ const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
   source("../../../../LICENSE-MIT"), source("../../../../LICENSE-APACHE"),
 ]);
 
+const preset = JSON.parse(await source("anchors/public-documents.json"));
+const anchors = await Promise.all(preset.anchors.map(async (anchor) => {
+  const der = await readFile(new URL(`anchors/${anchor.file}`, import.meta.url));
+  if (createHash("sha256").update(der).digest("hex") !== anchor.sha256) {
+    throw new Error(`Trust-anchor fingerprint mismatch for ${anchor.file}`);
+  }
+  return { ...anchor, der: der.toString("base64") };
+}));
+const trust = JSON.stringify({ ...preset, anchors }).replaceAll("<", "\\u003c");
+
 const embed = new Map([
   ["STYLE", css], ["APP", ui], ["WORKER", worker], ["BINDINGS", glue],
-  ["WASM", wasm.toString("base64")], ["LICENSES", `${mit}\n${apache}`],
+  ["WASM", wasm.toString("base64")], ["TRUST", trust], ["LICENSES", `${mit}\n${apache}`],
 ]);
 for (const key of ["APP", "WORKER", "BINDINGS"]) {
   if (/<\/script[\s>/]/i.test(embed.get(key))) {

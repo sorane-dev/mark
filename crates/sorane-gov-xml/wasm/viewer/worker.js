@@ -16,10 +16,10 @@ function preview(bytes, kind) {
 }
 
 self.onmessage = async ({ data }) => {
-  const { bytes, kind, signer, tsa, time, requireRevocation, trustError } = data;
+  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust } = data;
   try {
     await wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
-    const result = { kind };
+    const result = { kind, usesPublicTrust };
     try {
       if (trustError) throw new Error(trustError);
       result.report = JSON.parse(wasm_bindgen.verify_local_document_json(

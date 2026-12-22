@@ -116,3 +116,12 @@ h2 { margin: 0; font-size: 1.2rem; }
   fieldset label, .result-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   #preview-frame { min-height: 320px; }
 }
+
+#trust-summary { margin-inline-start: 9px; font-size: .84rem; font-weight: 500; color: var(--muted); }
+fieldset .preset-toggle { display: flex; align-items: center; gap: 6px; }
+fieldset .preset-toggle input { width: auto; }
+.preset-details { color: var(--muted); font-size: .86rem; }
+.preset-details ul { padding-inline-start: 19px; }
+.preset-details li + li { margin-top: 8px; }
+.preset-details a { color: var(--accent-dark); margin-inline-start: 8px; }
+.preset-details code { display: block; overflow-wrap: anywhere; }

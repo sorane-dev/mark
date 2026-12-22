@@ -32,12 +32,17 @@
     </section>
 
     <details class="settings">
-      <summary>証明書の信頼設定</summary>
-      <p class="setting-note">手元の証明書と失効情報を追加すると、署名者やタイムスタンプ局の信頼も確認できます。</p>
+      <summary>証明書の信頼設定 <span id="trust-summary"></span></summary>
+      <p class="setting-note">公文書向けの信頼アンカーを同梱しています。失効確認に使うCRLやOCSP応答と、タイムスタンプ局の信頼設定は手元のファイルで指定できます。</p>
       <div class="trust-grid">
         <fieldset id="signer-inputs">
           <legend>文書署名者</legend>
-          <label>信頼アンカー<input type="file" multiple></label>
+          <label class="preset-toggle"><input id="use-public-trust" type="checkbox" checked>公文書向けのプリセットを使用</label>
+          <details class="preset-details">
+            <summary>収録した信頼アンカーと配布元</summary>
+            <ul id="preset-anchors"></ul>
+          </details>
+          <label>追加の信頼アンカー<input type="file" multiple></label>
           <label>中間証明書<input type="file" multiple></label>
           <label>CRL<input type="file" multiple></label>
           <label>OCSP応答<input type="file" multiple></label>
@@ -85,6 +90,7 @@
       </section>
     </div>
   </main>
+  <script id="public-trust" type="application/json"><!-- @TRUST@ --></script>
   <script id="engine" type="text/plain"><!-- @BINDINGS@ --></script>
   <script id="engine-bytes" type="text/plain"><!-- @WASM@ --></script>
   <script id="engine-worker" type="text/plain"><!-- @WORKER@ --></script>

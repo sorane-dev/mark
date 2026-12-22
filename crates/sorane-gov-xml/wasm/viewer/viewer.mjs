@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 const $ = (id) => document.getElementById(id);
+const publicTrust = JSON.parse($("public-trust").textContent);
 const fmt = new Intl.NumberFormat("ja-JP");
 const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
 const types = { xml: "XML", zip: "ZIP", pdf: "PDF" };
@@ -160,6 +161,9 @@ function showReport(result) {
       element("p", result.verificationError, "message"));
     return;
   }
+  if (result.usesPublicTrust) {
+    body.append(element("p", `署名者の信頼設定　${publicTrust.label}`, "message"));
+  }
   const report = result.report;
   if (result.kind === "zip") {
     const signatures = report.sources.flatMap(({ name, issued_document, signatures }) =>
@@ -178,9 +182,14 @@ function showReport(result) {
     body.append(...report.map((signature, index) =>
       result.kind === "pdf" ? pdfSignature(signature) : xmlSignature(signature, signature.id || `XML署名 ${index + 1}`)));
   }
-  const download = new Blob([JSON.stringify({ file: currentFile.name, format: result.kind, report }, null, 2)], {
-    type: "application/json",
-  });
+  const output = { file: currentFile.name, format: result.kind, report };
+  if (result.usesPublicTrust) {
+    output.trust_anchor_preset = {
+      id: publicTrust.id,
+      anchors: publicTrust.anchors.map(({ label, sha256, source }) => ({ label, sha256, source })),
+    };
+  }
+  const download = new Blob([JSON.stringify(output, null, 2)], { type: "application/json" });
   reportUrl = URL.createObjectURL(download);
   $("export-report").href = reportUrl;
   $("export-report").hidden = false;
@@ -241,7 +250,7 @@ function clearOutput() {
 }
 
 function trustFiles(id) {
-  return Array.from($(id).querySelectorAll("input"), (input) => Array.from(input.files));
+  return Array.from($(id).querySelectorAll('input[type="file"]'), (input) => Array.from(input.files));
 }
 
 const MiB = 1024 * 1024;
@@ -256,13 +265,14 @@ function kindOf(bytes) {
   return "xml";
 }
 
-async function readTrust(groups, budget) {
-  if (groups.every((files) => files.length === 0)) return undefined;
-  if (groups[0].length === 0) throw new Error("信頼設定には信頼アンカーが必要です。");
+async function readTrust(groups, budget, anchors = []) {
+  if (anchors.length === 0 && groups.every((files) => files.length === 0)) return undefined;
+  if (anchors.length + groups[0].length === 0) throw new Error("信頼設定には信頼アンカーが必要です。");
   const result = [];
   for (const [index, files] of groups.entries()) {
-    if (files.length > 32) throw new Error("信頼設定のファイルは各項目32件までです。");
-    const group = [];
+    const group = index === 0 ? anchors.map((anchor) => fromBase64(anchor.der)) : [];
+    if (files.length + group.length > 32) throw new Error("信頼設定のファイルは各項目32件までです。");
+    for (const der of group) budget.remaining -= der.length;
     for (const file of files) {
       const limit = Math.min(inputSizes[index], budget.remaining);
       if (!file.size || file.size > limit * 2 + 256) {
@@ -309,15 +319,16 @@ async function verificationInput(file, time) {
   const signerFiles = trustFiles("signer-inputs");
   const tsaFiles = trustFiles("tsa-inputs");
   const requireRevocation = $("require-revocation").checked;
+  const usesPublicTrust = $("use-public-trust").checked;
   const kind = kindOf(new Uint8Array(await file.slice(0, 5).arrayBuffer()));
   if (!file.size || file.size > limits[kind]) {
     throw new Error(file.size ? `ファイルの上限は ${limits[kind] / MiB} MiB です。` : "ファイルが空です。");
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const input = { bytes, kind, time, requireRevocation };
+  const input = { bytes, kind, time, requireRevocation, usesPublicTrust };
   try {
     const budget = { remaining: 32 * MiB };
-    const signer = await readTrust(signerFiles, budget);
+    const signer = await readTrust(signerFiles, budget, usesPublicTrust ? publicTrust.anchors : []);
     const tsa = await readTrust(tsaFiles, budget);
     if (requireRevocation && !signer) {
       throw new Error("失効確認には文書署名者の信頼アンカーが必要です。");
@@ -386,6 +397,28 @@ function openFile(file) {
   $("file-meta").textContent = `${fmt.format(file.size)} バイト`;
   verify();
 }
+
+function updateTrustSummary() {
+  $("trust-summary").textContent = $("use-public-trust").checked ? publicTrust.label : "手動入力";
+}
+
+for (const anchor of publicTrust.anchors) {
+  const item = element("li", anchor.label);
+  for (const [label, url] of [["証明書", anchor.source], ["公表フィンガープリント", anchor.fingerprint_source]]) {
+    const link = element("a", label);
+    link.href = url;
+    link.rel = "noopener noreferrer";
+    link.target = "_blank";
+    item.append(link);
+  }
+  item.append(element("code", anchor.sha256));
+  $("preset-anchors").append(item);
+}
+updateTrustSummary();
+$("use-public-trust").addEventListener("change", () => {
+  updateTrustSummary();
+  if (currentFile) verify();
+});
 
 $("document-file").addEventListener("change", ({ target }) => {
   openFile(target.files[0]);

@@ -70,7 +70,21 @@ try {
   await expect(document).not.toContainText("未検証");
   await expect(document).not.toContainText("XML署名なし");
 
-  await page.getByText("証明書の信頼設定", { exact: true }).click();
+  await expect(report).toContainText("署名者の信頼設定　公文書（GPKI・LGPKI）");
+  await expect(report).toContainText("判定保留");
+  const presetDownload = page.waitForEvent("download");
+  await page.locator("#export-report").click();
+  const presetOutput = JSON.parse(await readFile(await (await presetDownload).path(), "utf8"));
+  assert.equal(presetOutput.trust_anchor_preset.id, "jp-public-documents");
+  assert.equal(presetOutput.trust_anchor_preset.anchors.length, 4);
+  assert.equal(presetOutput.report[0].certificate_path.status, "indeterminate");
+  assert.equal(presetOutput.report[0].certificate_path.revocation, "not_checked");
+
+  const settings = page.locator(".settings > summary");
+  await settings.click();
+  await page.locator("#use-public-trust").uncheck();
+  await done();
+  await expect(report).toContainText("未評価");
   const cert = await readFile(fixture("timestamp/root.der"));
   const root = {
     name: "root.pem",
@@ -78,7 +92,7 @@ try {
     buffer: Buffer.from(`-----BEGIN CERTIFICATE-----\n${cert.toString("base64")}\n-----END CERTIFICATE-----\n`),
   };
   for (const section of ["signer-inputs", "tsa-inputs"]) {
-    const inputs = page.locator(`#${section} input`);
+    const inputs = page.locator(`#${section} input[type=file]`);
     await inputs.nth(0).setInputFiles(root);
     await inputs.nth(2).setInputFiles(fixture("timestamp/root.crl"));
   }
@@ -94,6 +108,7 @@ try {
   const download = await downloadPromise;
   const output = JSON.parse(await readFile(await download.path(), "utf8"));
   assert.equal(output.report[0].historical_certificate_path.revocation, "good");
+  assert.equal(output.trust_anchor_preset, undefined);
 
   const pdf = await readFile(fixture("timestamp/signed.pdf"));
   await input.setInputFiles(fixture("timestamp/signed.pdf"));
@@ -115,7 +130,7 @@ try {
   for (const input of await page.locator(".trust-grid input[type=file]").all()) {
     await input.setInputFiles([]);
   }
-  await page.getByText("証明書の信頼設定", { exact: true }).click();
+  await settings.click();
   await input.setInputFiles({
     name: "application.zip", mimeType: "application/zip",
     buffer: storedZip([

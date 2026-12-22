@@ -297,11 +297,20 @@ beside the verification results. The PDF button opens the original PDF bytes
 in the browser’s PDF viewer.
 
 The results distinguish digest and signature matches from signer trust,
-timestamps, and the portion of the file that was signed. Expand the trust
-settings to pass local DER or PEM trust anchors, intermediate certificates,
-CRLs, and OCSP responses. Configure the signer and TSA separately. The optional
-verification date uses the browser’s local timezone. Use **JSONを保存** to
-export the full report.
+timestamps, and the portion of the file that was signed. The default preset
+contains the 2019 and 2024 GPKI Official Status CA certificates and both LGPKI
+Organization CA R2 certificates. The viewer bundles the official DER files and
+checks their published SHA-256 fingerprints at build time. The preset only
+configures the document signer. The output records the selected preset and
+its fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
+[LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm)
+
+Expand the trust settings to disable the preset or add local DER or PEM
+anchors, intermediate certificates, CRLs, and OCSP responses. Configure
+timestamp authorities separately. The optional verification date uses the
+browser’s local timezone. Preset selection alone evaluates path validity
+without online revocation checks. Use **JSONを保存** to export the report.
+
 
 ```sh
 npm ci --ignore-scripts
