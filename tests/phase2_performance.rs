@@ -226,16 +226,35 @@ fn fence_cache_skips_plain_code_scopes_extensions_and_avoids_frame_collisions() 
     assert_eq!(cache.misses(), 1);
     assert_eq!(cache.hits(), 1);
 
+    struct KeyedQrOverride<'a> {
+        tag: &'a str,
+        calls: &'a Cell<usize>,
+    }
+
+    impl sorane_mark::FenceRenderer for KeyedQrOverride<'_> {
+        fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
+            (ctx.language == "qr").then(|| format!("qr-override-v1:{}", self.tag))
+        }
+
+        fn render_fence(
+            &mut self,
+            ctx: &FenceContext<'_>,
+        ) -> Option<Result<String, sorane_mark::FenceError>> {
+            if ctx.language == "qr" {
+                self.calls.set(self.calls.get() + 1);
+                Some(Ok(format!("<custom-qr>{}</custom-qr>\n", self.tag)))
+            } else {
+                None
+            }
+        }
+    }
+
     let hook_calls = Cell::new(0usize);
     {
         let mut ext = RenderExtensions::new()
-            .before_builtin(|ctx: &FenceContext<'_>| {
-                if ctx.language == "qr" {
-                    hook_calls.set(hook_calls.get() + 1);
-                    Some(Ok("<custom-qr>override</custom-qr>\n".into()))
-                } else {
-                    None
-                }
+            .before_builtin(KeyedQrOverride {
+                tag: "override",
+                calls: &hook_calls,
             })
             .with_cache(&mut cache);
         let doc = render_with_extensions(qr_md, &RenderOptions::default(), &mut ext).unwrap();
@@ -247,6 +266,19 @@ fn fence_cache_skips_plain_code_scopes_extensions_and_avoids_frame_collisions() 
     assert_eq!(cache.len(), 2);
     assert_eq!(cache.misses(), 2);
     assert_eq!(cache.hits(), 2);
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(KeyedQrOverride {
+                tag: "override-v2",
+                calls: &hook_calls,
+            })
+            .with_cache(&mut cache);
+        let doc3 = render_with_extensions(qr_md, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(doc3.html.contains("<custom-qr>override-v2</custom-qr>"));
+    }
+    assert_eq!(hook_calls.get(), 2);
+    assert_eq!(cache.len(), 3);
 }
 
 #[test]

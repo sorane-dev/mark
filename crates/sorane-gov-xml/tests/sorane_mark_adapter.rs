@@ -97,3 +97,210 @@ fn renders_layout_form_as_sandboxed_iframe() {
     );
     assert!(doc.html.contains(r#"data-quirks-mode="true""#));
 }
+
+#[test]
+fn shared_fence_cache_reflects_registry_view_config_changes_and_caches_builtins() {
+    use sorane_gov_xml::FormatRegistry;
+    use sorane_mark::MemoryFenceCache;
+
+    let view1 = r#"{
+      "version": 2,
+      "id": "shared-notice",
+      "title": "First View Title",
+      "root": { "name": "SyntheticNotice" },
+      "entries": [{ "kind": "field", "path": ["Body"], "label": "本文" }]
+    }"#
+    .as_bytes();
+    let view2 = r#"{
+      "version": 2,
+      "id": "shared-notice",
+      "title": "Second View Title",
+      "root": { "name": "SyntheticNotice" },
+      "entries": [{ "kind": "field", "path": ["Body"], "label": "本文" }]
+    }"#
+    .as_bytes();
+
+    let reg1 = FormatRegistry::builtin().with_view_json(view1).unwrap();
+    let reg2 = FormatRegistry::builtin().with_view_json(view2).unwrap();
+
+    let md = concat!(
+        "```gov-xml layout=table\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<SyntheticNotice><Body>payload</Body></SyntheticNotice>\n",
+        "```\n\n",
+        "```qr\nhttps://example.org/gov-xml-cache-test\n```\n",
+    );
+
+    let mut cache = MemoryFenceCache::new();
+
+    // First render with reg1 populates cache for both gov-xml and built-in qr.
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_registry(&reg1))
+            .with_cache(&mut cache);
+        let doc1 = render_with_extensions(md, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(doc1.html.contains("First View Title"));
+        assert!(doc1.html.contains("diagram--qr"));
+
+        let doc1_cached = render_with_extensions(md, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(doc1_cached.html.contains("First View Title"));
+    }
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.misses(), 2);
+    assert_eq!(cache.hits(), 2);
+
+    // Switching to reg2 with the SAME cache must render Second View Title while built-in qr hits cache.
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_registry(&reg2))
+            .with_cache(&mut cache);
+        let doc2 = render_with_extensions(md, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(doc2.html.contains("Second View Title"));
+        assert!(!doc2.html.contains("First View Title"));
+    }
+    assert_eq!(cache.len(), 3);
+    assert_eq!(cache.misses(), 3);
+    assert_eq!(cache.hits(), 3);
+
+    // Switching back to reg1 hits the previously cached entry.
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_registry(&reg1))
+            .with_cache(&mut cache);
+        let doc1_again = render_with_extensions(md, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(doc1_again.html.contains("First View Title"));
+    }
+    assert_eq!(cache.len(), 3);
+    assert_eq!(cache.misses(), 3);
+    assert_eq!(cache.hits(), 5);
+}
+
+#[test]
+fn opaque_custom_handler_without_fingerprint_is_not_cached_stale() {
+    use sorane_gov_xml::{
+        DocKind, FormatRegistry, GovDocument, GovXmlError, ParsedXml, XmlFormatHandler,
+    };
+    use sorane_mark::MemoryFenceCache;
+
+    struct OpaqueHandler(&'static str);
+
+    impl XmlFormatHandler for OpaqueHandler {
+        fn id(&self) -> &str {
+            "opaque-handler"
+        }
+        fn label(&self) -> &str {
+            "Opaque"
+        }
+        fn doc_kind(&self) -> DocKind {
+            DocKind::CustomXmlView
+        }
+        fn priority(&self) -> u16 {
+            10
+        }
+        fn matches_bytes(&self, bytes: &[u8]) -> bool {
+            bytes.windows(12).any(|w| w == b"OpaqueSample")
+        }
+        fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+            Ok(GovDocument {
+                kind: DocKind::CustomXmlView,
+                format_id: Some("opaque-handler".into()),
+                title: self.0.to_owned(),
+                root_element: parsed.root().tag_name().name().to_owned(),
+                namespace: None,
+                stylesheet_href: None,
+                metadata: Vec::new(),
+                sections: Vec::new(),
+                fields: Vec::new(),
+                signatures: Vec::new(),
+                package_entries: Vec::new(),
+                diagnostics: Vec::new(),
+            })
+        }
+    }
+
+    let reg1 = FormatRegistry::builtin().with_handler(OpaqueHandler("Opaque Title One"));
+    let reg2 = FormatRegistry::builtin().with_handler(OpaqueHandler("Opaque Title Two"));
+    let md = "```gov-xml layout=table\n<OpaqueSample/>\n```\n";
+    let mut cache = MemoryFenceCache::new();
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_registry(&reg1))
+            .with_cache(&mut cache);
+        let html = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+            .unwrap()
+            .html;
+        assert!(html.contains("Opaque Title One"));
+    }
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_registry(&reg2))
+            .with_cache(&mut cache);
+        let html = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+            .unwrap()
+            .html;
+        assert!(html.contains("Opaque Title Two"));
+        assert!(!html.contains("Opaque Title One"));
+    }
+    assert_eq!(cache.len(), 0);
+}
+
+#[cfg(feature = "xslt")]
+#[test]
+fn layout_form_with_swapped_resolver_is_not_cached_stale() {
+    use sorane_mark::MemoryFenceCache;
+
+    let mut r1 = MemoryResourceResolver::new();
+    r1.insert(
+        "form.xsl",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="html"/>
+  <xsl:template match="/Doc"><html><body><p>StyleOne</p></body></html></xsl:template>
+</xsl:stylesheet>"#,
+    );
+    let mut r2 = MemoryResourceResolver::new();
+    r2.insert(
+        "form.xsl",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="html"/>
+  <xsl:template match="/Doc"><html><body><p>StyleTwo</p></body></html></xsl:template>
+</xsl:stylesheet>"#,
+    );
+
+    let md = "```gov-xml layout=form xsl=form.xsl\n<Doc/>\n```\n";
+    let mut cache = MemoryFenceCache::new();
+    let decode_iframe = |html: &str| -> String {
+        use base64::Engine as _;
+        let marker = "src=\"data:text/html;charset=utf-8;base64,";
+        let start = html.find(marker).expect("iframe data url") + marker.len();
+        let end = start + html[start..].find('"').expect("closing quote");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&html[start..end])
+            .expect("valid base64 iframe payload");
+        String::from_utf8(bytes).expect("utf-8 iframe payload")
+    };
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_resolver(&r1))
+            .with_cache(&mut cache);
+        let html = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+            .unwrap()
+            .html;
+        assert!(decode_iframe(&html).contains("StyleOne"));
+    }
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(GovXmlFenceRenderer::new().with_resolver(&r2))
+            .with_cache(&mut cache);
+        let html = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+            .unwrap()
+            .html;
+        let decoded = decode_iframe(&html);
+        assert!(decoded.contains("StyleTwo"));
+        assert!(!decoded.contains("StyleOne"));
+    }
+    assert_eq!(cache.len(), 0);
+}

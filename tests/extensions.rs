@@ -13,6 +13,10 @@ struct WidgetRenderer<'a> {
 }
 
 impl FenceRenderer for WidgetRenderer<'_> {
+    fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
+        (ctx.language == "widget").then(|| "test-widget-v1".into())
+    }
+
     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
         if ctx.language != "widget" {
             return None;
@@ -120,13 +124,7 @@ fn memory_fence_cache_reuses_entries_and_evicts_when_bounded() {
 
     {
         let mut ext = RenderExtensions::new()
-            .after_builtin(|ctx: &FenceContext<'_>| {
-                if ctx.language != "widget" {
-                    return None;
-                }
-                calls.set(calls.get() + 1);
-                Some(Ok("<p>cached-ok</p>\n".into()))
-            })
+            .after_builtin(WidgetRenderer { calls: &calls })
             .with_cache(&mut cache);
 
         let first = render_with_extensions(source, &RenderOptions::default(), &mut ext).unwrap();
@@ -148,6 +146,106 @@ fn memory_fence_cache_reuses_entries_and_evicts_when_bounded() {
     assert_eq!(bounded.get("k1"), None);
     assert_eq!(bounded.get("k2").as_deref(), Some("v2"));
     assert_eq!(bounded.get("k3").as_deref(), Some("v3"));
+}
+
+#[test]
+fn unkeyed_custom_renderers_bypass_cache_while_builtins_stay_cached() {
+    let source = "```widget\nhello\n```\n\n```qr\nhttps://example.org/shared\n```\n";
+    let mut cache = MemoryFenceCache::new();
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(|ctx: &FenceContext<'_>| {
+                (ctx.language == "widget").then(|| Ok("<p>config-v1</p>\n".into()))
+            })
+            .with_cache(&mut cache);
+        let first = render_with_extensions(source, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(first.html.contains("<p>config-v1</p>"));
+    }
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.misses(), 1);
+    assert_eq!(cache.hits(), 0);
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(|ctx: &FenceContext<'_>| {
+                (ctx.language == "widget").then(|| Ok("<p>config-v2</p>\n".into()))
+            })
+            .with_cache(&mut cache);
+        let second = render_with_extensions(source, &RenderOptions::default(), &mut ext).unwrap();
+        assert!(second.html.contains("<p>config-v2</p>"));
+        assert!(!second.html.contains("<p>config-v1</p>"));
+    }
+    // Only the built-in qr fence used the cache (1 miss then 1 hit).
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.misses(), 1);
+    assert_eq!(cache.hits(), 1);
+}
+
+#[test]
+fn keyed_custom_renderers_reflect_cache_key_changes() {
+    struct LabelRenderer<'a> {
+        label: &'a str,
+        calls: &'a Cell<usize>,
+    }
+
+    impl FenceRenderer for LabelRenderer<'_> {
+        fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
+            (ctx.language == "widget").then(|| format!("label-v1:{}", self.label))
+        }
+
+        fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
+            if ctx.language != "widget" {
+                return None;
+            }
+            self.calls.set(self.calls.get() + 1);
+            Some(Ok(format!("<p>{}</p>\n", self.label)))
+        }
+    }
+
+    let source = "```widget\nsame-payload\n```\n";
+    let calls = Cell::new(0);
+    let mut cache = MemoryFenceCache::new();
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(LabelRenderer {
+                label: "alpha",
+                calls: &calls,
+            })
+            .with_cache(&mut cache);
+        assert!(
+            render_with_extensions(source, &RenderOptions::default(), &mut ext)
+                .unwrap()
+                .html
+                .contains("<p>alpha</p>")
+        );
+        assert!(
+            render_with_extensions(source, &RenderOptions::default(), &mut ext)
+                .unwrap()
+                .html
+                .contains("<p>alpha</p>")
+        );
+    }
+    assert_eq!(calls.get(), 1);
+
+    {
+        let mut ext = RenderExtensions::new()
+            .before_builtin(LabelRenderer {
+                label: "beta",
+                calls: &calls,
+            })
+            .with_cache(&mut cache);
+        let html = render_with_extensions(source, &RenderOptions::default(), &mut ext)
+            .unwrap()
+            .html;
+        assert!(html.contains("<p>beta</p>"));
+        assert!(!html.contains("<p>alpha</p>"));
+    }
+    assert_eq!(calls.get(), 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.misses(), 2);
+    assert_eq!(cache.hits(), 1);
 }
 
 #[test]

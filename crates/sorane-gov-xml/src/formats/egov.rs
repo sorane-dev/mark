@@ -231,6 +231,7 @@ pub fn inspect_zip_with_registry(
                             combined_fields.push(FieldEntry {
                                 path: format!("{path}:{}", field.path),
                                 value: field.value,
+                                source_path: field.source_path,
                             });
                         }
                     }
@@ -339,9 +340,6 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         collect_fields(child, &path, out);
     }
     if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(FieldEntry {
-            path,
-            value: val.to_owned(),
-        });
+        out.push(FieldEntry::new(path, val));
     }
 }

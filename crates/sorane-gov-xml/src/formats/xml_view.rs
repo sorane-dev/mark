@@ -10,15 +10,16 @@
 use std::collections::BTreeMap;
 
 use roxmltree::{ExpandedName, Node};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     registry::XmlFormatHandler,
     xml_util::{
-        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_BYTES, ParsedXml, PreparedXml, collect_leaf_fields,
-        format_compact_date, format_jp_date_node, format_yen_if_integer, group_integer_digits,
+        DEFAULT_MAX_FIELDS, DEFAULT_MAX_XML_BYTES, ParsedXml, PreparedXml, XmlParseOptions,
+        canonical_element_path, collect_leaf_fields_with_source_paths, format_compact_date,
+        format_jp_date_node, format_yen_if_integer, group_integer_digits,
     },
 };
 
@@ -27,7 +28,7 @@ const MAX_TABLE_ROWS: usize = 256;
 const DEFAULT_VIEW_PRIORITY: u16 = 50;
 
 /// Built-in display formatter applied to an extracted XML value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ValueFormat {
     /// Format structured `<era>/<yy>/<mm>/<dd>` or `<yyyy>/<mm>/<dd>` date nodes.
@@ -41,7 +42,7 @@ pub enum ValueFormat {
 }
 
 /// Declarative XML view specification (schema version `1` or `2`).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct XmlViewDefinition {
     /// Schema version (`1` or `2`).
@@ -76,7 +77,7 @@ pub struct XmlViewDefinition {
 }
 
 /// Matching criteria for an [`XmlViewDefinition`].
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RootMatcher {
     /// Expected root namespace URI (empty string matches no namespace in v1, or any in v2 unless constrained).
@@ -106,7 +107,7 @@ pub struct RootMatcher {
 }
 
 /// Child element equality selector inside [`RootMatcher`].
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ElementSelector {
     /// Element path relative to the root.
@@ -116,7 +117,7 @@ pub struct ElementSelector {
 }
 
 /// Column extractor inside a [`ViewEntry::Table`].
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableColumn {
     /// Relative element path within each row element.
@@ -138,7 +139,7 @@ pub struct TableColumn {
 }
 
 /// Extractor node inside an [`XmlViewDefinition`].
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ViewEntry {
     /// Extract a leaf (or `jp-era-date` structured) element's value.
@@ -170,6 +171,25 @@ pub enum ViewEntry {
     },
 }
 
+/// Outcome of matching an XML document against a set of declarative view definitions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XmlViewMatch {
+    /// No view definition matched the document.
+    None,
+    /// Exactly one view definition matched.
+    Unique {
+        /// Stable identifier of the matching view definition.
+        id: String,
+        /// Inspected document produced by the matching view definition.
+        document: Box<GovDocument>,
+    },
+    /// Multiple view definitions matched the same document.
+    Multiple {
+        /// Stable identifiers of all matching view definitions in evaluation order.
+        ids: Vec<String>,
+    },
+}
+
 /// Apply a declarative JSON [`XmlViewDefinition`] (v1 or v2) to raw XML bytes.
 pub fn apply_xml_view(xml_bytes: &[u8], def_json: &[u8]) -> Result<GovDocument, GovXmlError> {
     if def_json.len() > DEFAULT_MAX_XML_BYTES {
@@ -189,6 +209,58 @@ pub fn apply_xml_view(xml_bytes: &[u8], def_json: &[u8]) -> Result<GovDocument, 
         ));
     }
     def.inspect_parsed(&parsed)
+}
+
+/// Evaluate all supplied [`XmlViewDefinition`] values against a parsed XML document,
+/// distinguishing no match, a unique match, and multiple matching definitions.
+pub fn match_xml_views_parsed(
+    parsed: &ParsedXml<'_>,
+    defs: &[XmlViewDefinition],
+) -> Result<XmlViewMatch, GovXmlError> {
+    let mut matched: Vec<&XmlViewDefinition> = Vec::new();
+    for def in defs {
+        def.validate()?;
+        if def.matches_xml(parsed)? {
+            matched.push(def);
+        }
+    }
+    match matched.as_slice() {
+        [] => Ok(XmlViewMatch::None),
+        [single] => {
+            let document = single.inspect_xml(parsed)?;
+            Ok(XmlViewMatch::Unique {
+                id: single.resolved_id().to_owned(),
+                document: Box::new(document),
+            })
+        }
+        many => Ok(XmlViewMatch::Multiple {
+            ids: many
+                .iter()
+                .map(|def| def.resolved_id().to_owned())
+                .collect(),
+        }),
+    }
+}
+
+/// Evaluate all supplied [`XmlViewDefinition`] values against raw XML bytes using default
+/// parsing options, distinguishing no match, a unique match, and multiple matches.
+pub fn match_xml_views(
+    xml_bytes: &[u8],
+    defs: &[XmlViewDefinition],
+) -> Result<XmlViewMatch, GovXmlError> {
+    match_xml_views_with_options(xml_bytes, defs, XmlParseOptions::default())
+}
+
+/// Evaluate all supplied [`XmlViewDefinition`] values against raw XML bytes using
+/// caller-specified [`XmlParseOptions`].
+pub fn match_xml_views_with_options(
+    xml_bytes: &[u8],
+    defs: &[XmlViewDefinition],
+    options: XmlParseOptions,
+) -> Result<XmlViewMatch, GovXmlError> {
+    let prepared = PreparedXml::from_bytes_with_options(xml_bytes, options)?;
+    let parsed = prepared.parse_with_options(xml_bytes, options)?;
+    match_xml_views_parsed(&parsed, defs)
 }
 
 impl XmlViewDefinition {
@@ -241,6 +313,16 @@ impl XmlViewDefinition {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("custom-xml-view")
+    }
+
+    /// Test whether a parsed XML document matches this view definition's selectors.
+    pub fn matches_xml(&self, parsed: &ParsedXml<'_>) -> Result<bool, GovXmlError> {
+        self.matches_parsed(parsed)
+    }
+
+    /// Inspect a parsed XML document according to this view definition.
+    pub fn inspect_xml(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+        <Self as XmlFormatHandler>::inspect_parsed(self, parsed)
     }
 
     fn matches_parsed(&self, parsed: &ParsedXml<'_>) -> Result<bool, GovXmlError> {
@@ -449,10 +531,11 @@ impl XmlViewDefinition {
                                 value: value.clone(),
                             });
                         }
-                        fields.push(FieldEntry {
-                            path: label.clone(),
+                        fields.push(FieldEntry::with_source_path(
+                            label.clone(),
                             value,
-                        });
+                            canonical_element_path(node),
+                        ));
                     }
                 }
                 ViewEntry::Group {
@@ -461,10 +544,11 @@ impl XmlViewDefinition {
                     entries: nested,
                 } => {
                     for (idx, node) in self.select(context, path)?.into_iter().enumerate() {
-                        fields.push(FieldEntry {
-                            path: format!("{label} {}", idx + 1),
-                            value: String::new(),
-                        });
+                        fields.push(FieldEntry::with_source_path(
+                            format!("{label} {}", idx + 1),
+                            String::new(),
+                            canonical_element_path(node),
+                        ));
                         self.render(node, nested, depth + 1, metadata, sections, fields)?;
                     }
                 }
@@ -549,6 +633,12 @@ impl XmlFormatHandler for XmlViewDefinition {
         self.matches_parsed(parsed).unwrap_or(false)
     }
 
+    fn config_fingerprint(&self) -> Option<String> {
+        serde_json::to_string(self)
+            .ok()
+            .map(|s| format!("xml-view:{s}"))
+    }
+
     fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
         let root = parsed.root();
         let mut metadata = Vec::new();
@@ -566,7 +656,7 @@ impl XmlFormatHandler for XmlViewDefinition {
         if self.include_unmapped_fields {
             let remaining = DEFAULT_MAX_FIELDS.saturating_sub(fields.len());
             if remaining > 0 {
-                fields.extend(collect_leaf_fields(root, remaining, true));
+                fields.extend(collect_leaf_fields_with_source_paths(root, remaining, true));
             }
         }
 

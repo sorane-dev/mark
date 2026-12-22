@@ -222,6 +222,7 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --no-default-features
           cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --features wasm --lib
           cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
+          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --lib
           cargo test --locked -p sorane-gov-xml --all-features
           cargo test --locked -p sorane-gov-xml --no-default-features
           cargo package --locked -p sorane-gov-xml --no-verify

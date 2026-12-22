@@ -83,7 +83,10 @@ pub mod zip;
 pub use error::GovXmlError;
 pub use formats::{
     detect_kind, inspect,
-    xml_view::{TableColumn, ValueFormat, ViewEntry, XmlViewDefinition},
+    xml_view::{
+        TableColumn, ValueFormat, ViewEntry, XmlViewDefinition, XmlViewMatch, match_xml_views,
+        match_xml_views_parsed, match_xml_views_with_options,
+    },
 };
 pub use ir::{
     DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
@@ -100,7 +103,10 @@ pub use package::{
 pub use registry::{FormatRegistry, XmlFormatHandler};
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
-pub use xml_util::{ParsedXml, PreparedXml};
+pub use xml_util::{
+    DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions, canonical_element_path, looks_like_xml,
+    parse_xml_with_options, sniff_head,
+};
 #[cfg(feature = "xslt")]
 pub use xslt::{
     MemoryResourceResolver, OutputMethod, PureRustXslt1Engine, ResourceResolver, XsltEngine,

@@ -109,10 +109,38 @@ pub struct KeyValue {
 /// Flattened XML element path and value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldEntry {
-    /// Slash-delimited path relative to the document root.
+    /// Slash-delimited path or display label.
     pub path: String,
     /// Trimmed text content.
     pub value: String,
+    /// Canonical source element path distinguishing XML namespace URI and 1-based sibling index
+    /// (e.g. `/{urn:example}Root[1]/{urn:example}Item[2]`), populated by declarative XML views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+}
+
+impl FieldEntry {
+    /// Create a [`FieldEntry`] without an explicit source element path.
+    pub fn new(path: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            value: value.into(),
+            source_path: None,
+        }
+    }
+
+    /// Create a [`FieldEntry`] carrying both a display label/path and canonical source element path.
+    pub fn with_source_path(
+        path: impl Into<String>,
+        value: impl Into<String>,
+        source_path: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            value: value.into(),
+            source_path: Some(source_path.into()),
+        }
+    }
 }
 
 /// Tabular section extracted from repeating XML records.
