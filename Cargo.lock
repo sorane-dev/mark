@@ -3530,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-gov-xml"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "bergshamra-c14n",
@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-mark"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "abnf",
  "base64 0.23.1",

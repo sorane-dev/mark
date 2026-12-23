@@ -2,6 +2,24 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.4] - 2026-12-23
+
+- **Added (`sorane-gov-xml` `v0.6.0` — Wave 1 & Wave 2 Official Format Expansion):**
+  - Inline XBRL (iXBRL 2013/2008 XHTML) support in `edinet-xbrl` (`ix:header`/`ix:resources`, `ix:nonNumeric`/`ix:nonFraction`, `ix:exclude`, `ix:continuation`, `scale`/`sign`/`format`, ZIP `.htm`/`.html` sniffing, `ixbrl` fence tag).
+  - Additional JP PINT / Peppol BIS / UBL 2.1 documents (`Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR, qualified invoice `T`+13 registration number, `peppol-ubl`/`ubl-xml` fences).
+  - Expanded NTA electronic deduction certificates (`TEG104`–`TEG109`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG408`, `TEG700`, `TEG821`/`TEG822`) and e-Tax/eLTAX form-name resolution.
+  - PMDA electronic package insert XML (`DocKind::PmdaPackageInsert`, `pmda-packins`, prescription drugs & medical devices, deduplicated clinical sections, `pmda-xml`/`packins-xml` fences).
+  - GSI Fundamental Geospatial Data (`FGD`, `DKGD`, `DKGNI`) and MLIT KSJ GML (`DocKind::GsiGml`, `gsi-gml`, DEM nodata-filtered elevation stats, `xlink:href` resolution, projected CRS detection & metric scale bar, North-up SVG preview).
+  - MLIT PLATEAU / CityGML 2.0 & 3.0 (`DocKind::PlateauCityGml`, `plateau-citygml`, i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & largest horizontal LOD1/LOD2 ring fallback, height-shaded North-up SVG footprint map).
+  - MLIT i-Construction J-LandXML / LandXML 1.2 (`DocKind::LandXml`, `landxml`, alignments with circular `<Center>`/`rot` arc interpolation, TIN surfaces, `linearUnit` scale bar, North-up SVG plan view).
+  - MLIT geotechnical borehole columnar log XML (`DocKind::BoringLog`, `boring-log`, strata & SPT N-values table and SVG columnar diagram, `boring-xml`/`kunijiban` fences).
+  - KML 2.2 / GPX 1.1 geospatial XML (`DocKind::GeoXml`, `kml-gpx`, North-up SVG preview, `kml`/`kml-xml`/`gpx-xml` fences without shadowing `sorane-mark`'s built-in `gpx` fence).
+  - OASIS CAP 1.2/1.1 alert (with area polygon SVG & `cap-xml` fence), JMA Disaster Atom feeds, and ISO 20022 `pacs.008` interbank credit transfers.
+- **Added (`sorane-gov-xml` `v0.6.0` — `soraneDocs` Integration APIs & Canonical Trust Anchors):**
+  - Moved the 12 official DER CA certificates (GPKI JGCA 2023/OSCA, LGPKI R2, MOJ CRCA 2022–2026, JPKI 2019/2023) to `crates/sorane-gov-xml/assets/trust_anchors/` and exposed the `trust_anchors` Rust API (`all_trust_presets`, `jp_public_document_anchors`, `jp_public_document_intermediates`, `moj_commercial_registration_anchors`, `jpki_signing_anchors`, `jp_public_document_anchor_ders`, `jp_public_document_intermediate_ders`).
+  - Added `inspect_with_options` (on crate root, `formats`, and `FormatRegistry`), `inspect_zip_with_registry_and_options`, crate-root re-exports for `inspect_zip*`, and propagated the first `preview_svg` from ZIP archives.
+  - Raised `viewer.html` XML size limit from 4 MiB to 16 MiB (skipping signature verification gracefully above 4 MiB while still rendering previews), added `.gml`/`.landxml`/`.kml` support to ZIP inspection and viewer file pickers, tightened CALS/EC markers to prevent false positives on LandXML/GML, and expanded `SUPPORTED_FENCE_LANGUAGES` to 43 tags.
+
 ## [0.10.3] - 2026-12-23
 
 - **Added (公文書ビューア and `sorane-gov-xml` v0.5.0):** Local previews and signature reports for XML, XTX, e-Gov ZIP downloads, and PDF in a single offline `viewer.html`. The viewer can check e-Gov cover XML signatures and detached attachment digests in nested downloads, includes GPKI and LGPKI public trust anchors, and shows signer certificate attributes. Download the HTML from GitHub Releases or the `@sorane/gov-xml` npm package.
