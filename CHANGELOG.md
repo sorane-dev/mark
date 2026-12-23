@@ -2,6 +2,18 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.6.1] - 2026-12-23
+
+- **Added & Fixed (`sorane-gov-xml` `v0.6.1` — `soraneDocs` Integration Part A):**
+  - `moj_map`: Support `<zmn:GM_PointRef.point idref="..."/>` in addition to `<GM_PointRef>` inside `extract_curve_points`.
+  - `myna`: Recognize `<受診年月>` and `<支払った医療費の額>` in MynaPortal medical expense notices (`<医療費通知情報>`) and output `明細件数` and `合計支払医療費` summary metadata (with explicit-total tag fallback).
+  - `etax` / `eltax`: Replace substring sniffing with strict root element and root namespace detection (`sniff_root_tag_and_ns`), preventing false positives from unused `xmlns:*` declarations or URLs in text.
+  - `edinet-xbrl` / iXBRL: Preserve original element QName and XBRL/iXBRL attributes (`contextRef`, `unitRef`, `decimals`, `precision`, `scale`, `sign`, `format`, `continuedAt`) in appended columns (`要素名 (QName)`, `XBRL属性`) of `"財務・開示項目一覧"` while keeping existing columns unchanged.
+  - Unified inspect + verify: Added `InspectOptions`, `VerifyOptions`, `SignatureVerificationSummary`, `inspect_with_inspect_options`, and `inspect_zip_with_inspect_options` to verify XMLDSig/XAdES signatures, match built-in JP CA presets (`jp-public-documents` / `jp-moj-crca` / `jp-jpki-sign`), resolve certificate chains and revocation evidence in a single pass, and surface verification badges across Markdown, HTML, and summary SVGs.
+- **Changed (`sorane-gov-xml` `v0.6.1` — SVG & Viewer Legibility):**
+  - Unified `SVG_FONT_SANS` / `SVG_FONT_MONO` with `text-rendering="geometricPrecision"` and `shape-rendering="geometricPrecision"` across `geo_svg` and all 8 SVG emitters.
+  - Added `#display-settings` (`#override-xslt-fonts` default ON and `#preview-zoom` 85%–150%) and separated `verificationSkipped` from `verificationError` for >4 MiB XML in `viewer.html`.
+
 ## [0.10.4] - 2026-12-23
 
 - **Added (`sorane-gov-xml` `v0.6.0` — Wave 1 & Wave 2 Official Format Expansion):**
