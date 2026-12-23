@@ -911,7 +911,7 @@ fn phase0_soranedocs_compat_and_tracked_gaps() {
     );
     assert!(html.contains("class=\"sorane-ioc\""), "{html}");
     assert!(html.contains("class=\"sorane-ioc-table\""), "{html}");
-    assert!(html.contains("<code>example.invalid</code>"), "{html}");
+    assert!(html.contains("<code>example[.]invalid</code>"), "{html}");
     assert!(html.contains("class=\"sorane-timeline\""), "{html}");
     assert!(html.contains("class=\"sorane-timeline-list\""), "{html}");
     assert!(html.contains("2026-12-18"), "{html}");

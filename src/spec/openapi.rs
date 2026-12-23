@@ -187,6 +187,7 @@ pub(super) fn extract_json_schema(source: &str) -> crate::spec_extract::SpecBloc
 pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let selected = attribute(attrs, "operation");
+    let selected_tag = attribute(attrs, "tag").map(|t| t.to_ascii_lowercase());
     let (root, source_lang) = value_with_lang(source)?;
     if !text(&root["openapi"]).starts_with("3.") || !root["paths"].is_object() {
         return Err("expected an OpenAPI 3 document with paths".into());
@@ -211,6 +212,15 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
             let id = text(&operation["operationId"]);
             if selected.as_deref().is_some_and(|wanted| wanted != id) {
                 continue;
+            }
+            if let Some(ref wanted_tag) = selected_tag {
+                let has_tag = items(&operation["tags"]).any(|t| {
+                    t.as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(wanted_tag))
+                });
+                if !has_tag {
+                    continue;
+                }
             }
             if op_count >= MAX_SPEC_ROWS {
                 return Err("OpenAPI preview exceeds 1024 operations".into());

@@ -186,8 +186,14 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             line
         })
         .collect::<Vec<_>>();
+    let findings = if source.contains("finding-summary") {
+        crate::security::collect_document_findings(source)
+    } else {
+        Vec::new()
+    };
     let mut output = Output {
         has_def_marker: lines.iter().any(|line| strip_def_marker(line).is_some()),
+        findings,
         ..Default::default()
     };
     output.lines(&lines, "", 0);

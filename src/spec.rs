@@ -294,7 +294,7 @@ pub(crate) fn render(
         "table-schema" => table_schema::render(source, attrs),
         "sarif" => sarif::render(source, attrs),
         "stix" => stix::render(source, attrs),
-        "incident" | "postmortem" if crate::incident::uses_events(attrs) => {
+        "incident" | "postmortem" if crate::incident::is_event_incident(source, attrs) => {
             incident::render(source, language, attrs, theme)
         }
         "spdx" => spdx::render(source, attrs),
@@ -473,7 +473,9 @@ pub(crate) fn extract_spec_block(
         "csvw" => csvw::extract(source),
         "json-ld" => json_ld::extract(source),
         "arazzo" => arazzo::extract(source, attrs),
-        "incident" if crate::incident::uses_events(attrs) => incident::extract(source, attrs),
+        "incident" | "postmortem" if crate::incident::is_event_incident(source, attrs) => {
+            incident::extract(source, attrs)
+        }
         "stix" => stix::extract(source, attrs),
         "openslo" => openslo::extract(source),
         "cloudevents" => cloudevents::extract(source),

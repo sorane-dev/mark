@@ -35,17 +35,60 @@ pub(crate) struct Event {
     pub(crate) evidence: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Report {
+    #[serde(default)]
+    pub(crate) id: String,
     #[serde(default)]
     pub(crate) title: String,
     #[serde(default)]
+    pub(crate) severity: String,
+    #[serde(default)]
+    pub(crate) status: String,
+    #[serde(default)]
+    pub(crate) commander: String,
+    #[serde(default)]
     pub(crate) impact: String,
+    #[serde(default)]
+    pub(crate) root_cause: String,
+    #[serde(default)]
+    pub(crate) summary: String,
+    #[serde(default)]
+    pub(crate) actions: Vec<String>,
     pub(crate) events: Vec<Event>,
 }
 
 pub(crate) fn uses_events(attrs: &str) -> bool {
     attribute(attrs, "format").is_some() || diagram(attrs)
+}
+
+#[cfg(feature = "specifications")]
+pub(crate) fn is_event_incident(source: &str, attrs: &str) -> bool {
+    if uses_events(attrs) {
+        return true;
+    }
+    let Ok((val, _)) =
+        parse_json_or_yaml_value(source.strip_prefix('\u{feff}').unwrap_or(source), true)
+    else {
+        return false;
+    };
+    if let Some(arr) = val.as_array() {
+        return !arr.is_empty()
+            && arr.iter().all(|item| {
+                item.as_object()
+                    .is_some_and(|obj| obj.contains_key("time") || obj.contains_key("datetime"))
+            });
+    }
+    val.as_object()
+        .and_then(|obj| obj.get("events"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|arr| {
+            !arr.is_empty()
+                && arr.iter().all(|item| {
+                    item.as_object()
+                        .is_some_and(|obj| obj.contains_key("time") || obj.contains_key("datetime"))
+                })
+        })
 }
 
 pub(crate) fn diagram(attrs: &str) -> bool {
@@ -63,9 +106,8 @@ pub(crate) fn parse(source: &str, attrs: &str) -> Result<(Report, &'static str),
             let (value, language) = parse_json_or_yaml_value(source, true)?;
             let report = if value.is_array() {
                 Report {
-                    title: String::new(),
-                    impact: String::new(),
                     events: serde_json::from_value(value).map_err(|e| e.to_string())?,
+                    ..Default::default()
                 }
             } else {
                 serde_json::from_value(value).map_err(|e| e.to_string())?
@@ -100,9 +142,8 @@ pub(crate) fn parse(source: &str, attrs: &str) -> Result<(Report, &'static str),
             };
             (
                 Report {
-                    title: String::new(),
-                    impact: String::new(),
                     events,
+                    ..Default::default()
                 },
                 language,
             )

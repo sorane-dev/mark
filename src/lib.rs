@@ -65,12 +65,15 @@ mod rdf;
 mod references;
 mod render;
 mod schema;
+mod security;
 mod sheet;
+mod slides;
 #[cfg(feature = "specifications")]
 mod spec;
 mod spec_diff;
 mod spec_extract;
 mod spec_graph;
+mod standards;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
@@ -158,9 +161,18 @@ pub use policy::{
     parse_policy_refs_fence,
 };
 pub use schema::{SchemaTarget, json_schema};
+pub use security::{
+    CvssScore, CvssSeverity, CvssVersion, FindingSummaryRow, calculate_cvss,
+    collect_document_findings, defang_ioc, parse_iso_timestamp_sort_key,
+};
 pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
+};
+pub use slides::{
+    SlideBackgroundImage, SlideCardItem, SlideDeckIr, SlideDirectives, SlideIr, SlideKpiItem,
+    SlideLayoutKind, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
+    parse_slide_deck_with_extensions,
 };
 pub use spec_diff::{
     ChangeKind, DiffSeverity, SPEC_DIFF_SCHEMA_VERSION, SpecBlockDiff, SpecDiffReport,
@@ -180,6 +192,10 @@ pub use spec_extract::{
 pub use spec_graph::{
     ImpactReport, RequirementCoverage, SPEC_GRAPH_SCHEMA_VERSION, SpecCoverage, SpecEdge,
     SpecGraph, SpecNode, build_spec_graph, spec_graph_to_mermaid, spec_graph_to_svg,
+};
+pub use standards::{
+    StandardsLintIssue, StandardsLintReport, UiSpecCrossCheck, check_ui_spec_cross_references,
+    export_xml2rfc_v3, lint_standards,
 };
 pub use visuals::{
     AnnotatedImageSpec, EraMilestone, EraPhase, EraTimelineSpec, ImageCallout,

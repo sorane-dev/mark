@@ -33,10 +33,27 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let mut channel_msg_maps: HashMap<*const Value, HashMap<*const Value, &str>> = HashMap::new();
     let requested_channel = attribute(attrs, "channel");
     let requested_operation = attribute(attrs, "operation");
+    let requested_tag = attribute(attrs, "tag").map(|t| t.to_ascii_lowercase());
     let matches_channel = |name: &str, channel: &Value| {
         requested_channel
             .as_ref()
             .is_none_or(|selector| selector == name || selector == text(&channel["address"]))
+    };
+    let matches_tag = |target: &Value, channel: &Value| -> bool {
+        let Some(ref wanted) = requested_tag else {
+            return true;
+        };
+        let has_in = |v: &Value| {
+            v["tags"].as_array().is_some_and(|arr| {
+                arr.iter().any(|t| {
+                    t["name"]
+                        .as_str()
+                        .or_else(|| t.as_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(wanted))
+                })
+            })
+        };
+        has_in(target) || has_in(channel)
     };
     let mut operation_rows = Vec::new();
     let mut messages = Vec::new();
@@ -54,7 +71,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let channel = local_target(channel_source, &root).unwrap_or(channel_source);
         let linked_name = channel_by_ptr.get(&std::ptr::from_ref(channel)).copied();
         let channel_name = linked_name.unwrap_or_else(|| text(&channel_source["$ref"]));
-        if !matches_channel(channel_name, channel) {
+        if !matches_channel(channel_name, channel) || !matches_tag(target, channel) {
             continue;
         }
         let action = text(&target["action"]);
@@ -121,6 +138,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         let channel = resolved.unwrap_or(entry);
         if !matches_channel(name, channel)
             || (requested_operation.is_some() && !active_channels.contains(name))
+            || (requested_tag.is_some()
+                && !active_channels.contains(name)
+                && !matches_tag(channel, channel))
         {
             continue;
         }

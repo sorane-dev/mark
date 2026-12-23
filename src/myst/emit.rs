@@ -21,6 +21,7 @@ pub(super) struct Output {
     pub(super) req_seq: usize,
     pub(super) section_seq: usize,
     pub(super) requirements: Vec<super::ScannedRequirement>,
+    pub(super) findings: Vec<crate::security::FindingSummaryRow>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
     pub(super) changed: bool,
@@ -751,34 +752,50 @@ impl Output {
                         let title = parse_bracket_or_plain_title(argument)
                             .filter(|t| !t.trim().is_empty())
                             .unwrap_or("Finding Summary");
-                        let has_body = body.iter().any(|l| !l.text.trim().is_empty());
-                        let open_html = format!(
-                            "<section class=\"sorane-finding-summary\" data-sorane-block=\"finding-summary\">\n<header class=\"sorane-security-header\">{}</header>\n<div class=\"sorane-security-body\">\n",
-                            escape(title)
-                        );
+                        let body_trimmed = body
+                            .iter()
+                            .map(|l| l.text.trim())
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let is_auto =
+                            body_trimmed.is_empty() || body_trimmed.eq_ignore_ascii_case("auto");
                         self.changed = true;
-                        self.push_layout_marker(
-                            prefix,
-                            line.offset,
-                            open_html,
-                            Some(format!("[Finding Summary] {title}")),
-                        );
-                        if has_body {
-                            self.lines(body, prefix, depth + 1);
+                        if is_auto && !self.findings.is_empty() {
+                            let (html, plain) = crate::security::render_finding_summary_table_html(
+                                title,
+                                &self.findings,
+                            );
+                            self.push_layout_marker(prefix, line.offset, html, Some(plain));
                         } else {
+                            let has_body = !body_trimmed.is_empty();
+                            let open_html = format!(
+                                "<section class=\"sorane-finding-summary\" data-sorane-block=\"finding-summary\">\n<header class=\"sorane-security-header\">{}</header>\n<div class=\"sorane-security-body\">\n",
+                                escape(title)
+                            );
                             self.push_layout_marker(
                                 prefix,
                                 line.offset,
-                                "<p class=\"sorane-finding-summary-empty\">No findings recorded.</p>\n".to_owned(),
-                                Some("No findings recorded.".to_owned()),
+                                open_html,
+                                Some(format!("[Finding Summary] {title}")),
+                            );
+                            if has_body {
+                                self.lines(body, prefix, depth + 1);
+                            } else {
+                                self.push_layout_marker(
+                                    prefix,
+                                    line.offset,
+                                    "<p class=\"sorane-finding-summary-empty\">No findings recorded.</p>\n".to_owned(),
+                                    Some("No findings recorded.".to_owned()),
+                                );
+                            }
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n</section>\n".to_owned(),
+                                None,
                             );
                         }
-                        self.push_layout_marker(
-                            prefix,
-                            last,
-                            "</div>\n</section>\n".to_owned(),
-                            None,
-                        );
                         lines = &rest[block_len..];
                         continue;
                     }
@@ -794,12 +811,13 @@ impl Output {
                             );
                             let mut plain_lines = vec![format!("[IoC] {title}")];
                             for (key, value) in rows {
+                                let defanged = crate::security::defang_ioc(value);
                                 html.push_str(&format!(
                                     "<tr><td>{}</td><td><code>{}</code></td></tr>\n",
                                     escape(key),
-                                    escape(value)
+                                    escape(&defanged)
                                 ));
-                                plain_lines.push(format!("- {key}: {value}"));
+                                plain_lines.push(format!("- {key}: {defanged}"));
                             }
                             html.push_str("</tbody></table>\n</section>\n");
                             self.push_layout_marker(
@@ -935,5 +953,17 @@ fn parse_timeline_entries<'a>(body: &'a [Line<'a>]) -> Option<Vec<(&'a str, &'a 
         }
         entries.push((when, event));
     }
-    (!entries.is_empty()).then_some(entries)
+    if entries.is_empty() {
+        return None;
+    }
+    let keys: Option<Vec<i128>> = entries
+        .iter()
+        .map(|(when, _)| crate::security::parse_iso_timestamp_sort_key(when))
+        .collect();
+    if let Some(keys) = keys {
+        let mut keyed: Vec<(i128, (&str, &str))> = keys.into_iter().zip(entries).collect();
+        keyed.sort_by_key(|(k, _)| *k);
+        entries = keyed.into_iter().map(|(_, pair)| pair).collect();
+    }
+    Some(entries)
 }

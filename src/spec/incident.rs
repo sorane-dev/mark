@@ -102,15 +102,43 @@ pub(super) fn render(source: &str, language: &str, attrs: &str, theme: Option<&T
             .map(|event| (!event.id.is_empty()).then(|| entity_anchor_id("event", &event.id)))
             .collect(),
     );
-    let overview = [(impact, report.impact.as_str())];
-    html.push_str(&view.render(
-        if report.impact.is_empty() {
-            &[]
-        } else {
-            &overview
-        },
-        &[section],
-    ));
+    let mut overview: Vec<(&str, &str)> = Vec::new();
+    for (label_ja, label_en, val) in [
+        ("ID", "ID", report.id.as_str()),
+        ("重大度", "Severity", report.severity.as_str()),
+        ("状態", "Status", report.status.as_str()),
+        ("指揮者", "Commander", report.commander.as_str()),
+        (impact, impact, report.impact.as_str()),
+        ("根本原因", "Root Cause", report.root_cause.as_str()),
+        ("概要", "Summary", report.summary.as_str()),
+    ] {
+        if !val.trim().is_empty() {
+            overview.push((if ja { label_ja } else { label_en }, val));
+        }
+    }
+    let mut sections = vec![section];
+    if !report.actions.is_empty() {
+        let action_rows = report
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, act)| text_entry(format!("#{}", i + 1), [act.clone()]))
+            .collect();
+        sections.push(Section::new(
+            if ja {
+                "対応アクション"
+            } else {
+                "Action Items"
+            },
+            if ja {
+                &["#", "内容"]
+            } else {
+                &["#", "Action"]
+            },
+            action_rows,
+        ));
+    }
+    html.push_str(&view.render(&overview, &sections));
     Ok(html)
 }
 

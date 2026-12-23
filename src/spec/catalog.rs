@@ -13,7 +13,10 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let caption = catalog_title(language).expect("supported specification");
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let title_attr = nonempty_attr(attrs, "title");
-    let (data, source_lang) = value_with_lang(source)?;
+    let (mut data, source_lang) = value_with_lang(source)?;
+    if matches!(language, "finding" | "vuln") {
+        crate::security::enrich_finding_value(&mut data);
+    }
     // A top-level list is one table. Keep the original source for disclosure
     // and pass the rows through the same column discovery and cell limits.
     let (data, list) = if let Some(rows) = data.as_array()

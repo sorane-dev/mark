@@ -21,7 +21,12 @@ pub(crate) fn render(
     let viewport = Viewport { width, height };
     let html = if mode.split_whitespace().next() == Some("html") {
         validate_browser_html(source)?;
-        format!("<!doctype html>\n{source}")
+        if crate::fence::attribute(mode, "annotate").as_deref() == Some("true") {
+            let overlay_css = "<style>[data-spec-id]{outline:2px solid #2563eb;outline-offset:1px;position:relative}[data-spec-id]::after{content:attr(data-spec-id);position:absolute;top:-10px;right:2px;background:#2563eb;color:#fff;font:700 9px/1.2 sans-serif;padding:1px 4px;border-radius:3px;z-index:9999}</style>";
+            format!("<!doctype html>\n{overlay_css}\n{source}")
+        } else {
+            format!("<!doctype html>\n{source}")
+        }
     } else {
         plain_mockup_html(source, theme)
     };

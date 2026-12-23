@@ -120,15 +120,18 @@ pub enum LintProfile {
     AgentSkill,
     /// Architecture Decision Record (MADR) structure and status rules.
     Madr,
+    /// International standards authoring rules (RFC 2119/8174, ISO/IEC Directives Part 2, ABNF/CDDL).
+    Standards,
 }
 
 impl LintProfile {
-    /// Parse a preset lint profile name (`gov-accessible`, `agent-skill`, or `madr`).
+    /// Parse a preset lint profile name (`gov-accessible`, `agent-skill`, `madr`, or `standards`).
     pub fn from_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "gov-accessible" | "gov" => Some(Self::GovAccessible),
             "agent-skill" | "skill" => Some(Self::AgentSkill),
             "madr" | "adr" => Some(Self::Madr),
+            "standards" | "sdo" | "rfc" | "iso" => Some(Self::Standards),
             _ => None,
         }
     }
@@ -139,6 +142,7 @@ impl LintProfile {
             Self::GovAccessible => "gov-accessible",
             Self::AgentSkill => "agent-skill",
             Self::Madr => "madr",
+            Self::Standards => "standards",
         }
     }
 
@@ -185,6 +189,13 @@ impl LintProfile {
                     || m.values.contains_key("informed"))
             {
                 return Some(Self::Madr);
+            }
+            if has_nonempty_str("sdo")
+                || has_nonempty_str("rfc")
+                || has_nonempty_str("standard")
+                || has_nonempty_str("docName")
+            {
+                return Some(Self::Standards);
             }
             let is_ja = m
                 .values
@@ -354,6 +365,8 @@ pub(crate) fn lint_with_context(
     check_gov_accessible_rules(source, ctx, lint_options, &mut issues);
     check_agent_skill_rules(source, ctx, lint_options, &mut issues);
     check_madr_rules(source, ctx, lint_options, &mut issues);
+    check_standards_rules(source, render_options, lint_options, &mut issues);
+    check_ui_spec_crossref(source, render_options, ctx, lint_options, &mut issues);
     check_normative_ambiguity(ctx, lint_options, &mut issues);
     check_unresolved_variables(ctx, lint_options, &mut issues);
     check_unresolved_clause_refs(ctx, lint_options, &mut issues);
@@ -572,6 +585,17 @@ fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<Lin
             | "madr-missing-context"
             | "madr-missing-decision" => Some(LintSeverity::Error),
             "madr-invalid-status" | "madr-missing-consequences" => Some(LintSeverity::Warning),
+            _ => None,
+        },
+        LintProfile::Standards => match rule {
+            "abnf-undefined-rule"
+            | "cddl-undefined-rule"
+            | "iso10241-missing-definition"
+            | "iso10241-circular-term" => Some(LintSeverity::Error),
+            "rfc2119-boilerplate"
+            | "iso-directives-verb"
+            | "ui-spec-crossref"
+            | "normative-ambiguity" => Some(LintSeverity::Warning),
             _ => None,
         },
     }
@@ -1707,6 +1731,61 @@ fn is_valid_madr_status(raw: &str) -> bool {
         first,
         "proposed" | "accepted" | "rejected" | "deprecated" | "superseded"
     )
+}
+
+fn check_standards_rules(
+    source: &str,
+    options: &RenderOptions,
+    lint_options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    if lint_options.profile != Some(LintProfile::Standards) {
+        return;
+    }
+    let Ok(report) = crate::standards::lint_standards(source, options) else {
+        return;
+    };
+    for item in report.issues {
+        push_span_issue(
+            issues,
+            &item.rule_id,
+            item.severity,
+            &item.span,
+            item.message,
+        );
+    }
+}
+
+fn check_ui_spec_crossref(
+    source: &str,
+    options: &RenderOptions,
+    ctx: &AnalysisContext<'_>,
+    lint_options: &LintOptions,
+    issues: &mut Vec<LintIssue>,
+) {
+    if !source.contains("data-spec-id") {
+        return;
+    }
+    let Some(severity) =
+        effective_severity(lint_options, "ui-spec-crossref", LintSeverity::Warning)
+    else {
+        return;
+    };
+    let Ok(check) = crate::standards::check_ui_spec_cross_references(source, options) else {
+        return;
+    };
+    let span = ctx.line_index.span_of(0, source.len().min(1));
+    for missing in check.missing_in_spec {
+        push_span_issue(
+            issues,
+            "ui-spec-crossref",
+            severity,
+            &span,
+            format!(
+                "browser mockup references data-spec-id `{missing}` not declared in any ui-spec fence"
+            ),
+        );
+    }
 }
 
 fn check_normative_ambiguity(
