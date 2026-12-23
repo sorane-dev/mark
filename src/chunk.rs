@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::{
     Audience, ManualProfile, Metadata, MetadataError, RenderOptions, TextSpan,
-    analyze::analyze_internal,
+    analysis::analyze::analyze_internal,
 };
 
 /// Options controlling how [`chunk`] splits a Markdown document.

@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use crate::{
     RenderOptions,
+    analysis::policy::{format_policies_plain_text, parse_policy_fence, parse_policy_refs_entries},
     inline::{Span, TextRun},
     local_links::Target,
     metadata::parse_yaml,
-    policy::{format_policies_plain_text, parse_policy_fence, parse_policy_refs_entries},
     render::document_events,
 };
 

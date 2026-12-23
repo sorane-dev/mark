@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     MetadataError, RenderOptions,
-    spec_extract::{ExtractedEntity, ExtractedSpec, extract_specs},
+    analysis::spec_extract::{ExtractedEntity, ExtractedSpec, extract_specs},
 };
 
 /// Schema identifier emitted by [`diff_specs`].

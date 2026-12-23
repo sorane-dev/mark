@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::{
+    analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id},
     disclosure::{
         Cell, Entry, Layout, RenderConfig, Section, append_source_disclosure, parse_include_source,
         render_disclosure_view, render_section_table, render_source_only, render_tree,
@@ -13,7 +14,6 @@ use crate::{
     },
     fence::{attribute, nonempty_attr},
     inline::escape,
-    spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id},
 };
 
 use super::{

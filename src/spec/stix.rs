@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{spec_extract::SpecBlockExtraction, util::truncate_chars};
+use crate::{analysis::spec_extract::SpecBlockExtraction, util::truncate_chars};
 
 use super::{
     Layout, MAX_SPEC_ROWS, Rendered, Section, SpecLayout, nonempty_attr, push_section, repr,

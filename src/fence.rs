@@ -545,8 +545,8 @@ fn render_core(
         }
         "diff" | "patch" => crate::patch::render(source, attrs),
         "vtt" | "webvtt" | "srt" => crate::transcript::render(source, language != "srt", attrs),
-        "policy" | "policy-list" => crate::policy::render_policy_html(source, attrs),
-        "policy-refs" => crate::policy::render_policy_refs_html(
+        "policy" | "policy-list" => crate::analysis::policy::render_policy_html(source, attrs),
+        "policy-refs" => crate::analysis::policy::render_policy_refs_html(
             source,
             attrs,
             &std::collections::BTreeMap::new(),

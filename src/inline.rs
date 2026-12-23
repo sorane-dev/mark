@@ -258,7 +258,7 @@ impl<'a> EntityRef<'a> {
         let (prefix, id) = target.split_once(':')?;
         let prefix = prefix.trim();
         let id = id.trim();
-        if id.is_empty() || !crate::spec_extract::ENTITY_REF_PREFIXES.contains(&prefix) {
+        if id.is_empty() || !crate::analysis::spec_extract::ENTITY_REF_PREFIXES.contains(&prefix) {
             return None;
         }
         Some(Self { prefix, id, label })

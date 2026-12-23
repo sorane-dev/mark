@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
+    analysis::spec_extract::{ExtractedEntity, entity_anchor_id},
     fence::{attribute, nonempty_attr, validate_default_input},
     metadata::parse_json_or_yaml_value,
-    spec_extract::{ExtractedEntity, entity_anchor_id},
 };
 
 const MAX_EVENTS: usize = 256;

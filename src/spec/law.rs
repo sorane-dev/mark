@@ -77,7 +77,10 @@ pub(super) fn stable_article_id(article: &LawArticle, index: usize) -> String {
     }
     let num = article.num.trim();
     if !num.is_empty() {
-        return format!("art-{}", crate::spec_extract::sanitize_anchor_token(num));
+        return format!(
+            "art-{}",
+            crate::analysis::spec_extract::sanitize_anchor_token(num)
+        );
     }
     format!("art-{}", index + 1)
 }
@@ -106,14 +109,14 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(summarize_law_plain_text(&doc, "Legal Provisions"))
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     match parse_law(source) {
         Ok(doc) => extract_law_doc(doc),
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 
-pub(super) fn extract_law_doc(doc: LawDoc) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract_law_doc(doc: LawDoc) -> crate::analysis::spec_extract::SpecBlockExtraction {
     use serde_json::{Value, json};
 
     fn item_to_json(item: &LawItem) -> Value {
@@ -129,10 +132,12 @@ pub(super) fn extract_law_doc(doc: LawDoc) -> crate::spec_extract::SpecBlockExtr
     for (idx, article) in doc.articles.iter().enumerate() {
         let id = stable_article_id(article, idx);
         let heading = format_article_heading(article);
-        entities.push(crate::spec_extract::ExtractedEntity {
+        entities.push(crate::analysis::spec_extract::ExtractedEntity {
             kind: "article".into(),
             id: id.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("article", &id)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "article", &id,
+            )),
             label: (!heading.is_empty()).then_some(heading),
             references: Vec::new(),
         });
@@ -160,7 +165,7 @@ pub(super) fn extract_law_doc(doc: LawDoc) -> crate::spec_extract::SpecBlockExtr
     let findings = doc
         .findings
         .iter()
-        .map(|f| crate::spec_extract::ExtractedFinding {
+        .map(|f| crate::analysis::spec_extract::ExtractedFinding {
             severity: f.severity.label().to_ascii_lowercase(),
             title: f.title.clone(),
             subject: f.subject.clone(),
@@ -178,7 +183,7 @@ pub(super) fn extract_law_doc(doc: LawDoc) -> crate::spec_extract::SpecBlockExtr
         "metadata": meta,
         "articles": articles_json,
     });
-    crate::spec_extract::SpecBlockExtraction::ok(doc.title, entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(doc.title, entities, findings, data)
 }
 
 pub(super) fn render_law_doc(
@@ -252,7 +257,7 @@ pub(super) fn render_law_doc(
             let mut rows = Vec::new();
             let mut row_ids: Vec<Option<String>> = Vec::new();
             for (a_idx, article) in doc.articles.iter().enumerate() {
-                let art_anchor = crate::spec_extract::entity_anchor_id(
+                let art_anchor = crate::analysis::spec_extract::entity_anchor_id(
                     "article",
                     &stable_article_id(article, a_idx),
                 );
@@ -322,7 +327,7 @@ pub(super) fn render_law_doc(
                 .enumerate()
                 .map(|(a_idx, article)| {
                     let heading = format_article_heading(article);
-                    let art_anchor = crate::spec_extract::entity_anchor_id(
+                    let art_anchor = crate::analysis::spec_extract::entity_anchor_id(
                         "article",
                         &stable_article_id(article, a_idx),
                     );
@@ -482,8 +487,10 @@ fn render_provision_html(
         }
         active_headings = article.section_headings.clone();
 
-        let anchor =
-            crate::spec_extract::entity_anchor_id("article", &stable_article_id(article, idx));
+        let anchor = crate::analysis::spec_extract::entity_anchor_id(
+            "article",
+            &stable_article_id(article, idx),
+        );
         if let Some(eid) = article
             .eid
             .as_deref()
@@ -1482,7 +1489,7 @@ pub fn diff_laws_to_amendment(before_source: &str, after_source: &str) -> Result
         if !art.num.trim().is_empty() {
             format!(
                 "num:{}",
-                crate::spec_extract::sanitize_anchor_token(&art.num)
+                crate::analysis::spec_extract::sanitize_anchor_token(&art.num)
             )
         } else {
             id

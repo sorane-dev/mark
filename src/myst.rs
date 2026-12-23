@@ -6,7 +6,7 @@ mod parse;
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use self::{
@@ -23,8 +23,38 @@ use crate::{
 pub(crate) const FIGURE: &str = "sorane-myst-figure";
 pub(crate) const MATH: &str = "sorane-myst-math";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutStructure {
+    OpenContainer {
+        kind: &'static str,
+        attrs: BTreeMap<String, String>,
+    },
+    CloseContainer,
+    OpenDefList,
+    CloseDefList,
+    OpenDefEntry,
+    CloseDefEntry,
+    LeafHtml,
+}
+
+impl LayoutStructure {
+    pub(crate) fn open(kind: &'static str) -> Self {
+        Self::OpenContainer {
+            kind,
+            attrs: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn open_with(kind: &'static str, attrs: BTreeMap<String, String>) -> Self {
+        Self::OpenContainer { kind, attrs }
+    }
+}
+
 pub(crate) enum LayoutMarkerKind {
-    Html(String),
+    Html {
+        html: String,
+        structure: LayoutStructure,
+    },
     DtNextParagraph,
 }
 
@@ -187,7 +217,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
         })
         .collect::<Vec<_>>();
     let findings = if source.contains("finding-summary") {
-        crate::security::collect_document_findings(source)
+        crate::analysis::security::collect_document_findings(source)
     } else {
         Vec::new()
     };

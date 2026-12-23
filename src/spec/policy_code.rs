@@ -5,11 +5,11 @@ use std::fmt::Write as _;
 
 use serde_json::json;
 
-use crate::disclosure::{Cell, Entry, Layout};
-use crate::spec_extract::policy_core::{
+use crate::analysis::spec_extract::policy_core::{
     ParsedCedarDoc, ParsedRegoDoc, parse_cedar_core, parse_rego_core,
 };
-use crate::spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id};
+use crate::analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id};
+use crate::disclosure::{Cell, Entry, Layout};
 
 use super::{
     AuditFinding, Rendered, Severity, SpecLayout, findings_section, findings_summary_count,

@@ -171,22 +171,24 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_cloudevents(&root, None, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let entities = parsed
         .events
         .iter()
-        .map(|ev| crate::spec_extract::ExtractedEntity {
+        .map(|ev| crate::analysis::spec_extract::ExtractedEntity {
             kind: "event".into(),
             id: ev.id.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("event", &ev.id)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "event", &ev.id,
+            )),
             label: Some(ev.event_type.clone()),
             references: if ev.source_uri.trim().is_empty() {
                 Vec::new()
@@ -210,7 +212,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
             "datacontenttype": ev.content_type,
         })).collect::<Vec<_>>(),
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_cloudevents(

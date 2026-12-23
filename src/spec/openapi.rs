@@ -118,7 +118,7 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     match extract_openapi(source) {
         Ok(parsed) => {
             let title = parsed.title.clone().or_else(|| Some("OpenAPI".into()));
@@ -128,10 +128,13 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
                     .operation_id
                     .clone()
                     .unwrap_or_else(|| format!("{}-{}", op.method, op.path));
-                entities.push(crate::spec_extract::ExtractedEntity {
+                entities.push(crate::analysis::spec_extract::ExtractedEntity {
                     kind: "operation".into(),
                     id: id.clone(),
-                    anchor: Some(crate::spec_extract::entity_anchor_id("operation", &id)),
+                    anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                        "operation",
+                        &id,
+                    )),
                     label: op
                         .summary
                         .clone()
@@ -140,27 +143,39 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
                 });
             }
             for schema_name in &parsed.schemas {
-                entities.push(crate::spec_extract::ExtractedEntity {
+                entities.push(crate::analysis::spec_extract::ExtractedEntity {
                     kind: "schema".into(),
                     id: schema_name.clone(),
-                    anchor: Some(crate::spec_extract::entity_anchor_id("schema", schema_name)),
+                    anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                        "schema",
+                        schema_name,
+                    )),
                     label: Some(schema_name.clone()),
                     references: Vec::new(),
                 });
             }
             let data = serde_json::to_value(&parsed).unwrap_or(Value::Null);
-            crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+            crate::analysis::spec_extract::SpecBlockExtraction::ok(
+                title,
+                entities,
+                Vec::new(),
+                data,
+            )
         }
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 
-pub(super) fn extract_json_schema(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract_json_schema(
+    source: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     if let Err(err) = json_schema(source, "") {
-        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err);
     }
     let Ok((root, _)) = value_with_lang(source) else {
-        return crate::spec_extract::SpecBlockExtraction::from_error("invalid JSON Schema");
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(
+            "invalid JSON Schema",
+        );
     };
     let schema = local_target(&root, &root).unwrap_or(&root);
     let title_str = text(
@@ -173,7 +188,7 @@ pub(super) fn extract_json_schema(source: &str) -> crate::spec_extract::SpecBloc
     let props = collect_schema_properties(&root, &root, MAX_SPEC_ROWS).unwrap_or_default();
     let entities = props
         .iter()
-        .map(|prop| crate::spec_extract::ExtractedEntity {
+        .map(|prop| crate::analysis::spec_extract::ExtractedEntity {
             kind: "schema-property".into(),
             id: prop.name.clone(),
             anchor: None,
@@ -181,7 +196,7 @@ pub(super) fn extract_json_schema(source: &str) -> crate::spec_extract::SpecBloc
             references: Vec::new(),
         })
         .collect();
-    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), root)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), root)
 }
 
 pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
@@ -231,7 +246,7 @@ pub(super) fn openapi(source: &str, attrs: &str) -> Rendered {
             } else {
                 id.to_owned()
             };
-            op_row_ids.push(Some(crate::spec_extract::entity_anchor_id(
+            op_row_ids.push(Some(crate::analysis::spec_extract::entity_anchor_id(
                 "operation",
                 &op_key,
             )));

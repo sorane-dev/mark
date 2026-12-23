@@ -207,7 +207,7 @@ pub(crate) struct AnalysisContext<'a> {
     pub(crate) heading_body_starts: Vec<usize>,
     pub(crate) prose_segments: Vec<ProseSegment>,
     pub(crate) extra_anchors: HashSet<String>,
-    pub(crate) policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
+    pub(crate) policies: Vec<(crate::analysis::policy::PolicyItem, TextSpan)>,
     pub(crate) policy_titles: BTreeMap<String, String>,
 }
 
@@ -348,7 +348,7 @@ pub fn source_map(
                             .normalized
                             .layout_marker(range.start)
                             .and_then(|marker| match &marker.kind {
-                                myst::LayoutMarkerKind::Html(tag)
+                                myst::LayoutMarkerKind::Html { html: tag, .. }
                                     if tag.contains("sorane-pagebreak") =>
                                 {
                                     Some(SourceBlockKind::PageBreak)
@@ -391,7 +391,7 @@ pub fn source_map(
                             .normalized
                             .layout_marker(range.start)
                             .and_then(|marker| match &marker.kind {
-                                myst::LayoutMarkerKind::Html(tag)
+                                myst::LayoutMarkerKind::Html { html: tag, .. }
                                     if tag.contains("sorane-pagebreak") =>
                                 {
                                     Some(SourceBlockKind::PageBreak)

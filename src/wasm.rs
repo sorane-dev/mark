@@ -369,7 +369,7 @@ mod bindings {
                     source: f.source,
                 })
                 .collect();
-            Ok(crate::output::standalone_html_parts(
+            Ok(crate::export::output::standalone_html_parts(
                 &doc.html,
                 metadata.as_ref(),
                 &headings,

@@ -573,7 +573,7 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 Event::Html(html) | Event::InlineHtml(html) => {
                     if html.contains("<!--sorane-layout-->")
                         && let Some(marker) = self.normalized.normalized.layout_marker(range.start)
-                        && let LayoutMarkerKind::Html(tag) = &marker.kind
+                        && let LayoutMarkerKind::Html { html: tag, .. } = &marker.kind
                     {
                         if tag.contains("sorane-pagebreak-right")
                             || tag.contains("sorane-section-break-odd-page")

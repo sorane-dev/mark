@@ -230,12 +230,15 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(
+    source: &str,
+    attrs: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     use serde_json::json;
 
     let parsed = match parse_amendment(source, attrs) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let mut entities = Vec::with_capacity(parsed.items.len());
     let mut items_json = Vec::with_capacity(parsed.items.len());
@@ -245,10 +248,13 @@ pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlo
         } else {
             item.article.trim().to_owned()
         };
-        entities.push(crate::spec_extract::ExtractedEntity {
+        entities.push(crate::analysis::spec_extract::ExtractedEntity {
             kind: "amendment-item".into(),
             id: id.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("amendment", &id)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "amendment",
+                &id,
+            )),
             label: (!item.article.trim().is_empty()).then(|| item.article.clone()),
             references: Vec::new(),
         });
@@ -270,7 +276,12 @@ pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlo
         "order": order,
         "items": items_json,
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, Vec::new(), data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        Vec::new(),
+        data,
+    )
 }
 
 pub(super) fn render(source: &str, attrs: &str) -> Rendered {

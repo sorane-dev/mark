@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use crate::analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id};
 use crate::disclosure::{Cell, Entry, Layout, Section};
-use crate::spec_extract::{ExtractedEntity, SpecBlockExtraction, entity_anchor_id};
 
 use super::{
     AuditFinding, Rendered, Severity, SpecLayout, array_at, attach_entry_ids, findings_section,

@@ -506,7 +506,7 @@ pub(super) fn parse_section_directive(info: &str) -> Option<SectionDirective> {
                     }
                 }
                 "size" | "paper" => {
-                    if let Some(clean) = crate::output::sanitize_css_page_value(val) {
+                    if let Some(clean) = crate::export::output::sanitize_css_page_value(val) {
                         attrs.size = Some(clean);
                         recognized = true;
                     }
@@ -523,7 +523,7 @@ pub(super) fn parse_section_directive(info: &str) -> Option<SectionDirective> {
                     _ => {}
                 },
                 "margin" | "margins" => {
-                    if let Some(clean) = crate::output::sanitize_css_page_value(val) {
+                    if let Some(clean) = crate::export::output::sanitize_css_page_value(val) {
                         attrs.margin = Some(clean);
                         recognized = true;
                     }

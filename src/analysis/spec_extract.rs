@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Metadata, MetadataError, RenderOptions,
-    analyze::{AnalyzedFence, TextSpan, analyze_internal},
+    analysis::analyze::{AnalyzedFence, TextSpan, analyze_internal},
+    analysis::policy::{parse_policy_fence, parse_policy_refs_fence},
     fence::{parse_xml, resolve_spec_fence},
     metadata::parse_json_or_yaml_value,
-    policy::{parse_policy_fence, parse_policy_refs_fence},
     sheet::parse_sheet_fence,
     util::has_japanese,
     visuals::{parse_annotated_image_fence, parse_era_timeline_fence},
@@ -187,7 +187,7 @@ pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
     let prefix = entity_prefix_for_kind(kind);
     let tok = sanitize_anchor_token(id);
     match prefix {
-        "policy" => crate::policy::policy_anchor_id(id),
+        "policy" => crate::analysis::policy::policy_anchor_id(id),
         "test" => format!("tv-{tok}"),
         _ => format!("{prefix}-{tok}"),
     }
@@ -216,7 +216,7 @@ pub fn scan_source_entities(
     fences: &[AnalyzedFence],
 ) -> Vec<(ExtractedEntity, TextSpan)> {
     let mut out = scan_document_entities(fences);
-    let line_index = crate::analyze::LineIndex::new(source);
+    let line_index = crate::analysis::analyze::LineIndex::new(source);
     for req in crate::myst::scan_requirement_directives(source) {
         let anchor = entity_anchor_id("requirement", &req.id);
         let span = line_index.span_of(req.start, req.end);
@@ -455,9 +455,9 @@ pub(crate) fn scan_fence_entities_core(
                 }
             }
         }
-        "incident" if crate::incident::uses_events(attrs) => {
-            if let Ok((report, _)) = crate::incident::parse(source, attrs) {
-                entities = crate::incident::entities(&report, attrs);
+        "incident" if crate::analysis::incident::uses_events(attrs) => {
+            if let Ok((report, _)) = crate::analysis::incident::parse(source, attrs) {
+                entities = crate::analysis::incident::entities(&report, attrs);
             }
         }
         "cloudevents" => {

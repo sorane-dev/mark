@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    analyze::{AnalyzedFence, TextSpan},
+    analysis::analyze::{AnalyzedFence, TextSpan},
     fence::attribute,
     inline::escape,
     metadata::parse_yaml,

@@ -120,14 +120,14 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_oscal(&root, None, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let mut entities = Vec::new();
     for sec in &parsed.sections {
@@ -139,10 +139,13 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
         if let Some(kind) = kind {
             for entry in &sec.entries {
                 if !entry.name.trim().is_empty() && entry.name != "(unknown)" {
-                    entities.push(crate::spec_extract::ExtractedEntity {
+                    entities.push(crate::analysis::spec_extract::ExtractedEntity {
                         kind: kind.into(),
                         id: entry.name.clone(),
-                        anchor: Some(crate::spec_extract::entity_anchor_id(kind, &entry.name)),
+                        anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                            kind,
+                            &entry.name,
+                        )),
                         label: entry.cells.first().map(crate::disclosure::Cell::table_text),
                         references: Vec::new(),
                     });
@@ -156,7 +159,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
         map.insert("model".into(), Value::String(parsed.model.key().to_owned()));
         map.insert("title".into(), Value::String(parsed.title.clone()));
     }
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_oscal(

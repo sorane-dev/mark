@@ -12,8 +12,8 @@ use serde::Serialize;
 
 use crate::{
     DocumentAnalysis, LintError, LintOptions, LintReport, LintSeverity, LintSummary, RenderOptions,
-    analyze::{LinkKind, TextSpan, analyze_internal},
-    lint::{
+    analysis::analyze::{LinkKind, TextSpan, analyze_internal},
+    analysis::lint::{
         compile_custom_patterns, effective_severity, extract_include_refs, lint_with_context,
         percent_decode, push_span_issue,
     },
@@ -73,7 +73,7 @@ pub fn lint_workspace_with_known_paths(
         extra_anchors: HashSet<String>,
         heading_texts_ascii_lower: OnceCell<HashSet<String>>,
         include_refs: Vec<(String, TextSpan)>,
-        policies: Vec<(crate::policy::PolicyItem, TextSpan)>,
+        policies: Vec<(crate::analysis::policy::PolicyItem, TextSpan)>,
     }
 
     let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
@@ -107,8 +107,10 @@ pub fn lint_workspace_with_known_paths(
             &custom_patterns,
             false,
         )?;
-        for (entity, _) in crate::spec_extract::scan_source_entities(source, &ctx.analysis.fences) {
-            let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
+        for (entity, _) in
+            crate::analysis::spec_extract::scan_source_entities(source, &ctx.analysis.fences)
+        {
+            let prefix = crate::analysis::spec_extract::entity_prefix_for_kind(&entity.kind);
             defined_entities.insert((prefix.to_owned(), entity.id));
         }
         let include_refs = extract_include_refs(&ctx);
@@ -209,7 +211,7 @@ pub fn lint_workspace_with_known_paths(
     }
     if let Some(severity) = ref_sev {
         for (file_idx, entry) in indexed.iter().enumerate() {
-            added[file_idx] |= crate::lint::check_unresolved_policy_refs(
+            added[file_idx] |= crate::analysis::lint::check_unresolved_policy_refs(
                 &entry.analysis,
                 &defined_policies,
                 severity,
@@ -237,7 +239,7 @@ pub fn lint_workspace_with_known_paths(
                     if path_part.is_empty() || has_uri_scheme(path_part) {
                         continue;
                     }
-                    let decoded_path = crate::lint::percent_decode(path_part);
+                    let decoded_path = crate::analysis::lint::percent_decode(path_part);
                     if !is_markdown_path(&decoded_path) && !is_markdown_path(path_part) {
                         continue;
                     }

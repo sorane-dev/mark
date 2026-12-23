@@ -5,13 +5,15 @@ use crate::fence::{attribute, nonempty_attr};
 
 use super::{MAX_SPEC_ROWS, Rendered, SpecLayout};
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     if let Err(err) = gherkin(source, "") {
-        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err);
     }
     let feature = match gherkin::Feature::parse(source, Default::default()) {
         Ok(f) => f,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err.to_string()),
+        Err(err) => {
+            return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err.to_string());
+        }
     };
     let mut entities = Vec::new();
     let mut scenarios_json = Vec::new();
@@ -30,9 +32,11 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
                 .cloned()
                 .collect();
             let id = scenario.name.clone();
-            entities.push(crate::spec_extract::ExtractedEntity {
+            entities.push(crate::analysis::spec_extract::ExtractedEntity {
                 kind: "scenario".into(),
-                anchor: Some(crate::spec_extract::entity_anchor_id("scenario", &id)),
+                anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                    "scenario", &id,
+                )),
                 id,
                 label: rule.map(|r| r.name.clone()),
                 references: tag_refs.clone(),
@@ -51,7 +55,7 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
         "tags": feature.tags,
         "scenarios": scenarios_json,
     });
-    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
 }
 
 pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
@@ -95,7 +99,8 @@ pub(super) fn gherkin(source: &str, attrs: &str) -> Rendered {
             } else {
                 scenario.name.trim().to_owned()
             };
-            let scenario_anchor = crate::spec_extract::entity_anchor_id("scenario", &scenario_id);
+            let scenario_anchor =
+                crate::analysis::spec_extract::entity_anchor_id("scenario", &scenario_id);
             let mut first_row_for_scenario = true;
             let label = rule.map_or("", |rule| rule.name.as_str());
             let backgrounds = feature

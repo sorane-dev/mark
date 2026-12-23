@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Configurable, read-only document linter built on top of [`crate::analyze()`].
+
+mod profiles;
+mod rules;
+mod sarif;
+
+use std::{collections::BTreeMap, error::Error, fmt};
+
+use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    MetadataError, RenderOptions,
+    analysis::analyze::{AnalysisContext, analyze_internal},
+};
+
+use self::profiles::{
+    check_agent_skill_rules, check_gov_accessible_rules, check_madr_rules,
+    check_normative_ambiguity, check_standards_rules, check_ui_spec_crossref,
+};
+use self::rules::{
+    check_broken_fragment_link, check_draft_marker, check_duplicate_heading, check_empty_link_text,
+    check_empty_table_header, check_generic_link_text, check_heading_level_skip,
+    check_missing_diagram_alt, check_missing_image_alt, check_policy_catalog,
+    check_potential_secret, check_render_diagnostics, check_unresolved_clause_refs,
+    check_unresolved_includes, check_unresolved_variables, check_unused_footnote,
+};
+pub(crate) use self::rules::{check_unresolved_policy_refs, extract_include_refs, percent_decode};
+pub use self::sarif::sarif_log;
+
+const CUSTOM_REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// Errors returned when linting cannot proceed (invalid metadata or lint configuration).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LintError {
+    Metadata(MetadataError),
+    InvalidPattern { pattern: String, message: String },
+}
+
+impl fmt::Display for LintError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Metadata(error) => write!(formatter, "{error}"),
+            Self::InvalidPattern { pattern, message } => {
+                write!(formatter, "invalid secret pattern {pattern:?}: {message}")
+            }
+        }
+    }
+}
+
+impl Error for LintError {}
+
+impl From<MetadataError> for LintError {
+    fn from(error: MetadataError) -> Self {
+        Self::Metadata(error)
+    }
+}
+
+/// Severity of a reported lint issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LintSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl fmt::Display for LintSeverity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        })
+    }
+}
+
+/// Per-rule severity override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleLevel {
+    Off,
+    Info,
+    Warning,
+    Error,
+}
+
+/// Built-in preset lint profile for specialized documentation domains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LintProfile {
+    /// Strict accessibility and structural rules for public government documents.
+    GovAccessible,
+    /// Metadata and hygiene rules for `SKILL.md` agent skill instructions.
+    AgentSkill,
+    /// Architecture Decision Record (MADR) structure and status rules.
+    Madr,
+    /// International standards authoring rules (RFC 2119/8174, ISO/IEC Directives Part 2, ABNF/CDDL).
+    Standards,
+}
+
+impl LintProfile {
+    /// Parse a preset lint profile name (`gov-accessible`, `agent-skill`, `madr`, or `standards`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "gov-accessible" | "gov" => Some(Self::GovAccessible),
+            "agent-skill" | "skill" => Some(Self::AgentSkill),
+            "madr" | "adr" => Some(Self::Madr),
+            "standards" | "sdo" | "rfc" | "iso" => Some(Self::Standards),
+            _ => None,
+        }
+    }
+
+    /// Return the canonical CLI/config name for this profile.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GovAccessible => "gov-accessible",
+            Self::AgentSkill => "agent-skill",
+            Self::Madr => "madr",
+            Self::Standards => "standards",
+        }
+    }
+
+    /// Detect the most appropriate [`LintProfile`] from a file path and document contents.
+    pub fn detect(source: &str, file_path: Option<&str>) -> Option<Self> {
+        if let Some(raw_path) = file_path {
+            let norm = raw_path.replace('\\', "/").to_ascii_lowercase();
+            let base = norm.rsplit('/').next().unwrap_or(norm.as_str());
+            if base == "skill.md" {
+                return Some(Self::AgentSkill);
+            }
+            if norm.starts_with("adr/") || norm.contains("/adr/") || base.starts_with("adr-") {
+                return Some(Self::Madr);
+            }
+        }
+
+        let (meta, fm_end) = crate::metadata::front_matter(source)
+            .ok()
+            .unwrap_or((None, 0));
+        let body = &source[fm_end..];
+
+        if let Some(ref m) = meta {
+            if let Some(profile_name) = m.values.get("lint_profile").and_then(|v| v.as_str())
+                && let Some(profile) = Self::from_name(profile_name)
+            {
+                return Some(profile);
+            }
+            let has_nonempty_str = |k: &str| {
+                m.values
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty())
+            };
+            if has_nonempty_str("name")
+                && has_nonempty_str("description")
+                && (m.values.contains_key("allowed-tools")
+                    || m.values.contains_key("user-invocable"))
+            {
+                return Some(Self::AgentSkill);
+            }
+            if has_nonempty_str("status")
+                && (m.values.contains_key("decision-makers")
+                    || m.values.contains_key("consulted")
+                    || m.values.contains_key("informed"))
+            {
+                return Some(Self::Madr);
+            }
+            if has_nonempty_str("sdo")
+                || has_nonempty_str("rfc")
+                || has_nonempty_str("standard")
+                || has_nonempty_str("docName")
+            {
+                return Some(Self::Standards);
+            }
+            let is_ja = m
+                .values
+                .get("lang")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("ja"));
+            let is_external = m
+                .values
+                .get("audience")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("external"));
+            if is_ja
+                && is_external
+                && (body.contains(":::requirement")
+                    || body.contains("```egov-law")
+                    || body.contains("```form-spec")
+                    || body.contains("```dcat")
+                    || body.contains("```dpia")
+                    || body.contains("```ocds")
+                    || body.contains("```amendment"))
+            {
+                return Some(Self::GovAccessible);
+            }
+        }
+        None
+    }
+}
+
+impl fmt::Display for LintProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// Configuration for [`lint`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LintOptions {
+    /// Preset domain lint profile (`gov-accessible`, `agent-skill`, or `madr`).
+    pub profile: Option<LintProfile>,
+    /// Override severity (or `"off"`) for specific rule IDs.
+    pub rules: BTreeMap<String, RuleLevel>,
+    /// Include existing renderer diagnostics (`render-diagnostic` rule).
+    pub include_render_diagnostics: bool,
+    /// Render enabled fences while collecting render diagnostics.
+    pub check_fences: bool,
+    /// Additional regex patterns checked by `potential-secret` in external editions.
+    pub custom_secret_patterns: Vec<String>,
+}
+
+impl Default for LintOptions {
+    fn default() -> Self {
+        Self {
+            profile: None,
+            rules: BTreeMap::new(),
+            include_render_diagnostics: true,
+            check_fences: true,
+            custom_secret_patterns: Vec::new(),
+        }
+    }
+}
+
+/// A single issue discovered while linting a Markdown document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LintIssue {
+    pub rule: String,
+    pub severity: LintSeverity,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+/// Counts of reported issues by severity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LintSummary {
+    pub errors: usize,
+    pub warnings: usize,
+    pub infos: usize,
+}
+
+/// Full lint report for a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LintReport {
+    pub issues: Vec<LintIssue>,
+    pub summary: LintSummary,
+}
+
+impl LintReport {
+    /// Returns `true` if any error-level issue was reported.
+    pub fn has_errors(&self) -> bool {
+        self.summary.errors > 0
+    }
+
+    /// Returns `true` if any warning-level issue was reported.
+    pub fn has_warnings(&self) -> bool {
+        self.summary.warnings > 0
+    }
+}
+
+/// Lint a Markdown document without altering `render()` behavior.
+///
+/// # Examples
+///
+/// ```rust
+/// use sorane_mark::{LintOptions, RenderOptions, lint};
+///
+/// let report = lint("# Top\n\n### Skipped\n", &RenderOptions::default(), &LintOptions::default())
+///     .expect("valid input");
+/// assert!(report.has_warnings());
+/// assert_eq!(report.issues[0].rule, "heading-level-skip");
+/// ```
+pub fn lint(
+    source: &str,
+    render_options: &RenderOptions,
+    lint_options: &LintOptions,
+) -> Result<LintReport, LintError> {
+    let custom_patterns = compile_custom_patterns(&lint_options.custom_secret_patterns)?;
+    let ctx = analyze_internal(source, render_options)?;
+    lint_with_context(
+        source,
+        render_options,
+        lint_options,
+        &ctx,
+        &custom_patterns,
+        true,
+    )
+}
+
+pub(crate) fn lint_with_context(
+    source: &str,
+    render_options: &RenderOptions,
+    lint_options: &LintOptions,
+    ctx: &AnalysisContext<'_>,
+    custom_patterns: &[Regex],
+    run_single_file_policy_and_includes: bool,
+) -> Result<LintReport, LintError> {
+    let mut issues = Vec::new();
+
+    if let Some(meta) = &ctx.analysis.metadata
+        && let Err(message) = crate::typesetting::Settings::from_metadata(meta)
+        && let Some(level) =
+            effective_severity(lint_options, "invalid-typesetting", LintSeverity::Error)
+    {
+        let start = source.find("typesetting").unwrap_or(0);
+        push_span_issue(
+            &mut issues,
+            "invalid-typesetting",
+            level,
+            &ctx.line_index.span_of(start, start + "typesetting".len()),
+            message,
+        );
+    }
+    check_heading_level_skip(ctx, lint_options, &mut issues);
+    check_duplicate_heading(ctx, lint_options, &mut issues);
+    check_broken_fragment_link(ctx, lint_options, &mut issues);
+    check_unused_footnote(ctx, lint_options, &mut issues);
+    check_render_diagnostics(source, render_options, lint_options, ctx, &mut issues)?;
+    check_missing_image_alt(ctx, lint_options, &mut issues);
+    check_missing_diagram_alt(ctx, lint_options, &mut issues);
+    check_empty_link_text(ctx, lint_options, &mut issues);
+    check_generic_link_text(ctx, lint_options, &mut issues);
+    check_empty_table_header(ctx, lint_options, &mut issues);
+    check_draft_marker(ctx, lint_options, &mut issues);
+    check_potential_secret(ctx, lint_options, custom_patterns, &mut issues);
+    check_gov_accessible_rules(source, ctx, lint_options, &mut issues);
+    check_agent_skill_rules(source, ctx, lint_options, &mut issues);
+    check_madr_rules(source, ctx, lint_options, &mut issues);
+    check_standards_rules(source, render_options, lint_options, &mut issues);
+    check_ui_spec_crossref(source, render_options, ctx, lint_options, &mut issues);
+    check_normative_ambiguity(ctx, lint_options, &mut issues);
+    check_unresolved_variables(ctx, lint_options, &mut issues);
+    check_unresolved_clause_refs(ctx, lint_options, &mut issues);
+    if run_single_file_policy_and_includes {
+        check_policy_catalog(ctx, lint_options, &mut issues);
+        check_unresolved_includes(ctx, lint_options, &mut issues);
+    }
+
+    issues.sort_by(|a, b| {
+        a.start
+            .cmp(&b.start)
+            .then_with(|| a.end.cmp(&b.end))
+            .then_with(|| a.rule.cmp(&b.rule))
+            .then_with(|| a.message.cmp(&b.message))
+    });
+
+    let mut summary = LintSummary::default();
+    for issue in &issues {
+        match issue.severity {
+            LintSeverity::Error => summary.errors += 1,
+            LintSeverity::Warning => summary.warnings += 1,
+            LintSeverity::Info => summary.infos += 1,
+        }
+    }
+
+    Ok(LintReport { issues, summary })
+}
+
+pub(crate) fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError> {
+    patterns
+        .iter()
+        .map(|pattern| {
+            RegexBuilder::new(pattern)
+                .size_limit(CUSTOM_REGEX_SIZE_LIMIT)
+                .build()
+                .map_err(|error| LintError::InvalidPattern {
+                    pattern: pattern.clone(),
+                    message: error.to_string(),
+                })
+        })
+        .collect()
+}
+
+fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<LintSeverity> {
+    let profile = profile?;
+    match profile {
+        LintProfile::GovAccessible => match rule {
+            "missing-image-alt"
+            | "missing-diagram-alt"
+            | "empty-link-text"
+            | "generic-link-text"
+            | "empty-table-header"
+            | "heading-level-skip"
+            | "broken-fragment-link"
+            | "missing-h1" => Some(LintSeverity::Error),
+            "multiple-h1"
+            | "missing-document-lang"
+            | "bare-url-link"
+            | "unlabeled-code-block"
+            | "normative-ambiguity"
+            | "redundant-image-alt"
+            | "non-descriptive-heading" => Some(LintSeverity::Warning),
+            _ => None,
+        },
+        LintProfile::AgentSkill => match rule {
+            "potential-secret"
+            | "skill-missing-front-matter"
+            | "skill-missing-name"
+            | "skill-missing-description" => Some(LintSeverity::Error),
+            "draft-marker" | "skill-excessive-length" | "skill-missing-heading" => {
+                Some(LintSeverity::Warning)
+            }
+            _ => None,
+        },
+        LintProfile::Madr => match rule {
+            "madr-missing-h1"
+            | "madr-missing-status"
+            | "madr-missing-context"
+            | "madr-missing-decision" => Some(LintSeverity::Error),
+            "madr-invalid-status" | "madr-missing-consequences" => Some(LintSeverity::Warning),
+            _ => None,
+        },
+        LintProfile::Standards => match rule {
+            "abnf-undefined-rule"
+            | "cddl-undefined-rule"
+            | "iso10241-missing-definition"
+            | "iso10241-circular-term" => Some(LintSeverity::Error),
+            "rfc2119-boilerplate"
+            | "iso-directives-verb"
+            | "ui-spec-crossref"
+            | "normative-ambiguity" => Some(LintSeverity::Warning),
+            _ => None,
+        },
+    }
+}
+
+pub(crate) fn effective_severity(
+    options: &LintOptions,
+    rule: &str,
+    default: LintSeverity,
+) -> Option<LintSeverity> {
+    match options.rules.get(rule) {
+        Some(RuleLevel::Off) => None,
+        Some(RuleLevel::Info) => Some(LintSeverity::Info),
+        Some(RuleLevel::Warning) => Some(LintSeverity::Warning),
+        Some(RuleLevel::Error) => Some(LintSeverity::Error),
+        None => Some(profile_rule_severity(options.profile, rule).unwrap_or(default)),
+    }
+}
+
+fn effective_optional_severity(options: &LintOptions, rule: &str) -> Option<LintSeverity> {
+    match options.rules.get(rule) {
+        Some(RuleLevel::Off) => None,
+        Some(RuleLevel::Info) => Some(LintSeverity::Info),
+        Some(RuleLevel::Warning) => Some(LintSeverity::Warning),
+        Some(RuleLevel::Error) => Some(LintSeverity::Error),
+        None => profile_rule_severity(options.profile, rule),
+    }
+}
+
+pub(crate) fn push_span_issue(
+    issues: &mut Vec<LintIssue>,
+    rule: &str,
+    severity: LintSeverity,
+    span: &crate::analysis::analyze::TextSpan,
+    message: String,
+) {
+    issues.push(LintIssue {
+        rule: rule.to_owned(),
+        severity,
+        start: span.start,
+        end: span.end,
+        line: span.line,
+        column: span.column,
+        message,
+    });
+}

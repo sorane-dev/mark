@@ -9,10 +9,10 @@ use serde_json::Value;
 
 use crate::{
     Metadata, MetadataError, RenderOptions,
-    analyze::{AnalysisContext, analyze_internal},
+    analysis::analyze::{AnalysisContext, analyze_internal},
     chunk::expand_fence_text,
+    export::output::{normalize_blank_lines, prepend_front_matter},
     myst::normalize_for_ai,
-    output::{normalize_blank_lines, prepend_front_matter},
     util::{FenceState, MarkdownFenceScanner},
 };
 

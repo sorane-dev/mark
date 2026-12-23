@@ -249,7 +249,7 @@ pub(super) fn attach_entry_ids(section: &mut Section, kind: &str) {
         .map(|entry| {
             let id = entry.name.trim();
             (!id.is_empty() && id != "(unknown)")
-                .then(|| crate::spec_extract::entity_anchor_id(kind, id))
+                .then(|| crate::analysis::spec_extract::entity_anchor_id(kind, id))
         })
         .collect();
 }
@@ -273,79 +273,608 @@ pub(super) fn is_unpinned_image(image: &str) -> bool {
     }
 }
 
+type RenderFn = fn(&str, &str, &str, Option<&crate::Theme>) -> Rendered;
+type RenderSvgFn = fn(&str, &str, Option<&crate::Theme>) -> Result<Option<String>, String>;
+type SummarizeFn = fn(&str) -> Option<String>;
+type ExtractFn = fn(&str, &str) -> crate::analysis::spec_extract::SpecBlockExtraction;
+
+#[derive(Clone, Copy)]
+enum ExtractMode {
+    Custom(ExtractFn),
+    ValidatedJsonOrYaml,
+    ValidatedSourceOnly,
+    AsyncApiPreview,
+}
+
+struct SpecHandler {
+    canonical: &'static str,
+    aliases: &'static [&'static str],
+    render: RenderFn,
+    render_svg: Option<RenderSvgFn>,
+    summarize: Option<SummarizeFn>,
+    extract: ExtractMode,
+    /// If set, this handler only claims the fence when the guard returns `true`;
+    /// otherwise `render` / `extract_spec_block` fall back to `catalog`.
+    guard: Option<fn(&str, &str) -> bool>,
+}
+
+impl SpecHandler {
+    fn matches(&self, lang: &str) -> bool {
+        self.canonical == lang || self.aliases.contains(&lang)
+    }
+
+    fn is_active(&self, source: &str, attrs: &str) -> bool {
+        self.guard.is_none_or(|g| g(source, attrs))
+    }
+}
+
+fn is_preview_attr(_source: &str, attrs: &str) -> bool {
+    attrs.split_whitespace().next() == Some("preview")
+}
+
+fn is_event_incident_guard(source: &str, attrs: &str) -> bool {
+    crate::analysis::incident::is_event_incident(source, attrs)
+}
+
+const SPEC_HANDLERS: &[SpecHandler] = &[
+    SpecHandler {
+        canonical: "openapi",
+        aliases: &[],
+        render: |s, _, a, _| openapi::openapi(s, a),
+        render_svg: None,
+        summarize: Some(openapi::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| openapi::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "json-schema",
+        aliases: &[],
+        render: |s, _, a, _| openapi::json_schema(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::Custom(|s, _| openapi::extract_json_schema(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "gherkin",
+        aliases: &[],
+        render: |s, _, a, _| gherkin::gherkin(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::Custom(|s, _| gherkin::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "decision-table",
+        aliases: &[],
+        render: |s, _, a, _| decision::decision_table(s, a),
+        render_svg: None,
+        summarize: Some(decision::summarize_decision_table_plain_text),
+        extract: ExtractMode::Custom(|s, _| decision::extract_decision_table(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dmn",
+        aliases: &[],
+        render: |s, _, a, _| decision::dmn(s, a),
+        render_svg: None,
+        summarize: Some(decision::summarize_dmn_plain_text),
+        extract: ExtractMode::Custom(decision::extract_dmn),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "traceability",
+        aliases: &[],
+        render: |s, _, a, _| traceability::traceability(s, a),
+        render_svg: None,
+        summarize: Some(traceability::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| traceability::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "sql-ddl",
+        aliases: &[],
+        render: |s, _, a, _| traceability::sql_ddl(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "asyncapi",
+        aliases: &[],
+        render: |s, _, a, _| asyncapi::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::AsyncApiPreview,
+        guard: Some(is_preview_attr),
+    },
+    SpecHandler {
+        canonical: "cyclonedx",
+        aliases: &[],
+        render: |s, _, a, _| cyclonedx::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "table-schema",
+        aliases: &[],
+        render: |s, _, a, _| table_schema::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "sarif",
+        aliases: &[],
+        render: |s, _, a, _| sarif::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "stix",
+        aliases: &[],
+        render: |s, _, a, _| stix::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::Custom(stix::extract),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "incident",
+        aliases: &["postmortem"],
+        render: incident::render,
+        render_svg: Some(incident::render_svg_only),
+        summarize: None,
+        extract: ExtractMode::Custom(incident::extract),
+        guard: Some(is_event_incident_guard),
+    },
+    SpecHandler {
+        canonical: "spdx",
+        aliases: &[],
+        render: |s, _, a, _| spdx::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "vex",
+        aliases: &[],
+        render: |s, _, a, _| vex::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "oscal",
+        aliases: &[],
+        render: |s, _, a, _| oscal::render(s, a),
+        render_svg: None,
+        summarize: Some(oscal::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| oscal::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "csaf",
+        aliases: &["csaf-vex"],
+        render: |s, _, a, _| csaf::render(s, a),
+        render_svg: None,
+        summarize: Some(csaf::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| csaf::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "slsa",
+        aliases: &["in-toto", "intoto"],
+        render: |s, _, a, _| slsa::render(s, a),
+        render_svg: None,
+        summarize: Some(slsa::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| slsa::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "akoma-ntoso",
+        aliases: &["akn"],
+        render: |s, lang, a, _| akoma_ntoso::render(s, lang, a),
+        render_svg: None,
+        summarize: Some(akoma_ntoso::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| akoma_ntoso::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "csvw",
+        aliases: &[],
+        render: |s, _, a, _| csvw::render(s, a),
+        render_svg: None,
+        summarize: Some(csvw::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| csvw::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "json-ld",
+        aliases: &["jsonld"],
+        render: |s, _, a, _| json_ld::render(s, a),
+        render_svg: None,
+        summarize: Some(json_ld::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| json_ld::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "arazzo",
+        aliases: &[],
+        render: arazzo::render,
+        render_svg: Some(arazzo::render_svg_only),
+        summarize: Some(arazzo::summarize_plain_text),
+        extract: ExtractMode::Custom(arazzo::extract),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "openslo",
+        aliases: &[],
+        render: |s, _, a, _| openslo::render(s, a),
+        render_svg: None,
+        summarize: Some(openslo::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| openslo::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "cloudevents",
+        aliases: &["cloudevent"],
+        render: |s, _, a, _| cloudevents::render(s, a),
+        render_svg: None,
+        summarize: Some(cloudevents::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| cloudevents::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "a2a-card",
+        aliases: &["agent-card"],
+        render: |s, _, a, _| a2a_card::render(s, a),
+        render_svg: None,
+        summarize: Some(a2a_card::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| a2a_card::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "mcp-tools",
+        aliases: &["mcp"],
+        render: |s, _, a, _| mcp_tools::render(s, a),
+        render_svg: None,
+        summarize: Some(mcp_tools::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| mcp_tools::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "aibom",
+        aliases: &["ml-bom"],
+        render: |s, _, a, _| aibom::render(s, a),
+        render_svg: None,
+        summarize: Some(aibom::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| aibom::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "har",
+        aliases: &[],
+        render: |s, _, a, _| har::render(s, a, false),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "http-exchange",
+        aliases: &[],
+        render: |s, _, a, _| har::render(s, a, true),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "jwt",
+        aliases: &[],
+        render: |s, _, a, _| jwt::render_jwt(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "jwks",
+        aliases: &[],
+        render: |s, _, a, _| jwt::render_jwks(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "cron",
+        aliases: &["crontab"],
+        render: |s, _, a, _| cron::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dotenv",
+        aliases: &["env"],
+        render: |s, _, a, _| config::render_dotenv(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "ini",
+        aliases: &[],
+        render: |s, _, a, _| config::render_ini(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "properties",
+        aliases: &[],
+        render: |s, _, a, _| config::render_properties(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "prometheus",
+        aliases: &["openmetrics"],
+        render: |s, _, a, _| metrics::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "json-patch",
+        aliases: &[],
+        render: |s, _, a, _| json_patch::render_json_patch(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "json-merge-patch",
+        aliases: &[],
+        render: |s, _, a, _| json_patch::render_merge_patch(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "github-actions",
+        aliases: &[],
+        render: |s, _, a, _| devops::render_github_actions(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "docker-compose",
+        aliases: &[],
+        render: |s, _, a, _| devops::render_docker_compose(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "graphql",
+        aliases: &[],
+        render: |s, _, a, _| graphql::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "rss",
+        aliases: &["atom"],
+        render: |s, lang, a, _| feed::render(s, lang, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "amendment",
+        aliases: &["law-diff"],
+        render: |s, _, a, _| amendment::render(s, a),
+        render_svg: None,
+        summarize: Some(amendment::summarize_plain_text),
+        extract: ExtractMode::Custom(amendment::extract),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "egov-law",
+        aliases: &["law-provision"],
+        render: |s, lang, a, _| law::render(s, lang, a),
+        render_svg: None,
+        summarize: Some(law::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| law::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "tfplan",
+        aliases: &["terraform-plan"],
+        render: |s, _, a, _| tfplan::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "k8s",
+        aliases: &["kubernetes"],
+        render: |s, _, a, _| k8s::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedJsonOrYaml,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "csp",
+        aliases: &[],
+        render: |s, _, a, _| csp::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dns",
+        aliases: &["zonefile"],
+        render: |s, _, a, _| dns::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dockerfile",
+        aliases: &["containerfile"],
+        render: |s, lang, a, _| dockerfile::render(s, lang, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "systemd",
+        aliases: &["systemd-unit"],
+        render: |s, _, a, _| systemd::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "nginx",
+        aliases: &[],
+        render: |s, _, a, _| nginx::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "robots",
+        aliases: &["robots-txt"],
+        render: |s, _, a, _| robots::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "sitemap",
+        aliases: &[],
+        render: |s, _, a, _| sitemap::render(s, a),
+        render_svg: None,
+        summarize: None,
+        extract: ExtractMode::ValidatedSourceOnly,
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "rego",
+        aliases: &["opa"],
+        render: |s, _, a, _| policy_code::render_rego(s, a),
+        render_svg: None,
+        summarize: Some(policy_code::summarize_rego_plain_text),
+        extract: ExtractMode::Custom(|s, _| policy_code::extract_rego(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "cedar",
+        aliases: &[],
+        render: |s, _, a, _| policy_code::render_cedar(s, a),
+        render_svg: None,
+        summarize: Some(policy_code::summarize_cedar_plain_text),
+        extract: ExtractMode::Custom(|s, _| policy_code::extract_cedar(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "form-spec",
+        aliases: &["application-form"],
+        render: |s, _, a, _| gov_blocks::render_form_spec(s, a),
+        render_svg: None,
+        summarize: Some(gov_blocks::summarize_form_spec_plain_text),
+        extract: ExtractMode::Custom(|s, _| gov_blocks::extract_form_spec(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dcat",
+        aliases: &["dcat-ap"],
+        render: |s, _, a, _| gov_blocks::render_dcat(s, a),
+        render_svg: None,
+        summarize: Some(gov_blocks::summarize_dcat_plain_text),
+        extract: ExtractMode::Custom(|s, _| gov_blocks::extract_dcat(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "dpia",
+        aliases: &["pia"],
+        render: |s, _, a, _| gov_blocks::render_dpia(s, a),
+        render_svg: None,
+        summarize: Some(gov_blocks::summarize_dpia_plain_text),
+        extract: ExtractMode::Custom(|s, _| gov_blocks::extract_dpia(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "ocds",
+        aliases: &["open-contracting"],
+        render: |s, _, a, _| gov_blocks::render_ocds(s, a),
+        render_svg: None,
+        summarize: Some(gov_blocks::summarize_ocds_plain_text),
+        extract: ExtractMode::Custom(|s, _| gov_blocks::extract_ocds(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "bilingual",
+        aliases: &["parallel-text"],
+        render: |s, _, a, _| bilingual::render(s, a),
+        render_svg: None,
+        summarize: Some(bilingual::summarize_plain_text),
+        extract: ExtractMode::Custom(|s, _| bilingual::extract(s)),
+        guard: None,
+    },
+];
+
+fn find_handler(lang: &str) -> Option<&'static SpecHandler> {
+    SPEC_HANDLERS.iter().find(|h| h.matches(lang))
+}
+
 pub(crate) fn render(
     language: &str,
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Rendered {
-    match language {
-        "openapi" => openapi::openapi(source, attrs),
-        "json-schema" => openapi::json_schema(source, attrs),
-        "gherkin" => gherkin::gherkin(source, attrs),
-        "decision-table" => decision::decision_table(source, attrs),
-        "dmn" => decision::dmn(source, attrs),
-        "traceability" => traceability::traceability(source, attrs),
-        "sql-ddl" => traceability::sql_ddl(source, attrs),
-        "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
-            asyncapi::render(source, attrs)
-        }
-        "cyclonedx" => cyclonedx::render(source, attrs),
-        "table-schema" => table_schema::render(source, attrs),
-        "sarif" => sarif::render(source, attrs),
-        "stix" => stix::render(source, attrs),
-        "incident" | "postmortem" if crate::incident::is_event_incident(source, attrs) => {
-            incident::render(source, language, attrs, theme)
-        }
-        "spdx" => spdx::render(source, attrs),
-        "vex" => vex::render(source, attrs),
-        "oscal" => oscal::render(source, attrs),
-        "csaf" | "csaf-vex" => csaf::render(source, attrs),
-        "slsa" | "in-toto" | "intoto" => slsa::render(source, attrs),
-        "akoma-ntoso" | "akn" => akoma_ntoso::render(source, language, attrs),
-        "csvw" => csvw::render(source, attrs),
-        "json-ld" | "jsonld" => json_ld::render(source, attrs),
-        "arazzo" => arazzo::render(source, language, attrs, theme),
-        "openslo" => openslo::render(source, attrs),
-        "cloudevents" | "cloudevent" => cloudevents::render(source, attrs),
-        "a2a-card" | "agent-card" => a2a_card::render(source, attrs),
-        "mcp-tools" | "mcp" => mcp_tools::render(source, attrs),
-        "aibom" | "ml-bom" => aibom::render(source, attrs),
-        "har" => har::render(source, attrs, false),
-        "http-exchange" => har::render(source, attrs, true),
-        "jwt" => jwt::render_jwt(source, attrs),
-        "jwks" => jwt::render_jwks(source, attrs),
-        "cron" | "crontab" => cron::render(source, attrs),
-        "dotenv" | "env" => config::render_dotenv(source, attrs),
-        "ini" => config::render_ini(source, attrs),
-        "properties" => config::render_properties(source, attrs),
-        "prometheus" | "openmetrics" => metrics::render(source, attrs),
-        "json-patch" => json_patch::render_json_patch(source, attrs),
-        "json-merge-patch" => json_patch::render_merge_patch(source, attrs),
-        "github-actions" => devops::render_github_actions(source, attrs),
-        "docker-compose" => devops::render_docker_compose(source, attrs),
-        "graphql" => graphql::render(source, attrs),
-        "rss" | "atom" => feed::render(source, language, attrs),
-        "amendment" | "law-diff" => amendment::render(source, attrs),
-        "egov-law" | "law-provision" => law::render(source, language, attrs),
-        "tfplan" | "terraform-plan" => tfplan::render(source, attrs),
-        "k8s" | "kubernetes" => k8s::render(source, attrs),
-        "csp" => csp::render(source, attrs),
-        "dns" | "zonefile" => dns::render(source, attrs),
-        "dockerfile" | "containerfile" => dockerfile::render(source, language, attrs),
-        "systemd" | "systemd-unit" => systemd::render(source, attrs),
-        "nginx" => nginx::render(source, attrs),
-        "robots" | "robots-txt" => robots::render(source, attrs),
-        "sitemap" => sitemap::render(source, attrs),
-        "rego" | "opa" => policy_code::render_rego(source, attrs),
-        "cedar" => policy_code::render_cedar(source, attrs),
-        "form-spec" | "application-form" => gov_blocks::render_form_spec(source, attrs),
-        "dcat" | "dcat-ap" => gov_blocks::render_dcat(source, attrs),
-        "dpia" | "pia" => gov_blocks::render_dpia(source, attrs),
-        "ocds" | "open-contracting" => gov_blocks::render_ocds(source, attrs),
-        "bilingual" | "parallel-text" => bilingual::render(source, attrs),
-        _ => catalog::catalog(source, language, attrs),
+    if let Some(handler) = find_handler(language)
+        && handler.is_active(source, attrs)
+    {
+        return (handler.render)(source, language, attrs, theme);
     }
+    catalog::catalog(source, language, attrs)
 }
 
 pub(crate) fn render_svg_only(
@@ -354,50 +883,24 @@ pub(crate) fn render_svg_only(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Result<Option<String>, String> {
-    match language {
-        "arazzo" => arazzo::render_svg_only(source, attrs, theme),
-        "incident" | "postmortem" => incident::render_svg_only(source, attrs, theme),
-        _ => Ok(None),
+    match find_handler(language).and_then(|h| h.render_svg) {
+        Some(render_svg) => render_svg(source, attrs, theme),
+        None => Ok(None),
     }
 }
 
 pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
-    match lang {
-        "oscal" => oscal::summarize_plain_text(source),
-        "csaf" | "csaf-vex" => csaf::summarize_plain_text(source),
-        "slsa" | "in-toto" | "intoto" => slsa::summarize_plain_text(source),
-        "akoma-ntoso" | "akn" => akoma_ntoso::summarize_plain_text(source),
-        "egov-law" | "law-provision" => law::summarize_plain_text(source),
-        "amendment" | "law-diff" => amendment::summarize_plain_text(source),
-        "decision-table" => decision::summarize_decision_table_plain_text(source),
-        "dmn" => decision::summarize_dmn_plain_text(source),
-        "traceability" => traceability::summarize_plain_text(source),
-        "openapi" => openapi::summarize_plain_text(source),
-        "csvw" => csvw::summarize_plain_text(source),
-        "json-ld" | "jsonld" => json_ld::summarize_plain_text(source),
-        "arazzo" => arazzo::summarize_plain_text(source),
-        "openslo" => openslo::summarize_plain_text(source),
-        "cloudevents" | "cloudevent" => cloudevents::summarize_plain_text(source),
-        "a2a-card" | "agent-card" => a2a_card::summarize_plain_text(source),
-        "mcp-tools" | "mcp" => mcp_tools::summarize_plain_text(source),
-        "aibom" | "ml-bom" => aibom::summarize_plain_text(source),
-        "rego" | "opa" => policy_code::summarize_rego_plain_text(source),
-        "cedar" => policy_code::summarize_cedar_plain_text(source),
-        "form-spec" | "application-form" => gov_blocks::summarize_form_spec_plain_text(source),
-        "dcat" | "dcat-ap" => gov_blocks::summarize_dcat_plain_text(source),
-        "dpia" | "pia" => gov_blocks::summarize_dpia_plain_text(source),
-        "ocds" | "open-contracting" => gov_blocks::summarize_ocds_plain_text(source),
-        "bilingual" | "parallel-text" => bilingual::summarize_plain_text(source),
-        _ => None,
-    }
+    find_handler(lang)
+        .and_then(|h| h.summarize)
+        .and_then(|summarize| summarize(source))
 }
 
 pub(super) fn findings_to_extract(
     findings: &[AuditFinding],
-) -> Vec<crate::spec_extract::ExtractedFinding> {
+) -> Vec<crate::analysis::spec_extract::ExtractedFinding> {
     findings
         .iter()
-        .map(|f| crate::spec_extract::ExtractedFinding {
+        .map(|f| crate::analysis::spec_extract::ExtractedFinding {
             severity: f.severity.label().to_ascii_lowercase(),
             title: f.title.clone(),
             subject: f.subject.clone(),
@@ -456,42 +959,18 @@ pub(crate) fn extract_spec_block(
     canonical: &str,
     attrs: &str,
     source: &str,
-) -> crate::spec_extract::SpecBlockExtraction {
-    match canonical {
-        "egov-law" | "law-provision" => law::extract(source),
-        "akoma-ntoso" => akoma_ntoso::extract(source),
-        "amendment" => amendment::extract(source, attrs),
-        "decision-table" => decision::extract_decision_table(source),
-        "dmn" => decision::extract_dmn(source, attrs),
-        "traceability" => traceability::extract(source),
-        "openapi" => openapi::extract(source),
-        "json-schema" => openapi::extract_json_schema(source),
-        "gherkin" => gherkin::extract(source),
-        "oscal" => oscal::extract(source),
-        "csaf" => csaf::extract(source),
-        "slsa" => slsa::extract(source),
-        "csvw" => csvw::extract(source),
-        "json-ld" => json_ld::extract(source),
-        "arazzo" => arazzo::extract(source, attrs),
-        "incident" | "postmortem" if crate::incident::is_event_incident(source, attrs) => {
-            incident::extract(source, attrs)
-        }
-        "stix" => stix::extract(source, attrs),
-        "openslo" => openslo::extract(source),
-        "cloudevents" => cloudevents::extract(source),
-        "a2a-card" => a2a_card::extract(source),
-        "mcp-tools" => mcp_tools::extract(source),
-        "aibom" => aibom::extract(source),
-        "rego" | "opa" => policy_code::extract_rego(source),
-        "cedar" => policy_code::extract_cedar(source),
-        "form-spec" | "application-form" => gov_blocks::extract_form_spec(source),
-        "dcat" | "dcat-ap" => gov_blocks::extract_dcat(source),
-        "dpia" | "pia" => gov_blocks::extract_dpia(source),
-        "ocds" | "open-contracting" => gov_blocks::extract_ocds(source),
-        "bilingual" | "parallel-text" => bilingual::extract(source),
-        "asyncapi" if attrs.split_whitespace().next() == Some("preview") => {
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
+    let Some(handler) = find_handler(canonical) else {
+        return catalog::extract(source, canonical);
+    };
+    if !handler.is_active(source, attrs) {
+        return catalog::extract(source, canonical);
+    }
+    match handler.extract {
+        ExtractMode::Custom(extract) => extract(source, attrs),
+        ExtractMode::AsyncApiPreview => {
             if let Err(err) = asyncapi::render(source, attrs) {
-                return crate::spec_extract::SpecBlockExtraction::from_error(err);
+                return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err);
             }
             match value_with_lang(source) {
                 Ok((val, _)) => {
@@ -500,16 +979,19 @@ pub(crate) fn extract_spec_block(
                         .and_then(|i| i.get("title"))
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    crate::spec_extract::SpecBlockExtraction::ok(title, Vec::new(), Vec::new(), val)
+                    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+                        title,
+                        Vec::new(),
+                        Vec::new(),
+                        val,
+                    )
                 }
-                Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+                Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
             }
         }
-        "cyclonedx" | "table-schema" | "sarif" | "spdx" | "vex" | "har" | "http-exchange"
-        | "json-patch" | "json-merge-patch" | "github-actions" | "docker-compose" | "tfplan"
-        | "k8s" => {
-            if let Err(err) = render(canonical, source, attrs, None) {
-                return crate::spec_extract::SpecBlockExtraction::from_error(err);
+        ExtractMode::ValidatedJsonOrYaml => {
+            if let Err(err) = (handler.render)(source, canonical, attrs, None) {
+                return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err);
             }
             match value_with_lang(source) {
                 Ok((val, _)) => {
@@ -521,9 +1003,14 @@ pub(crate) fn extract_spec_block(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
-                    crate::spec_extract::SpecBlockExtraction::ok(title, Vec::new(), Vec::new(), val)
+                    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+                        title,
+                        Vec::new(),
+                        Vec::new(),
+                        val,
+                    )
                 }
-                Err(_) => crate::spec_extract::SpecBlockExtraction::ok(
+                Err(_) => crate::analysis::spec_extract::SpecBlockExtraction::ok(
                     None,
                     Vec::new(),
                     Vec::new(),
@@ -531,18 +1018,17 @@ pub(crate) fn extract_spec_block(
                 ),
             }
         }
-        "sql-ddl" | "jwt" | "jwks" | "cron" | "dotenv" | "ini" | "properties" | "prometheus"
-        | "openmetrics" | "graphql" | "rss" | "atom" | "csp" | "dns" | "dockerfile" | "systemd"
-        | "nginx" | "robots" | "sitemap" => match render(canonical, source, attrs, None) {
-            Ok(_) => crate::spec_extract::SpecBlockExtraction::ok(
-                None,
-                Vec::new(),
-                Vec::new(),
-                serde_json::json!({ "source": source, "valid": true }),
-            ),
-            Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
-        },
-        _ => catalog::extract(source, canonical),
+        ExtractMode::ValidatedSourceOnly => {
+            match (handler.render)(source, canonical, attrs, None) {
+                Ok(_) => crate::analysis::spec_extract::SpecBlockExtraction::ok(
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    serde_json::json!({ "source": source, "valid": true }),
+                ),
+                Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
+            }
+        }
     }
 }
 
@@ -1200,4 +1686,38 @@ pub(super) fn parse_yaml_or_json_docs(
     let docs = crate::metadata::parse_yaml_documents::<Value>(source, max_docs)
         .map_err(|error| error.to_string())?;
     Ok((docs, "yaml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_handlers_have_unique_names_and_are_registered() {
+        let mut seen = HashSet::new();
+        for handler in SPEC_HANDLERS {
+            assert!(
+                seen.insert(handler.canonical),
+                "duplicate canonical in SPEC_HANDLERS: {}",
+                handler.canonical
+            );
+            assert!(
+                crate::fence::is_registered_fence(handler.canonical, "")
+                    || crate::fence::is_registered_fence(handler.canonical, "preview"),
+                "SPEC_HANDLERS canonical not registered in fence registry: {}",
+                handler.canonical
+            );
+            for &alias in handler.aliases {
+                assert!(
+                    seen.insert(alias),
+                    "duplicate alias in SPEC_HANDLERS: {alias}"
+                );
+                assert!(
+                    crate::fence::is_registered_fence(alias, "")
+                        || crate::fence::is_registered_fence(alias, "preview"),
+                    "SPEC_HANDLERS alias not registered in fence registry: {alias}"
+                );
+            }
+        }
+    }
 }

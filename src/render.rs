@@ -423,7 +423,8 @@ impl<'a> Renderer<'a, '_, '_> {
                                 let id = &raw[1..];
                                 if let Some(policy_id) = id.strip_prefix("policy:") {
                                     if let Some(title) = self.policy_titles.get(policy_id) {
-                                        let anchor = crate::policy::policy_anchor_id(policy_id);
+                                        let anchor =
+                                            crate::analysis::policy::policy_anchor_id(policy_id);
                                         let label = if title.is_empty() {
                                             escape(policy_id)
                                         } else {
@@ -556,7 +557,7 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Html(_) if let Some(marker) = self.normalized.layout_marker(range.start) => {
                     match &marker.kind {
-                        crate::myst::LayoutMarkerKind::Html(markup) => {
+                        crate::myst::LayoutMarkerKind::Html { html: markup, .. } => {
                             self.pending_dt = false;
                             let trimmed_markup = markup.trim_start();
                             if trimmed_markup.starts_with('<') && !trimmed_markup.starts_with("</")
@@ -704,13 +705,14 @@ impl<'a> Renderer<'a, '_, '_> {
                                     {
                                         let attrs = crate::fence::fence_info(info)
                                             .map_or("", |(_, attrs)| attrs);
-                                        rendered = crate::policy::render_policy_refs_html(
-                                            &content,
-                                            attrs,
-                                            &self.policy_titles,
-                                        )
-                                        .ok()
-                                        .or(Some(markup));
+                                        rendered =
+                                            crate::analysis::policy::render_policy_refs_html(
+                                                &content,
+                                                attrs,
+                                                &self.policy_titles,
+                                            )
+                                            .ok()
+                                            .or(Some(markup));
                                     } else {
                                         rendered = Some(markup);
                                     }
