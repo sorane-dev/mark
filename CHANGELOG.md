@@ -2,6 +2,12 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.8.1] - 2026-12-24
+
+- **Fixed & Added (`sorane-gov-xml` `v0.8.1`):**
+  - `sandbox`: Strip `target` attributes on rewritten internal package links (`data-sorane-package-href`) and inject `white-space: pre-wrap; white-space: break-spaces;` when `<pre>` CSS rules or inline styles request wrapping (`word-wrap: break-word`, `overflow-wrap: break-word|anywhere`, or `line-break: anywhere`) without specifying `white-space`.
+  - Standalone offline viewer (`viewer.html`): Enable same-origin click routing for ZIP internal package links and safe external `http(s)://` links (`target="_blank" rel="noopener noreferrer"`) inside `#preview-frame` without granting `allow-scripts`, and add `印刷 / PDF` (for XML/ZIP via `contentWindow.print()`) / `PDFを保存` (for PDF direct download) to the right of `署名・詳細`.
+
 ## [sorane-gov-xml 0.8.0] - 2026-12-23
 
 - **Added & Changed (`sorane-gov-xml` `v0.8.0` — Wave A: Existing-Format Depth & Block Parity):**
