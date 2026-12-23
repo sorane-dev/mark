@@ -2,6 +2,24 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-23
+
+- **Added (`sorane-mark` `v0.11.0` — Phase M1: Public Document IR, Rich Fence Blocks & Unified Capabilities):**
+  - Public whole-document IR (`src/document_ir.rs`): `parse_document`, `parse_document_with_extensions`, `DocumentIr`, `DocumentBlock`, `DocumentInline`, `ByteRange` exposing resolved headings (including `auto_references_heading`), standalone display math (`MathBlock`), merged-cell tables, callouts/containers, cross-references, citations, footnotes, CriticMarkup substitution pairs, and original UTF-8 byte ranges.
+  - Enriched `FenceBlock` / `FenceInline` IR: `FenceTableCell` (`align`, `width_hint`, `role`, `tone`, `plain()`), `FenceInline` (`Underline`, `Superscript`, `Subscript`, `Ruby`, `Math`, `Anchor`), `FenceBlock::Chart(Box<ChartSpec>)`, `parse_chart_spec`, `parse_svg_dimensions`, and fixed `collect_raw_text` text-duplication bug.
+  - Unified fence capability contract: `FenceDocumentMode` (`SourceCode` / `StructuredBlocks` / `Visual`), `FenceCapabilities` (`Clone`, `Cow<'static, str>`, `preferred_document_mode`, `supports_layout_attr`, `supports_table_attr`, `is_extension`, `FenceCapabilities::extension()`), `FenceRenderer::capabilities()` / `render_blocks()`, and `RenderExtensions::fence_capabilities()` / `render_fence_blocks()`.
+- **Added & Changed (`sorane-mark` `v0.11.0` — Phase M2: Marp Slides, Security Blocks, SDO Linter & `xml2rfc v3`):**
+  - Marp-compatible `SlideDeckIr` (`src/slides.rs`): `parse_slide_deck`, `parse_slide_deck_with_extensions`, `SlideDeckIr`, `SlideIr`, `SlideDirectives` (sticky vs `_`-prefixed local directives), `SlideBackgroundImage` (`![bg ...]`), speaker notes (`<!-- ... -->` and `:::notes`), `SlideLayoutKind`, and structured `SlideVisualBlock` (`cards`, `columns`, `steps`, `kpi`, `roadmap`, `timeline`, `compare`, `sheet`) with exact `ByteRange` spans.
+  - Security authoring (`src/security.rs`): `calculate_cvss` (v3.0 / v3.1 / v4.0 base score & severity), `defang_ioc` (idempotent URL/IPv4/domain/email defanging wired into `:::ioc`), `parse_iso_timestamp_sort_key` (automatic chronological sorting in `:::timeline`), `collect_document_findings` (automatic `:::finding-summary` aggregation), and automatic CVSS enrichment in `finding` / `vuln` spec cards.
+  - Unified `incident` / `postmortem` card + `events:` rendering, `tag=` filtering on `openapi` and `asyncapi` (both operations and channels), pure CSS `[data-spec-id]` overlay on `browser html annotate=true`, `check_ui_spec_cross_references`, SDO normative linter (`lint_standards`: RFC 2119/8174, ISO/IEC Directives Part 2, ISO 10241-1 `terms`, ABNF/CDDL undefined rules) + `LintProfile::Standards` + `ui-spec-crossref` rule, and RFC 7991 `export_xml2rfc_v3` (`<rfc version="3">`).
+- **Added (`sorane-gov-xml` `v0.7.0` — Part B Geospatial, DEM, PLATEAU, LandXML & Typed Business IRs):**
+  - Shared vector IR (`geo_ir.rs`): `GeoCoord`, `GeoBounds`, `GeoGeometry`, `GeoFeature`, `GeoDataset` (`to_svg`, `to_gov_document`), plus two-pass cross-file `merge_fgd_gml_files`, `<OrientableCurve orientation="-">` reversal, `<Ring>`/`<curveMember>` stitching, `parse_fgd_gml`, and `parse_fgd_zip`.
+  - Streaming GSI DEM multi-tile merger (`formats/gsi_dem.rs`): `MAX_DEM_TILES = 128`, `DemGrid`, `DemMergeOptions`, `DemTileMeta`, `parse_dem_tile`, `merge_dem_tiles`, `merge_dem_zip`, and hypsometric SVG output.
+  - PLATEAU / CityGML typed building IR (`formats/plateau_citygml.rs`): `PlateauFloodRisk`, `PlateauBuilding`, `PlateauCityModel`, `parse_plateau_citygml`, and isometric pseudo-3D `render_isometric_svg`.
+  - J-LandXML geometric IR (`formats/landxml.rs`): `LandXmlModel`, clothoid `<Spiral>` Euler sampling (also wired into `inspect_parsed` SVG preview), `<StaEquation>` `resolve_station()`, `<CrossSects>` 3D projection, and TIN 3D mesh extraction.
+  - Typed business IRs & multilingual clinical support: `EtaxTypedDocument` / `parse_etax_typed` (e-Tax/eLTAX filings and NTA deduction certificates), `JpPintInvoice` / `parse_jp_pint_invoice` / `build_jp_pint_invoice_xml` round-trip writer, `EdinetFinancialPackage` / `parse_edinet_package_files` / `parse_edinet_zip` (`manifest_PublicDoc.xml` merge + presentation/label linkbase statement rows), and `Locale::{Ja, En}` + FHIR JSON + HL7 v2.x + XML/JSON signature inspection (`inspect_with_locale`, `inspect_fhir_with_options`).
+  - `GovXmlFenceRenderer` now implements `FenceRenderer::capabilities()` and `render_blocks()` (including `with_require_preview`, `layout=diagram`, and `table=true` SVG + table output).
+
 ## [sorane-gov-xml 0.6.1] - 2026-12-23
 
 - **Added & Fixed (`sorane-gov-xml` `v0.6.1` — `soraneDocs` Integration Part A):**
