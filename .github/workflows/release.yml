@@ -9,6 +9,11 @@ on:
         description: Existing tag to publish from main, e.g. v0.11.0 or gov-xml-v0.8.0 (leave blank for a build check)
         type: string
         required: false
+      npm_only:
+        description: Skip binary builds and GitHub Release upload; only build Wasm and publish npm packages for release_tag
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -87,6 +92,7 @@ jobs:
   build-binaries:
     name: Build ${{ matrix.target }}
     needs: verify
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.npm_only) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -292,7 +298,8 @@ jobs:
     needs: [verify, build-binaries, build-wasm]
     if: >-
       needs.verify.outputs.tag != '' &&
-      github.repository == 'sorane-dev/mark'
+      github.repository == 'sorane-dev/mark' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.npm_only)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -328,6 +335,11 @@ jobs:
     name: Publish @sorane/mark, @sorane/typeset, and @sorane/gov-xml to npm
     needs: [release, build-wasm, verify]
     if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.build-wasm.result == 'success' &&
+      (needs.release.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && inputs.npm_only && needs.release.result == 'skipped')) &&
       needs.verify.outputs.tag != '' &&
       github.repository == 'sorane-dev/mark' &&
       vars.ENABLE_NPM_PUBLISH == 'true'
@@ -347,7 +359,7 @@ jobs:
           path: dist
       - name: Publish @sorane/mark, @sorane/typeset, and @sorane/gov-xml with provenance
         run: |
-          for pkg in dist/*.tgz; do
+          for pkg in "$PWD"/dist/*.tgz; do
             pkg_name=$(tar -xOf "$pkg" package/package.json | jq -r '.name')
             pkg_version=$(tar -xOf "$pkg" package/package.json | jq -r '.version')
             if npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
