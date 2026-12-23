@@ -2,6 +2,10 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.3] - 2026-12-23
+
+- **Added (公文書ビューア and `sorane-gov-xml` v0.5.0):** Local previews and signature reports for XML, XTX, e-Gov ZIP downloads, and PDF in a single offline `viewer.html`. The viewer can check e-Gov cover XML signatures and detached attachment digests in nested downloads, includes GPKI and LGPKI public trust anchors, and shows signer certificate attributes. Download the HTML from GitHub Releases or the `@sorane/gov-xml` npm package.
+
 ## [0.10.2] - 2026-12-22
 
 - **Added (`sorane-gov-xml` `v0.4.0` — Offline XMLDSig Signature Verification, #101):** Added the `signature-verification` feature, `verify_xml_signatures`, CLI `sorane-gov-xml verify <file.xml>`, and `@sorane/gov-xml` Wasm `verifyXmlSignaturesJson` supporting RSA-SHA256, C14N 1.0/1.1, Exclusive C14N, and enveloped-signature transforms while reporting signer trust separately (`not_evaluated`).
