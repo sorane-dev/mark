@@ -639,7 +639,7 @@ fn gate5_dogfood_diagrams_v05_and_soranedocs_security_blocks() {
     );
     assert_fragment_tree_invariants("03-soranedocs-compat", &compat_tree);
     let compat_text = extract_pdf_text_pages(&compat_pdf).join("\n");
-    for needle in ["example.invalid", "Phase 0", "監査所見サマリ"] {
+    for needle in ["example[.]invalid", "Phase 0", "監査所見サマリ"] {
         assert!(
             compat_text.contains(needle),
             "expected security block text {needle:?} in extracted compat PDF"
