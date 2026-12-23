@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Non-destructive safe auto-fix for lint issues reported by [`crate::analysis::lint()`].
+//! Non-destructive safe auto-fix for lint issues reported by [`crate::lint()`].
 
 use std::collections::HashSet;
 

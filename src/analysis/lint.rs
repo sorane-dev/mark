@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Configurable, read-only document linter built on top of [`crate::analysis::analyze()`].
+//! Configurable, read-only document linter built on top of [`crate::analyze()`].
 
 mod profiles;
 mod rules;

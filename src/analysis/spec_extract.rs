@@ -3,7 +3,7 @@
 //! Typed structured specification extraction (`sorane-mark/specs/v1`).
 //!
 //! Reuses the same edition selection, variable expansion, include resolution,
-//! and parser models as [`crate::analysis::analyze()`] and [`crate::render()`] without
+//! and parser models as [`crate::analyze()`] and [`crate::render()`] without
 //! maintaining duplicate parsers.
 
 use std::collections::BTreeMap;
