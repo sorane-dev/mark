@@ -2,6 +2,22 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.8.0] - 2026-12-23
+
+- **Added & Changed (`sorane-gov-xml` `v0.8.0` — Wave A: Existing-Format Depth & Block Parity):**
+  - `jma`: Extract `<Body>` details for earthquakes (`<Earthquake>` origin/arrival time, hypocenter, coordinates, magnitude), seismic intensity (`<Intensity>` max intensity and `各地の震度` table), tsunami (`<Tsunami>` forecast/observation table), volcano (`<VolcanoInfo>` table), and typhoon/weather (`<TyphoonNamePart>` / `<CenterPart>` / `<WindPart>`).
+  - `myna`: Extract HL7 CDA referral recipient (`<informationRecipient>`), encounter period (`<encompassingEncounter>`), and `<structuredBody>/<section>` narrative summaries (`診療記載セクション (CDA Section)` table) for referral letters and discharge summaries.
+  - `etax` / `deduction_cert`: Expand form labels for corporate tax schedules, consumption tax appendix forms, qualified invoice registration/cancellation (`KSH010`/`KSH020`), eLTAX (`R0102AA020`, `R0504AA020`, `R0531AA010`), and recent `TEG*` forms (`TEG110`, `TEG409`, `TEG823`, `TEG841`, `TEG914`).
+  - `mark_adapter`: Emit `doc.package_entries` as `FenceBlock::Table` (`同梱ファイル一覧`) in `gov_document_to_blocks` for parity with `to_markdown()` / `to_html()`.
+- **Added (`sorane-gov-xml` `v0.8.0` — Wave B: New Pure-Rust XML Format Handlers):**
+  - Added 7 `DocKind` variants: `SecurityAdvisoryXml`, `AcademicPublicationXml`, `WebFeedXml`, `BimIfcXml`, `DataCatalogXml`, `AuthPolicyXml`, and `OfficeXml`.
+  - `formats/security_xml.rs`: CycloneDX XML, SPDX RDF/XML, JVN iPedia RDF/XML, and OVAL / XCCDF / SCAP XML (`cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml`).
+  - `formats/publishing_xml.rs`: JATS/BITS, EPUB OPF/NCX, TEI P5 (`jats-xml`, `epub-opf`, `tei-xml`), and unified RSS 2.0 / Atom 1.0 / RSS 1.0 RDF feeds (`rss-xml`, `atom-xml`) with explicit precedence guards preserving JMA Atom feeds and security RDF/XML.
+  - `formats/enterprise_xml.rs`: buildingSMART IFCXML (`ifc-xml`, `ifcxml`), DCAT RDF/XML (`dcat-xml`), SAML 2.0 metadata / XACML policy (`saml-xml`, `xacml-xml`), and OOXML / ODF XML (`ooxml-xml`, `odf-xml`).
+  - Registered in `FormatRegistry::builtin()` (priorities `310..=370`) and `SUPPORTED_FENCE_LANGUAGES` using non-colliding `-xml` tags (never shadowing `sorane-mark` built-ins such as `cyclonedx`, `dcat`, `gpx`, or `egov-law`).
+- **Added (`sorane-gov-xml` `v0.8.0` — Wave C: `infer_xml_view` Starter Generator):**
+  - `formats/xml_view.rs`: Re-exported `infer_xml_view` and `infer_xml_view_with_options` to derive a validated v2 `XmlViewDefinition` (root/namespace matchers, `jp-era-date`/`compact-date`/`jpy`/`comma-int` format inference, and repeating sibling `table` entries) from a sample XML document.
+
 ## [sorane-gov-xml 0.7.1] - 2026-12-23
 
 - **Fixed (`sorane-gov-xml` `v0.7.1`):**
