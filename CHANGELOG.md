@@ -2,6 +2,12 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.7.1] - 2026-12-23
+
+- **Fixed (`sorane-gov-xml` `v0.7.1`):**
+  - `jma`: Extract `<Head><InfoType>` (`情報形態`) and `<Head><InfoKind>` (`情報種別`) into `GovDocument::metadata`.
+  - `mark_adapter`: Emit `doc.fields` as `FenceBlock::Table` (`caption: Some("XML 項目")`, headers `["項目パス", "値"]`, capped at 200 rows with a trailing truncation note paragraph) inside `gov_document_to_blocks` so `FenceBlockDocument` matches `to_markdown()` / `to_html()` (e.g. e-Tax `<IT><ZEIMUSHO>`).
+
 ## [0.11.0] - 2026-12-23
 
 - **Added (`sorane-mark` `v0.11.0` — Phase M1: Public Document IR, Rich Fence Blocks & Unified Capabilities):**
