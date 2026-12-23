@@ -80,7 +80,8 @@ jobs:
             os: ubuntu-24.04-arm
             ext: tar.gz
           - target: aarch64-apple-darwin
-            os: macos-15
+            # Cross-compile pure-Rust binaries on Intel macOS to avoid macos-15 arm64 runner capacity timeouts.
+            os: macos-15-intel
             ext: tar.gz
           - target: x86_64-apple-darwin
             os: macos-15-intel
