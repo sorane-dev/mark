@@ -29,6 +29,7 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(archive) = ZipArchive::open(data) {
         let _ = archive.expand_nested_zips(1);
     }
+    let _ = sorane_gov_xml::inspect_zip(data);
 
     let Ok(text) = std::str::from_utf8(data) else {
         return;
