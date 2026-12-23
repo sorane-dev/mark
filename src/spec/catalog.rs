@@ -15,7 +15,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
     let title_attr = nonempty_attr(attrs, "title");
     let (mut data, source_lang) = value_with_lang(source)?;
     if matches!(language, "finding" | "vuln") {
-        crate::security::enrich_finding_value(&mut data);
+        crate::analysis::security::enrich_finding_value(&mut data);
     }
     // A top-level list is one table. Keep the original source for disclosure
     // and pass the rows through the same column discovery and cell limits.
@@ -57,7 +57,7 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
             .map(catalog_cell)
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
-            .map(|id| crate::spec_extract::entity_anchor_id(kind, &id))
+            .map(|id| crate::analysis::spec_extract::entity_anchor_id(kind, &id))
     });
     let mut summaries = Vec::new();
     let mut tables = String::new();
@@ -110,7 +110,9 @@ pub(super) fn catalog(source: &str, language: &str, attrs: &str) -> Rendered {
                                         .map(|s| s.trim().to_owned())
                                         .filter(|s| !s.is_empty())
                                 })
-                                .map(|id| crate::spec_extract::entity_anchor_id(kind, &id))
+                                .map(|id| {
+                                    crate::analysis::spec_extract::entity_anchor_id(kind, &id)
+                                })
                             })
                         })
                         .collect()
@@ -344,17 +346,22 @@ fn catalog_entity_kind(language: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(
+    source: &str,
+    language: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     if catalog_title(language).is_none() {
-        return crate::spec_extract::SpecBlockExtraction::from_error(format!(
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(format!(
             "unsupported catalog specification language: {language}"
         ));
     }
     if let Err(err) = catalog(source, language, "") {
-        return crate::spec_extract::SpecBlockExtraction::from_error(err);
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err);
     }
     let Ok((data, _)) = value_with_lang(source) else {
-        return crate::spec_extract::SpecBlockExtraction::from_error("invalid specification");
+        return crate::analysis::spec_extract::SpecBlockExtraction::from_error(
+            "invalid specification",
+        );
     };
     let title = data
         .get("title")
@@ -417,9 +424,9 @@ pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::Spec
                         }
                     }
                 }
-                entities.push(crate::spec_extract::ExtractedEntity {
+                entities.push(crate::analysis::spec_extract::ExtractedEntity {
                     kind: kind.into(),
-                    anchor: Some(crate::spec_extract::entity_anchor_id(kind, &id)),
+                    anchor: Some(crate::analysis::spec_extract::entity_anchor_id(kind, &id)),
                     id,
                     label,
                     references,
@@ -453,5 +460,5 @@ pub(super) fn extract(source: &str, language: &str) -> crate::spec_extract::Spec
         }
     }
 
-    crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
 }

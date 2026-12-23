@@ -11,8 +11,7 @@
 
 #[cfg(feature = "references")]
 mod academic;
-mod ai_export;
-mod analyze;
+mod analysis;
 #[cfg(feature = "diagrams")]
 mod ascii;
 mod assets;
@@ -34,46 +33,33 @@ mod crossrefs;
 mod disclosure;
 mod document_ir;
 mod dual_theme;
+mod export;
 mod ext;
 mod fence;
 mod fence_blocks;
 #[cfg(any(feature = "grammars", feature = "plantuml"))]
 mod grammar;
 mod highlight;
-mod incident;
 mod inline;
 mod ir;
-mod json_ld_embed;
 pub mod legislation;
-mod lint;
-mod lint_fix;
-mod lint_workspace;
 mod local_links;
 #[cfg(feature = "maps")]
 mod map;
 mod metadata;
 mod myst;
 mod notes;
-mod output;
 mod patch;
-mod policy;
 mod preview;
 mod publication;
-mod publication_export;
 #[cfg(feature = "rdf")]
 mod rdf;
 mod references;
 mod render;
 mod schema;
-mod security;
 mod sheet;
-mod slides;
 #[cfg(feature = "specifications")]
 mod spec;
-mod spec_diff;
-mod spec_extract;
-mod spec_graph;
-mod standards;
 #[cfg(feature = "diagrams")]
 mod structurizr;
 mod table_spans;
@@ -84,7 +70,6 @@ mod theme;
 mod trace;
 mod transcript;
 pub mod typesetting;
-mod typst_export;
 #[cfg(all(feature = "typst-preview", not(target_arch = "wasm32")))]
 mod typst_preview;
 mod util;
@@ -96,15 +81,51 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 
-pub use ai_export::{
-    AiMarkdownDocument, AiMarkdownOptions, LlmsEntry, LlmsOptions, estimate_tokens,
-    export_ai_markdown, generate_llms_full_txt, generate_llms_full_txt_from_exported,
-    generate_llms_txt, llms_entry_from_source,
-};
-pub use analyze::{
+pub use analysis::analyze::{
     AnalyzedFence, AnalyzedFootnote, AnalyzedHeading, AnalyzedImage, AnalyzedLabel, AnalyzedLink,
     AnalyzedTable, AnalyzedTableHeaderCell, DocumentAnalysis, DocumentSourceMap, LabelKind,
     LinkKind, SourceBlock, SourceBlockKind, TextSpan, analyze, source_map,
+};
+pub use analysis::lint::{
+    LintError, LintIssue, LintOptions, LintProfile, LintReport, LintSeverity, LintSummary,
+    RuleLevel, lint, sarif_log,
+};
+pub use analysis::lint_fix::{AppliedFix, FixReport, fix_lint};
+#[cfg(feature = "lsp")]
+#[doc(hidden)]
+pub use analysis::lint_fix::{
+    diagram_alt_edit, duplicate_heading_id_insert_offset, find_inline_link_fragment_range,
+    heading_level_skip_edit, image_alt_edit,
+};
+pub use analysis::lint_workspace::{
+    WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
+};
+pub use analysis::policy::{
+    PolicyItem, extract_policies_from_fences, format_policies_plain_text, parse_policy_fence,
+    parse_policy_refs_fence,
+};
+pub use analysis::security::{
+    CvssScore, CvssSeverity, CvssVersion, FindingSummaryRow, calculate_cvss,
+    collect_document_findings, defang_ioc, parse_iso_timestamp_sort_key,
+};
+pub use analysis::spec_diff::{
+    ChangeKind, DiffSeverity, SPEC_DIFF_SCHEMA_VERSION, SpecBlockDiff, SpecDiffReport,
+    SpecDiffSummary, SpecEntityDiff, diff_specs, diff_specs_to_markdown,
+};
+#[cfg(feature = "lsp")]
+#[doc(hidden)]
+pub use analysis::spec_extract::{
+    ENTITY_REF_PREFIXES as LSP_ENTITY_REF_PREFIXES, entity_prefix_for_kind as lsp_entity_prefix,
+    scan_document_entities as lsp_scan_document_entities,
+    scan_source_entities as lsp_scan_source_entities,
+};
+pub use analysis::spec_extract::{
+    ExtractedEntity, ExtractedFinding, ExtractedSpec, ExtractedSpecsDocument,
+    ExtractedSpecsSummary, SPECS_SCHEMA_VERSION, extract_specs,
+};
+pub use analysis::spec_graph::{
+    ImpactReport, RequirementCoverage, SPEC_GRAPH_SCHEMA_VERSION, SpecCoverage, SpecEdge,
+    SpecGraph, SpecNode, build_spec_graph, spec_graph_to_mermaid, spec_graph_to_svg,
 };
 pub use assets::{
     AssetError, AssetResolver, LoadedAssets, is_safe_relative_asset_path, resolve_document_assets,
@@ -120,6 +141,24 @@ pub use document_ir::{
     DocumentDefinitionItem, DocumentFootnote, DocumentHeadingSummary, DocumentInline, DocumentIr,
     DocumentListItem, DocumentTableCell, DocumentTableRow, parse_document,
     parse_document_with_extensions,
+};
+pub use export::ai::{
+    AiMarkdownDocument, AiMarkdownOptions, LlmsEntry, LlmsOptions, estimate_tokens,
+    export_ai_markdown, generate_llms_full_txt, generate_llms_full_txt_from_exported,
+    generate_llms_txt, llms_entry_from_source,
+};
+pub use export::output::{
+    ResolveOptions, StandaloneOptions, WritingMode, build_paged_media_css, render_standalone,
+    resolve_markdown, standalone_html_from_document,
+};
+pub use export::slides::{
+    SlideBackgroundImage, SlideCardItem, SlideDeckIr, SlideDirectives, SlideIr, SlideKpiItem,
+    SlideLayoutKind, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
+    parse_slide_deck_with_extensions,
+};
+pub use export::standards::{
+    StandardsLintIssue, StandardsLintReport, UiSpecCrossCheck, check_ui_spec_cross_references,
+    export_xml2rfc_v3, lint_standards,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use ext::DiskFenceCache;
@@ -138,64 +177,10 @@ pub use fence_blocks::{
     FenceTableAlign, FenceTableCell, parse_svg_dimensions, render_fence_blocks,
     render_fence_blocks_with_theme,
 };
-pub use lint::{
-    LintError, LintIssue, LintOptions, LintProfile, LintReport, LintSeverity, LintSummary,
-    RuleLevel, lint, sarif_log,
-};
-pub use lint_fix::{AppliedFix, FixReport, fix_lint};
-#[cfg(feature = "lsp")]
-#[doc(hidden)]
-pub use lint_fix::{
-    diagram_alt_edit, duplicate_heading_id_insert_offset, find_inline_link_fragment_range,
-    heading_level_skip_edit, image_alt_edit,
-};
-pub use lint_workspace::{
-    WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,
-};
-pub use output::{
-    ResolveOptions, StandaloneOptions, WritingMode, build_paged_media_css, render_standalone,
-    resolve_markdown, standalone_html_from_document,
-};
-pub use policy::{
-    PolicyItem, extract_policies_from_fences, format_policies_plain_text, parse_policy_fence,
-    parse_policy_refs_fence,
-};
 pub use schema::{SchemaTarget, json_schema};
-pub use security::{
-    CvssScore, CvssSeverity, CvssVersion, FindingSummaryRow, calculate_cvss,
-    collect_document_findings, defang_ioc, parse_iso_timestamp_sort_key,
-};
 pub use sheet::{
     SheetBanner, SheetCol, SheetCompare, SheetCompareSide, SheetImage, SheetPanel, SheetRow,
     SheetSpec, format_sheet_plain_text, parse_sheet_fence,
-};
-pub use slides::{
-    SlideBackgroundImage, SlideCardItem, SlideDeckIr, SlideDirectives, SlideIr, SlideKpiItem,
-    SlideLayoutKind, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
-    parse_slide_deck_with_extensions,
-};
-pub use spec_diff::{
-    ChangeKind, DiffSeverity, SPEC_DIFF_SCHEMA_VERSION, SpecBlockDiff, SpecDiffReport,
-    SpecDiffSummary, SpecEntityDiff, diff_specs, diff_specs_to_markdown,
-};
-#[cfg(feature = "lsp")]
-#[doc(hidden)]
-pub use spec_extract::{
-    ENTITY_REF_PREFIXES as LSP_ENTITY_REF_PREFIXES, entity_prefix_for_kind as lsp_entity_prefix,
-    scan_document_entities as lsp_scan_document_entities,
-    scan_source_entities as lsp_scan_source_entities,
-};
-pub use spec_extract::{
-    ExtractedEntity, ExtractedFinding, ExtractedSpec, ExtractedSpecsDocument,
-    ExtractedSpecsSummary, SPECS_SCHEMA_VERSION, extract_specs,
-};
-pub use spec_graph::{
-    ImpactReport, RequirementCoverage, SPEC_GRAPH_SCHEMA_VERSION, SpecCoverage, SpecEdge,
-    SpecGraph, SpecNode, build_spec_graph, spec_graph_to_mermaid, spec_graph_to_svg,
-};
-pub use standards::{
-    StandardsLintIssue, StandardsLintReport, UiSpecCrossCheck, check_ui_spec_cross_references,
-    export_xml2rfc_v3, lint_standards,
 };
 pub use visuals::{
     AnnotatedImageSpec, EraMilestone, EraPhase, EraTimelineSpec, ImageCallout,
@@ -205,15 +190,16 @@ pub use visuals::{
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
 pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
+pub use export::publication::{
+    PublicationConfig, PublicationEntry, build_shared_publication_css, generate_toc_html,
+    generate_vivliostyle_config, generate_webpub_manifest,
+};
+pub use export::typst::{TypstExportOptions, export_typst};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};
 pub use preview::{PreviewError, PreviewFormat, StructuredPreview, preview};
 pub use publication::{
     Audience, CriticChange, CriticChangeKind, CriticMarkup, EditionContainerMode, ManualProfile,
     SelectedBody, SourceSpan, extract_critic_markup, select_body,
-};
-pub use publication_export::{
-    PublicationConfig, PublicationEntry, build_shared_publication_css, generate_toc_html,
-    generate_vivliostyle_config, generate_webpub_manifest,
 };
 #[cfg(feature = "specifications")]
 pub use spec::decision::{
@@ -230,7 +216,6 @@ pub use spec::traceability::{
     ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability,
 };
 pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
-pub use typst_export::{TypstExportOptions, export_typst};
 
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]

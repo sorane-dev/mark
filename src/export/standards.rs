@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use crate::{
     DocumentBlock, DocumentInline, LintSeverity, MetadataError, RenderOptions, TextSpan,
-    analyze::LineIndex, inline::escape, metadata::parse_json_or_yaml_value, parse_document,
+    analysis::analyze::LineIndex, inline::escape, metadata::parse_json_or_yaml_value,
+    parse_document,
 };
 
 /// Cross-reference report comparing `ui-spec`/`screen-spec` declared IDs with

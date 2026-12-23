@@ -163,7 +163,8 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         .iter()
         .map(|node| {
             let id = node.id.trim();
-            (!id.is_empty()).then(|| crate::spec_extract::entity_anchor_id("json-ld-node", id))
+            (!id.is_empty())
+                .then(|| crate::analysis::spec_extract::entity_anchor_id("json-ld-node", id))
         })
         .collect();
     push_section(
@@ -229,22 +230,22 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_json_ld(&root, None, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let entities = parsed
         .nodes
         .iter()
-        .map(|node| crate::spec_extract::ExtractedEntity {
+        .map(|node| crate::analysis::spec_extract::ExtractedEntity {
             kind: "json-ld-node".into(),
             id: node.id.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id(
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
                 "json-ld-node",
                 &node.id,
             )),
@@ -266,7 +267,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
         })).collect::<Vec<_>>(),
         "statements_count": parsed.statements.len(),
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_json_ld(

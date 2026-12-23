@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::inline::escape;
 
 use super::{
-    FIGURE, LayoutMarker, LayoutMarkerKind, MATH,
+    FIGURE, LayoutMarker, LayoutMarkerKind, LayoutStructure, MATH,
     deflist::{DefListProbe, probe_definition_list},
     image_url,
     parse::*,
@@ -21,7 +21,7 @@ pub(super) struct Output {
     pub(super) req_seq: usize,
     pub(super) section_seq: usize,
     pub(super) requirements: Vec<super::ScannedRequirement>,
-    pub(super) findings: Vec<crate::security::FindingSummaryRow>,
+    pub(super) findings: Vec<crate::analysis::security::FindingSummaryRow>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
     pub(super) changed: bool,
@@ -47,6 +47,7 @@ impl Output {
         prefix: &str,
         offset: usize,
         html: String,
+        structure: LayoutStructure,
         plain_label: Option<String>,
     ) {
         self.ensure_marker_newline(prefix, offset);
@@ -54,7 +55,7 @@ impl Output {
         self.layout_markers.insert(
             pos,
             LayoutMarker {
-                kind: LayoutMarkerKind::Html(html),
+                kind: LayoutMarkerKind::Html { html, structure },
                 plain_label,
             },
         );
@@ -86,6 +87,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 "<dl class=\"sorane-dl\">\n".to_owned(),
+                                LayoutStructure::OpenDefList,
                                 None,
                             );
                             for group in groups {
@@ -106,6 +108,7 @@ impl Output {
                                         prefix,
                                         dd_start,
                                         "<dd>\n".to_owned(),
+                                        LayoutStructure::OpenDefEntry,
                                         None,
                                     );
                                     self.lines(&dd_lines, prefix, depth + 1);
@@ -113,6 +116,7 @@ impl Output {
                                         prefix,
                                         dd_end,
                                         "</dd>\n".to_owned(),
+                                        LayoutStructure::CloseDefEntry,
                                         None,
                                     );
                                 }
@@ -121,6 +125,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 "</dl>\n".to_owned(),
+                                LayoutStructure::CloseDefList,
                                 None,
                             );
                             lines = &lines[consumed..];
@@ -156,6 +161,7 @@ impl Output {
                         prefix,
                         line.offset,
                         format!("<hr class=\"{class}\" aria-hidden=\"true\">\n"),
+                        LayoutStructure::LeafHtml,
                         None,
                     );
                 }
@@ -169,6 +175,7 @@ impl Output {
                         prefix,
                         line.offset,
                         "<hr class=\"sorane-columnbreak\" aria-hidden=\"true\">\n".to_owned(),
+                        LayoutStructure::LeafHtml,
                         None,
                     );
                 }
@@ -197,56 +204,74 @@ impl Output {
                                 class_attr
                                     .push_str(&format!(" sorane-section-break-{}", brk.as_str()));
                             }
+                            let mut sec_attrs = BTreeMap::new();
+                            sec_attrs
+                                .insert("sorane-section".to_owned(), format!("sorane-sec-{seq}"));
                             let mut open_html = format!(
                                 "<section class=\"{class_attr}\" data-sorane-section=\"sorane-sec-{seq}\""
                             );
                             if let Some(brk) = attrs.break_kind {
+                                sec_attrs
+                                    .insert("section-break".to_owned(), brk.as_str().to_owned());
                                 open_html
                                     .push_str(&format!(" data-section-break=\"{}\"", brk.as_str()));
                             }
                             if let Some(ref size) = attrs.size {
-                                open_html
-                                    .push_str(&format!(" data-section-size=\"{}\"", escape(size)));
+                                let esc = escape(size);
+                                sec_attrs.insert("section-size".to_owned(), esc.clone());
+                                open_html.push_str(&format!(" data-section-size=\"{esc}\""));
                             }
                             if let Some(orient) = attrs.orientation {
+                                sec_attrs
+                                    .insert("section-orientation".to_owned(), orient.to_owned());
                                 open_html
                                     .push_str(&format!(" data-section-orientation=\"{orient}\""));
                             }
                             if let Some(ref margin) = attrs.margin {
-                                open_html.push_str(&format!(
-                                    " data-section-margin=\"{}\"",
-                                    escape(margin)
-                                ));
+                                let esc = escape(margin);
+                                sec_attrs.insert("section-margin".to_owned(), esc.clone());
+                                open_html.push_str(&format!(" data-section-margin=\"{esc}\""));
                             }
                             if let Some(cols) = attrs.columns {
+                                sec_attrs.insert("section-columns".to_owned(), cols.to_string());
                                 open_html.push_str(&format!(" data-section-columns=\"{cols}\""));
                             }
                             if attrs.column_separator {
+                                sec_attrs.insert(
+                                    "section-column-separator".to_owned(),
+                                    "true".to_owned(),
+                                );
                                 open_html.push_str(" data-section-column-separator=\"true\"");
                             }
                             if let Some(pn) = attrs.page_number {
+                                sec_attrs.insert("section-page-number".to_owned(), pn.to_string());
                                 open_html.push_str(&format!(" data-section-page-number=\"{pn}\""));
                             }
                             if let Some(ref header) = attrs.header {
-                                open_html.push_str(&format!(
-                                    " data-section-header=\"{}\"",
-                                    escape(header)
-                                ));
+                                let esc = escape(header);
+                                sec_attrs.insert("section-header".to_owned(), esc.clone());
+                                open_html.push_str(&format!(" data-section-header=\"{esc}\""));
                             }
                             if let Some(ref footer) = attrs.footer {
-                                open_html.push_str(&format!(
-                                    " data-section-footer=\"{}\"",
-                                    escape(footer)
-                                ));
+                                let esc = escape(footer);
+                                sec_attrs.insert("section-footer".to_owned(), esc.clone());
+                                open_html.push_str(&format!(" data-section-footer=\"{esc}\""));
                             }
                             open_html.push_str(">\n");
-                            self.push_layout_marker(prefix, line.offset, open_html, None);
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                open_html,
+                                LayoutStructure::open_with("section", sec_attrs),
+                                None,
+                            );
                             self.lines(body, prefix, depth + 1);
                             let close_offset = body.last().map_or(line.offset, |l| l.offset);
                             self.push_layout_marker(
                                 prefix,
                                 close_offset,
                                 "</section>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
                                 None,
                             );
                         }
@@ -342,6 +367,7 @@ impl Output {
                                     prefix,
                                     line.offset,
                                     "<div class=\"sorane-tabs\">\n".to_owned(),
+                                    LayoutStructure::open("tabs"),
                                     None,
                                 );
                                 for (idx, (label, _, tab_body)) in
@@ -356,6 +382,7 @@ impl Output {
                                         prefix,
                                         line.offset,
                                         open_html,
+                                        LayoutStructure::open("tab-panel"),
                                         Some(label),
                                     );
                                     self.lines(tab_body, prefix, depth + 1);
@@ -363,10 +390,17 @@ impl Output {
                                         prefix,
                                         last,
                                         "</div>\n".to_owned(),
+                                        LayoutStructure::CloseContainer,
                                         None,
                                     );
                                 }
-                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                self.push_layout_marker(
+                                    prefix,
+                                    last,
+                                    "</div>\n".to_owned(),
+                                    LayoutStructure::CloseContainer,
+                                    None,
+                                );
                                 lines = &rest[block_len..];
                                 continue;
                             }
@@ -385,9 +419,21 @@ impl Output {
                                 Some(argument.to_owned()),
                             )
                         };
-                        self.push_layout_marker(prefix, line.offset, open_html, plain_label);
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open("steps"),
+                            plain_label,
+                        );
                         self.lines(body, prefix, depth + 1);
-                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
                         lines = &rest[block_len..];
                         continue;
                     }
@@ -407,12 +453,21 @@ impl Output {
                                     .map_or_else(String::new, |r| format!(" data-ratio=\"{r}\""));
                                 let align_attr = align
                                     .map_or_else(String::new, |a| format!(" data-align=\"{a}\""));
+                                let mut col_attrs = BTreeMap::new();
+                                col_attrs.insert("columns".to_owned(), count.to_string());
+                                if let Some(r) = ratio {
+                                    col_attrs.insert("ratio".to_owned(), r.to_owned());
+                                }
+                                if let Some(a) = align {
+                                    col_attrs.insert("align".to_owned(), a.to_owned());
+                                }
                                 self.push_layout_marker(
                                     prefix,
                                     line.offset,
                                     format!(
                                         "<div class=\"sorane-columns\" data-columns=\"{count}\"{ratio_attr}{align_attr}>\n"
                                     ),
+                                    LayoutStructure::open_with("columns", col_attrs),
                                     None,
                                 );
                                 for col_body in columns {
@@ -420,6 +475,7 @@ impl Output {
                                         prefix,
                                         line.offset,
                                         "<div class=\"sorane-column\">\n".to_owned(),
+                                        LayoutStructure::open("column"),
                                         None,
                                     );
                                     self.lines(col_body, prefix, depth + 1);
@@ -427,10 +483,17 @@ impl Output {
                                         prefix,
                                         last,
                                         "</div>\n".to_owned(),
+                                        LayoutStructure::CloseContainer,
                                         None,
                                     );
                                 }
-                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                self.push_layout_marker(
+                                    prefix,
+                                    last,
+                                    "</div>\n".to_owned(),
+                                    LayoutStructure::CloseContainer,
+                                    None,
+                                );
                                 lines = &rest[block_len..];
                                 continue;
                             }
@@ -453,10 +516,15 @@ impl Output {
                                 self.changed = true;
                                 let cols_attr = explicit_cols
                                     .map_or_else(String::new, |n| format!(" data-columns=\"{n}\""));
+                                let mut cards_attrs = BTreeMap::new();
+                                if let Some(n) = explicit_cols {
+                                    cards_attrs.insert("columns".to_owned(), n.to_string());
+                                }
                                 self.push_layout_marker(
                                     prefix,
                                     line.offset,
                                     format!("<div class=\"sorane-cards\"{cols_attr}>\n"),
+                                    LayoutStructure::open_with("cards", cards_attrs),
                                     None,
                                 );
                                 for (title, card_body) in parsed_cards {
@@ -475,6 +543,7 @@ impl Output {
                                         prefix,
                                         line.offset,
                                         open_html,
+                                        LayoutStructure::open("card"),
                                         plain_label,
                                     );
                                     self.lines(card_body, prefix, depth + 1);
@@ -482,10 +551,17 @@ impl Output {
                                         prefix,
                                         last,
                                         "</article>\n".to_owned(),
+                                        LayoutStructure::CloseContainer,
                                         None,
                                     );
                                 }
-                                self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                                self.push_layout_marker(
+                                    prefix,
+                                    last,
+                                    "</div>\n".to_owned(),
+                                    LayoutStructure::CloseContainer,
+                                    None,
+                                );
                                 lines = &rest[block_len..];
                                 continue;
                             }
@@ -497,10 +573,17 @@ impl Output {
                             prefix,
                             line.offset,
                             "<div class=\"sorane-lead\">\n".to_owned(),
+                            LayoutStructure::open("lead"),
                             None,
                         );
                         self.lines(body, prefix, depth + 1);
-                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
                         lines = &rest[block_len..];
                         continue;
                     }
@@ -510,10 +593,17 @@ impl Output {
                             prefix,
                             line.offset,
                             "<div class=\"sorane-align sorane-align-center\">\n".to_owned(),
+                            LayoutStructure::open("align"),
                             None,
                         );
                         self.lines(body, prefix, depth + 1);
-                        self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
                         lines = &rest[block_len..];
                         continue;
                     }
@@ -530,10 +620,17 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 format!("<div class=\"sorane-align sorane-align-{align}\">\n"),
+                                LayoutStructure::open("align"),
                                 None,
                             );
                             self.lines(body, prefix, depth + 1);
-                            self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
+                                None,
+                            );
                             lines = &rest[block_len..];
                             continue;
                         }
@@ -648,8 +745,10 @@ impl Output {
                     "requirement" => {
                         let attrs = parse_requirement_attrs(argument, self.req_seq);
                         self.req_seq += 1;
-                        let anchor =
-                            crate::spec_extract::entity_anchor_id("requirement", &attrs.id);
+                        let anchor = crate::analysis::spec_extract::entity_anchor_id(
+                            "requirement",
+                            &attrs.id,
+                        );
                         let level_slug: String = attrs
                             .level
                             .to_ascii_lowercase()
@@ -705,6 +804,15 @@ impl Output {
                             body_src.push_str(b_line.text);
                         }
                         let end_offset = rest[end].offset + rest[end].text.len();
+                        let mut req_attrs = BTreeMap::new();
+                        req_attrs.insert("sorane-req-id".to_owned(), escape(&attrs.id));
+                        req_attrs.insert("sorane-req-level".to_owned(), escape(&attrs.level));
+                        if !attrs.basis.is_empty() {
+                            req_attrs.insert(
+                                "sorane-req-basis".to_owned(),
+                                escape(&attrs.basis.join(", ")),
+                            );
+                        }
                         self.requirements.push(super::ScannedRequirement {
                             id: attrs.id,
                             level: attrs.level,
@@ -717,12 +825,19 @@ impl Output {
                             end: end_offset,
                         });
                         self.changed = true;
-                        self.push_layout_marker(prefix, line.offset, open_html, Some(plain_label));
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open_with("requirement", req_attrs),
+                            Some(plain_label),
+                        );
                         self.lines(body, prefix, depth + 1);
                         self.push_layout_marker(
                             prefix,
                             last,
                             "</div>\n</section>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
                             None,
                         );
                         lines = &rest[block_len..];
@@ -738,12 +853,26 @@ impl Output {
                                 "cover" => " role=\"doc-cover\"",
                                 _ => "",
                             };
+                            let mut page_attrs = BTreeMap::new();
+                            page_attrs.insert("sorane-page".to_owned(), page_name.clone());
                             let open_html = format!(
                                 "<div class=\"sorane-page sorane-page-{page_name}\" data-sorane-page=\"{page_name}\"{role}>\n"
                             );
-                            self.push_layout_marker(prefix, line.offset, open_html, None);
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                open_html,
+                                LayoutStructure::open_with("page", page_attrs),
+                                None,
+                            );
                             self.lines(body, prefix, depth + 1);
-                            self.push_layout_marker(prefix, last, "</div>\n".to_owned(), None);
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
+                                None,
+                            );
                         }
                         lines = &rest[block_len..];
                         continue;
@@ -762,11 +891,18 @@ impl Output {
                             body_trimmed.is_empty() || body_trimmed.eq_ignore_ascii_case("auto");
                         self.changed = true;
                         if is_auto && !self.findings.is_empty() {
-                            let (html, plain) = crate::security::render_finding_summary_table_html(
-                                title,
-                                &self.findings,
+                            let (html, plain) =
+                                crate::analysis::security::render_finding_summary_table_html(
+                                    title,
+                                    &self.findings,
+                                );
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                html,
+                                LayoutStructure::LeafHtml,
+                                Some(plain),
                             );
-                            self.push_layout_marker(prefix, line.offset, html, Some(plain));
                         } else {
                             let has_body = !body_trimmed.is_empty();
                             let open_html = format!(
@@ -777,6 +913,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 open_html,
+                                LayoutStructure::open("finding-summary"),
                                 Some(format!("[Finding Summary] {title}")),
                             );
                             if has_body {
@@ -786,6 +923,7 @@ impl Output {
                                     prefix,
                                     line.offset,
                                     "<p class=\"sorane-finding-summary-empty\">No findings recorded.</p>\n".to_owned(),
+                                    LayoutStructure::LeafHtml,
                                     Some("No findings recorded.".to_owned()),
                                 );
                             }
@@ -793,6 +931,7 @@ impl Output {
                                 prefix,
                                 last,
                                 "</div>\n</section>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
                                 None,
                             );
                         }
@@ -811,7 +950,7 @@ impl Output {
                             );
                             let mut plain_lines = vec![format!("[IoC] {title}")];
                             for (key, value) in rows {
-                                let defanged = crate::security::defang_ioc(value);
+                                let defanged = crate::analysis::security::defang_ioc(value);
                                 html.push_str(&format!(
                                     "<tr><td>{}</td><td><code>{}</code></td></tr>\n",
                                     escape(key),
@@ -824,6 +963,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 html,
+                                LayoutStructure::LeafHtml,
                                 Some(plain_lines.join("\n")),
                             );
                         } else {
@@ -835,6 +975,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 open_html,
+                                LayoutStructure::open("ioc"),
                                 Some(format!("[IoC] {title}")),
                             );
                             self.lines(body, prefix, depth + 1);
@@ -842,6 +983,7 @@ impl Output {
                                 prefix,
                                 last,
                                 "</div>\n</section>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
                                 None,
                             );
                         }
@@ -872,6 +1014,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 html,
+                                LayoutStructure::LeafHtml,
                                 Some(plain_lines.join("\n")),
                             );
                         } else {
@@ -883,6 +1026,7 @@ impl Output {
                                 prefix,
                                 line.offset,
                                 open_html,
+                                LayoutStructure::open("timeline"),
                                 Some(format!("[Timeline] {title}")),
                             );
                             self.lines(body, prefix, depth + 1);
@@ -890,6 +1034,7 @@ impl Output {
                                 prefix,
                                 last,
                                 "</div>\n</section>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
                                 None,
                             );
                         }
@@ -958,7 +1103,7 @@ fn parse_timeline_entries<'a>(body: &'a [Line<'a>]) -> Option<Vec<(&'a str, &'a 
     }
     let keys: Option<Vec<i128>> = entries
         .iter()
-        .map(|(when, _)| crate::security::parse_iso_timestamp_sort_key(when))
+        .map(|(when, _)| crate::analysis::security::parse_iso_timestamp_sort_key(when))
         .collect();
     if let Some(keys) = keys {
         let mut keyed: Vec<(i128, (&str, &str))> = keys.into_iter().zip(entries).collect();

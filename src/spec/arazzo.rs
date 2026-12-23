@@ -368,10 +368,13 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(
+    source: &str,
+    attrs: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_arazzo(
         &root,
@@ -379,7 +382,7 @@ pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlo
         nonempty_attr(attrs, "title").as_deref(),
     ) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let entities = parsed
         .workflows
@@ -391,10 +394,10 @@ pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlo
                     refs.push(step.target.clone());
                 }
             }
-            crate::spec_extract::ExtractedEntity {
+            crate::analysis::spec_extract::ExtractedEntity {
                 kind: "workflow".into(),
                 id: wf.workflow_id.clone(),
-                anchor: Some(crate::spec_extract::entity_anchor_id(
+                anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
                     "workflow",
                     &wf.workflow_id,
                 )),
@@ -442,7 +445,12 @@ pub(super) fn extract(source: &str, attrs: &str) -> crate::spec_extract::SpecBlo
         })).collect::<Vec<_>>(),
         "workflows": workflows_json,
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_arazzo(

@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::{
     Metadata, RenderOptions,
+    analysis::policy::{parse_policy_fence, parse_policy_refs_entries},
     inline::{Span, TextRun},
-    policy::{parse_policy_fence, parse_policy_refs_entries},
     render::document_events,
 };
 

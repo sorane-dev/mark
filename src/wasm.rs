@@ -198,7 +198,7 @@ mod bindings {
         /// Analyze document structure without rendering fence payloads.
         #[wasm_bindgen]
         pub fn analyze_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
-            let analysis = crate::analyze(source, &options(options_json)?)
+            let analysis = crate::analysis::analyze(source, &options(options_json)?)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&analysis).map_err(|error| JsError::new(&error.to_string()))
         }
@@ -216,7 +216,7 @@ mod bindings {
                 }
                 None => crate::LintOptions::default(),
             };
-            let report = crate::lint(source, &options(options_json)?, &lint_options)
+            let report = crate::analysis::lint(source, &options(options_json)?, &lint_options)
                 .map_err(|error| JsError::new(&error.to_string()))?;
             serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
         }
@@ -369,7 +369,7 @@ mod bindings {
                     source: f.source,
                 })
                 .collect();
-            Ok(crate::output::standalone_html_parts(
+            Ok(crate::export::output::standalone_html_parts(
                 &doc.html,
                 metadata.as_ref(),
                 &headings,

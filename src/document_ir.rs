@@ -24,7 +24,7 @@ use crate::{
     inline::{Span, SpannedEvent, TextRun},
     ir::{NormalizedSource, PreparedDocument, PreparedOutcome, PreparedSource, SpecEntityTarget},
     local_links,
-    myst::{self, LayoutMarkerKind},
+    myst::{self, LayoutMarkerKind, LayoutStructure},
     notes::Footnotes,
     publication::Review,
     render::{Callout, callout_title, parse_toc_directive},
@@ -685,9 +685,10 @@ impl BuildCtx<'_, '_, '_, '_> {
                                     *expect_term = true;
                                 }
                             }
-                            LayoutMarkerKind::Html(html) => {
-                                self.handle_layout_html(
+                            LayoutMarkerKind::Html { html, structure } => {
+                                self.handle_layout_marker(
                                     html,
+                                    structure,
                                     marker.plain_label.clone(),
                                     range.start,
                                     range.end,
@@ -1028,54 +1029,77 @@ impl BuildCtx<'_, '_, '_, '_> {
         root_blocks
     }
 
-    fn handle_layout_html(
+    #[allow(clippy::too_many_arguments)]
+    fn handle_layout_marker(
         &self,
         html: &str,
+        structure: &LayoutStructure,
         plain_label: Option<String>,
         start: usize,
         end: usize,
         stack: &mut Vec<OpenLayout>,
         out: &mut Vec<DocumentBlock>,
     ) {
-        let trimmed = html.trim();
-        if trimmed.starts_with("<dl") {
-            stack.push(OpenLayout::DefinitionList {
-                start,
-                items: Vec::new(),
-                expect_term: false,
-            });
-            return;
-        }
-        if trimmed == "</dl>" {
-            if let Some(open) = stack.pop() {
-                let block = finalize_layout(open, self.normalized, end);
-                if let Some(OpenLayout::Container { blocks, .. }) = stack.last_mut() {
-                    blocks.push(block);
-                } else {
-                    out.push(block);
+        match structure {
+            LayoutStructure::OpenDefList => {
+                stack.push(OpenLayout::DefinitionList {
+                    start,
+                    items: Vec::new(),
+                    expect_term: false,
+                });
+            }
+            LayoutStructure::CloseDefList => {
+                if let Some(open) = stack.pop() {
+                    let block = finalize_layout(open, self.normalized, end);
+                    if let Some(OpenLayout::Container { blocks, .. }) = stack.last_mut() {
+                        blocks.push(block);
+                    } else {
+                        out.push(block);
+                    }
                 }
             }
-            return;
-        }
-        if trimmed == "<dd>" {
-            stack.push(OpenLayout::DefinitionEntry {
-                start,
-                blocks: Vec::new(),
-            });
-            return;
-        }
-        if trimmed == "</dd>" {
-            if let Some(OpenLayout::DefinitionEntry { blocks, .. }) = stack.pop()
-                && let Some(OpenLayout::DefinitionList { items, .. }) = stack.last_mut()
-                && let Some(last) = items.last_mut()
-            {
-                last.definitions.push(blocks);
+            LayoutStructure::OpenDefEntry => {
+                stack.push(OpenLayout::DefinitionEntry {
+                    start,
+                    blocks: Vec::new(),
+                });
             }
-            return;
-        }
-        if trimmed.starts_with("</") {
-            if let Some(open) = stack.pop() {
-                let block = finalize_layout(open, self.normalized, end);
+            LayoutStructure::CloseDefEntry => {
+                if let Some(OpenLayout::DefinitionEntry { blocks, .. }) = stack.pop()
+                    && let Some(OpenLayout::DefinitionList { items, .. }) = stack.last_mut()
+                    && let Some(last) = items.last_mut()
+                {
+                    last.definitions.push(blocks);
+                }
+            }
+            LayoutStructure::CloseContainer => {
+                if let Some(open) = stack.pop() {
+                    let block = finalize_layout(open, self.normalized, end);
+                    if let Some(parent) = stack.last_mut() {
+                        match parent {
+                            OpenLayout::Container { blocks, .. }
+                            | OpenLayout::DefinitionEntry { blocks, .. } => blocks.push(block),
+                            OpenLayout::DefinitionList { .. } => out.push(block),
+                        }
+                    } else {
+                        out.push(block);
+                    }
+                }
+            }
+            LayoutStructure::OpenContainer { kind, attrs } => {
+                stack.push(OpenLayout::Container {
+                    kind: (*kind).to_owned(),
+                    title: plain_label,
+                    attrs: attrs.clone(),
+                    start,
+                    blocks: Vec::new(),
+                });
+            }
+            LayoutStructure::LeafHtml => {
+                let block = DocumentBlock::RawHtml {
+                    html: html.to_owned(),
+                    span: to_byte_range(self.normalized, &(start..end)),
+                };
                 if let Some(parent) = stack.last_mut() {
                     match parent {
                         OpenLayout::Container { blocks, .. }
@@ -1086,16 +1110,6 @@ impl BuildCtx<'_, '_, '_, '_> {
                     out.push(block);
                 }
             }
-            return;
-        }
-        if let Some((kind, attrs)) = parse_container_open_tag(trimmed) {
-            stack.push(OpenLayout::Container {
-                kind,
-                title: plain_label,
-                attrs,
-                start,
-                blocks: Vec::new(),
-            });
         }
     }
 
@@ -1538,48 +1552,6 @@ fn finalize_layout(
             span: to_byte_range(normalized, &(start..end)),
         },
     }
-}
-
-fn parse_container_open_tag(html: &str) -> Option<(String, BTreeMap<String, String>)> {
-    let first_line = html.lines().next()?.trim();
-    let inner = first_line.strip_prefix('<')?.strip_suffix('>')?;
-    let mut parts = inner.split_whitespace();
-    let _tag = parts.next()?;
-    let mut kind = "container".to_owned();
-    let mut attrs = BTreeMap::new();
-    let mut rest = inner.split_once(' ').map_or("", |(_, r)| r);
-    while !rest.is_empty() {
-        rest = rest.trim_start();
-        if let Some((k, after_eq)) = rest.split_once('=') {
-            let key = k.trim();
-            let after_eq = after_eq.trim_start();
-            let (val, rem) = if let Some(quoted) = after_eq.strip_prefix('"') {
-                match quoted.split_once('"') {
-                    Some((v, r)) => (v, r),
-                    None => break,
-                }
-            } else {
-                let end = after_eq.find(char::is_whitespace).unwrap_or(after_eq.len());
-                (&after_eq[..end], &after_eq[end..])
-            };
-            if key == "data-sorane-block" {
-                kind = val.to_owned();
-            } else if key == "class" && kind == "container" {
-                if let Some(first_cls) = val.split_whitespace().next() {
-                    kind = first_cls
-                        .strip_prefix("sorane-")
-                        .unwrap_or(first_cls)
-                        .to_owned();
-                }
-            } else if let Some(name) = key.strip_prefix("data-") {
-                attrs.insert(name.to_owned(), val.to_owned());
-            }
-            rest = rem;
-        } else {
-            break;
-        }
-    }
-    Some((kind, attrs))
 }
 
 fn parse_critic_inlines(critic_html: &str, fallback_label: &str) -> Vec<DocumentInline> {

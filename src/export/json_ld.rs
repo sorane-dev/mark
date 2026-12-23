@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Fence, Heading, Metadata,
+    analysis::policy::parse_policy_fence,
     fence::{parse_xml, resolve_spec_fence},
     metadata::parse_json_or_yaml_value,
-    policy::parse_policy_fence,
 };
 
 const MAX_JSON_LD_PARTS: usize = 64;

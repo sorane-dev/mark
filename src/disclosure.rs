@@ -234,6 +234,7 @@ pub(crate) fn source_label_for_lang(lang: &str) -> &'static str {
 }
 
 pub(crate) fn render_source_only(config: &RenderConfig<'_>) -> String {
+    record_captured_blocks(|| source_only_to_blocks(config));
     let mut html = preview_open(config);
     append_source_pre(&mut html, config.source, config.source_lang);
     html.push_str("</figure>\n");
@@ -245,6 +246,7 @@ pub(crate) fn render_tree(
     overview: &[(&str, &str)],
     sections: &[Section],
 ) -> String {
+    record_captured_blocks(|| tree_to_blocks(config, overview, sections));
     render_tree_mode(config, overview, sections, true)
 }
 
@@ -519,6 +521,7 @@ pub(crate) fn render_disclosure_view(
         Layout::Source => render_source_only(config),
         Layout::Tree => render_tree(config, overview, sections),
         Layout::Table => {
+            record_captured_blocks(|| table_to_blocks(config, overview, sections));
             let mut html = String::new();
             let non_empty: Vec<(&str, &str)> = overview
                 .iter()
@@ -544,4 +547,215 @@ pub(crate) fn render_disclosure_view(
             html
         }
     }
+}
+
+thread_local! {
+    static BLOCK_CAPTURE: std::cell::RefCell<Option<Option<Vec<crate::FenceBlock>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct CaptureGuard(Option<Option<Vec<crate::FenceBlock>>>);
+
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        BLOCK_CAPTURE.with(|slot| {
+            *slot.borrow_mut() = self.0.take();
+        });
+    }
+}
+
+/// Run `f` while capturing structured [`crate::FenceBlock`]s emitted directly by `disclosure` views.
+pub(crate) fn with_block_capture<R>(f: impl FnOnce() -> R) -> (R, Option<Vec<crate::FenceBlock>>) {
+    let prev = BLOCK_CAPTURE.with(|slot| slot.borrow_mut().replace(None));
+    let _guard = CaptureGuard(prev);
+    let result = f();
+    let captured = BLOCK_CAPTURE.with(|slot| slot.borrow_mut().take().flatten());
+    (result, captured)
+}
+
+fn record_captured_blocks(build: impl FnOnce() -> Vec<crate::FenceBlock>) {
+    let active = BLOCK_CAPTURE.with(|slot| slot.borrow().is_some());
+    if active {
+        let blocks = build();
+        BLOCK_CAPTURE.with(|slot| {
+            if let Some(entry) = slot.borrow_mut().as_mut() {
+                *entry = Some(blocks);
+            }
+        });
+    }
+}
+
+fn source_only_to_blocks(config: &RenderConfig<'_>) -> Vec<crate::FenceBlock> {
+    let mut blocks = Vec::new();
+    let title = config.title.trim();
+    if !title.is_empty() {
+        blocks.push(crate::FenceBlock::Heading {
+            level: 3,
+            text: title.to_owned(),
+        });
+    }
+    let text = config.source.trim_end_matches(['\r', '\n']);
+    if !text.is_empty() {
+        let language =
+            (!config.source_lang.trim().is_empty()).then(|| config.source_lang.to_owned());
+        blocks.push(crate::FenceBlock::Code {
+            language,
+            text: text.to_owned(),
+        });
+    }
+    blocks
+}
+
+fn dl_pairs_to_table(
+    pairs: impl IntoIterator<Item = (String, String)>,
+) -> Option<crate::FenceBlock> {
+    let rows: Vec<Vec<crate::FenceTableCell>> = pairs
+        .into_iter()
+        .filter(|(_, val)| !val.trim().is_empty())
+        .map(|(label, value)| {
+            vec![
+                crate::FenceTableCell::plain(label, true),
+                crate::FenceTableCell::plain(value, false),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(crate::FenceBlock::Table {
+        caption: None,
+        headers: vec![
+            crate::FenceTableCell::plain("Term", true),
+            crate::FenceTableCell::plain("Value", true),
+        ],
+        rows,
+    })
+}
+
+fn tree_to_blocks(
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+) -> Vec<crate::FenceBlock> {
+    let mut blocks = Vec::new();
+    let title = config.title.trim();
+    if !title.is_empty() {
+        blocks.push(crate::FenceBlock::Heading {
+            level: 3,
+            text: title.to_owned(),
+        });
+    }
+    if let Some(tbl) = dl_pairs_to_table(
+        overview
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+    ) {
+        blocks.push(tbl);
+    }
+    for section in sections {
+        blocks.push(crate::FenceBlock::Heading {
+            level: 4,
+            text: format!("{} ({})", section.title, section.entries.len()),
+        });
+        let field_labels = section.columns.get(1..).unwrap_or_default();
+        for entry in &section.entries {
+            if !entry.name.trim().is_empty() {
+                blocks.push(crate::FenceBlock::Heading {
+                    level: 4,
+                    text: entry.name.clone(),
+                });
+            }
+            let mut pairs = Vec::new();
+            for (label, cell) in field_labels.iter().zip(&entry.cells) {
+                match cell {
+                    Cell::Text(val) => pairs.push((label.clone(), val.clone())),
+                    Cell::Fields { values, .. } => {
+                        for (k, v) in values {
+                            pairs.push((k.clone(), v.clone()));
+                        }
+                    }
+                }
+            }
+            if let Some(tbl) = dl_pairs_to_table(pairs) {
+                blocks.push(tbl);
+            }
+        }
+    }
+    if sections.is_empty() {
+        let msg = "No entries in this view.".to_owned();
+        blocks.push(crate::FenceBlock::Paragraph {
+            inlines: vec![crate::FenceInline::Text { text: msg.clone() }],
+            text: msg,
+        });
+    }
+    blocks
+}
+
+#[cfg(any(feature = "diagrams", feature = "specifications"))]
+fn table_to_blocks(
+    config: &RenderConfig<'_>,
+    overview: &[(&str, &str)],
+    sections: &[Section],
+) -> Vec<crate::FenceBlock> {
+    let mut blocks = Vec::new();
+    let non_empty: Vec<(&str, &str)> = overview
+        .iter()
+        .copied()
+        .filter(|(_, val)| !val.trim().is_empty())
+        .collect();
+    if !non_empty.is_empty() {
+        let caption = (!config.title.trim().is_empty()).then(|| config.title.to_owned());
+        let headers = non_empty
+            .iter()
+            .map(|(key, _)| crate::FenceTableCell::plain(*key, true))
+            .collect();
+        let row = non_empty
+            .iter()
+            .map(|(_, val)| crate::FenceTableCell::plain(*val, false))
+            .collect();
+        blocks.push(crate::FenceBlock::Table {
+            caption,
+            headers,
+            rows: vec![row],
+        });
+    }
+    for section in sections {
+        let caption = (!section.title.trim().is_empty()).then(|| section.title.clone());
+        let headers = section
+            .columns
+            .iter()
+            .map(|col| crate::FenceTableCell::plain(col.clone(), true))
+            .collect();
+        let rows = section
+            .entries
+            .iter()
+            .map(|entry| {
+                std::iter::once(crate::FenceTableCell::plain(entry.name.clone(), false))
+                    .chain(
+                        entry
+                            .cells
+                            .iter()
+                            .map(|cell| crate::FenceTableCell::plain(cell.table_text(), false)),
+                    )
+                    .collect()
+            })
+            .collect();
+        blocks.push(crate::FenceBlock::Table {
+            caption,
+            headers,
+            rows,
+        });
+    }
+    if non_empty.is_empty() && sections.is_empty() {
+        let caption = (!config.title.trim().is_empty()).then(|| config.title.to_owned());
+        blocks.push(crate::FenceBlock::Table {
+            caption,
+            headers: vec![crate::FenceTableCell::plain("Status", true)],
+            rows: vec![vec![crate::FenceTableCell::plain(
+                "No matching entries.",
+                false,
+            )]],
+        });
+    }
+    blocks
 }

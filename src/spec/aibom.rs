@@ -224,30 +224,34 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_aibom(&root, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let mut entities = Vec::with_capacity(parsed.models.len() + parsed.datasets.len());
     for m in &parsed.models {
-        entities.push(crate::spec_extract::ExtractedEntity {
+        entities.push(crate::analysis::spec_extract::ExtractedEntity {
             kind: "model".into(),
             id: m.name.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("model", &m.name)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "model", &m.name,
+            )),
             label: (!m.arch_task.trim().is_empty()).then(|| m.arch_task.clone()),
             references: Vec::new(),
         });
     }
     for d in &parsed.datasets {
-        entities.push(crate::spec_extract::ExtractedEntity {
+        entities.push(crate::analysis::spec_extract::ExtractedEntity {
             kind: "dataset".into(),
             id: d.name.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("dataset", &d.name)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "dataset", &d.name,
+            )),
             label: (!d.classification.trim().is_empty()).then(|| d.classification.clone()),
             references: if d.source_url.trim().is_empty() {
                 Vec::new()
@@ -283,7 +287,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
             "slice_ci": m.slice_ci,
         })).collect::<Vec<_>>(),
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_aibom(

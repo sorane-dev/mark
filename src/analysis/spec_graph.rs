@@ -12,9 +12,11 @@ use serde::Serialize;
 
 use crate::{
     MetadataError, RenderOptions,
-    analyze::LinkKind,
+    analysis::analyze::LinkKind,
+    analysis::spec_extract::{
+        entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_source_entities,
+    },
     inline::escape,
-    spec_extract::{entity_anchor_id, entity_prefix_for_kind, extract_specs, scan_source_entities},
 };
 
 /// Schema identifier emitted by [`build_spec_graph`].
@@ -614,7 +616,7 @@ fn resolve_or_synthesize_target(
     if let Some((prefix, id)) = trimmed.split_once(':') {
         let prefix = prefix.trim();
         let id = id.trim();
-        if crate::spec_extract::ENTITY_REF_PREFIXES.contains(&prefix) && !id.is_empty() {
+        if crate::analysis::spec_extract::ENTITY_REF_PREFIXES.contains(&prefix) && !id.is_empty() {
             return format!("{prefix}:{id}");
         }
     }

@@ -7,11 +7,11 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     Theme,
+    analysis::incident::{Report, diagram, entities, parse},
+    analysis::spec_extract::{SpecBlockExtraction, entity_anchor_id},
     disclosure::append_source_disclosure,
     fence::{DiagramImage, render_image},
-    incident::{Report, diagram, entities, parse},
     inline::escape,
-    spec_extract::{SpecBlockExtraction, entity_anchor_id},
 };
 
 use super::{Layout, Rendered, Section, SpecLayout, attribute, bool_attr, text_entry};

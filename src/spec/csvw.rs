@@ -234,22 +234,22 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_csvw(&root, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let entities = parsed
         .tables
         .iter()
-        .map(|t| crate::spec_extract::ExtractedEntity {
+        .map(|t| crate::analysis::spec_extract::ExtractedEntity {
             kind: "dataset-table".into(),
             id: t.url.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id(
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
                 "dataset-table",
                 &t.url,
             )),
@@ -287,7 +287,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
             "referenced_columns": k.ref_columns,
         })).collect::<Vec<_>>(),
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_csvw(

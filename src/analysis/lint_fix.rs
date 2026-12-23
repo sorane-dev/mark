@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Non-destructive safe auto-fix for lint issues reported by [`crate::lint()`].
+//! Non-destructive safe auto-fix for lint issues reported by [`crate::analysis::lint()`].
 
 use std::collections::HashSet;
 
@@ -8,8 +8,10 @@ use serde::Serialize;
 
 use crate::{
     LintError, LintOptions, LintReport, RenderOptions,
-    analyze::{AnalyzedFence, AnalyzedHeading, AnalyzedImage, LinkKind, analyze_internal},
-    lint::{compile_custom_patterns, lint_with_context, percent_decode},
+    analysis::analyze::{
+        AnalyzedFence, AnalyzedHeading, AnalyzedImage, LinkKind, analyze_internal,
+    },
+    analysis::lint::{compile_custom_patterns, lint_with_context, percent_decode},
 };
 
 /// A single edit applied by [`fix_lint()`].

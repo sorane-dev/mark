@@ -16,12 +16,12 @@ use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 
 use crate::{
     Diagnostic, FenceError, Metadata, MetadataError, RenderOptions, SelectedBody,
+    analysis::policy::PolicyItem,
     citations::{Citations, Input, Plan},
     crossrefs::CrossRefs,
     inline::SpannedEvent,
     local_links, myst,
     notes::Footnotes,
-    policy::PolicyItem,
     publication::Review,
     render::{Anchors, document_events, heading_text, valid_id},
 };
@@ -173,7 +173,7 @@ impl<'a> PreparedDocument<'a> {
 
         let mut policies = Vec::new();
         let mut policy_titles = BTreeMap::new();
-        crate::policy::for_each_policy_fence(&events, |items, range| {
+        crate::analysis::policy::for_each_policy_fence(&events, |items, range| {
             for item in items {
                 policy_titles
                     .entry(item.id.clone())
@@ -185,7 +185,7 @@ impl<'a> PreparedDocument<'a> {
         });
         let mut spec_entities = collect_spec_entities(&events);
         for req in &normalized_source.normalized.requirements {
-            let anchor = crate::spec_extract::entity_anchor_id("requirement", &req.id);
+            let anchor = crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id);
             spec_entities
                 .entry(("req".to_owned(), req.id.clone()))
                 .or_insert(SpecEntityTarget {
@@ -202,7 +202,9 @@ impl<'a> PreparedDocument<'a> {
         );
         anchors.explicit.extend(crossrefs.ids().cloned());
         for id in policy_titles.keys() {
-            anchors.used.insert(crate::policy::policy_anchor_id(id));
+            anchors
+                .used
+                .insert(crate::analysis::policy::policy_anchor_id(id));
         }
         for target in spec_entities.values() {
             anchors.used.insert(target.anchor.clone());
@@ -343,7 +345,7 @@ impl<'a> PreparedDocument<'a> {
     ) -> HashSet<String> {
         let mut extra = HashSet::new();
         for id in self.policy_titles.keys() {
-            extra.insert(crate::policy::policy_anchor_id(id));
+            extra.insert(crate::analysis::policy::policy_anchor_id(id));
         }
         for (id, _) in &self.citations.entries {
             extra.insert(format!("sorane-bib-{id}"));
@@ -383,14 +385,15 @@ fn collect_spec_entities(
                 end += 1;
             }
             if let Some((resolved, attrs)) = crate::fence::resolve_spec_fence(info) {
-                for entity in crate::spec_extract::scan_fence_entities_core(
+                for entity in crate::analysis::spec_extract::scan_fence_entities_core(
                     resolved.canonical,
                     &content,
                     attrs,
                 ) {
-                    let prefix = crate::spec_extract::entity_prefix_for_kind(&entity.kind);
+                    let prefix =
+                        crate::analysis::spec_extract::entity_prefix_for_kind(&entity.kind);
                     let anchor = entity.anchor.unwrap_or_else(|| {
-                        crate::spec_extract::entity_anchor_id(prefix, &entity.id)
+                        crate::analysis::spec_extract::entity_anchor_id(prefix, &entity.id)
                     });
                     map.entry((prefix.to_owned(), entity.id))
                         .or_insert(SpecEntityTarget {

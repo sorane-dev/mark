@@ -174,22 +174,24 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let (root, _) = match value_with_lang(source) {
         Ok(v) => v,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let parsed = match parse_mcp(&root, None, None) {
         Ok(p) => p,
-        Err(err) => return crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => return crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     };
     let entities = parsed
         .tools
         .iter()
-        .map(|t| crate::spec_extract::ExtractedEntity {
+        .map(|t| crate::analysis::spec_extract::ExtractedEntity {
             kind: "tool".into(),
             id: t.name.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("tool", &t.name)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "tool", &t.name,
+            )),
             label: if t.title.trim().is_empty() {
                 (!t.description.trim().is_empty()).then(|| t.description.clone())
             } else {
@@ -223,7 +225,12 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
             "description": p.description,
         })).collect::<Vec<_>>(),
     });
-    crate::spec_extract::SpecBlockExtraction::ok(Some(parsed.title), entities, findings, data)
+    crate::analysis::spec_extract::SpecBlockExtraction::ok(
+        Some(parsed.title),
+        entities,
+        findings,
+        data,
+    )
 }
 
 fn parse_mcp(

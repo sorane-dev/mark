@@ -430,7 +430,7 @@ pub fn extract_critic_markup(
     let (metadata, body, _) = super::prepare(source, &preserve, false)?;
     let format = metadata.map_or(MetadataFormat::Yaml, |m| m.format);
     let raw_changes = changes(&body, format)?;
-    let line_index = crate::analyze::LineIndex::new(source);
+    let line_index = crate::analysis::analyze::LineIndex::new(source);
     Ok(raw_changes
         .iter()
         .map(|c| build_critic_change(c, &body, &line_index))
@@ -440,7 +440,7 @@ pub fn extract_critic_markup(
 fn build_critic_change(
     change: &Change,
     body: &SelectedBody<'_>,
-    line_index: &crate::analyze::LineIndex<'_>,
+    line_index: &crate::analysis::analyze::LineIndex<'_>,
 ) -> CriticChange {
     let text = body.text.as_ref();
     let kind = match change.close {

@@ -50,10 +50,10 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(summarize_law_plain_text(&doc, "Akoma Ntoso"))
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     match parse_akoma_ntoso(source) {
         Ok(doc) => super::law::extract_law_doc(doc),
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 

@@ -307,12 +307,15 @@ pub(crate) fn render_fence_blocks_inner(
         }
     }
 
-    let html_res = match theme {
+    let (html_res, captured) = crate::disclosure::with_block_capture(|| match theme {
         Some(t) => render_fence_with_theme(source, info, t),
         None => render_fence(source, info),
-    }?;
+    });
+    let html_res = html_res?;
     Some(html_res.map(|html| {
-        let blocks = html_to_blocks(&html);
+        let blocks = captured
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| html_to_blocks(&html));
         FenceBlockDocument {
             canonical: caps.canonical.to_string(),
             output_kind: caps.output_kind,
@@ -1260,4 +1263,54 @@ fn strip_tags(html: &str) -> String {
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(all(test, feature = "specifications"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disclosure_capture_populates_blocks_for_spec_fences() {
+        let cases = [
+            (
+                "openapi layout=tree",
+                "openapi: 3.1.0\ninfo:\n  title: Demo API\n  version: 1.0.0\npaths:\n  /ping:\n    get:\n      summary: Ping\n",
+            ),
+            (
+                "oscal preview",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/specs/oscal-catalog.yaml"
+                )),
+            ),
+            ("cron preview", "0 9 * * 1-5 /usr/local/bin/backup.sh\n"),
+            (
+                "dockerfile preview",
+                "FROM rust:1.85-slim\nRUN cargo --version\n",
+            ),
+            (
+                "dcat",
+                "title: Sample Dataset\npublisher: Digital Agency\ndistribution:\n  - title: CSV\n    format: CSV\n",
+            ),
+        ];
+
+        for (info, source) in cases {
+            let (html, captured) =
+                crate::disclosure::with_block_capture(|| render_fence(source, info));
+            assert!(
+                matches!(html, Some(Ok(_))),
+                "expected `{info}` fence to render ok, got {html:?}"
+            );
+            let blocks = captured
+                .unwrap_or_else(|| panic!("expected direct disclosure capture for `{info}` fence"));
+            assert!(
+                !blocks.is_empty(),
+                "captured blocks should be non-empty for `{info}`"
+            );
+            let doc = render_fence_blocks(source, info)
+                .expect("recognized fence")
+                .expect("renders blocks");
+            assert_eq!(doc.blocks, blocks, "mismatch for `{info}`");
+        }
+    }
 }

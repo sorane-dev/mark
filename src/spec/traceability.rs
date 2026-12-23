@@ -65,7 +65,7 @@ pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
     Some(out)
 }
 
-pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract(source: &str) -> crate::analysis::spec_extract::SpecBlockExtraction {
     match read_requirements(source) {
         Ok(trace) => {
             let title = (!trace.title.trim().is_empty()).then(|| trace.title.clone());
@@ -76,10 +76,10 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
                     let mut references = Vec::with_capacity(req.decisions.len() + req.tests.len());
                     references.extend(req.decisions.iter().cloned());
                     references.extend(req.tests.iter().cloned());
-                    crate::spec_extract::ExtractedEntity {
+                    crate::analysis::spec_extract::ExtractedEntity {
                         kind: "requirement".into(),
                         id: req.id.clone(),
-                        anchor: Some(crate::spec_extract::entity_anchor_id(
+                        anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
                             "requirement",
                             &req.id,
                         )),
@@ -89,9 +89,14 @@ pub(super) fn extract(source: &str) -> crate::spec_extract::SpecBlockExtraction 
                 })
                 .collect();
             let data = serde_json::to_value(&trace).unwrap_or(serde_json::Value::Null);
-            crate::spec_extract::SpecBlockExtraction::ok(title, entities, Vec::new(), data)
+            crate::analysis::spec_extract::SpecBlockExtraction::ok(
+                title,
+                entities,
+                Vec::new(),
+                data,
+            )
         }
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 
@@ -168,8 +173,9 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             let row_ids: Vec<Option<String>> = filtered
                 .iter()
                 .map(|req| {
-                    (!req.id.trim().is_empty())
-                        .then(|| crate::spec_extract::entity_anchor_id("requirement", &req.id))
+                    (!req.id.trim().is_empty()).then(|| {
+                        crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id)
+                    })
                 })
                 .collect();
             *html = super::table_with_ids(title, &headers, rows, None, &row_ids);
@@ -200,8 +206,9 @@ pub(super) fn traceability(source: &str, attrs: &str) -> Rendered {
             let entry_ids: Vec<Option<String>> = filtered
                 .iter()
                 .map(|req| {
-                    (!req.id.trim().is_empty())
-                        .then(|| crate::spec_extract::entity_anchor_id("requirement", &req.id))
+                    (!req.id.trim().is_empty()).then(|| {
+                        crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id)
+                    })
                 })
                 .collect();
             let entries = filtered

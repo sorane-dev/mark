@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::MetadataError;
+use crate::analysis::spec_extract::ExtractedFinding;
 use crate::disclosure::{Cell, Entry, Layout, Section};
 use crate::fence::{attribute, nonempty_attr, parse_xml};
 use crate::metadata::parse_yaml;
-use crate::spec_extract::ExtractedFinding;
 
 use feel::{
     Domain, FeelValue, NumSet, UnaryTest, eval_unary_test, feel_values_equal, json_to_feel_value,
@@ -218,7 +218,7 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
     let decision_id_attr = decision
         .id
         .as_deref()
-        .map(|id| crate::spec_extract::entity_anchor_id("decision", id));
+        .map(|id| crate::analysis::spec_extract::entity_anchor_id("decision", id));
     let rule_ids: Vec<Option<String>> = decision
         .rules
         .iter()
@@ -230,7 +230,9 @@ pub(super) fn decision_table(source: &str, attrs: &str) -> Rendered {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("rule-{}", idx + 1));
-            Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+            Some(crate::analysis::spec_extract::entity_anchor_id(
+                "rule", &rid,
+            ))
         })
         .collect();
     let verification = verify_parsed_table(&decision, &[]);
@@ -449,7 +451,7 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                 let did = item
                     .id
                     .as_deref()
-                    .map(|id| crate::spec_extract::entity_anchor_id("decision", id));
+                    .map(|id| crate::analysis::spec_extract::entity_anchor_id("decision", id));
                 let rule_ids: Vec<Option<String>> = item
                     .rules
                     .iter()
@@ -461,7 +463,9 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                                 .filter(|s| !s.is_empty())
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| format!("rule-{}", idx + 1));
-                        Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+                        Some(crate::analysis::spec_extract::entity_anchor_id(
+                            "rule", &rid,
+                        ))
                     })
                     .collect();
                 html.push_str(&super::table_with_ids(
@@ -504,7 +508,9 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                                     .filter(|s| !s.is_empty())
                                     .map(str::to_owned)
                                     .unwrap_or_else(|| format!("rule-{}", idx + 1));
-                            Some(crate::spec_extract::entity_anchor_id("rule", &rid))
+                            Some(crate::analysis::spec_extract::entity_anchor_id(
+                                "rule", &rid,
+                            ))
                         })
                         .collect();
                     let entries = rows
@@ -518,7 +524,9 @@ pub(super) fn dmn(source: &str, attrs: &str) -> Rendered {
                     let mut sec =
                         Section::new(item_caption, &columns, entries).with_entry_ids(rule_ids);
                     if let Some(ref did) = item.id {
-                        sec = sec.with_id(crate::spec_extract::entity_anchor_id("decision", did));
+                        sec = sec.with_id(crate::analysis::spec_extract::entity_anchor_id(
+                            "decision", did,
+                        ));
                     }
                     sec
                 })
@@ -586,13 +594,15 @@ pub(super) fn summarize_dmn_plain_text(source: &str) -> Option<String> {
 
 fn table_to_json_and_entities(
     tbl: &ParsedDecisionTable,
-    entities: &mut Vec<crate::spec_extract::ExtractedEntity>,
+    entities: &mut Vec<crate::analysis::spec_extract::ExtractedEntity>,
 ) -> Value {
     if let Some(ref did) = tbl.id {
-        entities.push(crate::spec_extract::ExtractedEntity {
+        entities.push(crate::analysis::spec_extract::ExtractedEntity {
             kind: "decision".into(),
             id: did.clone(),
-            anchor: Some(crate::spec_extract::entity_anchor_id("decision", did)),
+            anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                "decision", did,
+            )),
             label: Some(tbl.title.clone()),
             references: Vec::new(),
         });
@@ -606,10 +616,12 @@ fn table_to_json_and_entities(
                 .id
                 .clone()
                 .unwrap_or_else(|| format!("rule-{}", idx + 1));
-            entities.push(crate::spec_extract::ExtractedEntity {
+            entities.push(crate::analysis::spec_extract::ExtractedEntity {
                 kind: "rule".into(),
                 id: rid.clone(),
-                anchor: Some(crate::spec_extract::entity_anchor_id("rule", &rid)),
+                anchor: Some(crate::analysis::spec_extract::entity_anchor_id(
+                    "rule", &rid,
+                )),
                 label: (!rule.annotation.trim().is_empty()).then(|| rule.annotation.clone()),
                 references: Vec::new(),
             });
@@ -632,7 +644,9 @@ fn table_to_json_and_entities(
     })
 }
 
-pub(super) fn extract_decision_table(source: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract_decision_table(
+    source: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     match parse_decision_table(source, None) {
         Ok(tbl) => {
             let title = Some(tbl.title.clone());
@@ -645,18 +659,21 @@ pub(super) fn extract_decision_table(source: &str) -> crate::spec_extract::SpecB
             {
                 obj.insert("verification".to_owned(), ver_json);
             }
-            crate::spec_extract::SpecBlockExtraction::ok(
+            crate::analysis::spec_extract::SpecBlockExtraction::ok(
                 title,
                 entities,
                 verification.findings,
                 data,
             )
         }
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 
-pub(super) fn extract_dmn(source: &str, attrs: &str) -> crate::spec_extract::SpecBlockExtraction {
+pub(super) fn extract_dmn(
+    source: &str,
+    attrs: &str,
+) -> crate::analysis::spec_extract::SpecBlockExtraction {
     let selected = attribute(attrs, "decision");
     match parse_dmn_tables(source, selected.as_deref()) {
         Ok(tables) => {
@@ -681,14 +698,14 @@ pub(super) fn extract_dmn(source: &str, attrs: &str) -> crate::spec_extract::Spe
                     val
                 })
                 .collect();
-            crate::spec_extract::SpecBlockExtraction::ok(
+            crate::analysis::spec_extract::SpecBlockExtraction::ok(
                 title,
                 entities,
                 findings,
                 json!({ "decisions": list }),
             )
         }
-        Err(err) => crate::spec_extract::SpecBlockExtraction::from_error(err),
+        Err(err) => crate::analysis::spec_extract::SpecBlockExtraction::from_error(err),
     }
 }
 
@@ -1416,7 +1433,7 @@ fn target_matches_table(raw_ref: &str, tbl: &ParsedDecisionTable) -> bool {
         .trim();
     let fragment = stripped.split('#').next_back().unwrap_or(stripped).trim();
     if let Some(ref did) = tbl.id {
-        let did_anchor = crate::spec_extract::entity_anchor_id("decision", did);
+        let did_anchor = crate::analysis::spec_extract::entity_anchor_id("decision", did);
         if stripped == did || fragment == did || fragment == did_anchor {
             return true;
         }
