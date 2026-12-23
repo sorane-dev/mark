@@ -35,7 +35,8 @@ use qr::qr;
 #[cfg(not(feature = "lsp"))]
 pub(crate) use registry::default_alt_text;
 pub use registry::{
-    FenceCapabilities, FenceOutputKind, fence_capabilities, is_registered_fence_language,
+    FenceCapabilities, FenceDocumentMode, FenceOutputKind, fence_capabilities,
+    is_registered_fence_language,
 };
 #[cfg(feature = "lsp")]
 pub use registry::{FenceSpec, default_alt_text, fence_specs, lookup_fence_spec};

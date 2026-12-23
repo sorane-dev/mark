@@ -197,7 +197,7 @@ impl Renderer<'_, '_, '_> {
     }
 }
 
-pub(super) fn parse_toc_directive(trimmed: &str) -> Option<u8> {
+pub(crate) fn parse_toc_directive(trimmed: &str) -> Option<u8> {
     if trimmed.contains(['\n', '\r']) {
         return None;
     }

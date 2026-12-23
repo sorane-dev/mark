@@ -4,15 +4,15 @@ use pulldown_cmark::{Event, Tag, TagEnd};
 
 use crate::inline::{SpannedEvent, escape};
 
-pub(super) struct Callout<'a> {
-    kind: String,
-    tone: &'static str,
-    title: &'a str,
-    fold: Option<bool>,
+pub(crate) struct Callout<'a> {
+    pub(crate) kind: String,
+    pub(crate) tone: &'static str,
+    pub(crate) title: &'a str,
+    pub(crate) fold: Option<bool>,
 }
 
 impl<'a> Callout<'a> {
-    pub(super) fn parse(line: &'a str, definitions: Option<&'a serde_json::Value>) -> Option<Self> {
+    pub(crate) fn parse(line: &'a str, definitions: Option<&'a serde_json::Value>) -> Option<Self> {
         let data = line
             .trim_start()
             .strip_prefix('>')?
@@ -88,7 +88,7 @@ impl<'a> Callout<'a> {
     }
 }
 
-pub(super) fn callout_title(events: &[SpannedEvent<'_>], line_end: usize) -> Option<(usize, bool)> {
+pub(crate) fn callout_title(events: &[SpannedEvent<'_>], line_end: usize) -> Option<(usize, bool)> {
     let (Event::Start(Tag::Paragraph), paragraph) = events.first()? else {
         return None;
     };

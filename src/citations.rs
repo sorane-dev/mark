@@ -267,6 +267,10 @@ fn items(raw: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+pub(crate) fn citation_keys(raw: &str) -> Vec<String> {
+    items(raw).map(|(key, _)| key.to_owned()).collect()
+}
+
 #[derive(Default)]
 pub(crate) struct Citations {
     style: Style,

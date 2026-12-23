@@ -4,7 +4,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::{FenceError, Theme, render_fence, render_fence_with_theme};
+use crate::{
+    FenceBlockDocument, FenceCapabilities, FenceError, FenceOutputKind, Theme, render_fence,
+    render_fence_with_theme,
+};
 
 /// Metadata and payload passed to a custom [`FenceRenderer`].
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +34,21 @@ pub trait FenceRenderer {
     /// and unkeyed custom renderers) prevents stale cached HTML when extension configuration
     /// changes while reusing a shared [`FenceCache`].
     fn cache_key(&self, _ctx: &FenceContext<'_>) -> Option<String> {
+        None
+    }
+
+    /// Declare unified capabilities for a fence info string handled by this renderer.
+    fn capabilities(&self, _info: &str) -> Option<FenceCapabilities> {
+        None
+    }
+
+    /// Directly render a fence into a structured [`FenceBlockDocument`] without HTML scraping.
+    ///
+    /// Returning `None` falls back to [`Self::render_fence`] converted via HTML block extraction.
+    fn render_blocks(
+        &mut self,
+        _ctx: &FenceContext<'_>,
+    ) -> Option<Result<FenceBlockDocument, FenceError>> {
         None
     }
 
@@ -566,6 +584,53 @@ impl<'a> RenderExtensions<'a> {
         !self.before_builtin.is_empty() || !self.after_builtin.is_empty()
     }
 
+    /// Resolve unified [`FenceCapabilities`] across `before_builtin` extensions, built-in
+    /// fences, and `after_builtin` extensions.
+    pub fn fence_capabilities(&self, info: &str) -> Option<FenceCapabilities> {
+        for renderer in &self.before_builtin {
+            if let Some(caps) = renderer.capabilities(info) {
+                return Some(caps);
+            }
+        }
+        if let Some(caps) = crate::fence_capabilities(info) {
+            return Some(caps);
+        }
+        for renderer in &self.after_builtin {
+            if let Some(caps) = renderer.capabilities(info) {
+                return Some(caps);
+            }
+        }
+        None
+    }
+
+    /// Render a fence into a structured [`FenceBlockDocument`] across `before_builtin`
+    /// extensions, built-in fences, and `after_builtin` extensions.
+    ///
+    /// For custom renderers, [`FenceRenderer::render_blocks`] is preferred; returning `None`
+    /// falls back to [`FenceRenderer::render_fence`] converted via HTML block extraction.
+    pub fn render_fence_blocks(
+        &mut self,
+        source: &str,
+        info: &str,
+        theme: Option<&Theme>,
+    ) -> Option<Result<FenceBlockDocument, FenceError>> {
+        let language = info.split_whitespace().next().unwrap_or_default();
+        let ctx = FenceContext {
+            offset: 0,
+            language,
+            info,
+            source,
+            theme,
+        };
+        if let Some(doc) = resolve_custom_blocks_stage(&mut self.before_builtin, &ctx) {
+            return Some(doc);
+        }
+        if let Some(doc) = crate::fence_blocks::render_fence_blocks_inner(source, info, theme) {
+            return Some(doc);
+        }
+        resolve_custom_blocks_stage(&mut self.after_builtin, &ctx)
+    }
+
     pub(crate) fn resolve(
         &mut self,
         offset: usize,
@@ -662,6 +727,32 @@ fn resolve_custom_stage(
                 cache.insert(key, html.clone());
             }
             return Some(output);
+        }
+    }
+    None
+}
+
+fn resolve_custom_blocks_stage(
+    renderers: &mut [Box<dyn FenceRenderer + '_>],
+    ctx: &FenceContext<'_>,
+) -> Option<Result<FenceBlockDocument, FenceError>> {
+    for renderer in renderers {
+        if let Some(doc) = renderer.render_blocks(ctx) {
+            return Some(doc);
+        }
+        if let Some(res) = renderer.render_fence(ctx) {
+            let caps = renderer.capabilities(ctx.info);
+            return Some(res.map(|html| {
+                FenceBlockDocument {
+                    canonical: caps
+                        .as_ref()
+                        .map_or_else(|| ctx.language.to_owned(), |c| c.canonical.to_string()),
+                    output_kind: caps
+                        .as_ref()
+                        .map_or(FenceOutputKind::StructuredBlocks, |c| c.output_kind),
+                    blocks: crate::fence_blocks::html_to_blocks(&html),
+                }
+            }));
         }
     }
     None

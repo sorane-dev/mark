@@ -118,6 +118,17 @@ impl Footnotes {
         ids
     }
 
+    pub(crate) fn lookup_info(&self, label: &str) -> Option<(usize, String)> {
+        let key = label.to_lowercase();
+        let note = self.list.get(&key)?;
+        let prefix = if note.endnote {
+            ENDNOTE_PREFIX
+        } else {
+            NOTE_PREFIX
+        };
+        Some((note.number, format!("{prefix}{}", note.number)))
+    }
+
     pub(crate) fn reference(&mut self, label: &str) -> Event<'static> {
         let note = self
             .list

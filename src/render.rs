@@ -29,8 +29,8 @@ use crate::{
 use crate::{SelectedBody, crossrefs::CrossRefs};
 
 pub(crate) use anchors::{Anchors, Term, heading_text, valid_id};
-use blocks::parse_toc_directive;
-use callout::{Callout, callout_title};
+pub(crate) use blocks::parse_toc_directive;
+pub(crate) use callout::{Callout, callout_title};
 pub(crate) use fences::fence_key;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) use fences::{AllFenceRequest, FenceRequest, all_fence_requests, fence_requests};

@@ -8,7 +8,7 @@ mod vars;
 
 pub(crate) use critic::Review;
 pub use critic::{CriticChange, CriticChangeKind, CriticMarkup, extract_critic_markup};
-pub(crate) use vars::expand_front_matter_text;
+pub(crate) use vars::{expand_front_matter_text, merge_vars};
 
 use std::{borrow::Cow, ops::Range, sync::LazyLock};
 

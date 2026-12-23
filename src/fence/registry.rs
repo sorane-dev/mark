@@ -297,15 +297,29 @@ pub enum FenceOutputKind {
     StructuredBlocks,
 }
 
-/// Capability descriptor for a built-in fence resolved from its info string.
+/// Preferred document representation mode for host converters such as DOCX/PPTX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceDocumentMode {
+    /// Emit raw source as a formatted code block (e.g. `prompt`, `vtt`, `srt`, `typst`, or `layout=source`).
+    SourceCode,
+    /// Convert rendered blocks/tables/lists into native document elements.
+    StructuredBlocks,
+    /// Embed visual output (SVG diagram, map, chart fallback, or mockup).
+    Visual,
+}
+
+/// Capability descriptor for a built-in or extension fence resolved from its info string.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct FenceCapabilities {
     /// Canonical fence language name.
-    pub canonical: &'static str,
+    pub canonical: std::borrow::Cow<'static, str>,
     /// Optional lazy/feature module backing this fence.
-    pub module: Option<&'static str>,
+    pub module: Option<std::borrow::Cow<'static, str>>,
     /// Primary output representation kind for the given info string.
     pub output_kind: FenceOutputKind,
+    /// Preferred document output mode for host exporters (DOCX/PPTX/etc.).
+    pub preferred_document_mode: FenceDocumentMode,
     /// Whether the fence emits visual content (SVG, image, or mockup).
     pub is_visual: bool,
     /// Whether the fence emits standalone SVG via `render_fence_svg`.
@@ -318,8 +332,46 @@ pub struct FenceCapabilities {
     pub requires_preview: bool,
     /// Whether this language supports `diagram` mode to render as an SVG diagram.
     pub supports_diagram: bool,
+    /// Whether this fence recognizes the `layout=` attribute (`table`, `svg`, `diagram`, `markdown`, `source`, etc.).
+    pub supports_layout_attr: bool,
+    /// Whether this fence recognizes the `table=` attribute (e.g. `table=true` alongside diagram/SVG).
+    pub supports_table_attr: bool,
+    /// Whether this descriptor comes from a host [`crate::FenceRenderer`] extension.
+    pub is_extension: bool,
     /// Default accessible alt text when configured.
-    pub default_alt: Option<&'static str>,
+    pub default_alt: Option<std::borrow::Cow<'static, str>>,
+}
+
+impl FenceCapabilities {
+    /// Build a default capability descriptor for a custom [`crate::FenceRenderer`] extension fence.
+    pub fn extension(
+        canonical: impl Into<std::borrow::Cow<'static, str>>,
+        output_kind: FenceOutputKind,
+    ) -> Self {
+        let (preferred_document_mode, is_visual, produces_svg) = match output_kind {
+            FenceOutputKind::Svg => (FenceDocumentMode::Visual, true, true),
+            FenceOutputKind::RasterImage => (FenceDocumentMode::Visual, true, false),
+            FenceOutputKind::StructuredBlocks => {
+                (FenceDocumentMode::StructuredBlocks, false, false)
+            }
+        };
+        Self {
+            canonical: canonical.into(),
+            module: None,
+            output_kind,
+            preferred_document_mode,
+            is_visual,
+            produces_svg,
+            is_theme_sensitive: false,
+            is_enabled: true,
+            requires_preview: false,
+            supports_diagram: false,
+            supports_layout_attr: false,
+            supports_table_attr: false,
+            is_extension: true,
+            default_alt: None,
+        }
+    }
 }
 
 /// Resolve runtime capabilities for a fence info string (e.g. `"arazzo preview layout=diagram"`).
@@ -338,14 +390,40 @@ pub fn fence_capabilities(info: &str) -> Option<FenceCapabilities> {
     } else {
         FenceOutputKind::StructuredBlocks
     };
+    let preferred_document_mode = if attribute(attrs, "layout").as_deref() == Some("source")
+        || matches!(resolved.entry.canonical, "prompt" | "vtt" | "srt" | "typst")
+    {
+        FenceDocumentMode::SourceCode
+    } else if is_visual {
+        FenceDocumentMode::Visual
+    } else {
+        FenceDocumentMode::StructuredBlocks
+    };
+    let supports_table_attr = matches!(
+        resolved.entry.visual,
+        VisualRule::UnlessTableAttr | VisualRule::SpecDiagramLayout
+    );
+    let supports_layout_attr = matches!(
+        resolved.entry.visual,
+        VisualRule::UnlessNonSvgLayout | VisualRule::SpecDiagramLayout
+    ) || matches!(
+        resolved.target,
+        FenceTarget::Module(
+            FenceModule::Specifications
+                | FenceModule::Canvases
+                | FenceModule::Grammars
+                | FenceModule::Calendars
+        )
+    );
     let module = match resolved.target {
-        FenceTarget::Module(m) => Some(m.name()),
+        FenceTarget::Module(m) => Some(std::borrow::Cow::Borrowed(m.name())),
         FenceTarget::Core | FenceTarget::StructuredPreview(_) => None,
     };
     Some(FenceCapabilities {
-        canonical: resolved.entry.canonical,
+        canonical: std::borrow::Cow::Borrowed(resolved.entry.canonical),
         module,
         output_kind,
+        preferred_document_mode,
         is_visual,
         produces_svg,
         is_theme_sensitive: resolved.is_theme_sensitive(attrs),
@@ -353,7 +431,10 @@ pub fn fence_capabilities(info: &str) -> Option<FenceCapabilities> {
         requires_preview: resolved.entry.dispatch.requires_preview(),
         supports_diagram: resolved.entry.dispatch.supports_diagram()
             || resolved.entry.visual == VisualRule::SpecDiagramLayout,
-        default_alt: resolved.entry.default_alt,
+        supports_layout_attr,
+        supports_table_attr,
+        is_extension: false,
+        default_alt: resolved.entry.default_alt.map(std::borrow::Cow::Borrowed),
     })
 }
 

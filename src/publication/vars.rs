@@ -126,7 +126,10 @@ pub(super) fn expand<'a>(
     Ok((out_body, out_review))
 }
 
-fn merge_vars(host_vars: &BTreeMap<String, Value>, fm_vars: Option<&Value>) -> Option<Value> {
+pub(crate) fn merge_vars(
+    host_vars: &BTreeMap<String, Value>,
+    fm_vars: Option<&Value>,
+) -> Option<Value> {
     if host_vars.is_empty() {
         return fm_vars.cloned();
     }

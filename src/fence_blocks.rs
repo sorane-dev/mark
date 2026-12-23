@@ -13,6 +13,78 @@ use crate::{
     render_fence_svg_with_theme, render_fence_with_theme,
 };
 
+/// Horizontal alignment for a [`FenceTableCell`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceTableAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Semantic tone token for a [`FenceTableCell`] (badges, severity, status cells).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceCellTone {
+    #[default]
+    Neutral,
+    Info,
+    Success,
+    Warning,
+    Danger,
+    Muted,
+}
+
+/// Structured data series inside [`ChartSpec`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChartSeriesSpec {
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<Option<f64>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tuples: Vec<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Structured native chart specification for OOXML (DOCX/PPTX) or custom chart renderers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChartSpec {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend_show: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend_position: Option<String>,
+    pub smooth: bool,
+    pub show_values: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<ChartSeriesSpec>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub palette: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_svg: Option<String>,
+}
+
 /// Inline rich-text element inside a [`FenceBlock`] or [`FenceTableCell`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -26,8 +98,25 @@ pub enum FenceInline {
     Emphasis {
         children: Vec<FenceInline>,
     },
+    Underline {
+        children: Vec<FenceInline>,
+    },
+    Superscript {
+        children: Vec<FenceInline>,
+    },
+    Subscript {
+        children: Vec<FenceInline>,
+    },
     Code {
         text: String,
+    },
+    Math {
+        tex: String,
+        display: bool,
+    },
+    Ruby {
+        base: String,
+        ruby: String,
     },
     Ins {
         children: Vec<FenceInline>,
@@ -37,6 +126,10 @@ pub enum FenceInline {
     },
     Link {
         href: String,
+        children: Vec<FenceInline>,
+    },
+    Anchor {
+        id: String,
         children: Vec<FenceInline>,
     },
     LineBreak,
@@ -50,10 +143,40 @@ pub struct FenceTableCell {
     pub colspan: usize,
     pub rowspan: usize,
     pub is_header: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<FenceTableAlign>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    pub tone: FenceCellTone,
 }
 
-/// A structured block produced from a recognized built-in fence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl FenceTableCell {
+    /// Construct a plain-text cell with default spans and neutral tone.
+    pub fn plain(text: impl Into<String>, is_header: bool) -> Self {
+        let text = text.into();
+        let inlines = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![FenceInline::Text { text: text.clone() }]
+        };
+        Self {
+            inlines,
+            text,
+            colspan: 1,
+            rowspan: 1,
+            is_header,
+            align: None,
+            width_hint: None,
+            role: None,
+            tone: FenceCellTone::Neutral,
+        }
+    }
+}
+
+/// A structured block produced from a recognized built-in or extension fence.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FenceBlock {
     Heading {
@@ -89,10 +212,11 @@ pub enum FenceBlock {
         alt: Option<String>,
         caption: Option<String>,
     },
+    Chart(Box<ChartSpec>),
 }
 
 /// Structured representation returned by [`render_fence_blocks`] and [`render_fence_blocks_with_theme`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FenceBlockDocument {
     pub canonical: String,
     pub output_kind: FenceOutputKind,
@@ -119,12 +243,44 @@ pub fn render_fence_blocks_with_theme(
     render_fence_blocks_inner(source, info, Some(theme))
 }
 
-fn render_fence_blocks_inner(
+pub(crate) fn render_fence_blocks_inner(
     source: &str,
     info: &str,
     theme: Option<&Theme>,
 ) -> Option<Result<FenceBlockDocument, FenceError>> {
     let caps = fence_capabilities(info)?;
+    #[cfg(feature = "diagrams")]
+    if caps.canonical == "chart" {
+        let attrs = crate::fence::fence_info(info).map_or("", |(_, a)| a);
+        let spec_res = crate::chart::parse_spec(source, attrs, theme);
+        let svg_res = match theme {
+            Some(t) => render_fence_svg_with_theme(source, info, t),
+            None => render_fence_svg(source, info),
+        };
+        if let Ok(mut spec) = spec_res {
+            let mut svg_err = None;
+            if let Some(res) = svg_res {
+                match res {
+                    Ok(fence_svg) => spec.fallback_svg = Some(fence_svg.svg),
+                    Err(err) => svg_err = Some(err),
+                }
+            }
+            if let Some(err) = svg_err
+                && spec.series.is_empty()
+                && spec.categories.is_empty()
+            {
+                return Some(Err(err));
+            }
+            return Some(Ok(FenceBlockDocument {
+                canonical: caps.canonical.to_string(),
+                output_kind: caps.output_kind,
+                blocks: vec![FenceBlock::Chart(Box::new(spec))],
+            }));
+        }
+        if let Some(Err(err)) = svg_res {
+            return Some(Err(err));
+        }
+    }
     if caps.produces_svg {
         let svg_res = match theme {
             Some(t) => render_fence_svg_with_theme(source, info, t),
@@ -135,9 +291,9 @@ fn render_fence_blocks_inner(
                 let (width, height) = parse_svg_dimensions(&fence_svg.svg);
                 let alt = (!fence_svg.alt.trim().is_empty())
                     .then_some(fence_svg.alt)
-                    .or_else(|| caps.default_alt.map(str::to_owned));
+                    .or_else(|| caps.default_alt.as_deref().map(str::to_owned));
                 FenceBlockDocument {
-                    canonical: caps.canonical.to_owned(),
+                    canonical: caps.canonical.to_string(),
                     output_kind: caps.output_kind,
                     blocks: vec![FenceBlock::Svg {
                         svg: fence_svg.svg,
@@ -158,14 +314,15 @@ fn render_fence_blocks_inner(
     Some(html_res.map(|html| {
         let blocks = html_to_blocks(&html);
         FenceBlockDocument {
-            canonical: caps.canonical.to_owned(),
+            canonical: caps.canonical.to_string(),
             output_kind: caps.output_kind,
             blocks,
         }
     }))
 }
 
-fn parse_svg_dimensions(svg: &str) -> (Option<u32>, Option<u32>) {
+/// Extract pixel `width` and `height` attributes (or `viewBox` dimensions) from an SVG fragment.
+pub fn parse_svg_dimensions(svg: &str) -> (Option<u32>, Option<u32>) {
     let doc = match roxmltree::Document::parse(svg) {
         Ok(doc) => doc,
         Err(_) => return (None, None),
@@ -322,7 +479,7 @@ fn normalize_opening_tag(tag: &str) -> String {
     }
 }
 
-fn html_to_blocks(html: &str) -> Vec<FenceBlock> {
+pub(crate) fn html_to_blocks(html: &str) -> Vec<FenceBlock> {
     let wrapped = normalize_html_for_xml(html);
     let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
         let plain = strip_tags(html);
@@ -629,15 +786,134 @@ fn extract_row_cells(tr: roxmltree::Node<'_, '_>, force_header: bool) -> Vec<Fen
                 .filter(|&n| n >= 1)
                 .unwrap_or(1);
             let is_header = force_header || cell.tag_name().name() == "th";
+            let align = extract_cell_align(cell);
+            let width_hint = extract_cell_width(cell);
+            let (role, tone) = extract_cell_role_and_tone(cell);
             FenceTableCell {
                 inlines,
                 text,
                 colspan,
                 rowspan,
                 is_header,
+                align,
+                width_hint,
+                role,
+                tone,
             }
         })
         .collect()
+}
+
+fn extract_cell_align(cell: roxmltree::Node<'_, '_>) -> Option<FenceTableAlign> {
+    let parse_tok = |raw: &str| match raw.trim().to_ascii_lowercase().as_str() {
+        "left" | "start" => Some(FenceTableAlign::Left),
+        "center" | "middle" => Some(FenceTableAlign::Center),
+        "right" | "end" => Some(FenceTableAlign::Right),
+        _ => None,
+    };
+    if let Some(a) = cell.attribute("align").and_then(parse_tok) {
+        return Some(a);
+    }
+    extract_style_prop(cell.attribute("style")?, "text-align").and_then(parse_tok)
+}
+
+fn extract_cell_width(cell: roxmltree::Node<'_, '_>) -> Option<String> {
+    if let Some(w) = cell
+        .attribute("width")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(w.to_owned());
+    }
+    extract_style_prop(cell.attribute("style")?, "width").map(str::to_owned)
+}
+
+fn extract_style_prop<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
+    for decl in style.split(';') {
+        if let Some((k, v)) = decl.split_once(':')
+            && k.trim().eq_ignore_ascii_case(prop)
+        {
+            let val = v.trim();
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn map_tone_token(raw: &str) -> Option<FenceCellTone> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "critical" | "high" | "error" | "fail" | "failed" | "danger" | "invalid" | "mismatch"
+        | "revoked" => Some(FenceCellTone::Danger),
+        "medium" | "warn" | "warning" | "caution" | "pending" | "unverified" | "partial" => {
+            Some(FenceCellTone::Warning)
+        }
+        "low" | "ok" | "pass" | "passed" | "success" | "verified" | "valid" | "good" | "match" => {
+            Some(FenceCellTone::Success)
+        }
+        "info" | "note" | "informational" => Some(FenceCellTone::Info),
+        "muted" | "none" | "n/a" | "disabled" => Some(FenceCellTone::Muted),
+        _ => None,
+    }
+}
+
+fn extract_cell_role_and_tone(cell: roxmltree::Node<'_, '_>) -> (Option<String>, FenceCellTone) {
+    let mut role: Option<String> = None;
+    let mut tone = FenceCellTone::Neutral;
+
+    let mut inspect = |node: roxmltree::Node<'_, '_>| {
+        if let Some(sev) = node.attribute("data-severity") {
+            if role.is_none() {
+                role = Some("severity".to_owned());
+            }
+            if tone == FenceCellTone::Neutral
+                && let Some(mapped) = map_tone_token(sev)
+            {
+                tone = mapped;
+            }
+        }
+        if let Some(status) = node.attribute("data-status") {
+            if role.is_none() {
+                role = Some("status".to_owned());
+            }
+            if tone == FenceCellTone::Neutral
+                && let Some(mapped) = map_tone_token(status)
+            {
+                tone = mapped;
+            }
+        }
+        if let Some(cls) = node.attribute("class") {
+            for tok in cls.split_whitespace() {
+                let lower = tok.to_ascii_lowercase();
+                if role.is_none() {
+                    if lower.contains("severity") {
+                        role = Some("severity".to_owned());
+                    } else if lower.contains("status") {
+                        role = Some("status".to_owned());
+                    } else if lower.contains("badge") || lower.contains("pill") {
+                        role = Some("badge".to_owned());
+                    }
+                }
+                if tone == FenceCellTone::Neutral {
+                    for part in lower.split(['-', '_']) {
+                        if let Some(mapped) = map_tone_token(part) {
+                            tone = mapped;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    inspect(cell);
+    for child in cell.children().filter(|c| c.is_element()) {
+        if matches!(child.tag_name().name(), "span" | "em" | "strong" | "mark") {
+            inspect(child);
+        }
+    }
+    (role, tone)
 }
 
 fn extract_dl_table(dl: roxmltree::Node<'_, '_>) -> Option<FenceBlock> {
@@ -656,6 +932,10 @@ fn extract_dl_table(dl: roxmltree::Node<'_, '_>) -> Option<FenceBlock> {
                     colspan: 1,
                     rowspan: 1,
                     is_header: true,
+                    align: None,
+                    width_hint: None,
+                    role: None,
+                    tone: FenceCellTone::Neutral,
                 });
             }
             "dd" => {
@@ -669,14 +949,14 @@ fn extract_dl_table(dl: roxmltree::Node<'_, '_>) -> Option<FenceBlock> {
                     colspan: 1,
                     rowspan: 1,
                     is_header: false,
+                    align: None,
+                    width_hint: None,
+                    role: None,
+                    tone: FenceCellTone::Neutral,
                 };
-                let term_cell = pending_term.take().unwrap_or_else(|| FenceTableCell {
-                    inlines: Vec::new(),
-                    text: String::new(),
-                    colspan: 1,
-                    rowspan: 1,
-                    is_header: true,
-                });
+                let term_cell = pending_term
+                    .take()
+                    .unwrap_or_else(|| FenceTableCell::plain("", true));
                 rows.push(vec![term_cell, val_cell]);
             }
             _ => {}
@@ -685,18 +965,12 @@ fn extract_dl_table(dl: roxmltree::Node<'_, '_>) -> Option<FenceBlock> {
     if rows.is_empty() {
         return None;
     }
-    let header = |label: &str| FenceTableCell {
-        inlines: vec![FenceInline::Text {
-            text: label.to_owned(),
-        }],
-        text: label.to_owned(),
-        colspan: 1,
-        rowspan: 1,
-        is_header: true,
-    };
     Some(FenceBlock::Table {
         caption: None,
-        headers: vec![header("Term"), header("Value")],
+        headers: vec![
+            FenceTableCell::plain("Term", true),
+            FenceTableCell::plain("Value", true),
+        ],
         rows,
     })
 }
@@ -731,6 +1005,64 @@ fn extract_inlines(node: roxmltree::Node<'_, '_>, out: &mut Vec<FenceInline>) {
                     out.push(FenceInline::Emphasis { children });
                 }
             }
+            "u" => {
+                let mut children = Vec::new();
+                extract_inlines(child, &mut children);
+                if !children.is_empty() {
+                    out.push(FenceInline::Underline { children });
+                }
+            }
+            "sup" => {
+                let mut children = Vec::new();
+                extract_inlines(child, &mut children);
+                if !children.is_empty() {
+                    out.push(FenceInline::Superscript { children });
+                }
+            }
+            "sub" => {
+                let mut children = Vec::new();
+                extract_inlines(child, &mut children);
+                if !children.is_empty() {
+                    out.push(FenceInline::Subscript { children });
+                }
+            }
+            "ruby" => {
+                let mut base = String::new();
+                let mut ruby = String::new();
+                for part in child.children() {
+                    if part.is_text() {
+                        if let Some(t) = part.text() {
+                            base.push_str(t);
+                        }
+                    } else if part.is_element() {
+                        match part.tag_name().name() {
+                            "rt" => collect_raw_text(part, &mut ruby),
+                            "rp" => {}
+                            _ => collect_raw_text(part, &mut base),
+                        }
+                    }
+                }
+                let base = base.trim().to_owned();
+                let ruby = ruby.trim().to_owned();
+                if !base.is_empty() {
+                    if ruby.is_empty() {
+                        push_text(out, &base);
+                    } else {
+                        out.push(FenceInline::Ruby { base, ruby });
+                    }
+                }
+            }
+            "math" => {
+                let tex = child
+                    .attribute("data-tex")
+                    .or_else(|| child.attribute("alttext"))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| normalized_plain_text(child));
+                let display = child.attribute("display") == Some("block");
+                if !tex.is_empty() {
+                    out.push(FenceInline::Math { tex, display });
+                }
+            }
             "code" | "kbd" => {
                 let mut raw = String::new();
                 collect_raw_text(child, &mut raw);
@@ -754,14 +1086,35 @@ fn extract_inlines(node: roxmltree::Node<'_, '_>, out: &mut Vec<FenceInline>) {
             }
             "a" => {
                 let href = child.attribute("href").unwrap_or("").to_owned();
+                let id = child.attribute("id").unwrap_or("").to_owned();
                 let mut children = Vec::new();
                 extract_inlines(child, &mut children);
-                if !children.is_empty() {
-                    if href.is_empty() {
-                        out.extend(children);
-                    } else {
+                if !href.is_empty() {
+                    if !children.is_empty() {
                         out.push(FenceInline::Link { href, children });
                     }
+                } else if !id.is_empty() {
+                    out.push(FenceInline::Anchor { id, children });
+                } else if !children.is_empty() {
+                    out.extend(children);
+                }
+            }
+            "span" => {
+                if let Some(tex) = child.attribute("data-tex") {
+                    let display = child.attribute("data-display") == Some("block");
+                    out.push(FenceInline::Math {
+                        tex: tex.to_owned(),
+                        display,
+                    });
+                } else if let Some(id) = child.attribute("id").filter(|s| !s.is_empty()) {
+                    let mut children = Vec::new();
+                    extract_inlines(child, &mut children);
+                    out.push(FenceInline::Anchor {
+                        id: id.to_owned(),
+                        children,
+                    });
+                } else {
+                    extract_inlines(child, out);
                 }
             }
             "li" => {
@@ -849,11 +1202,19 @@ fn inlines_to_plain_text(inlines: &[FenceInline]) -> String {
     for inline in inlines {
         match inline {
             FenceInline::Text { text } | FenceInline::Code { text } => out.push_str(text),
+            FenceInline::Math { tex, .. } => out.push_str(tex),
+            FenceInline::Ruby { base, .. } => out.push_str(base),
             FenceInline::Strong { children }
             | FenceInline::Emphasis { children }
+            | FenceInline::Underline { children }
+            | FenceInline::Superscript { children }
+            | FenceInline::Subscript { children }
             | FenceInline::Ins { children }
             | FenceInline::Del { children }
-            | FenceInline::Link { children, .. } => out.push_str(&inlines_to_plain_text(children)),
+            | FenceInline::Link { children, .. }
+            | FenceInline::Anchor { children, .. } => {
+                out.push_str(&inlines_to_plain_text(children));
+            }
             FenceInline::LineBreak => out.push('\n'),
         }
     }
@@ -861,8 +1222,11 @@ fn inlines_to_plain_text(inlines: &[FenceInline]) -> String {
 }
 
 fn collect_raw_text(node: roxmltree::Node<'_, '_>, out: &mut String) {
-    if let Some(t) = node.text() {
-        out.push_str(t);
+    if node.is_text() {
+        if let Some(t) = node.text() {
+            out.push_str(t);
+        }
+        return;
     }
     if node.is_element() && node.tag_name().name() == "br" {
         out.push('\n');

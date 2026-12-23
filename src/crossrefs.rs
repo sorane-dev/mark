@@ -125,6 +125,10 @@ impl CrossRefs {
     pub(crate) fn label(&self, id: &str) -> Option<&str> {
         self.labels.get(id).map(String::as_str)
     }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.labels.iter()
+    }
 }
 
 fn is_label(id: &str) -> bool {

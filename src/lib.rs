@@ -32,6 +32,7 @@ mod citations;
 mod config;
 mod crossrefs;
 mod disclosure;
+mod document_ir;
 mod dual_theme;
 mod ext;
 mod fence;
@@ -107,22 +108,31 @@ pub use assets::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use assets::{FsAssetResolver, discover_project_config};
+#[cfg(feature = "diagrams")]
+pub use chart::parse_chart_spec;
 pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProfileConfig, ProjectConfig};
+pub use document_ir::{
+    ByteRange, DocumentBlock, DocumentCitationEntry, DocumentCrossRefTarget,
+    DocumentDefinitionItem, DocumentFootnote, DocumentHeadingSummary, DocumentInline, DocumentIr,
+    DocumentListItem, DocumentTableCell, DocumentTableRow, parse_document,
+    parse_document_with_extensions,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ext::DiskFenceCache;
 pub use ext::{
     FenceCache, FenceContext, FenceRenderer, MemoryFenceCache, RenderExtensions, fence_cache_key,
 };
 pub use fence::{
-    FenceCapabilities, FenceError, FenceOutputKind, FenceSvg, fence_capabilities,
-    is_registered_fence_language, render_fence, render_fence_svg, render_fence_svg_with_theme,
-    render_fence_with_theme,
+    FenceCapabilities, FenceDocumentMode, FenceError, FenceOutputKind, FenceSvg,
+    fence_capabilities, is_registered_fence_language, render_fence, render_fence_svg,
+    render_fence_svg_with_theme, render_fence_with_theme,
 };
 #[cfg(feature = "lsp")]
 pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
 pub use fence_blocks::{
-    FenceBlock, FenceBlockDocument, FenceInline, FenceTableCell, render_fence_blocks,
+    ChartSeriesSpec, ChartSpec, FenceBlock, FenceBlockDocument, FenceCellTone, FenceInline,
+    FenceTableAlign, FenceTableCell, parse_svg_dimensions, render_fence_blocks,
     render_fence_blocks_with_theme,
 };
 pub use lint::{

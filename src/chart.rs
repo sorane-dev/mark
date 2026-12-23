@@ -30,11 +30,23 @@ pub(crate) use diagram_theme::quote;
 pub(crate) use diagram_theme::render_diagram;
 
 #[cfg(feature = "diagrams")]
-pub(crate) fn render(
+struct ParsedChartInput {
+    chart: Chart,
+    categories: Vec<String>,
+    inputs: Vec<(String, Vec<Option<Sample>>)>,
+    common: ChartCommon,
+    legend_position_raw: Option<String>,
+    unit: String,
+    smooth: bool,
+    palette_strings: Vec<String>,
+}
+
+#[cfg(feature = "diagrams")]
+fn parse_input(
     source: &str,
     attrs: &str,
     theme: Option<&crate::Theme>,
-) -> Result<String, String> {
+) -> Result<ParsedChartInput, String> {
     let chart: Chart = match parse_yaml(source) {
         Ok(chart) => chart,
         Err(yaml_error) => match from_csv(source) {
@@ -54,27 +66,33 @@ pub(crate) fn render(
     };
     let kind = chart
         .kind
+        .clone()
         .or_else(|| attribute(attrs, "type"))
         .unwrap_or_else(|| "column".into());
-    let fill_attr = |val: String, attr: &str| {
+    let fill_attr = |val: &str, attr: &str| {
         if val.is_empty() {
             nonempty_attr(attrs, attr).unwrap_or_default()
         } else {
-            val
+            val.to_owned()
         }
     };
-    let title = fill_attr(chart.title, "title");
-    let subtitle = fill_attr(chart.subtitle, "subtitle");
-    let x_title = fill_attr(chart.x_title, "x_title");
-    let y_title = fill_attr(chart.y_title, "y_title");
-    let unit = fill_attr(chart.unit, "unit");
+    let title = fill_attr(&chart.title, "title");
+    let subtitle = fill_attr(&chart.subtitle, "subtitle");
+    let x_title = fill_attr(&chart.x_title, "x_title");
+    let y_title = fill_attr(&chart.y_title, "y_title");
+    let unit = fill_attr(&chart.unit, "unit");
     let attr_width = optional_u32_attr(attrs, "width")?;
     let attr_height = optional_u32_attr(attrs, "height")?;
     let width = chart.width.or(attr_width);
     let height = chart.height.or(attr_height);
-    let (legend_show, legend_position) = match chart.legend {
-        Some(LegendOption::Show(show)) => (Some(show), None),
-        Some(LegendOption::Position(raw)) => parse_legend_str(&raw)?,
+    let legend_position_raw = match &chart.legend {
+        Some(LegendOption::Position(raw)) => Some(raw.clone()),
+        Some(LegendOption::Show(_)) => None,
+        None => attribute(attrs, "legend"),
+    };
+    let (legend_show, legend_position) = match &chart.legend {
+        Some(LegendOption::Show(show)) => (Some(*show), None),
+        Some(LegendOption::Position(raw)) => parse_legend_str(raw)?,
         None => match attribute(attrs, "legend") {
             Some(raw) => parse_legend_str(&raw)?,
             None => (None, None),
@@ -109,14 +127,15 @@ pub(crate) fn render(
 
     let categories: Vec<String> = chart
         .categories
-        .into_iter()
+        .iter()
         .map(|label| match label {
-            Label::Text(label) => label,
+            Label::Text(label) => label.clone(),
             Label::Number(label) => label.to_string(),
         })
         .collect();
+    let mut chart = chart;
     let mut inputs = Vec::new();
-    for data in chart.series {
+    for data in std::mem::take(&mut chart.series) {
         let (name, values) = match data {
             InputSeries::Named { name, values } => (name, values),
             InputSeries::Mapping(map) if map.len() == 1 => map.into_iter().next().unwrap(),
@@ -143,9 +162,13 @@ pub(crate) fn render(
         return Err("expected at most 100 categories and 1–24 series".into());
     }
 
-    let palette: Vec<_> = theme
+    let palette_strings: Vec<String> = theme
         .into_iter()
         .flat_map(crate::Theme::chart_colors)
+        .cloned()
+        .collect();
+    let palette: Vec<_> = palette_strings
+        .iter()
         .map(|color| Color::from(color.as_str()))
         .collect();
     let theme_color = |role: &str| theme.and_then(|t| t.color(role)).map(Color::from);
@@ -169,6 +192,114 @@ pub(crate) fn render(
         theme_surface_subtle: theme_color("surface_subtle"),
         is_dark: theme.is_some_and(crate::Theme::is_dark),
     };
+    Ok(ParsedChartInput {
+        chart,
+        categories,
+        inputs,
+        common,
+        legend_position_raw,
+        unit,
+        smooth,
+        palette_strings,
+    })
+}
+
+/// Parse a `chart` fence (YAML or CSV) into a structured [`crate::ChartSpec`] for native OOXML
+/// chart generation or custom renderers.
+#[cfg(feature = "diagrams")]
+pub fn parse_chart_spec(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<crate::fence_blocks::ChartSpec, crate::FenceError> {
+    parse_spec(source, attrs, theme).map_err(|message| crate::FenceError {
+        language: "chart".into(),
+        message,
+    })
+}
+
+#[cfg(feature = "diagrams")]
+pub(crate) fn parse_spec(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<crate::fence_blocks::ChartSpec, String> {
+    let parsed = parse_input(source, attrs, theme)?;
+    let opt = |s: String| (!s.trim().is_empty()).then_some(s);
+    let series = parsed
+        .inputs
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (name, samples))| {
+            let mut values = Vec::with_capacity(samples.len());
+            let mut tuples = Vec::new();
+            let mut has_tuple = false;
+            for sample in &samples {
+                match sample {
+                    None => {
+                        values.push(None);
+                    }
+                    Some(Sample::Scalar(v)) => {
+                        values.push(Some(f64::from(*v)));
+                    }
+                    Some(Sample::Tuple(nums)) => {
+                        has_tuple = true;
+                        values.push(nums.first().map(|v| f64::from(*v)));
+                        tuples.push(nums.iter().map(|v| f64::from(*v)).collect());
+                    }
+                }
+            }
+            if !has_tuple {
+                tuples.clear();
+            }
+            let color = parsed
+                .palette_strings
+                .get(idx % parsed.palette_strings.len().max(1))
+                .cloned();
+            crate::fence_blocks::ChartSeriesSpec {
+                name,
+                values,
+                tuples,
+                color,
+            }
+        })
+        .collect();
+    Ok(crate::fence_blocks::ChartSpec {
+        kind: parsed.common.kind,
+        title: opt(parsed.common.title),
+        subtitle: opt(parsed.common.subtitle),
+        x_title: opt(parsed.common.x_title),
+        y_title: opt(parsed.common.y_title),
+        unit: opt(parsed.unit),
+        y_min: parsed.common.y_min.map(f64::from),
+        y_max: parsed.common.y_max.map(f64::from),
+        width: parsed.common.width,
+        height: parsed.common.height,
+        legend_show: parsed.common.legend_show,
+        legend_position: parsed.legend_position_raw,
+        smooth: parsed.smooth,
+        show_values: parsed.common.show_values,
+        categories: parsed.categories,
+        series,
+        palette: parsed.palette_strings,
+        fallback_svg: None,
+    })
+}
+
+#[cfg(feature = "diagrams")]
+pub(crate) fn render(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Result<String, String> {
+    let ParsedChartInput {
+        chart,
+        categories,
+        inputs,
+        common,
+        smooth,
+        ..
+    } = parse_input(source, attrs, theme)?;
 
     if extended::is_extended_kind(&common.kind) {
         return extended::render(

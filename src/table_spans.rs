@@ -195,6 +195,43 @@ fn apply_layout(rows: &mut [Row]) {
     }
 }
 
+pub(crate) struct TableLayoutCell {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) omitted: bool,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) marker_indices: Vec<usize>,
+}
+
+pub(crate) struct TableLayoutRow {
+    pub(crate) head: bool,
+    pub(crate) cells: Vec<TableLayoutCell>,
+}
+
+pub(crate) fn compute_table_layout(events: &[Event<'_>]) -> Vec<TableLayoutRow> {
+    let mut parsed = rows(events);
+    apply_layout(&mut parsed);
+    parsed
+        .into_iter()
+        .map(|row| TableLayoutRow {
+            head: row.head,
+            cells: row
+                .cells
+                .into_iter()
+                .map(|cell| TableLayoutCell {
+                    start: cell.start,
+                    end: cell.end,
+                    omitted: cell.omitted,
+                    width: cell.width,
+                    height: cell.height,
+                    marker_indices: cell.markers.into_iter().map(|(idx, _)| idx).collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 pub(crate) fn apply(events: &mut [Event<'_>]) {
     let mut index = 0;
     while index < events.len() {
