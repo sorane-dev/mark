@@ -7,7 +7,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
 import { chromium, expect } from "@playwright/test";
 
-const viewer = pathToFileURL(resolve(process.argv[2] ?? "target/local-document-viewer.html"));
+const target = process.argv[2] ?? "target/viewer.html";
+const hosted = /^https?:/.test(target);
+const viewer = hosted ? new URL(target) : pathToFileURL(resolve(target));
 const fixtures = new URL("../crates/sorane-gov-xml/tests/signature-fixtures/", import.meta.url);
 const fixture = (path) => fileURLToPath(new URL(path, fixtures));
 
@@ -48,7 +50,7 @@ function storedZip(entries) {
 
 const browser = await chromium.launch();
 try {
-  const context = await browser.newContext({ offline: true, timezoneId: "UTC" });
+  const context = await browser.newContext({ offline: !hosted, timezoneId: "UTC" });
   const requests = [];
   context.on("request", (request) => requests.push(request.url()));
   const page = await context.newPage();
@@ -57,7 +59,13 @@ try {
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
-  await page.goto(viewer.href);
+  const response = await page.goto(viewer.href);
+  if (hosted) {
+    assert.ok(response?.ok(), `Viewer returned HTTP ${response?.status()}`);
+    requests.length = 0;
+    await context.setOffline(true);
+  }
+  await expect(page).toHaveTitle("公文書ビューア");
   const input = page.locator("#document-file");
   const report = page.locator("#report");
   const document = page.frameLocator("#preview-frame").locator("body");

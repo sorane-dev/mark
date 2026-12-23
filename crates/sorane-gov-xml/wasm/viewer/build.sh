@@ -4,7 +4,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 viewer="$repo/crates/sorane-gov-xml/wasm/viewer"
-output=${1:-"$repo/target/local-document-viewer.html"}
+output=${1:-"$repo/target/viewer.html"}
 target=${2:-${CARGO_TARGET_DIR:-"$repo/target"}}
 scratch=$(mktemp -d)
 trap 'rm -r "$scratch"' EXIT

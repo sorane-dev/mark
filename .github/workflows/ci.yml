@@ -250,6 +250,12 @@ jobs:
           node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml
           node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml --compact
 
+      - name: Verify the packaged public document viewer in Chromium
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium --with-deps
+          node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html"
+
   preview-browser:
     name: Preview UI and Chromium visual checks
     runs-on: ubuntu-latest

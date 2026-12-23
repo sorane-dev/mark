@@ -217,6 +217,7 @@ jobs:
           scripts/check-binary-paths.sh --self-test
           scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm"
           mkdir -p "$RUNNER_TEMP/wasm-pack"
+          cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
           (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
           (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
           (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
@@ -232,6 +233,7 @@ jobs:
         with:
           name: wasm-package
           path: |
+            ${{ runner.temp }}/wasm-pack/viewer.html
             ${{ runner.temp }}/wasm-pack/*.tgz
             ${{ runner.temp }}/wasm-pack/sorane-mark-*-wasm.tar.gz
             ${{ runner.temp }}/wasm-pack/sorane-typeset-*-wasm.tar.gz
@@ -261,11 +263,11 @@ jobs:
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           cd dist
-          sha256sum sorane-mark-* sorane-typeset-* sorane-gov-xml-* > SHA256SUMS.txt
+          sha256sum sorane-mark-* sorane-typeset-* sorane-gov-xml-* viewer.html > SHA256SUMS.txt
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* sorane-typeset-* sorane-gov-xml-* SHA256SUMS.txt
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber sorane-mark-* sorane-typeset-* sorane-gov-xml-* viewer.html SHA256SUMS.txt
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* sorane-typeset-* sorane-gov-xml-* SHA256SUMS.txt
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes sorane-mark-* sorane-typeset-* sorane-gov-xml-* viewer.html SHA256SUMS.txt
           fi
 
   publish-npm:

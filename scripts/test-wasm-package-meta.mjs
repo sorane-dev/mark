@@ -238,7 +238,8 @@ assert.ok(
   govXmlBuildScript.includes("./full/*") && govXmlBuildScript.includes("./compact/*"),
   "gov-xml wasm/build.sh exports ./full/* and ./compact/*",
 );
-for (const file of ["README.md", "LICENSE-APACHE", "LICENSE-MIT"]) {
+assert.ok(govXmlBuildScript.includes('"./viewer.html": "./viewer.html"'));
+for (const file of ["viewer.html", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]) {
   assert.ok(
     govXmlBuildScript.includes(file),
     `gov-xml wasm/build.sh bundles ${file}`,

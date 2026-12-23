@@ -289,7 +289,7 @@ rustup target add --toolchain 1.96.0 wasm32-unknown-unknown
 rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
 ```
 
-Open `target/local-document-viewer.html` in a browser. The HTML embeds its
+Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its
 WebAssembly engine. You can move it to another directory and use it there
 without a server. Choose or drop an XML, XTX, e-Gov application or
 issued-document ZIP, or PDF file. The document occupies the viewer surface.
