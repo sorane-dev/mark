@@ -2,6 +2,23 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-24
+
+- **Added & Fixed (`sorane-mark` `v0.12.0`):**
+  - `slides`: Added `SlideDirectives::heading_divider`, `SlideIr::separator`, `SlideIr::handout_notes`, `***`/`___` horizontal rule splitting, Setext heading non-splitting guards, and `:::handout` containers.
+  - `standards`: Recognized plain `=` CDDL rule definitions in undefined-rule checks (`lint_standards`).
+  - `refactor`: Modularized `output`, `lint`, and `xslt`, unified spec dispatch, and structured IR/block paths.
+- **Added & Fixed (`sorane-xml` `v0.10.0`):**
+  - `gsi_dem`: Added `DemPointKind` classification and nodata-aware DEM point metadata.
+  - `plateau_citygml`: Added non-building `PlateauCityFeature` parsing (`Transportation`, `Bridge`, `LandUse`, `Vegetation`, `CityFurniture`, `WaterBody`, `Relief`, `FloodArea`, `Other`), `uro:*` attributes, and raw corner extraction.
+  - `gsi_gml` / `geo_ir`: Added `PolyhedralSurface` / `polygonPatches` support, `skipped_features_by_file`, `validate_srs_name`, and DKGNI `knj`/`pfName` handling.
+  - `landxml`: Upgraded clothoid sampling to 8-point Gauss-Legendre quadrature, added `<ParaCurve>` vertical profile parsing, and enforced strict `i64` duplicate `<P id>` detection.
+  - `xml_util`: Extended `group_integer_digits` to support leading `+` signs and arbitrary-length integers, and fixed `inspect_signature_summaries` for `<Signature>` elements inheriting a default XMLDSig namespace.
+  - `jma`: Extracted generic `<Warning><Item>` area names from `<Areas>/<Area>` before falling back.
+- **Changed (`sorane-gov-xml` `v0.10.0`):**
+  - Re-exported all `sorane-xml` `0.10.0` IR/parser additions and fixes.
+  - Standalone offline viewer (`viewer.html`): Applied Digital Agency Design System (DADS v2) color/typography/spacing/focus tokens and added an offline inline SVG favicon.
+
 ## [sorane-xml / sorane-gov-xml 0.9.0] - 2026-12-24
 
 - **Added (`sorane-xml` / `sorane-gov-xml` `0.9.0` — Static XML Security Audit):**
