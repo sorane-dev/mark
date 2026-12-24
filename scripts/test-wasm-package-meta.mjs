@@ -224,6 +224,60 @@ for (const method of ["addFont(", "addNamedFont("]) {
   );
 }
 
+// @sorane/xml WASM package contract
+const xmlBuildScript = readFileSync(resolve(root, "crates/sorane-xml/wasm/build.sh"), "utf8");
+assert.ok(
+  xmlBuildScript.includes('"name": "@sorane/xml"'),
+  "xml wasm/build.sh declares @sorane/xml",
+);
+assert.ok(
+  xmlBuildScript.includes('"license": "MIT OR Apache-2.0"'),
+  "xml wasm/build.sh declares MIT OR Apache-2.0 license",
+);
+assert.ok(
+  xmlBuildScript.includes("./full/*") && xmlBuildScript.includes("./compact/*"),
+  "xml wasm/build.sh exports ./full/* and ./compact/*",
+);
+for (const file of ["README.md", "LICENSE-APACHE", "LICENSE-MIT"]) {
+  assert.ok(
+    xmlBuildScript.includes(file),
+    `xml wasm/build.sh bundles ${file}`,
+  );
+}
+
+const xmlLoaderSource = readFileSync(resolve(root, "crates/sorane-xml/wasm/loader.mjs"), "utf8");
+const xmlLoaderTypes = readFileSync(resolve(root, "crates/sorane-xml/wasm/loader.d.mts"), "utf8");
+for (const fn of [
+  "initXml",
+  "auditXmlSecurityJson",
+  "inspectXmlJson",
+  "verifyXmlSignaturesJson",
+  "inspectXmlMarkdown",
+  "inspectXmlHtml",
+  "inspectXmlPrintableHtml",
+  "inspectXmlSvg",
+  "inspectXmlWithViewsJson",
+  "inspectXmlWithViewsMarkdown",
+  "inspectXmlWithViewsHtml",
+  "inspectXmlWithViewsPrintableHtml",
+  "listFormatsJson",
+  "validateViewJson",
+  "matchViewsJson",
+  "renderXmlWithXslJson",
+  "renderXmlWithXslWithViewsJson",
+  "renderPackageJson",
+  "renderPackageWithViewsJson",
+]) {
+  assert.ok(
+    xmlLoaderSource.includes(`export async function ${fn}(`),
+    `xml wasm/loader.mjs exports ${fn}`,
+  );
+  assert.ok(
+    xmlLoaderTypes.includes(`export function ${fn}(`),
+    `xml wasm/loader.d.mts declares ${fn}`,
+  );
+}
+
 // @sorane/gov-xml WASM package contract
 const govXmlBuildScript = readFileSync(resolve(root, "crates/sorane-gov-xml/wasm/build.sh"), "utf8");
 assert.ok(

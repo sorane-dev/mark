@@ -2,11 +2,11 @@ name: Release soraneMark
 
 on:
   push:
-    tags: ["v*", "gov-xml-v*"]
+    tags: ["v*", "xml-v*", "gov-xml-v*"]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag to publish from main, e.g. v0.11.0 or gov-xml-v0.8.0 (leave blank for a build check)
+        description: Existing tag to publish from main, e.g. v0.11.0, xml-v0.9.0, or gov-xml-v0.9.0 (leave blank for a build check)
         type: string
         required: false
       npm_only:
@@ -25,6 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       mark_version: ${{ steps.meta.outputs.mark_version }}
+      xml_version: ${{ steps.meta.outputs.xml_version }}
       gov_xml_version: ${{ steps.meta.outputs.gov_xml_version }}
       typeset_version: ${{ steps.meta.outputs.typeset_version }}
       release_scope: ${{ steps.meta.outputs.release_scope }}
@@ -45,9 +46,11 @@ jobs:
         run: |
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
           mark_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-mark") | .version')
+          xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-xml") | .version')
           gov_xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-gov-xml") | .version')
           typeset_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-typeset") | .version')
           echo "mark_version=$mark_version" >> "$GITHUB_OUTPUT"
+          echo "xml_version=$xml_version" >> "$GITHUB_OUTPUT"
           echo "gov_xml_version=$gov_xml_version" >> "$GITHUB_OUTPUT"
           echo "typeset_version=$typeset_version" >> "$GITHUB_OUTPUT"
           commit=$(git rev-parse HEAD)
@@ -63,6 +66,10 @@ jobs:
             release_scope="gov-xml"
             version="$gov_xml_version"
             expected_tag="gov-xml-v$gov_xml_version"
+          elif [[ "$tag" == xml-v* ]]; then
+            release_scope="xml"
+            version="$xml_version"
+            expected_tag="xml-v$xml_version"
           else
             release_scope="all"
             version="$mark_version"
@@ -131,7 +138,7 @@ jobs:
         with:
           shared-key: "release-${{ matrix.target }}"
           cache-on-failure: false
-      - name: Build CLI, preview, LSP, typeset, and gov-xml binaries
+      - name: Build CLI, preview, LSP, typeset, xml, and gov-xml binaries
         shell: bash
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
@@ -150,11 +157,14 @@ jobs:
           scope="${{ needs.verify.outputs.release_scope }}"
           if [[ "$scope" == "gov-xml" ]]; then
             cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
+          elif [[ "$scope" == "xml" ]]; then
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
           else
             cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
             cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
             cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
             cargo build --locked --release --target "${{ matrix.target }}" -p sorane-typeset --features cli --bin sorane-typeset
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
             cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
           fi
       - name: Check release binaries for leaked host paths
@@ -170,12 +180,16 @@ jobs:
           if [[ "$scope" == "gov-xml" ]]; then
             scripts/check-binary-paths.sh \
               "target/${target}/release/sorane-gov-xml${exe}"
+          elif [[ "$scope" == "xml" ]]; then
+            scripts/check-binary-paths.sh \
+              "target/${target}/release/sorane-xml${exe}"
           else
             scripts/check-binary-paths.sh \
               "target/${target}/release/sorane-render${exe}" \
               "target/${target}/release/sorane-preview${exe}" \
               "target/${target}/release/sorane-lsp${exe}" \
               "target/${target}/release/sorane-typeset${exe}" \
+              "target/${target}/release/sorane-xml${exe}" \
               "target/${target}/release/sorane-gov-xml${exe}"
           fi
       - name: Package release archive
@@ -196,6 +210,13 @@ jobs:
             cp "target/${target}/release/sorane-gov-xml${exe}" "$stage/"
             cp crates/sorane-gov-xml/README.md "$stage/README.md"
             cp LICENSE-MIT LICENSE-APACHE "$stage/"
+          elif [[ "$scope" == "xml" ]]; then
+            dir_name="sorane-xml-${version}-${target}"
+            stage="$RUNNER_TEMP/stage/$dir_name"
+            mkdir -p "$stage"
+            cp "target/${target}/release/sorane-xml${exe}" "$stage/"
+            cp crates/sorane-xml/README.md "$stage/README.md"
+            cp LICENSE-MIT LICENSE-APACHE "$stage/"
           else
             dir_name="sorane-mark-${version}-${target}"
             stage="$RUNNER_TEMP/stage/$dir_name"
@@ -204,6 +225,7 @@ jobs:
             cp "target/${target}/release/sorane-preview${exe}" "$stage/"
             cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
             cp "target/${target}/release/sorane-typeset${exe}" "$stage/"
+            cp "target/${target}/release/sorane-xml${exe}" "$stage/"
             cp "target/${target}/release/sorane-gov-xml${exe}" "$stage/"
             cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
             cat assets/sorane-mark.css assets/sorane-mark-stix-print.css > "$stage/sorane-mark.css"
@@ -221,7 +243,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/sorane-*
 
   build-wasm:
-    name: Build @sorane/mark, @sorane/typeset, and @sorane/gov-xml npm/Wasm packages
+    name: Build @sorane/mark, @sorane/typeset, @sorane/xml, and @sorane/gov-xml npm/Wasm packages
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -263,6 +285,7 @@ jobs:
           node scripts/test-wasm-package-meta.mjs
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           scripts/check-binary-paths.sh --self-test
+          xml_version="${{ needs.verify.outputs.xml_version }}"
           gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
           if [[ "$scope" == "gov-xml" ]]; then
             crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
@@ -270,19 +293,27 @@ jobs:
             cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
             (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
+          elif [[ "$scope" == "xml" ]]; then
+            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
+            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
           else
             wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
             crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
+            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
             crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm" "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm"
             cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
             (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             version="${{ needs.verify.outputs.version }}"
             typeset_version="${{ needs.verify.outputs.typeset_version }}"
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}-wasm.tar.gz" sorane-mark-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-typeset-${typeset_version}-wasm.tar.gz" sorane-typeset-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -319,7 +350,7 @@ jobs:
         run: |
           cd dist
           shopt -s nullglob
-          files=(sorane-mark-* sorane-typeset-* sorane-gov-xml-* viewer.html)
+          files=(sorane-mark-* sorane-typeset-* sorane-xml-* sorane-gov-xml-* viewer.html)
           if [[ ${#files[@]} -eq 0 ]]; then
             echo "::error::No release assets found in dist"
             exit 1
@@ -332,7 +363,7 @@ jobs:
           fi
 
   publish-npm:
-    name: Publish @sorane/mark, @sorane/typeset, and @sorane/gov-xml to npm
+    name: Publish npm packages
     needs: [release, build-wasm, verify]
     if: >-
       always() &&
@@ -357,7 +388,7 @@ jobs:
         with:
           name: wasm-package
           path: dist
-      - name: Publish @sorane/mark, @sorane/typeset, and @sorane/gov-xml with provenance
+      - name: Publish packages with provenance
         run: |
           for pkg in "$PWD"/dist/*.tgz; do
             pkg_name=$(tar -xOf "$pkg" package/package.json | jq -r '.name')
