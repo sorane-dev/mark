@@ -250,6 +250,7 @@ const govXmlLoaderSource = readFileSync(resolve(root, "crates/sorane-gov-xml/was
 const govXmlLoaderTypes = readFileSync(resolve(root, "crates/sorane-gov-xml/wasm/loader.d.mts"), "utf8");
 for (const fn of [
   "initGovXml",
+  "auditXmlSecurityJson",
   "inspectXmlJson",
   "verifyXmlSignaturesJson",
   "inspectXmlMarkdown",
