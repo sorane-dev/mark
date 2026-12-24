@@ -497,7 +497,7 @@ fn check_cddl_undefined_rules(
         "within",
         "and",
     ];
-    let def_re = Regex::new(r"^([A-Za-z_@][A-Za-z0-9_@.-]*)\s*(?://?=|/=)").expect("valid regex");
+    let def_re = Regex::new(r"^([A-Za-z_@][A-Za-z0-9_@.-]*)\s*(?://|/)?=").expect("valid regex");
     let tok_re = Regex::new(r"\b([A-Za-z_][A-Za-z0-9_-]*)\b").expect("valid regex");
 
     let mut defined: HashSet<String> = PRELUDE.iter().map(|s| (*s).to_owned()).collect();
@@ -528,13 +528,14 @@ fn check_cddl_undefined_rules(
             }
             if !clean.starts_with([' ', '\t'])
                 && let Some(caps) = def_re.captures(clean)
+                && let Some(m) = caps.get(0)
+                && !clean[m.end()..].starts_with('>')
             {
                 if !current_rhs.is_empty() {
                     flush(&current_rhs, &mut refs);
                     current_rhs.clear();
                 }
                 defined.insert(caps[1].to_owned());
-                let m = caps.get(0).expect("def match");
                 current_rhs.push_str(&clean[m.end()..]);
                 current_rhs.push(' ');
             } else {

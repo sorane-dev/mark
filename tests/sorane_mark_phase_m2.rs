@@ -401,6 +401,64 @@ message = { kind: tstr, payload: undefined-type }
         ids.iter().any(|id| id.contains("cddl")),
         "expected CDDL undefined rule issue in {ids:?}"
     );
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "cddl-undefined-rule" && i.message.contains("`message`")),
+        "LHS rule `message` must not be flagged as undefined: {:?}",
+        report.issues
+    );
+}
+
+#[test]
+fn cddl_plain_equals_and_augment_definitions_are_recognized() {
+    let md = "\
+```cddl
+doc-envelope = { payload: bstr }
+choice /= tstr
+group-ext //= ( extra: uint )
+wrapper = {
+  inner: doc-envelope,
+  alt: choice,
+  group-ext,
+}
+```
+";
+    let report = lint_standards(md, &RenderOptions::default()).expect("lint_standards");
+    let cddl_issues: Vec<_> = report
+        .issues
+        .iter()
+        .filter(|i| i.rule_id == "cddl-undefined-rule")
+        .collect();
+    assert!(
+        cddl_issues.is_empty(),
+        "expected no undefined CDDL rules for defined `=`, `/=`, `//=` rules, got: {cddl_issues:?}"
+    );
+
+    let md_undef = "\
+```cddl
+doc-envelope = {
+key => missing-type
+}
+```
+";
+    let report_undef =
+        lint_standards(md_undef, &RenderOptions::default()).expect("lint_standards undef");
+    let cddl_undef: Vec<_> = report_undef
+        .issues
+        .iter()
+        .filter(|i| i.rule_id == "cddl-undefined-rule")
+        .map(|i| i.message.as_str())
+        .collect();
+    assert!(
+        cddl_undef.iter().any(|m| m.contains("`missing-type`")),
+        "expected missing-type to be flagged: {cddl_undef:?}"
+    );
+    assert!(
+        !cddl_undef.iter().any(|m| m.contains("`key`")),
+        "map key before `=>` must not be flagged as undefined: {cddl_undef:?}"
+    );
 }
 
 #[test]
