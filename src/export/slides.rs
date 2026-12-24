@@ -46,6 +46,9 @@ pub struct SlideDirectives {
     pub background_size: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_position: Option<String>,
+    /// Heading levels (`1..=6`) that automatically begin a new slide (`headingDivider`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub heading_divider: Vec<u8>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
 }
@@ -160,10 +163,17 @@ pub struct SlideIr {
     pub backgrounds: Vec<SlideBackgroundImage>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub speaker_notes: Vec<String>,
+    /// Handout-only notes extracted from `:::handout` containers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handout_notes: Vec<String>,
     pub blocks: Vec<DocumentBlock>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub visual_blocks: Vec<SlideVisualBlock>,
     pub span: ByteRange,
+    /// Original Markdown byte range of the thematic-break separator line (`---`, `***`, `___`)
+    /// immediately preceding this slide, if any, enabling lossless Markdown round-trip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separator: Option<ByteRange>,
 }
 
 /// Full parsed Marp-compatible presentation deck intermediate representation.
@@ -210,7 +220,7 @@ fn parse_slide_deck_inner(
     }
 
     let body = &source[fm_end..];
-    let slices = split_slides(body, fm_end);
+    let slices = split_slides(body, fm_end, &global_directives.heading_divider);
 
     let mut sticky = global_directives.clone();
     let mut slides = Vec::with_capacity(slices.len());
@@ -226,12 +236,14 @@ fn parse_slide_deck_inner(
         }
     }
 
-    for (idx, (raw_slide, byte_start, byte_end)) in slices.into_iter().enumerate() {
+    for (idx, slice) in slices.into_iter().enumerate() {
         let mut local = SlideDirectives::default();
         let mut speaker_notes = Vec::new();
+        let mut handout_notes = Vec::new();
         let mut backgrounds = Vec::new();
 
-        let without_notes = extract_notes_directives(&raw_slide, &mut speaker_notes);
+        let without_notes =
+            extract_notes_directives(&slice.raw, &mut speaker_notes, &mut handout_notes);
         let without_comments =
             extract_html_comments(&without_notes, &mut sticky, &mut local, &mut speaker_notes);
         let cleaned_body = extract_background_images(&without_comments, &mut backgrounds);
@@ -242,7 +254,7 @@ fn parse_slide_deck_inner(
             None => parse_document(&cleaned_body, &slide_options)?,
         };
         let mut blocks = doc_ir.blocks;
-        shift_block_spans(&mut blocks, byte_start);
+        shift_block_spans(&mut blocks, slice.start);
 
         let title = blocks.iter().find_map(|b| match b {
             DocumentBlock::Heading { text, .. } => Some(text.clone()),
@@ -264,12 +276,14 @@ fn parse_slide_deck_inner(
             title,
             backgrounds,
             speaker_notes,
+            handout_notes,
             blocks,
             visual_blocks,
             span: ByteRange {
-                start: byte_start,
-                end: byte_end,
+                start: slice.start,
+                end: slice.end,
             },
+            separator: slice.separator,
         });
     }
 
@@ -283,6 +297,10 @@ fn parse_slide_deck_inner(
 
 fn apply_metadata_directives(meta: &Metadata, target: &mut SlideDirectives) {
     for (k, v) in &meta.values {
+        if matches!(k.as_str(), "headingDivider" | "heading_divider") {
+            target.heading_divider = parse_heading_divider_value(v);
+            continue;
+        }
         let val_str = match v {
             Value::String(s) => s.clone(),
             Value::Bool(b) => b.to_string(),
@@ -291,6 +309,68 @@ fn apply_metadata_directives(meta: &Metadata, target: &mut SlideDirectives) {
         };
         set_directive(target, k, &val_str);
     }
+}
+
+fn parse_heading_divider_value(value: &Value) -> Vec<u8> {
+    match value {
+        Value::Bool(false) => Vec::new(),
+        Value::Bool(true) => vec![1],
+        Value::Number(n) => n
+            .as_u64()
+            .map(|lvl| {
+                let capped = lvl.min(6) as u8;
+                if capped == 0 {
+                    Vec::new()
+                } else {
+                    (1..=capped).collect()
+                }
+            })
+            .unwrap_or_default(),
+        Value::String(s) => parse_heading_divider_str(s),
+        Value::Array(arr) => {
+            let mut levels: Vec<u8> = arr
+                .iter()
+                .filter_map(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                })
+                .filter(|&n| (1..=6).contains(&n))
+                .map(|n| n as u8)
+                .collect();
+            levels.sort_unstable();
+            levels.dedup();
+            levels
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn parse_heading_divider_str(raw: &str) -> Vec<u8> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
+        return Vec::new();
+    }
+    if trimmed.eq_ignore_ascii_case("true") {
+        return vec![1];
+    }
+    if let Ok(n) = trimmed.parse::<u8>() {
+        return if (1..=6).contains(&n) {
+            (1..=n).collect()
+        } else {
+            Vec::new()
+        };
+    }
+    if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let mut levels: Vec<u8> = inner
+            .split(',')
+            .filter_map(|t| t.trim().parse::<u8>().ok())
+            .filter(|&n| (1..=6).contains(&n))
+            .collect();
+        levels.sort_unstable();
+        levels.dedup();
+        return levels;
+    }
+    Vec::new()
 }
 
 fn set_directive(target: &mut SlideDirectives, key: &str, value: &str) {
@@ -314,6 +394,9 @@ fn set_directive(target: &mut SlideDirectives, key: &str, value: &str) {
         "backgroundSize" | "background_size" => target.background_size = Some(val.to_owned()),
         "backgroundPosition" | "background_position" => {
             target.background_position = Some(val.to_owned());
+        }
+        "headingDivider" | "heading_divider" => {
+            target.heading_divider = parse_heading_divider_str(val);
         }
         _ => {
             target.extra.insert(key.to_owned(), val.to_owned());
@@ -348,17 +431,160 @@ fn merge_directives(sticky: &SlideDirectives, local: &SlideDirectives) -> SlideD
             .background_position
             .clone()
             .or_else(|| sticky.background_position.clone()),
+        heading_divider: if local.heading_divider.is_empty() {
+            sticky.heading_divider.clone()
+        } else {
+            local.heading_divider.clone()
+        },
         extra,
     }
 }
 
-fn split_slides(body: &str, base_offset: usize) -> Vec<(String, usize, usize)> {
+struct RawSlideSlice {
+    raw: String,
+    start: usize,
+    end: usize,
+    separator: Option<ByteRange>,
+}
+
+fn leading_space_count(line: &str) -> usize {
+    line.bytes().take_while(|&b| b == b' ').count()
+}
+
+fn is_thematic_break(trimmed: &str) -> bool {
+    let spaces = leading_space_count(trimmed);
+    if spaces > 3 {
+        return false;
+    }
+    let rest = &trimmed[spaces..];
+    let Some(marker @ ('-' | '*' | '_')) = rest.chars().next() else {
+        return false;
+    };
+    let mut count = 0usize;
+    for ch in rest.chars() {
+        if ch == marker {
+            count += 1;
+        } else if ch != ' ' && ch != '\t' {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+fn parse_setext_underline(trimmed: &str) -> Option<u8> {
+    let spaces = leading_space_count(trimmed);
+    if spaces > 3 {
+        return None;
+    }
+    let rest = trimmed[spaces..].trim_end_matches([' ', '\t']);
+    if rest.is_empty() {
+        return None;
+    }
+    if rest.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if rest.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn parse_atx_heading_level(trimmed: &str) -> Option<u8> {
+    let spaces = leading_space_count(trimmed);
+    if spaces > 3 {
+        return None;
+    }
+    let rest = &trimmed[spaces..];
+    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let after = &rest[hashes..];
+    if after.is_empty() || after.starts_with([' ', '\t']) {
+        Some(hashes as u8)
+    } else {
+        None
+    }
+}
+
+fn is_setext_paragraph_candidate(trimmed: &str) -> bool {
+    if trimmed.starts_with('\t') {
+        return false;
+    }
+    let spaces = leading_space_count(trimmed);
+    if spaces > 3 {
+        return false;
+    }
+    let rest = &trimmed[spaces..];
+    if rest.is_empty()
+        || rest.starts_with('>')
+        || rest.starts_with("<!--")
+        || rest.starts_with(":::")
+        || rest.starts_with("```")
+        || rest.starts_with("~~~")
+    {
+        return false;
+    }
+    // Unordered list item markers
+    if let Some(after) = rest
+        .strip_prefix('-')
+        .or_else(|| rest.strip_prefix('*'))
+        .or_else(|| rest.strip_prefix('+'))
+        && (after.is_empty() || after.starts_with([' ', '\t']))
+    {
+        return false;
+    }
+    // Ordered list item markers (1. or 1))
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits) {
+        let after_digits = &rest[digits..];
+        if let Some(after_delim) = after_digits
+            .strip_prefix('.')
+            .or_else(|| after_digits.strip_prefix(')'))
+            && (after_delim.is_empty() || after_delim.starts_with([' ', '\t']))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn apply_inline_heading_divider_comment(
+    comment_inner: &str,
+    sticky: &mut Vec<u8>,
+    local: &mut Option<Vec<u8>>,
+) {
+    for line in comment_inner.lines() {
+        let trimmed = line.trim();
+        let Some((key, val)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if matches!(key, "headingDivider" | "heading_divider") {
+            *sticky = parse_heading_divider_str(val);
+        } else if matches!(key, "_headingDivider" | "_heading_divider") {
+            *local = Some(parse_heading_divider_str(val));
+        }
+    }
+}
+
+fn split_slides(
+    body: &str,
+    base_offset: usize,
+    initial_heading_divider: &[u8],
+) -> Vec<RawSlideSlice> {
     let mut slides = Vec::new();
     let mut current_start = 0usize;
+    let mut pending_separator: Option<ByteRange> = None;
     let mut cursor = 0usize;
     let mut fence: Option<(char, usize)> = None;
     let mut colon_depth = 0usize;
     let mut in_comment = false;
+    let mut heading_divider = initial_heading_divider.to_vec();
+    let mut local_heading_divider: Option<Vec<u8>> = None;
+    let mut prev_paragraph_line_start: Option<usize> = None;
+    let mut slide_has_content = false;
+    let mut slide_has_content_before_prev = false;
 
     for line in body.split_inclusive('\n') {
         let line_start = cursor;
@@ -370,6 +596,7 @@ fn split_slides(body: &str, base_offset: usize) -> Vec<(String, usize, usize)> {
             if line.contains("-->") {
                 in_comment = false;
             }
+            prev_paragraph_line_start = None;
             continue;
         }
         if let Some((ch, len)) = fence {
@@ -377,12 +604,16 @@ fn split_slides(body: &str, base_offset: usize) -> Vec<(String, usize, usize)> {
             if count >= len && lead[count..].trim().is_empty() {
                 fence = None;
             }
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
             continue;
         }
         if let Some(ch @ ('`' | '~')) = lead.chars().next() {
             let count = lead.chars().take_while(|&c| c == ch).count();
             if count >= 3 {
                 fence = Some((ch, count));
+                prev_paragraph_line_start = None;
+                slide_has_content = true;
                 continue;
             }
         }
@@ -393,38 +624,132 @@ fn split_slides(body: &str, base_offset: usize) -> Vec<(String, usize, usize)> {
             } else {
                 colon_depth += 1;
             }
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
+            continue;
+        }
+        if colon_depth > 0 {
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
+            continue;
+        }
+        if let Some(after_open) = lead.strip_prefix("<!--") {
+            if let Some(end_pos) = after_open.find("-->") {
+                let inner = &after_open[..end_pos];
+                apply_inline_heading_divider_comment(
+                    inner,
+                    &mut heading_divider,
+                    &mut local_heading_divider,
+                );
+            } else {
+                in_comment = true;
+            }
+            prev_paragraph_line_start = None;
             continue;
         }
         if line.contains("<!--") && !line.contains("-->") {
             in_comment = true;
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
+            continue;
+        }
+        if trimmed.trim().is_empty() {
+            prev_paragraph_line_start = None;
             continue;
         }
 
-        if colon_depth == 0 && trimmed.trim() == "---" {
-            let slice = &body[current_start..line_start];
-            slides.push((
-                slice.to_owned(),
-                base_offset + current_start,
-                base_offset + line_start,
-            ));
-            current_start = cursor;
+        // Check Setext heading underline (=== or ---) immediately after a paragraph line.
+        if let Some(para_start) = prev_paragraph_line_start
+            && let Some(level) = parse_setext_underline(trimmed)
+        {
+            let active = local_heading_divider.as_deref().unwrap_or(&heading_divider);
+            if active.contains(&level) && slide_has_content_before_prev {
+                let slice = &body[current_start..para_start];
+                slides.push(RawSlideSlice {
+                    raw: slice.to_owned(),
+                    start: base_offset + current_start,
+                    end: base_offset + para_start,
+                    separator: pending_separator.take(),
+                });
+                current_start = para_start;
+                local_heading_divider = None;
+            }
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
+            continue;
         }
+
+        // Thematic break (`---`, `***`, `___`) splits slides.
+        if is_thematic_break(trimmed) {
+            let slice = &body[current_start..line_start];
+            slides.push(RawSlideSlice {
+                raw: slice.to_owned(),
+                start: base_offset + current_start,
+                end: base_offset + line_start,
+                separator: pending_separator.take(),
+            });
+            pending_separator = Some(ByteRange {
+                start: base_offset + line_start,
+                end: base_offset + cursor,
+            });
+            current_start = cursor;
+            local_heading_divider = None;
+            prev_paragraph_line_start = None;
+            slide_has_content = false;
+            slide_has_content_before_prev = false;
+            continue;
+        }
+
+        // ATX heading (`# ...`) splits slides when matched by active `headingDivider`.
+        if let Some(level) = parse_atx_heading_level(trimmed) {
+            let active = local_heading_divider.as_deref().unwrap_or(&heading_divider);
+            if active.contains(&level) && slide_has_content {
+                let slice = &body[current_start..line_start];
+                slides.push(RawSlideSlice {
+                    raw: slice.to_owned(),
+                    start: base_offset + current_start,
+                    end: base_offset + line_start,
+                    separator: pending_separator.take(),
+                });
+                current_start = line_start;
+                local_heading_divider = None;
+            }
+            prev_paragraph_line_start = None;
+            slide_has_content = true;
+            continue;
+        }
+
+        slide_has_content_before_prev = slide_has_content;
+        prev_paragraph_line_start = is_setext_paragraph_candidate(trimmed).then_some(line_start);
+        slide_has_content = true;
     }
 
     let tail = &body[current_start..];
     if !tail.trim().is_empty() || slides.is_empty() {
-        slides.push((
-            tail.to_owned(),
-            base_offset + current_start,
-            base_offset + body.len(),
-        ));
+        slides.push(RawSlideSlice {
+            raw: tail.to_owned(),
+            start: base_offset + current_start,
+            end: base_offset + body.len(),
+            separator: pending_separator.take(),
+        });
     }
     slides
 }
 
-fn extract_notes_directives(raw: &str, notes: &mut Vec<String>) -> String {
+fn extract_notes_directives(
+    raw: &str,
+    notes: &mut Vec<String>,
+    handouts: &mut Vec<String>,
+) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ActiveBlock {
+        Notes,
+        Handout,
+    }
+
     let mut out = String::with_capacity(raw.len());
-    let mut in_notes = false;
+    let mut active: Option<ActiveBlock> = None;
+    let mut nested_depth = 0usize;
     let mut current = String::new();
     let mut fence: Option<(char, usize)> = None;
 
@@ -436,7 +761,7 @@ fn extract_notes_directives(raw: &str, notes: &mut Vec<String>) -> String {
             if count >= len && lead[count..].trim().is_empty() {
                 fence = None;
             }
-            if in_notes {
+            if active.is_some() {
                 current.push_str(line);
             } else {
                 out.push_str(line);
@@ -448,40 +773,68 @@ fn extract_notes_directives(raw: &str, notes: &mut Vec<String>) -> String {
             if count >= 3 {
                 fence = Some((ch, count));
             }
-            if in_notes {
+            if active.is_some() {
                 current.push_str(line);
             } else {
                 out.push_str(line);
             }
             continue;
         }
-        if !in_notes && lead.starts_with(":::") {
-            let rest = lead.trim_start_matches(':').trim().to_ascii_lowercase();
-            if matches!(rest.as_str(), "notes" | "speaker-notes") {
-                in_notes = true;
-                current.clear();
-                continue;
+        if lead.starts_with(":::") {
+            let rest = lead.trim_start_matches(':').trim();
+            let rest_lower = rest.to_ascii_lowercase();
+            match active {
+                None => {
+                    if matches!(rest_lower.as_str(), "notes" | "speaker-notes") {
+                        active = Some(ActiveBlock::Notes);
+                        nested_depth = 0;
+                        current.clear();
+                        continue;
+                    } else if rest_lower == "handout"
+                        || rest_lower.starts_with("handout ")
+                        || rest_lower.starts_with("handout{")
+                    {
+                        active = Some(ActiveBlock::Handout);
+                        nested_depth = 0;
+                        current.clear();
+                        continue;
+                    }
+                }
+                Some(kind) => {
+                    if rest.is_empty() {
+                        if nested_depth == 0 {
+                            let trimmed = current.trim();
+                            if !trimmed.is_empty() {
+                                match kind {
+                                    ActiveBlock::Notes => notes.push(trimmed.to_owned()),
+                                    ActiveBlock::Handout => handouts.push(trimmed.to_owned()),
+                                }
+                            }
+                            active = None;
+                            current.clear();
+                            continue;
+                        }
+                        nested_depth -= 1;
+                    } else {
+                        nested_depth += 1;
+                    }
+                }
             }
-        } else if in_notes
-            && lead.trim_start_matches(':').trim().is_empty()
-            && lead.starts_with(":::")
-        {
-            in_notes = false;
-            let trimmed = current.trim();
-            if !trimmed.is_empty() {
-                notes.push(trimmed.to_owned());
-            }
-            current.clear();
-            continue;
         }
-        if in_notes {
+        if active.is_some() {
             current.push_str(line);
         } else {
             out.push_str(line);
         }
     }
-    if in_notes && !current.trim().is_empty() {
-        notes.push(current.trim().to_owned());
+    if let Some(kind) = active {
+        let trimmed = current.trim();
+        if !trimmed.is_empty() {
+            match kind {
+                ActiveBlock::Notes => notes.push(trimmed.to_owned()),
+                ActiveBlock::Handout => handouts.push(trimmed.to_owned()),
+            }
+        }
     }
     out
 }
@@ -604,6 +957,8 @@ fn is_known_marp_directive(name: &str) -> bool {
             | "background_size"
             | "backgroundPosition"
             | "background_position"
+            | "headingDivider"
+            | "heading_divider"
             | "style"
     )
 }

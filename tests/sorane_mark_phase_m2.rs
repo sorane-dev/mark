@@ -570,3 +570,120 @@ right_items:
     assert!(s2.span.start > s1.span.start);
     assert!(s2.span.end <= md.len());
 }
+
+#[test]
+fn marp_slide_deck_heading_divider_setext_separators_handout_and_lossless_roundtrip() {
+    // 1. headingDivider: 1 (splits on H1 only) + Setext H2 `---` (must NOT split) + *** / ___ + :::handout
+    let md = "\
+---
+marp: true
+headingDivider: 1
+---
+# Intro Slide
+
+Setext Heading
+---
+Body under setext heading.
+
+:::handout
+Handout explanation for printed material.
+:::note
+Nested container inside handout.
+:::
+:::
+
+# Second Slide by Heading Divider
+
+Paragraph right before asterisk separator.
+***
+Third Slide after Asterisks
+___
+Fourth Slide after Underscores
+";
+    let deck = parse_slide_deck(md, &RenderOptions::default()).expect("parse_slide_deck");
+    assert!(deck.marp);
+    assert_eq!(deck.global_directives.heading_divider, vec![1]);
+    assert_eq!(
+        deck.slides.len(),
+        4,
+        "expected 4 slides (Setext `---` must not split), got: {:?}",
+        deck.slides
+            .iter()
+            .map(|s| (&s.title, s.span, s.separator))
+            .collect::<Vec<_>>()
+    );
+
+    // Slide 0: Intro + Setext heading (not split) + :::handout extracted and stripped from body
+    let s0 = &deck.slides[0];
+    assert_eq!(s0.separator, None);
+    assert_eq!(s0.title.as_deref(), Some("Intro Slide"));
+    assert_eq!(s0.handout_notes.len(), 1);
+    assert!(s0.handout_notes[0].contains("Handout explanation"));
+    assert!(s0.handout_notes[0].contains("Nested container inside handout."));
+    let s0_body_text = format!("{:?}", s0.blocks);
+    assert!(
+        !s0_body_text.contains("Handout explanation"),
+        "handout container must be stripped from slide body blocks: {s0_body_text}"
+    );
+    assert!(
+        md[s0.span.start..s0.span.end].contains("Setext Heading\n---"),
+        "Setext heading underline must remain inside slide 0"
+    );
+
+    // Slide 1: split by headingDivider (#), so separator is None
+    let s1 = &deck.slides[1];
+    assert_eq!(s1.separator, None);
+    assert_eq!(s1.title.as_deref(), Some("Second Slide by Heading Divider"));
+
+    // Slide 2: split by ***
+    let s2 = &deck.slides[2];
+    let sep2 = s2.separator.expect("separator for *** slide");
+    assert_eq!(&md[sep2.start..sep2.end], "***\n");
+    assert!(md[s2.span.start..s2.span.end].contains("Third Slide after Asterisks"));
+
+    // Slide 3: split by ___
+    let s3 = &deck.slides[3];
+    let sep3 = s3.separator.expect("separator for ___ slide");
+    assert_eq!(&md[sep3.start..sep3.end], "___\n");
+    assert!(md[s3.span.start..s3.span.end].contains("Fourth Slide after Underscores"));
+
+    // Verify lossless byte-for-byte Markdown reconstruction using separator + span ranges.
+    let first_start = deck.slides[0]
+        .separator
+        .map_or(deck.slides[0].span.start, |r| r.start);
+    let mut reconstructed = String::from(&md[..first_start]);
+    for slide in &deck.slides {
+        if let Some(sep) = slide.separator {
+            reconstructed.push_str(&md[sep.start..sep.end]);
+        }
+        reconstructed.push_str(&md[slide.span.start..slide.span.end]);
+    }
+    assert_eq!(
+        reconstructed, md,
+        "front matter + slide separator/span ranges must reconstruct original Markdown losslessly"
+    );
+
+    // 2. headingDivider: 2 splits on both H1 and H2 (including Setext H2 before the heading line)
+    let md2 = "\
+---
+marp: true
+headingDivider: 2
+---
+# Slide A
+Intro
+## Slide B
+Details
+### Not a Split
+Still Slide B
+Slide C
+---
+Setext H2 Body
+";
+    let deck2 = parse_slide_deck(md2, &RenderOptions::default()).expect("parse_slide_deck 2");
+    assert_eq!(deck2.global_directives.heading_divider, vec![1, 2]);
+    assert_eq!(deck2.slides.len(), 3);
+    assert_eq!(deck2.slides[0].title.as_deref(), Some("Slide A"));
+    assert_eq!(deck2.slides[1].title.as_deref(), Some("Slide B"));
+    assert_eq!(deck2.slides[2].title.as_deref(), Some("Slide C"));
+    assert!(deck2.slides.iter().all(|s| s.separator.is_none()));
+}
