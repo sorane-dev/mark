@@ -109,6 +109,7 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
     let subject_version = repr(&subject["version"]);
     let spec_version = format!("CycloneDX {version}");
     let revision = repr(&root["version"]);
+    let pqc_summary = summarize_pqc_readiness(&crypto);
     disclosure.render_with_table(
         |html| {
             *html = table(
@@ -131,11 +132,38 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
                     ("Subject version", &subject_version),
                     ("Specification", &spec_version),
                     ("BOM revision", &revision),
+                    ("PQC readiness", &pqc_summary),
                 ],
                 &sections,
             ))
         },
     )
+}
+
+fn summarize_pqc_readiness(crypto: &[&Value]) -> String {
+    let mut quantum_safe = 0usize;
+    let mut vulnerable = 0usize;
+    for component in crypto {
+        let level = &component["cryptoProperties"]["algorithmProperties"]["nistQuantumSecurityLevel"];
+        if let Some(n) = level.as_u64() {
+            if n >= 1 {
+                quantum_safe += 1;
+            } else {
+                vulnerable += 1;
+            }
+        }
+    }
+    if quantum_safe == 0 && vulnerable == 0 {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    if quantum_safe > 0 {
+        parts.push(format!("{quantum_safe} quantum-safe (NIST L1+)"));
+    }
+    if vulnerable > 0 {
+        parts.push(format!("{vulnerable} quantum-vulnerable (L0)"));
+    }
+    parts.join(", ")
 }
 
 fn software_entry(component: &Value) -> Entry {
@@ -162,21 +190,36 @@ fn crypto_entry(component: &Value) -> Entry {
     let certificate = &crypto["certificateProperties"];
     let protocol = &crypto["protocolProperties"];
     let material = &crypto["relatedCryptoMaterialProperties"];
-    let details = [
+    let mut details: Vec<(String, String)> = [
         ("Primitive", &algorithm["primitive"]),
         ("Parameter set", &algorithm["parameterSetIdentifier"]),
+        ("Curve", &algorithm["curve"]),
+        ("Mode", &algorithm["mode"]),
+        ("Padding", &algorithm["padding"]),
         ("Cryptographic functions", &algorithm["cryptoFunctions"]),
+        ("Classical security level", &algorithm["classicalSecurityLevel"]),
+        ("Execution environment", &algorithm["executionEnvironment"]),
+        ("Implementation platform", &algorithm["implementationPlatform"]),
+        ("Certification level", &algorithm["certificationLevel"]),
         ("Certificate format", &certificate["certificateFormat"]),
         ("Certificate subject", &certificate["subjectName"]),
         ("Certificate issuer", &certificate["issuerName"]),
         ("Protocol", &protocol["type"]),
         ("Protocol version", &protocol["version"]),
         ("Material type", &material["type"]),
+        ("Material size", &material["size"]),
     ]
     .into_iter()
     .filter(|(_, value)| !value.is_null())
     .map(|(label, value)| (label.to_owned(), repr(value)))
     .collect();
+    if let Some(level) = algorithm["nistQuantumSecurityLevel"].as_u64() {
+        let formatted = match level {
+            0 => "0 (not quantum-resistant)".to_owned(),
+            n => format!("NIST Category {n}"),
+        };
+        details.push(("NIST quantum security level".to_owned(), formatted));
+    }
     let properties = items(&component["properties"])
         .filter_map(|item| {
             Some((

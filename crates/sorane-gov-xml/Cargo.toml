@@ -32,6 +32,7 @@ cli = ["xslt", "zip", "pdf-signature-verification", "sorane-xml/cli"]
 wasm = ["sorane-xml/wasm-api", "dep:wasm-bindgen"]
 local-viewer = ["wasm", "xslt", "zip", "pdf-signature-verification", "sorane-xml/local-viewer"]
 pdf-signature-verification = ["signature-verification", "sorane-xml/pdf-signature-verification"]
+experimental-pqc = ["signature-verification", "sorane-xml/experimental-pqc"]
 signature-verification = ["sorane-xml/signature-verification", "dep:js-sys"]
 
 [dependencies]

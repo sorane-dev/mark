@@ -10,8 +10,21 @@ use super::{
     join_nonempty, nonempty_attr, push_section, repr, value_with_lang,
 };
 
-const REDACTED_JWK_FIELDS: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
+const REDACTED_JWK_FIELDS: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"];
 const TIMESTAMP_CLAIMS: &[&str] = &["exp", "nbf", "iat", "auth_time"];
+
+fn pqc_jwt_algorithm_note(alg: &str) -> Option<&'static str> {
+    match alg {
+        "ML-DSA-44" => Some("Post-quantum ML-DSA-44 (FIPS 204 / RFC 9964, NIST Level 2)"),
+        "ML-DSA-65" => Some("Post-quantum ML-DSA-65 (FIPS 204 / RFC 9964, NIST Level 3)"),
+        "ML-DSA-87" => Some("Post-quantum ML-DSA-87 (FIPS 204 / RFC 9964, NIST Level 5)"),
+        _ if alg.starts_with("SLH-DSA-") => Some("Post-quantum SLH-DSA (FIPS 205, experimental)"),
+        _ if alg.starts_with("MLDSA") && alg.contains('-') => {
+            Some("Post-quantum composite ML-DSA (draft)")
+        }
+        _ => None,
+    }
+}
 
 pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
@@ -137,6 +150,13 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
             _ => String::new(),
         }
     };
+    let pqc_note = if is_redacted("alg") {
+        ""
+    } else {
+        alg.as_deref()
+            .and_then(pqc_jwt_algorithm_note)
+            .unwrap_or("")
+    };
     let alg_label = if is_redacted("alg") {
         "<redacted>".into()
     } else {
@@ -169,6 +189,7 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
     let overview = [
         ("Verification", "Unverified (static inspection only)"),
         ("Algorithm", alg_label.as_str()),
+        ("PQC", pqc_note),
         ("Type", typ_label.as_str()),
         ("Signature", sig_label),
         ("Subject", sub_label.as_str()),
@@ -228,6 +249,12 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
         .collect::<Vec<_>>()
         .join(", ");
 
+        let key_label = if kid.is_empty() {
+            format!("Key #{}", idx + 1)
+        } else {
+            kid.to_owned()
+        };
+
         let has_private = REDACTED_JWK_FIELDS
             .iter()
             .any(|field| obj.get(*field).is_some_and(|v| !v.is_null()));
@@ -239,15 +266,19 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
                 .filter(|field| obj.get(*field).is_some_and(|v| !v.is_null()))
                 .collect();
             sensitive_notes.push(Entry {
-                name: if kid.is_empty() {
-                    format!("Key #{}", idx + 1)
-                } else {
-                    kid.to_owned()
-                },
+                name: key_label.clone(),
                 cells: vec![Cell::Text(format!(
                     "Private/symmetric parameters redacted ({})",
                     fields_present.join(", ")
                 ))],
+            });
+        }
+        if kty == "AKP" && alg.trim().is_empty() {
+            sensitive_notes.push(Entry {
+                name: key_label.clone(),
+                cells: vec![Cell::Text(
+                    "AKP key is missing required 'alg' parameter (RFC 9964)".into(),
+                )],
             });
         }
 
@@ -273,6 +304,14 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
                 .and_then(rsa_bit_length)
                 .map(|bits| format!("{bits}-bit RSA"))
                 .unwrap_or_else(|| "RSA".into())
+        } else if kty == "AKP" {
+            let pub_bytes = obj
+                .get("pub")
+                .and_then(Value::as_str)
+                .and_then(|s| decode_base64url(s).ok())
+                .map(|bytes| format!("{}-byte public key", bytes.len()));
+            let pqc = pqc_jwt_algorithm_note(alg);
+            join_nonempty(&[pqc.unwrap_or("AKP (RFC 9964)"), pub_bytes.as_deref().unwrap_or("")], " · ")
         } else if !crv.is_empty() {
             format!("Curve {crv}")
         } else {

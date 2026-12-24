@@ -1334,6 +1334,49 @@ duration_ms: 3.4
     }
 
     #[test]
+    fn jwt_and_jwks_support_rfc9964_pqc_algorithms_and_redact_akp_priv() {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let hdr = URL_SAFE_NO_PAD.encode(br#"{"alg":"ML-DSA-65","typ":"JWT","kid":"pq-1"}"#);
+        let pld = URL_SAFE_NO_PAD.encode(br#"{"sub":"svc-pqc","iat":1760000000,"exp":1760003600}"#);
+        let sig = URL_SAFE_NO_PAD.encode(vec![0xAAu8; 64]);
+        let jwt_html = render_fence(&format!("{hdr}.{pld}.{sig}"), "jwt preview")
+            .unwrap()
+            .unwrap();
+        assert!(jwt_html.contains("ML-DSA-65"));
+        assert!(jwt_html.contains("Post-quantum ML-DSA-65 (FIPS 204 / RFC 9964, NIST Level 3)"));
+
+        let pub_b64 = URL_SAFE_NO_PAD.encode(vec![0x11u8; 1952]);
+        let jwks = format!(
+            r#"{{
+              "keys": [
+                {{
+                  "kty": "AKP",
+                  "kid": "pq-sig-1",
+                  "alg": "ML-DSA-65",
+                  "use": "sig",
+                  "pub": "{pub_b64}",
+                  "priv": "SECRET_ML_DSA_SEED_MUST_NOT_LEAK"
+                }},
+                {{
+                  "kty": "AKP",
+                  "kid": "pq-no-alg",
+                  "pub": "{pub_b64}"
+                }}
+              ]
+            }}"#
+        );
+        let jwks_html = render_fence(&jwks, "jwks preview layout=table source=full")
+            .unwrap()
+            .unwrap();
+        assert!(jwks_html.contains("1952-byte public key"));
+        assert!(jwks_html.contains("Post-quantum ML-DSA-65 (FIPS 204 / RFC 9964, NIST Level 3)"));
+        assert!(jwks_html.contains("Private/symmetric parameters redacted (priv)"));
+        assert!(jwks_html.contains("AKP key is missing required 'alg' parameter (RFC 9964)"));
+        assert!(!jwks_html.contains("SECRET_ML_DSA_SEED_MUST_NOT_LEAK"));
+    }
+
+    #[test]
     fn cron_preview_parses_schedules_and_computes_deterministic_utc_runs() {
         let crontab = concat!(
             "CRON_TZ=UTC\n",
