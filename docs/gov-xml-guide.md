@@ -26,7 +26,7 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
-| `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
+| `experimental-pqc` (`sorane-xml`) | No | Opt-in post-quantum signature verification on `sorane-xml` (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
 | `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov ZIPs and PDF. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
@@ -79,7 +79,7 @@ The CLI prints the reports as a JSON array in document order. Its exit code is z
 
 #### Experimental Post-Quantum Verification (`experimental-pqc`)
 
-Enable the opt-in `experimental-pqc` feature on `sorane-xml` (or `sorane-gov-xml`) to turn on post-quantum verification via `certval/pqc`. It is disabled by default and is not included in the standard `@sorane/xml` or `@sorane/gov-xml` Wasm bundles.
+Enable the opt-in `experimental-pqc` feature on `sorane-xml` to turn on post-quantum verification via `certval/pqc` (callers of `sorane-gov-xml` can opt in via Cargo feature unification on `sorane-xml` until the next `sorane-xml` minor release). It is disabled by default and is not included in the standard `@sorane/xml` or `@sorane/gov-xml` Wasm bundles.
 
 - **X.509, CMS, PDF (PAdES), and RFC 3161**: Verifies ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) chains and signatures, enforcing signing-only `KeyUsage` bits, absent algorithm parameters, matching SPKI OIDs, and SHA-2 digest strength minimums.
 - **Draft XMLDSig**: Supports `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-{44,65,87}` from `draft-eastlake-rfc9231bis-xmlsec-uris`, verifying the canonicalized `<SignedInfo>` bytes directly. Because those URIs are still draft-stage, keep this feature opt-in.

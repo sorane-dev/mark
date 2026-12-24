@@ -7,8 +7,8 @@ All notable changes to `sorane-mark` are documented in this file. The format is 
 - **Added (`sorane-mark`):**
   - `jwt` / `jwks`: Added RFC 9964 (`ML-DSA-44`/`65`/`87` and `AKP`) metadata notes, missing-`alg` validation for `AKP` keys, and redaction of the `AKP` private key parameter `priv`.
   - `cyclonedx`: Extended CBOM 1.6/1.7 cryptographic asset previews with `nistQuantumSecurityLevel`, `classicalSecurityLevel`, `curve`, `mode`, `padding`, `executionEnvironment`, `implementationPlatform`, `certificationLevel`, and `material.size`, plus an overview `PQC readiness` summary when quantum security levels are present.
-- **Added (`sorane-xml` / `sorane-gov-xml`):**
-  - `x509`: Added zero-dependency `algorithm_oid_name` resolution for FIPS 203 ML-KEM (RFC 9935), FIPS 204 ML-DSA / HashML-DSA (RFC 9881), FIPS 205 SLH-DSA / HashSLH-DSA (RFC 9909), Composite ML-DSA (RFC 10073), and Ed25519/Ed448 OIDs.
+- **Added (`sorane-xml`):**
+  - `x509`: Added zero-dependency `algorithm_oid_name` resolution for FIPS 203 ML-KEM (RFC 9935), FIPS 204 ML-DSA / HashML-DSA (RFC 9881), FIPS 205 SLH-DSA / HashSLH-DSA (RFC 9909), Composite ML-DSA (RFC 10073), and Ed25519/Ed448 OIDs (also available via `sorane-gov-xml` re-export).
   - `signature`: Added opt-in `experimental-pqc` feature (`certval/pqc`) enabling ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) verification across X.509 path validation (with signing-only `KeyUsage` checks), CMS, PDF (PAdES), and RFC 3161 timestamps, plus experimental draft XMLDSig ML-DSA verification (`draft-eastlake-rfc9231bis-xmlsec-uris`).
 
 ## [0.12.0] - 2026-12-24
