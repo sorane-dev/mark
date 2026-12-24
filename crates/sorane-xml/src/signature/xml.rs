@@ -588,8 +588,8 @@ fn verify_pqc_signature_value(
     let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
     let value = required_child(doc, signature, "SignatureValue")?;
     let bytes = decode_base64(doc, value, MAX_PQC_SIGNATURE_TEXT_BYTES)?;
-    let sig_bits = BitString::from_bytes(&bytes)
-        .map_err(|_| unavailable("invalid PQC signature value"))?;
+    let sig_bits =
+        BitString::from_bytes(&bytes).map_err(|_| unavailable("invalid PQC signature value"))?;
     let key_info = required_child(doc, signature, "KeyInfo")?;
     let certificates: Vec<_> = doc
         .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")

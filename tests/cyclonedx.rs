@@ -142,9 +142,13 @@ fn surfaces_cbom_pqc_security_levels_and_readiness_summary() {
     let html = render_fence(cbom, "cyclonedx preview view=crypto")
         .unwrap()
         .unwrap();
-    assert!(html.contains("<dt>PQC readiness</dt><dd>1 quantum-safe (NIST L1+), 1 quantum-vulnerable (L0)</dd>"));
+    assert!(html.contains(
+        "<dt>PQC readiness</dt><dd>1 quantum-safe (NIST L1+), 1 quantum-vulnerable (L0)</dd>"
+    ));
     assert!(html.contains("<dt>NIST quantum security level</dt><dd>NIST Category 3</dd>"));
-    assert!(html.contains("<dt>NIST quantum security level</dt><dd>0 (not quantum-resistant)</dd>"));
+    assert!(
+        html.contains("<dt>NIST quantum security level</dt><dd>0 (not quantum-resistant)</dd>")
+    );
     assert!(html.contains("<dt>Classical security level</dt><dd>192</dd>"));
     assert!(html.contains("<dt>Padding</dt><dd>pkcs1v15</dd>"));
     assert!(html.contains("<dt>Execution environment</dt><dd>software-plain-ram</dd>"));

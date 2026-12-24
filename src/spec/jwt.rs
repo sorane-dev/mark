@@ -311,7 +311,13 @@ pub(super) fn render_jwks(source: &str, attrs: &str) -> Rendered {
                 .and_then(|s| decode_base64url(s).ok())
                 .map(|bytes| format!("{}-byte public key", bytes.len()));
             let pqc = pqc_jwt_algorithm_note(alg);
-            join_nonempty(&[pqc.unwrap_or("AKP (RFC 9964)"), pub_bytes.as_deref().unwrap_or("")], " · ")
+            join_nonempty(
+                &[
+                    pqc.unwrap_or("AKP (RFC 9964)"),
+                    pub_bytes.as_deref().unwrap_or(""),
+                ],
+                " · ",
+            )
         } else if !crv.is_empty() {
             format!("Curve {crv}")
         } else {

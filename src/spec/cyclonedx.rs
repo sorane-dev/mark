@@ -144,7 +144,8 @@ fn summarize_pqc_readiness(crypto: &[&Value]) -> String {
     let mut quantum_safe = 0usize;
     let mut vulnerable = 0usize;
     for component in crypto {
-        let level = &component["cryptoProperties"]["algorithmProperties"]["nistQuantumSecurityLevel"];
+        let level =
+            &component["cryptoProperties"]["algorithmProperties"]["nistQuantumSecurityLevel"];
         if let Some(n) = level.as_u64() {
             if n >= 1 {
                 quantum_safe += 1;
@@ -197,9 +198,15 @@ fn crypto_entry(component: &Value) -> Entry {
         ("Mode", &algorithm["mode"]),
         ("Padding", &algorithm["padding"]),
         ("Cryptographic functions", &algorithm["cryptoFunctions"]),
-        ("Classical security level", &algorithm["classicalSecurityLevel"]),
+        (
+            "Classical security level",
+            &algorithm["classicalSecurityLevel"],
+        ),
         ("Execution environment", &algorithm["executionEnvironment"]),
-        ("Implementation platform", &algorithm["implementationPlatform"]),
+        (
+            "Implementation platform",
+            &algorithm["implementationPlatform"],
+        ),
         ("Certification level", &algorithm["certificationLevel"]),
         ("Certificate format", &certificate["certificateFormat"]),
         ("Certificate subject", &certificate["subjectName"]),

@@ -12,9 +12,18 @@ use sorane_xml::x509::algorithm_oid_name;
 
 #[test]
 fn resolves_standard_pqc_algorithm_oids() {
-    assert_eq!(algorithm_oid_name("2.16.840.1.101.3.4.3.17"), Some("ML-DSA-44"));
-    assert_eq!(algorithm_oid_name("2.16.840.1.101.3.4.3.18"), Some("ML-DSA-65"));
-    assert_eq!(algorithm_oid_name("2.16.840.1.101.3.4.3.19"), Some("ML-DSA-87"));
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.17"),
+        Some("ML-DSA-44")
+    );
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.18"),
+        Some("ML-DSA-65")
+    );
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.19"),
+        Some("ML-DSA-87")
+    );
     assert_eq!(
         algorithm_oid_name("2.16.840.1.101.3.4.3.20"),
         Some("SLH-DSA-SHA2-128s")
@@ -70,11 +79,14 @@ mod pqc_crypto {
     const OID_EKU_TIMESTAMPING: &[u8] = &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x08]; // 1.3.6.1.5.5.7.3.8
     const OID_SIGNED_DATA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
     const OID_DATA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x01];
-    const OID_TST_INFO: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x01, 0x04];
+    const OID_TST_INFO: &[u8] = &[
+        0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x01, 0x04,
+    ];
     const OID_CONTENT_TYPE: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x03];
     const OID_MESSAGE_DIGEST: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x04];
-    const OID_SIGNING_CERT_V2: &[u8] =
-        &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x2F];
+    const OID_SIGNING_CERT_V2: &[u8] = &[
+        0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x2F,
+    ];
     const OID_POLICY_TEST: &[u8] = &[0x2A, 0x03, 0x04]; // 1.2.3.4
 
     // Fixed verification timestamp: 2026-06-01T00:00:00Z
@@ -145,7 +157,10 @@ mod pqc_crypto {
 
     fn der_name(cn: &str) -> Vec<u8> {
         let c = der_set(&[der_seq(&[der_oid(OID_C), der_tlv(0x13, b"JP")])]);
-        let o = der_set(&[der_seq(&[der_oid(OID_O), der_tlv(0x0C, b"Sorane PQC Test")])]);
+        let o = der_set(&[der_seq(&[
+            der_oid(OID_O),
+            der_tlv(0x0C, b"Sorane PQC Test"),
+        ])]);
         let cn = der_set(&[der_seq(&[der_oid(OID_CN), der_tlv(0x0C, cn.as_bytes())])]);
         der_seq(&[c, o, cn])
     }
@@ -220,7 +235,11 @@ mod pqc_crypto {
             der_ext(OID_AKI, false, aki),
         ];
         if let Some((eku_oid, critical)) = spec.eku {
-            exts.push(der_ext(OID_EXT_KEY_USAGE, critical, der_seq(&[der_oid(eku_oid)])));
+            exts.push(der_ext(
+                OID_EXT_KEY_USAGE,
+                critical,
+                der_seq(&[der_oid(eku_oid)]),
+            ));
         }
         let ext_wrapper = der_tlv(0xA3, &der_seq(&exts));
 
@@ -525,7 +544,11 @@ mod pqc_crypto {
             .try_into()
             .expect("one signature");
         assert!(report.integrity_matches(), "{report:?}");
-        assert_eq!(report.signer_trust, SignerTrust::PathValidated, "{report:?}");
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
         assert_eq!(
             report.embedded_certificates[0]
                 .identity
@@ -594,7 +617,8 @@ mod pqc_crypto {
         );
         // 5 0 obj: Signature Dictionary
         offsets.push(pdf.len());
-        let obj5_prefix = b"5 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached ";
+        let obj5_prefix =
+            b"5 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached ";
         pdf.extend_from_slice(obj5_prefix);
         let br_pos = pdf.len();
         pdf.extend_from_slice(placeholder_range.as_bytes());
@@ -665,7 +689,11 @@ mod pqc_crypto {
 
         assert_eq!(report.coverage, PdfCoverage::CurrentRevision);
         assert_eq!(report.check, SignatureCheck::Match, "{report:?}");
-        assert_eq!(report.signer_trust, SignerTrust::PathValidated, "{report:?}");
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
 
         // Tamper a byte inside signed PDF content without breaking strict PDF syntax -> Mismatch
         let mut tampered_pdf = pdf.clone();
@@ -693,7 +721,10 @@ mod pqc_crypto {
         eku: Option<(&'a [u8], bool)>,
     }
 
-    fn issue_generic_pqc_cert(spec: &GenericCertSpec<'_>, sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    fn issue_generic_pqc_cert(
+        spec: &GenericCertSpec<'_>,
+        sign: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Vec<u8> {
         let version = der_tlv(0xA0, &der_int(&[2]));
         let serial = der_int(spec.serial);
         let sig_alg = der_alg_no_params(spec.alg_oid);
@@ -722,7 +753,11 @@ mod pqc_crypto {
             der_ext(OID_AKI, false, aki),
         ];
         if let Some((eku_oid, critical)) = spec.eku {
-            exts.push(der_ext(OID_EXT_KEY_USAGE, critical, der_seq(&[der_oid(eku_oid)])));
+            exts.push(der_ext(
+                OID_EXT_KEY_USAGE,
+                critical,
+                der_seq(&[der_oid(eku_oid)]),
+            ));
         }
         let ext_wrapper = der_tlv(0xA3, &der_seq(&exts));
         let tbs = der_seq(&[
@@ -840,11 +875,8 @@ mod pqc_crypto {
 
     #[test]
     fn verifies_slhdsa_sha2_128f_x509_chain_and_rfc3161_timestamp() {
-        let root_sk = SlhSigningKey::<Sha2_128f>::slh_keygen_internal(
-            &[0x41; 16],
-            &[0x42; 16],
-            &[0x43; 16],
-        );
+        let root_sk =
+            SlhSigningKey::<Sha2_128f>::slh_keygen_internal(&[0x41; 16], &[0x42; 16], &[0x43; 16]);
         let root_pk = root_sk.as_ref().to_bytes().as_slice().to_vec();
         let root_der = issue_generic_pqc_cert(
             &GenericCertSpec {
@@ -861,11 +893,8 @@ mod pqc_crypto {
             |tbs| sign_slhdsa_128f(&root_sk, tbs),
         );
 
-        let tsa_sk = SlhSigningKey::<Sha2_128f>::slh_keygen_internal(
-            &[0x51; 16],
-            &[0x52; 16],
-            &[0x53; 16],
-        );
+        let tsa_sk =
+            SlhSigningKey::<Sha2_128f>::slh_keygen_internal(&[0x51; 16], &[0x52; 16], &[0x53; 16]);
         let tsa_pk = tsa_sk.as_ref().to_bytes().as_slice().to_vec();
         let tsa_der = issue_generic_pqc_cert(
             &GenericCertSpec {
@@ -913,9 +942,9 @@ mod pqc_crypto {
             |attrs| sign_slhdsa_128f(&tsa_sk, attrs),
         );
 
-        let tsa_opts =
-            CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
-        let tsa_validator = TimestampValidator::new(&tsa_opts).expect("build SLH-DSA TSA validator");
+        let tsa_opts = CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
+        let tsa_validator =
+            TimestampValidator::new(&tsa_opts).expect("build SLH-DSA TSA validator");
 
         let evidence = verify_timestamp_token(&token, stamped, Some(&tsa_validator));
         assert_eq!(evidence.check, SignatureCheck::Match, "{evidence:?}");
@@ -1001,8 +1030,7 @@ mod pqc_crypto {
             |attrs| sign_composite_mldsa65_p256(&tsa_mldsa_sk, &tsa_p256_sk, attrs),
         );
 
-        let tsa_opts =
-            CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
+        let tsa_opts = CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
         let tsa_validator =
             TimestampValidator::new(&tsa_opts).expect("build Composite TSA validator");
 
