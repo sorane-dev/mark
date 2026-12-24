@@ -2,6 +2,11 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-gov-xml 0.8.2] - 2026-12-24
+
+- **Changed (`sorane-gov-xml` `v0.8.2`):**
+  - Standalone offline viewer (`viewer.html`): Move `印刷 / PDF` and `PDFを保存` to the left of `署名・詳細` so the right-side details toggle stays anchored without shifting horizontally when a document is opened.
+
 ## [sorane-gov-xml 0.8.1] - 2026-12-24
 
 - **Fixed & Added (`sorane-gov-xml` `v0.8.1`):**
