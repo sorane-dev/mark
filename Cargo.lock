@@ -3530,30 +3530,11 @@ dependencies = [
 
 [[package]]
 name = "sorane-gov-xml"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
- "base64 0.23.1",
- "bergshamra-c14n",
- "bergshamra-xml",
- "certval",
- "cms",
- "der",
- "encoding_rs",
- "hex",
  "js-sys",
- "lopdf",
- "miniz_oxide 0.8.9",
- "pem-rfc7468",
- "percent-encoding",
- "roxmltree 0.21.3",
- "rsa",
- "serde",
- "serde_json",
- "sha2",
- "sorane-mark",
- "time",
+ "sorane-xml",
  "wasm-bindgen",
- "x509-cert",
 ]
 
 [[package]]
@@ -3622,6 +3603,34 @@ dependencies = [
  "tendril",
  "usvg 0.47.0",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "sorane-xml"
+version = "0.9.0"
+dependencies = [
+ "base64 0.23.1",
+ "bergshamra-c14n",
+ "bergshamra-xml",
+ "certval",
+ "cms",
+ "der",
+ "encoding_rs",
+ "hex",
+ "js-sys",
+ "lopdf",
+ "miniz_oxide 0.8.9",
+ "pem-rfc7468",
+ "percent-encoding",
+ "roxmltree 0.21.3",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sorane-mark",
+ "time",
+ "wasm-bindgen",
+ "x509-cert",
 ]
 
 [[package]]

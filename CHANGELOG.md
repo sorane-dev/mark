@@ -2,6 +2,16 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [sorane-xml / sorane-gov-xml 0.9.0] - 2026-12-24
+
+- **Added (`sorane-xml` / `sorane-gov-xml` `0.9.0` — Static XML Security Audit):**
+  - Added static XXE, XInclude, XSLT (`document()`, `xsl:import`/`include`, script extensions), encoding-bypass (UTF-7/UTF-16), ZIP-slip/bomb, and XML Signature Wrapping (XSW) security auditing (`security_audit.rs`, `audit_xml_security*`, `audit_zip_security*`).
+  - Added CLI `audit <file> [--json]` (exit `0` if safe, `1` if unsafe), WASM `audit_xml_security_json` / `auditXmlSecurityJson` (full & compact), and OWASP XXE & SAML XSW regression test suite.
+- **Changed (`sorane-xml` / `sorane-gov-xml` `0.9.0` — Crate Split):**
+  - Extracted general-purpose core into `crates/sorane-xml` (`sorane-xml` `0.9.0`, `@sorane/xml`, `sorane-xml` CLI) with `jp-gov` and `jp-trust-anchors` as opt-in features (zero Japanese CA DER bytes embedded in default builds).
+  - Added `XmlError`, `XmlDocument`, and `XmlFenceRenderer<'a>` type aliases alongside backward-compatible `GovXmlError`, `GovDocument`, and `GovXmlFenceRenderer`.
+  - Converted `crates/sorane-gov-xml` (`sorane-gov-xml` `0.9.0`, `@sorane/gov-xml`, `sorane-gov-xml` CLI, `viewer.html`) into a thin backward-compatible Japanese public-document facade enabling `jp-gov` and `jp-trust-anchors`.
+
 ## [sorane-gov-xml 0.8.3] - 2026-12-24
 
 - **Changed (`sorane-gov-xml` `v0.8.3`):**

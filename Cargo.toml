@@ -96,7 +96,7 @@ name = "render_bench"
 harness = false
 
 [workspace]
-members = [".", "crates/sorane-typeset", "crates/sorane-gov-xml"]
+members = [".", "crates/sorane-typeset", "crates/sorane-xml", "crates/sorane-gov-xml"]
 exclude = ["fuzz"]
 
 [profile.wasm-release]

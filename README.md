@@ -52,7 +52,8 @@ cargo run --locked --features preview-server --bin sorane-preview -- --theme aut
 # Browser-free deterministic PDF typesetting (horizontal, vertical-rl JLREQ, 2D MathML, WebPub)
 cargo run --locked -p sorane-typeset --features cli -- --auto-fonts --highlight --page-size A4 -o page.pdf page.md
 
-# Japanese official XML inspection, format registry listing, and XSLT 1.0 rendering
+# General-purpose XML security audit and Japanese official XML inspection
+cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json
 
@@ -73,7 +74,7 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader |
 | [Pure Rust CSS Paged Media Typesetting (`sorane-typeset`)](crates/sorane-typeset/README.md) | Browser-free PDF engine (`MIT OR Apache-2.0`), CSS Paged Media spec ([docs/css-typesetting-spec.md](docs/css-typesetting-spec.md)), 2D MathML, `vertical-rl` JLREQ, named fonts/`@font-face`, CLI, `@sorane/typeset` WASM ([wasm/README.md](crates/sorane-typeset/wasm/README.md)), `sorane-preview` PDF export |
-| [Japanese Official XML & XSLT 1.0 (`sorane-gov-xml`)](docs/gov-xml-guide.md) | Clean-room Japanese official XML reader (`MIT OR Apache-2.0`) for e-Gov/e-Tax/eLTAX/NTA deduction/MOJ/Myna/FHIR/JP PINT/ISO 20022/JMA/L-Alert/e-Gov Law/JPO/CALS, `FormatRegistry` & `xml_view` v2, pure-Rust XSLT 1.0 Quirks-Mode sandbox, ZIP/CP932 packages, CLI, `@sorane/gov-xml` WASM ([wasm/README.md](crates/sorane-gov-xml/wasm/README.md)), [crate README](crates/sorane-gov-xml/README.md), and [showcase](examples/gov-xml-showcase.md) |
+| [General-Purpose XML (`sorane-xml`) & Japanese Official XML (`sorane-gov-xml`)](docs/gov-xml-guide.md) | Clean-room XML security auditor (`audit_xml_security`, XXE/XInclude/XSLT/XSW), international format readers, pure-Rust XSLT 1.0 Quirks-Mode sandbox, ZIP/CP932 packages (`crates/sorane-xml`, `@sorane/xml`), plus opt-in Japanese public-document facade & offline viewer (`crates/sorane-gov-xml`, `@sorane/gov-xml`) and [showcase](examples/gov-xml-showcase.md) |
 | [Japanese legislative typesetting](examples/legislation/README.md) | Five papers from a single amendment manuscript, paired old/new text, vertical columns, Japanese line and character grids |
 | [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML tools, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles/SARIF, `sorane-lsp` workspace navigation & code actions, chunk/resolved Markdown exports, `sorane-preview` (with PDF export), `sorane-typeset`, `sorane-gov-xml`, test corpora, releases |
 | [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `gov-xml-showcase.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
