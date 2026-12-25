@@ -52,9 +52,10 @@ cargo run --locked --features preview-server --bin sorane-preview -- --theme aut
 # Browser-free deterministic PDF typesetting (horizontal, vertical-rl JLREQ, 2D MathML, WebPub)
 cargo run --locked -p sorane-typeset --features cli -- --auto-fonts --highlight --page-size A4 -o page.pdf page.md
 
-# General-purpose XML security audit and Japanese official XML inspection
+# General-purpose XML security audit and Japanese official XML inspection / verification
 cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json
 
 # Stdio Language Server Protocol server (LSP 3.17) and JSON Schema export
@@ -68,15 +69,15 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 
 | Guide | Covers |
 | --- | --- |
-| [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した日本語総合ガイド |
+| [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、4 種の Lint プロファイルまで網羅した日本語総合ガイド |
 | [Editions, Publication Markup, and References](docs/editions-and-publication.md) | YAML/TOML metadata, `audience`/`manual_profile`, CriticMarkup, variables, heading IDs, cross-references, citations, MyST/Obsidian/Docusaurus/Zenn syntax, prompts, diff/subtitle previews |
-| [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra previews, Typst, structured data previews |
+| [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra/PQC CBOM/JWT previews, Typst, structured data previews |
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader |
-| [Pure Rust CSS Paged Media Typesetting (`sorane-typeset`)](crates/sorane-typeset/README.md) | Browser-free PDF engine (`MIT OR Apache-2.0`), CSS Paged Media spec ([docs/css-typesetting-spec.md](docs/css-typesetting-spec.md)), 2D MathML, `vertical-rl` JLREQ, named fonts/`@font-face`, CLI, `@sorane/typeset` WASM ([wasm/README.md](crates/sorane-typeset/wasm/README.md)), `sorane-preview` PDF export |
-| [General-Purpose XML (`sorane-xml`) & Japanese Official XML (`sorane-gov-xml`)](docs/gov-xml-guide.md) | Clean-room XML security auditor (`audit_xml_security`, XXE/XInclude/XSLT/XSW), international format readers, pure-Rust XSLT 1.0 Quirks-Mode sandbox, ZIP/CP932 packages (`crates/sorane-xml`, `@sorane/xml`), plus opt-in Japanese public-document facade & offline viewer (`crates/sorane-gov-xml`, `@sorane/gov-xml`) and [showcase](examples/gov-xml-showcase.md) |
+| [Pure Rust CSS Paged Media Typesetting (`sorane-typeset`)](crates/sorane-typeset/README.md) | Browser-free PDF engine (`MIT OR Apache-2.0`), CSS Paged Media spec ([docs/css-typesetting-spec.md](docs/css-typesetting-spec.md)), 2D MathML, `vertical-rl` JLREQ, named fonts/`@font-face`, hardened SVG/WebPub/MathML limits, CLI, `@sorane/typeset` WASM ([wasm/README.md](crates/sorane-typeset/wasm/README.md)), `sorane-preview` PDF export |
+| [General-Purpose XML (`sorane-xml`) & Japanese Official XML (`sorane-gov-xml`)](docs/gov-xml-guide.md) | Clean-room XML security auditor (`audit_xml_security`, XXE/XInclude/XSLT/XSW), Content Disarm & Reconstruction (`disarm_xml`/`disarm_svg`/`disarm_zip`, SARIF 2.1.0), one-shot WASM pipeline (`process_document`), pure-Rust XSLT 1.0 Quirks-Mode sandbox, XMLDSig/XAdES/RFC 3161/PDF & opt-in `experimental-pqc` verification, typed geospatial/business IRs (FGD/DEM/PLATEAU/LandXML/EDINET/e-Tax), plus Japanese public-document facade & offline WebMCP viewer (`crates/sorane-gov-xml`, `@sorane/gov-xml`, `viewer.html`) and [showcase](examples/gov-xml-showcase.md) |
 | [Japanese legislative typesetting](examples/legislation/README.md) | Five papers from a single amendment manuscript, paired old/new text, vertical columns, Japanese line and character grids |
-| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML tools, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles/SARIF, `sorane-lsp` workspace navigation & code actions, chunk/resolved Markdown exports, `sorane-preview` (with PDF export), `sorane-typeset`, `sorane-gov-xml`, test corpora, releases |
+| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML/`xml2rfc v3` tools, Marp `split_slides`, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles (`gov-accessible`/`agent-skill`/`madr`/`standards`)/SARIF, `sorane-lsp` workspace navigation & code actions, `sorane-preview` (with PDF export), `sorane-typeset`, `sorane-gov-xml`, test corpora, releases |
 | [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `gov-xml-showcase.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |

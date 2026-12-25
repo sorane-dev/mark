@@ -406,7 +406,7 @@ sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dis
 
 ## 9. 品質 Lint・ドメインプロファイル・`sorane-mark.toml`・ツール連携
 
-### 9.1 組み込み Lint ルールと 3 つのドメインプロファイル (`LintProfile`)
+### 9.1 組み込み Lint ルールと 4 つのドメインプロファイル (`LintProfile`)
 
 標準 Lint に加え、`--lint-profile <NAME>`・`sorane-mark.toml` の `[lint] profile = "..."`・LSP 設定 `settings.lint.profile`・Wasm `lint_json` の `"profile"` で、文書目的に応じた厳格チェックを有効化できます。プロファイル未指定時の挙動は従来と 100% 同一であり、個別の `[lint.rules]`（例: `"rule-id" = "off"`）は常にプロファイル既定値より優先されます。
 
@@ -415,6 +415,7 @@ sorane-render --standalone --md-mirrors --llms-txt --llms-full-txt --out-dir dis
 | `gov-accessible` (`gov`) | 行政文書・公開仕様のアクセシビリティ基準 (WCAG 等) | `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), `normative-ambiguity` (`warning`), `redundant-image-alt` (`warning`), `non-descriptive-heading` (`warning`), 任意設定 `missing-table-caption`（既定 `off`）、さらに既存 `missing-image-alt`・`missing-diagram-alt`・`empty-link-text`・`generic-link-text`・`empty-table-header`・`heading-level-skip`・`broken-fragment-link` を `error` へ引き上げ |
 | `agent-skill` (`skill`) | AI エージェント向けスキル指示書 (`SKILL.md`) | `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (500 行超で `warning`), `skill-missing-heading` (`warning`), `draft-marker` (`warning`), および内部版でも `potential-secret` (`error`) を常時検査 |
 | `madr` (`adr`) | アーキテクチャ決定記録 (MADR v3/v4) | `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: `proposed`/`accepted`/`rejected`/`deprecated`/`superseded` 外), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`) |
+| `standards` (`sdo`, `rfc`, `iso`) | 国際標準仕様書 (IETF RFC / ISO/IEC) | `abnf-undefined-rule`・`cddl-undefined-rule`・`iso10241-missing-definition`・`iso10241-circular-term` (`error`)、`rfc2119-boilerplate`・`iso-directives-verb`・`ui-spec-crossref`・`normative-ambiguity` (`warning`) |
 
 ```sh
 # 行政文書アクセシビリティプロファイルで警告もエラー扱いとして検査
@@ -485,7 +486,9 @@ preserve_speaker_notes = true
 | ツール / 利用形態 | 代表的な起動・呼び出し例 | 主な機能 |
 | --- | --- | --- |
 | `sorane-render` CLI | `sorane-render --standalone --theme auto --highlight --out-dir dist/ docs/` | 単体/バッチ HTML（JSON-LD・`@page`・スキップリンク・`--source-lines`・`--inline-footnotes`・`--sectionize`）、`--vivliostyle` / `--webpub` バンドル、`--typst` 出力、`--schema`、`--extract-specs-json`、`--spec-graph-*`、`--verify-decisions-json`、`--diff` / `--diff-markdown` / `--fail-on-breaking`、`--export-law-xml` / `--law-amendment`、AI Markdown、`llms.txt`、RAG チャンク、Lint / SARIF / `--fix` |
-| `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch --editor-sync --workspace DIR FILE.md` | ライブリロード、SSE（`GET /events`）とエディタ同期（`POST /sync`）、Audience/Target 切替、`Accept: text/markdown` 応答 |
+| `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch --editor-sync --workspace DIR FILE.md` | ライブリロード、SSE（`GET /events`）とエディタ同期（`POST /sync`）、Audience/Target 切替、`Accept: text/markdown` 応答、`sorane-typeset` 経由の PDF 出力 |
+| `sorane-typeset` CLI / WASM | `sorane-typeset --auto-fonts --highlight --page-size A4 -o page.pdf page.md` | Pure Rust 決定論的 PDF 組版（縦書き JLREQ・2D MathML・WebPub・PDF/A-2b・PDF/UA-1） |
+| `sorane-xml` / `sorane-gov-xml` | `sorane-gov-xml verify signed.xml --trust-anchor ca.der` / `viewer.html` | XML 静的セキュリティ監査 (`audit`)、CDR 無害化再構築 (`disarm_*`)、Pure Rust XSLT 1.0 帳票描画、XMLDSig/XAdES/RFC 3161/PDF 署名検証、オフライン公文書ビューア（WebMCP 連携） |
 | `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 197 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、Semantic Tokens、CodeLens、`source.fixAll`、`workspace/executeCommand`、カスタムリクエスト、`didChangeWatchedFiles` |
 | エディタ拡張 (`editors/`) | `editors/zed`（＋`.zed/tasks.json`）、`editors/vscode` | Zed / VS Code 向け構文ハイライト・JSON Schema 検証・LSP 連携・同期プレビュー |
 | WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `extract_specs_json`, `build_spec_graph_json`, `verify_decision_tables_json`, `diff_specs_json`, `export_law_xml`, `diff_laws_to_amendment_yaml`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |
