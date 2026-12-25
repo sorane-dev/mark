@@ -363,9 +363,7 @@ pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> Proce
     let mut diagnostics = Vec::new();
 
     if options.include_document || options.include_markdown || options.include_html {
-        let inspect_opts = InspectOptions {
-            parse: options.xml_parse_options(),
-        };
+        let inspect_opts = InspectOptions::with_parse(options.xml_parse_options());
         match inspect_with_inspect_options(bytes, &inspect_opts) {
             Ok(doc) => {
                 if options.include_markdown {

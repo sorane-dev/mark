@@ -812,9 +812,7 @@ fn reconstruct_xml_node(
             let ns = node.tag_name().namespace().unwrap_or("");
             let local = node.tag_name().name();
 
-            if options.strip_xinclude
-                && (ns == XINCLUDE_NS || local.eq_ignore_ascii_case("include") && ns == XINCLUDE_NS)
-            {
+            if options.strip_xinclude && ns == XINCLUDE_NS {
                 actions.push(DisarmAction {
                     kind: DisarmActionKind::Stripped,
                     rule_id: "CDR-XML-XINCLUDE".into(),
