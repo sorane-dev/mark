@@ -2,14 +2,21 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.0] - 2026-12-25
 
-- **Added (`sorane-mark`):**
-  - `jwt` / `jwks`: Added RFC 9964 (`ML-DSA-44`/`65`/`87` and `AKP`) metadata notes, missing-`alg` validation for `AKP` keys, and redaction of the `AKP` private key parameter `priv`.
-  - `cyclonedx`: Extended CBOM 1.6/1.7 cryptographic asset previews with `nistQuantumSecurityLevel`, `classicalSecurityLevel`, `curve`, `mode`, `padding`, `executionEnvironment`, `implementationPlatform`, `certificationLevel`, and `material.size`, plus an overview `PQC readiness` summary when quantum security levels are present.
-- **Added (`sorane-xml`):**
-  - `x509`: Added zero-dependency `algorithm_oid_name` resolution for FIPS 203 ML-KEM (RFC 9935), FIPS 204 ML-DSA / HashML-DSA (RFC 9881), FIPS 205 SLH-DSA / HashSLH-DSA (RFC 9909), Composite ML-DSA (RFC 10073), and Ed25519/Ed448 OIDs (also available via `sorane-gov-xml` re-export).
-  - `signature`: Added opt-in `experimental-pqc` feature (`certval/pqc`) enabling ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) verification across X.509 path validation (with signing-only `KeyUsage` checks), CMS, PDF (PAdES), and RFC 3161 timestamps, plus experimental draft XMLDSig ML-DSA verification (`draft-eastlake-rfc9231bis-xmlsec-uris`).
+- **Added (`sorane-mark` `v0.13.0`):**
+  - `slides`: Added `split_slides`, `SlideSplitOptions`, `parse_slide_directives`, and `SlideDirectives` for programmatic slide splitting (`---`/`***`/`___`, `headingDivider`, and `:::handout` containers) (#127).
+  - `jwt` / `jwks`: Added RFC 9964 (`ML-DSA-44`/`65`/`87` and `AKP`) metadata notes, missing-`alg` validation for `AKP` keys, and redaction of the `AKP` private key parameter `priv` (#124).
+  - `cyclonedx`: Extended CBOM 1.6/1.7 cryptographic asset previews with `nistQuantumSecurityLevel`, `classicalSecurityLevel`, `curve`, `mode`, `padding`, `executionEnvironment`, `implementationPlatform`, `certificationLevel`, and `material.size`, plus an overview `PQC readiness` summary when quantum security levels are present (#124).
+- **Added & Hardened (`sorane-xml` `v0.11.0`):**
+  - `disarm` (CDR): Added pure-Rust Content Disarm & Reconstruction (`disarm_xml`, `disarm_svg`, `disarm_zip`, `disarm_document`, `sha256_hex`, `DisarmProfile`, `DisarmOptions`, and `DisarmReport` with before/after SHA-256 hashes, `signature_invalidated` tracking, and SARIF 2.1.0 export via `to_sarif_json`) (#128).
+  - `pipeline` & WASM: Added unified one-shot `process_document` / `processDocumentJson` and `disarmDocumentJson` APIs across Rust and `@sorane/xml` (full & compact) (#128).
+  - `sandbox`: Hardened `sanitize_form_html` against mXSS parser-switching blocks (`<noscript>`, `<template>`, `<foreignObject>`, `<math>`, etc.), CSS backslash/hex escapes, `image-set(...)` external URLs, `</style>` breakouts, and external form `action`/`formaction`, plus `STRICT_SANDBOX_CSP` and `SandboxOptions::strict()` (#128).
+  - `x509` & `signature`: Added zero-dependency `algorithm_oid_name` resolution for FIPS 203 ML-KEM (RFC 9935), FIPS 204 ML-DSA / HashML-DSA (RFC 9881), FIPS 205 SLH-DSA / HashSLH-DSA (RFC 9909), Composite ML-DSA (RFC 10073), and Ed25519/Ed448 OIDs, plus opt-in `experimental-pqc` verification (`certval/pqc`) across X.509, CMS, PDF (PAdES), RFC 3161 timestamps, and draft XMLDSig ML-DSA (#124).
+  - Geospatial parsers (`gsi_dem`, `gsi_gml`, `landxml`, `plateau_citygml`): Added `*_with_options` bounded `XmlParseOptions` entry points, DEM whitespace tuple/cell limits/SRS allowlist/point-kind counts, FGD `OrientableCurve` and `jps:uuid` handling, LandXML `group_name` / invalid-hidden TIN tracking, and CityGML `FloodRisk` / isometric SVG extensions (#127).
+- **Added & Changed (`sorane-gov-xml` `v0.11.0`):**
+  - Re-exported all `sorane-xml` `0.11.0` CDR, one-shot pipeline, sandbox, PQC OID, and geospatial APIs, plus `disarmDocumentJson` and `processDocumentJson` in `@sorane/gov-xml` (#127, #128).
+  - Standalone offline viewer (`viewer.html`): Added signature status color/label indicators on the details toggle (#126), static security audit card and JSON export integration, 60-second Web Worker timeout guards, client-side CDR disarm / SARIF / AI-readable Markdown export panel, and 7 WebMCP browser-agent tools (`document.modelContext ?? navigator.modelContext`, declarative `toolname` form support, and `globalThis.soraneViewerTools`) with `UNTRUSTED_DOCUMENT_CONTENT` Indirect Prompt Injection boundary separation (#128).
 
 ## [0.12.0] - 2026-12-24
 
