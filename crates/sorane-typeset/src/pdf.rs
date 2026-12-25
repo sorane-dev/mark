@@ -740,10 +740,7 @@ pub fn render_pdf(
                 }
                 #[cfg(feature = "svg")]
                 DrawItem::Svg { rect, svg_bytes } => {
-                    let opts = usvg::Options {
-                        fontdb: usvg_fontdb.clone(),
-                        ..Default::default()
-                    };
+                    let opts = crate::font::hardened_usvg_options(usvg_fontdb.clone());
                     if let Ok(svg_tree) = usvg::Tree::from_data(svg_bytes, &opts)
                         && let Some(size) = Size::from_wh(rect.w.max(1.0), rect.h.max(1.0))
                     {

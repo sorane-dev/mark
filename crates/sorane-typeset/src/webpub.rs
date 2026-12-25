@@ -308,6 +308,33 @@ fn validate_relative_resource_url(url: &str) -> Result<&Path, TypesetError> {
     Ok(p)
 }
 
+fn resolve_contained_file(
+    canon_dir: &Path,
+    dir: &Path,
+    url: &str,
+    label: &str,
+) -> Result<std::path::PathBuf, TypesetError> {
+    let rel = validate_relative_resource_url(url)?;
+    let candidate = dir.join(rel);
+    let canon = std::fs::canonicalize(&candidate).map_err(|e| {
+        TypesetError::WebPub(format!(
+            "failed to resolve {label} {}: {e}",
+            candidate.display()
+        ))
+    })?;
+    if !canon.starts_with(canon_dir) {
+        return Err(TypesetError::WebPub(format!(
+            "{label} escapes publication directory via symlink: {url}"
+        )));
+    }
+    if !canon.is_file() {
+        return Err(TypesetError::WebPub(format!(
+            "{label} is not a regular file: {url}"
+        )));
+    }
+    Ok(canon)
+}
+
 /// Load `publication.json`, shared CSS resources, and ordered HTML chapters from `dir`,
 /// then paginate and render them into a single unified PDF.
 pub fn render_webpub_directory_to_pdf(
@@ -316,7 +343,13 @@ pub fn render_webpub_directory_to_pdf(
     fonts: &FontBundle,
     pdf_options: &PdfOptions,
 ) -> Result<(FragmentTree, Vec<u8>), TypesetError> {
-    let manifest_path = dir.join("publication.json");
+    let canon_dir = std::fs::canonicalize(dir).map_err(|e| {
+        TypesetError::WebPub(format!(
+            "failed to resolve publication directory {}: {e}",
+            dir.display()
+        ))
+    })?;
+    let manifest_path = resolve_contained_file(&canon_dir, dir, "publication.json", "manifest")?;
     let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|e| {
         TypesetError::WebPub(format!("failed to read {}: {e}", manifest_path.display()))
     })?;
@@ -327,8 +360,7 @@ pub fn render_webpub_directory_to_pdf(
         if !res.url.to_ascii_lowercase().ends_with(".css") {
             continue;
         }
-        let rel = validate_relative_resource_url(&res.url)?;
-        let css_path = dir.join(rel);
+        let css_path = resolve_contained_file(&canon_dir, dir, &res.url, "CSS resource")?;
         let css_text = std::fs::read_to_string(&css_path).map_err(|e| {
             TypesetError::WebPub(format!(
                 "failed to read CSS resource {}: {e}",
@@ -340,8 +372,7 @@ pub fn render_webpub_directory_to_pdf(
 
     let mut chapters: Vec<(String, String)> = Vec::with_capacity(manifest.reading_order.len());
     for item in &manifest.reading_order {
-        let rel = validate_relative_resource_url(&item.url)?;
-        let chapter_path = dir.join(rel);
+        let chapter_path = resolve_contained_file(&canon_dir, dir, &item.url, "chapter")?;
         let html = std::fs::read_to_string(&chapter_path).map_err(|e| {
             TypesetError::WebPub(format!(
                 "failed to read chapter {}: {e}",
@@ -354,4 +385,34 @@ pub fn render_webpub_directory_to_pdf(
     let mut css_refs: Vec<&str> = owned_css.iter().map(String::as_str).collect();
     css_refs.extend_from_slice(extra_css);
     render_webpub_chapters_to_pdf(&manifest, &chapters, &css_refs, fonts, pdf_options)
+}
+
+#[cfg(all(test, unix))]
+mod security_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn resolve_contained_file_rejects_symlink_escape() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("sorane-webpub-sec-{}-{unique}", std::process::id()));
+        let pub_dir = base.join("pub");
+        std::fs::create_dir_all(&pub_dir).unwrap();
+        let outside = base.join("secret.txt");
+        std::fs::write(&outside, "secret").unwrap();
+        let inside = pub_dir.join("chapter1.html");
+        std::fs::write(&inside, "<p>ok</p>").unwrap();
+        let escape_link = pub_dir.join("escape.html");
+        symlink(&outside, &escape_link).unwrap();
+
+        let canon_dir = std::fs::canonicalize(&pub_dir).unwrap();
+        assert!(resolve_contained_file(&canon_dir, &pub_dir, "chapter1.html", "chapter").is_ok());
+        assert!(resolve_contained_file(&canon_dir, &pub_dir, "escape.html", "chapter").is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

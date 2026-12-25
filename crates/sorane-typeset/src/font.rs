@@ -1023,3 +1023,92 @@ impl FontBundle {
         Arc::new(db)
     }
 }
+
+/// Maximum decoded byte size allowed for an inline raster `data:` image inside an SVG.
+#[cfg(feature = "svg")]
+const MAX_SVG_DATA_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Build hardened `usvg::Options` that forbid all local filesystem access (`<image href="...">`)
+/// and reject nested SVG/SVGZ data URIs while allowing bounded raster data URIs.
+#[cfg(feature = "svg")]
+pub(crate) fn hardened_usvg_options(fontdb: Arc<usvg::fontdb::Database>) -> usvg::Options<'static> {
+    let image_href_resolver = usvg::ImageHrefResolver {
+        resolve_data: Box::new(|mime: &str, data: Arc<Vec<u8>>, _opts: &usvg::Options| {
+            if data.is_empty() || data.len() > MAX_SVG_DATA_IMAGE_BYTES {
+                return None;
+            }
+            match mime.to_ascii_lowercase().as_str() {
+                "image/png" => Some(usvg::ImageKind::PNG(data)),
+                "image/jpeg" | "image/jpg" => Some(usvg::ImageKind::JPEG(data)),
+                "image/gif" => Some(usvg::ImageKind::GIF(data)),
+                "image/webp" => Some(usvg::ImageKind::WEBP(data)),
+                _ => None,
+            }
+        }),
+        resolve_string: Box::new(|_href: &str, _opts: &usvg::Options| None),
+    };
+    usvg::Options {
+        resources_dir: None,
+        fontdb,
+        image_href_resolver,
+        ..Default::default()
+    }
+}
+
+#[cfg(all(test, feature = "svg"))]
+mod svg_security_tests {
+    use super::*;
+
+    fn has_any_image_node(group: &usvg::Group) -> bool {
+        for child in group.children() {
+            match child {
+                usvg::Node::Image(_) => return true,
+                usvg::Node::Group(g) if has_any_image_node(g) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn hardened_usvg_blocks_local_file_and_nested_svg_images() {
+        // Minimal valid 1x1 PNG file on disk that must NEVER be read by usvg.
+        let png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let tmp = std::env::temp_dir().join(format!(
+            "sorane-typeset-usvg-block-{}.png",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, png_bytes).unwrap();
+        let svg_local = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{}" width="10" height="10"/></svg>"#,
+            tmp.display()
+        );
+        let opts = hardened_usvg_options(Arc::new(usvg::fontdb::Database::new()));
+        let tree = usvg::Tree::from_str(&svg_local, &opts).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert!(
+            !has_any_image_node(tree.root()),
+            "hardened_usvg_options must block local filesystem <image href>"
+        );
+
+        let svg_nested = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=" width="10" height="10"/></svg>"#;
+        let tree_nested = usvg::Tree::from_str(svg_nested, &opts).unwrap();
+        assert!(
+            !has_any_image_node(tree_nested.root()),
+            "hardened_usvg_options must block nested SVG data URIs"
+        );
+
+        let svg_data_png = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==" width="10" height="10"/></svg>"#;
+        let tree_png = usvg::Tree::from_str(svg_data_png, &opts).unwrap();
+        assert!(
+            has_any_image_node(tree_png.root()),
+            "hardened_usvg_options should still allow inline raster PNG data URIs"
+        );
+    }
+}
