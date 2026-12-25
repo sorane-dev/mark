@@ -94,8 +94,7 @@ try {
     }
     await expect(detailsLabel).toHaveText(label);
     if (expectedBg) {
-      const bg = await detailsBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
-      assert.equal(bg, expectedBg, `expected #toggle-details background ${expectedBg} for status=${status}, got ${bg}`);
+      await expect(detailsBtn).toHaveCSS("background-color", expectedBg);
     }
   };
   await assertDetailsState("", "詳細");
