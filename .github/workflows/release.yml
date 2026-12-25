@@ -282,39 +282,47 @@ jobs:
           remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           scope="${{ needs.verify.outputs.release_scope }}"
+          version="${{ needs.verify.outputs.version }}"
           node scripts/test-wasm-package-meta.mjs
+          node scripts/test-viewer-assemble.mjs
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           scripts/check-binary-paths.sh --self-test
           xml_version="${{ needs.verify.outputs.xml_version }}"
           gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
           if [[ "$scope" == "gov-xml" ]]; then
             crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
+            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
             cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
             (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
           elif [[ "$scope" == "xml" ]]; then
             crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
             scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
             (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
+            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
           else
             wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
             crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
             crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
             crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm" "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm"
+            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm" "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
             cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
             (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-            version="${{ needs.verify.outputs.version }}"
             typeset_version="${{ needs.verify.outputs.typeset_version }}"
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}-wasm.tar.gz" sorane-mark-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-typeset-${typeset_version}-wasm.tar.gz" sorane-typeset-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}.cdx.json"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -323,6 +331,8 @@ jobs:
             ${{ runner.temp }}/wasm-pack/viewer.html
             ${{ runner.temp }}/wasm-pack/*.tgz
             ${{ runner.temp }}/wasm-pack/sorane-*-wasm.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-gov-xml-viewer-strict-*.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-*.cdx.json
 
   release:
     name: Publish GitHub Release assets
