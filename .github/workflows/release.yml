@@ -297,13 +297,13 @@ jobs:
             (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
           elif [[ "$scope" == "xml" ]]; then
             crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
             scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
             (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
-            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
           else
             wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
             crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
@@ -322,7 +322,9 @@ jobs:
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
             tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            node scripts/generate-sbom.mjs "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-mark "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
