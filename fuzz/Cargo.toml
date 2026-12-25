@@ -15,10 +15,6 @@ libfuzzer-sys = "0.4"
 [dependencies.sorane-mark]
 path = ".."
 
-[dependencies.sorane-gov-xml]
-path = "../crates/sorane-gov-xml"
-features = ["xslt", "zip"]
-
 [[bin]]
 name = "render_and_lint"
 path = "fuzz_targets/render_and_lint.rs"
@@ -36,13 +32,6 @@ bench = false
 [[bin]]
 name = "fences_and_workspace"
 path = "fuzz_targets/fences_and_workspace.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "gov_xml"
-path = "fuzz_targets/gov_xml.rs"
 test = false
 doc = false
 bench = false

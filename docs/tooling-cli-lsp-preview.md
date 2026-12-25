@@ -430,25 +430,12 @@ library, CLI, and `@sorane/typeset` WebAssembly reference.
 
 ## XML security auditing, Japanese official XML inspection, and XSLT rendering (`sorane-xml` / `sorane-gov-xml`)
 
-For general-purpose XML security auditing (`audit`), format inspection, and XSLT 1.0 rendering
-without Japanese agency formats or bundled CA trust anchors, use
-[`crates/sorane-xml`](../crates/sorane-xml/README.md) (`@sorane/xml`). For Japanese official XML
-documents, bundled CA presets, and the standalone offline `viewer.html`, use the
-[`crates/sorane-gov-xml`](../crates/sorane-gov-xml/README.md) facade crate and CLI:
-
-```sh
-cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
-cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
-cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
-cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
-cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json
-```
-
-See the [Japanese Official XML and XSLT 1.0 Guide](gov-xml-guide.md),
-[crates/sorane-xml/README.md](../crates/sorane-xml/README.md),
-[crates/sorane-gov-xml/README.md](../crates/sorane-gov-xml/README.md), and
-[crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for the
-complete Rust, CLI, `sorane-mark` adapter, and WebAssembly reference.
+`sorane-xml`, `sorane-gov-xml`, `@sorane/xml`, `@sorane/gov-xml`, and the standalone / Strict-CSP
+public document viewer (`viewer.html`) are maintained in the dedicated
+[`sorane-dev/xml`](https://github.com/sorane-dev/xml) repository. See the
+[Japanese Official XML and XSLT 1.0 Guide](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)
+and [e-Gov Adoption Readiness Guide](https://github.com/sorane-dev/xml/blob/main/docs/egov-adoption-readiness.md)
+for the complete Rust, CLI, `sorane-mark` adapter, and WebAssembly reference.
 
 ## Regression tests
 
@@ -496,15 +483,14 @@ The authored Rust tests run offline once their dependencies have been fetched.
 
 ## Releases
 
-Update the version in `Cargo.toml` (and companion crate manifests such as
-`crates/sorane-xml/Cargo.toml`, `crates/sorane-gov-xml/Cargo.toml`, and `crates/sorane-typeset/Cargo.toml` when releasing them together) and refresh `Cargo.lock`.
-After CI passes on `main`, push the matching tag, for example `v0.13.1`. The
+Update the version in `Cargo.toml` (and `crates/sorane-typeset/Cargo.toml` when releasing it together) and refresh `Cargo.lock`.
+After CI passes on `main`, push the matching tag, for example `v0.14.0`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
-run for its commit, then publishes the crates (`sorane-mark`, `sorane-xml`, `sorane-gov-xml`, and `sorane-typeset`) using
+run for its commit, then publishes `sorane-mark` using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
-builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp` across
+builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp`, and `sorane-typeset` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
-`@sorane/mark`, `@sorane/typeset`, `@sorane/xml`, and `@sorane/gov-xml` Wasm tarballs and `SHA256SUMS.txt`
+`@sorane/mark` and `@sorane/typeset` Wasm tarballs, CycloneDX 1.6 SBOMs, and `SHA256SUMS.txt`
 on GitHub Releases (with opt-in npm Trusted Publishing when `ENABLE_NPM_PUBLISH` is set).
 Run workflows manually from `main` to verify builds without cutting a release tag.
 To rebuild and publish GitHub Release assets for an existing tag, dispatch the

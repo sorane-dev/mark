@@ -28,47 +28,7 @@ function assertGraphConsistent(sbom) {
 
 const workDir = await mkdtemp(join(tmpdir(), "sorane-sbom-test-"));
 try {
-  // 1. sorane-gov-xml local-viewer Wasm SBOM must exclude unrelated sorane-mark/typeset crates.
-  const govOut = join(workDir, "sorane-gov-xml.cdx.json");
-  execFileSync(
-    process.execPath,
-    [
-      sbomScript,
-      "--package",
-      "sorane-gov-xml",
-      "--features",
-      "local-viewer",
-      "--target",
-      "wasm32-unknown-unknown",
-      govOut,
-    ],
-    { stdio: "pipe" },
-  );
-  const govSbom = JSON.parse(await readFile(govOut, "utf8"));
-  assertGraphConsistent(govSbom);
-  assert.equal(govSbom.metadata.component.name, "sorane-gov-xml");
-  const govNames = new Set(govSbom.components.map((c) => c.name));
-  assert.ok(govNames.has("sorane-xml"), "sorane-gov-xml SBOM must include sorane-xml");
-  assert.ok(govNames.has("roxmltree"), "sorane-gov-xml SBOM must include roxmltree");
-  for (const forbidden of ["sorane-mark", "sorane-typeset", "charts-rs", "oxmaid", "krilla", "typst"]) {
-    assert.ok(!govNames.has(forbidden), `sorane-gov-xml SBOM must not include unrelated crate ${forbidden}`);
-  }
-
-  // 2. sorane-xml CLI SBOM must be rooted at sorane-xml and exclude sorane-mark/sorane-gov-xml.
-  const xmlOut = join(workDir, "sorane-xml.cdx.json");
-  execFileSync(
-    process.execPath,
-    [sbomScript, "--package", "sorane-xml", "--features", "cli", xmlOut],
-    { stdio: "pipe" },
-  );
-  const xmlSbom = JSON.parse(await readFile(xmlOut, "utf8"));
-  assertGraphConsistent(xmlSbom);
-  assert.equal(xmlSbom.metadata.component.name, "sorane-xml");
-  const xmlNames = new Set(xmlSbom.components.map((c) => c.name));
-  assert.ok(!xmlNames.has("sorane-mark"), "sorane-xml CLI SBOM must not include sorane-mark");
-  assert.ok(!xmlNames.has("sorane-gov-xml"), "sorane-xml CLI SBOM must not include sorane-gov-xml");
-
-  // 3. Default invocation stays backward-compatible (rooted at sorane-mark) and excludes XML crates.
+  // 1. Default invocation targets sorane-mark and excludes sorane-typeset.
   const markOut = join(workDir, "sorane-mark.cdx.json");
   execFileSync(process.execPath, [sbomScript, markOut], { stdio: "pipe" });
   const markSbom = JSON.parse(await readFile(markOut, "utf8"));
@@ -76,9 +36,25 @@ try {
   assert.equal(markSbom.metadata.component.name, "sorane-mark");
   const markNames = new Set(markSbom.components.map((c) => c.name));
   assert.ok(markNames.has("pulldown-cmark"), "sorane-mark SBOM must include pulldown-cmark");
+  assert.ok(!markNames.has("sorane-typeset"), "sorane-mark SBOM must not include sorane-typeset");
   assert.ok(!markNames.has("sorane-gov-xml"), "sorane-mark SBOM must not include sorane-gov-xml");
 
-  // 4. Reject unknown package names cleanly.
+  // 2. sorane-typeset default SBOM must be rooted at sorane-typeset and exclude sorane-mark.
+  const typesetOut = join(workDir, "sorane-typeset.cdx.json");
+  execFileSync(
+    process.execPath,
+    [sbomScript, "--package", "sorane-typeset", typesetOut],
+    { stdio: "pipe" },
+  );
+  const typesetSbom = JSON.parse(await readFile(typesetOut, "utf8"));
+  assertGraphConsistent(typesetSbom);
+  assert.equal(typesetSbom.metadata.component.name, "sorane-typeset");
+  const typesetNames = new Set(typesetSbom.components.map((c) => c.name));
+  assert.ok(typesetNames.has("krilla"), "sorane-typeset SBOM must include krilla");
+  assert.ok(!typesetNames.has("sorane-mark"), "sorane-typeset default SBOM must not include sorane-mark");
+  assert.ok(!typesetNames.has("sorane-gov-xml"), "sorane-typeset default SBOM must not include dev-dep sorane-gov-xml");
+
+  // 3. Reject unknown package names cleanly.
   assert.throws(() => {
     execFileSync(process.execPath, [sbomScript, "--package", "nonexistent-crate", join(workDir, "err.json")], {
       stdio: "pipe",
@@ -86,7 +62,7 @@ try {
   });
 
   console.log(
-    `SBOM self-test passed (gov-xml=${govSbom.components.length + 1}, xml=${xmlSbom.components.length + 1}, mark=${markSbom.components.length + 1} components).`,
+    `SBOM self-test passed (mark=${markSbom.components.length + 1}, typeset=${typesetSbom.components.length + 1} components).`,
   );
 } finally {
   await rm(workDir, { recursive: true, force: true });
