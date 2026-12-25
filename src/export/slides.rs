@@ -176,6 +176,17 @@ pub struct SlideIr {
     pub separator: Option<ByteRange>,
 }
 
+/// Lightweight slide body and separator byte ranges returned by [`split_slides`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SlideSpan {
+    /// Byte range of the slide body within the input `body` string.
+    pub span: ByteRange,
+    /// Byte range of the thematic-break separator line (`---`, `***`, `___`) immediately
+    /// preceding this slide, if any, enabling lossless Markdown round-trip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separator: Option<ByteRange>,
+}
+
 /// Full parsed Marp-compatible presentation deck intermediate representation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SlideDeckIr {
@@ -220,7 +231,7 @@ fn parse_slide_deck_inner(
     }
 
     let body = &source[fm_end..];
-    let slices = split_slides(body, fm_end, &global_directives.heading_divider);
+    let slices = split_slides(body, &global_directives.heading_divider);
 
     let mut sticky = global_directives.clone();
     let mut slides = Vec::with_capacity(slices.len());
@@ -237,13 +248,20 @@ fn parse_slide_deck_inner(
     }
 
     for (idx, slice) in slices.into_iter().enumerate() {
+        let raw = &body[slice.span.start..slice.span.end];
+        let abs_start = fm_end + slice.span.start;
+        let abs_end = fm_end + slice.span.end;
+        let abs_separator = slice.separator.map(|sep| ByteRange {
+            start: fm_end + sep.start,
+            end: fm_end + sep.end,
+        });
+
         let mut local = SlideDirectives::default();
         let mut speaker_notes = Vec::new();
         let mut handout_notes = Vec::new();
         let mut backgrounds = Vec::new();
 
-        let without_notes =
-            extract_notes_directives(&slice.raw, &mut speaker_notes, &mut handout_notes);
+        let without_notes = extract_notes_directives(raw, &mut speaker_notes, &mut handout_notes);
         let without_comments =
             extract_html_comments(&without_notes, &mut sticky, &mut local, &mut speaker_notes);
         let cleaned_body = extract_background_images(&without_comments, &mut backgrounds);
@@ -254,7 +272,7 @@ fn parse_slide_deck_inner(
             None => parse_document(&cleaned_body, &slide_options)?,
         };
         let mut blocks = doc_ir.blocks;
-        shift_block_spans(&mut blocks, slice.start);
+        shift_block_spans(&mut blocks, abs_start);
 
         let title = blocks.iter().find_map(|b| match b {
             DocumentBlock::Heading { text, .. } => Some(text.clone()),
@@ -280,10 +298,10 @@ fn parse_slide_deck_inner(
             blocks,
             visual_blocks,
             span: ByteRange {
-                start: slice.start,
-                end: slice.end,
+                start: abs_start,
+                end: abs_end,
             },
-            separator: slice.separator,
+            separator: abs_separator,
         });
     }
 
@@ -440,13 +458,6 @@ fn merge_directives(sticky: &SlideDirectives, local: &SlideDirectives) -> SlideD
     }
 }
 
-struct RawSlideSlice {
-    raw: String,
-    start: usize,
-    end: usize,
-    separator: Option<ByteRange>,
-}
-
 fn leading_space_count(line: &str) -> usize {
     line.bytes().take_while(|&b| b == b' ').count()
 }
@@ -568,11 +579,14 @@ fn apply_inline_heading_divider_comment(
     }
 }
 
-fn split_slides(
-    body: &str,
-    base_offset: usize,
-    initial_heading_divider: &[u8],
-) -> Vec<RawSlideSlice> {
+/// Split a Markdown slide deck body (without front matter) into lightweight [`SlideSpan`] byte
+/// ranges (`span`) and optional preceding separator line ranges (`separator`).
+///
+/// Respects fenced code blocks, `:::` colon containers, HTML comments (including inline
+/// `<!-- headingDivider: N -->` / `<!-- _headingDivider: N -->` directives), Setext heading
+/// underlines (`===` / `---`), thematic-break separators (`---`, `***`, `___`), and ATX/Setext
+/// heading dividers without parsing YAML front matter or slide Markdown ASTs.
+pub fn split_slides(body: &str, heading_divider: &[u8]) -> Vec<SlideSpan> {
     let mut slides = Vec::new();
     let mut current_start = 0usize;
     let mut pending_separator: Option<ByteRange> = None;
@@ -580,7 +594,7 @@ fn split_slides(
     let mut fence: Option<(char, usize)> = None;
     let mut colon_depth = 0usize;
     let mut in_comment = false;
-    let mut heading_divider = initial_heading_divider.to_vec();
+    let mut heading_divider = heading_divider.to_vec();
     let mut local_heading_divider: Option<Vec<u8>> = None;
     let mut prev_paragraph_line_start: Option<usize> = None;
     let mut slide_has_content = false;
@@ -664,11 +678,11 @@ fn split_slides(
         {
             let active = local_heading_divider.as_deref().unwrap_or(&heading_divider);
             if active.contains(&level) && slide_has_content_before_prev {
-                let slice = &body[current_start..para_start];
-                slides.push(RawSlideSlice {
-                    raw: slice.to_owned(),
-                    start: base_offset + current_start,
-                    end: base_offset + para_start,
+                slides.push(SlideSpan {
+                    span: ByteRange {
+                        start: current_start,
+                        end: para_start,
+                    },
                     separator: pending_separator.take(),
                 });
                 current_start = para_start;
@@ -681,16 +695,16 @@ fn split_slides(
 
         // Thematic break (`---`, `***`, `___`) splits slides.
         if is_thematic_break(trimmed) {
-            let slice = &body[current_start..line_start];
-            slides.push(RawSlideSlice {
-                raw: slice.to_owned(),
-                start: base_offset + current_start,
-                end: base_offset + line_start,
+            slides.push(SlideSpan {
+                span: ByteRange {
+                    start: current_start,
+                    end: line_start,
+                },
                 separator: pending_separator.take(),
             });
             pending_separator = Some(ByteRange {
-                start: base_offset + line_start,
-                end: base_offset + cursor,
+                start: line_start,
+                end: cursor,
             });
             current_start = cursor;
             local_heading_divider = None;
@@ -704,11 +718,11 @@ fn split_slides(
         if let Some(level) = parse_atx_heading_level(trimmed) {
             let active = local_heading_divider.as_deref().unwrap_or(&heading_divider);
             if active.contains(&level) && slide_has_content {
-                let slice = &body[current_start..line_start];
-                slides.push(RawSlideSlice {
-                    raw: slice.to_owned(),
-                    start: base_offset + current_start,
-                    end: base_offset + line_start,
+                slides.push(SlideSpan {
+                    span: ByteRange {
+                        start: current_start,
+                        end: line_start,
+                    },
                     separator: pending_separator.take(),
                 });
                 current_start = line_start;
@@ -726,10 +740,11 @@ fn split_slides(
 
     let tail = &body[current_start..];
     if !tail.trim().is_empty() || slides.is_empty() {
-        slides.push(RawSlideSlice {
-            raw: tail.to_owned(),
-            start: base_offset + current_start,
-            end: base_offset + body.len(),
+        slides.push(SlideSpan {
+            span: ByteRange {
+                start: current_start,
+                end: body.len(),
+            },
             separator: pending_separator.take(),
         });
     }

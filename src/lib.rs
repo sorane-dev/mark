@@ -153,8 +153,8 @@ pub use export::output::{
 };
 pub use export::slides::{
     SlideBackgroundImage, SlideCardItem, SlideDeckIr, SlideDirectives, SlideIr, SlideKpiItem,
-    SlideLayoutKind, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
-    parse_slide_deck_with_extensions,
+    SlideLayoutKind, SlideSpan, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
+    parse_slide_deck_with_extensions, split_slides,
 };
 pub use export::standards::{
     StandardsLintIssue, StandardsLintReport, UiSpecCrossCheck, check_ui_spec_cross_references,
