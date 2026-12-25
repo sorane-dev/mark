@@ -13,5 +13,6 @@
 
 ## Guides
 
+- [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](egov-adoption-readiness.md): e-Gov公文書ビューアとの比較、日本行政様式XSLT 1.0互換マトリクス、XAdES/PAdES-LTVオフライン検証、Strict-CSP分割配備と同一オリジン失効プロキシ契約、JIS X 8341-3:2016 AA適合チェックリスト、CycloneDX 1.6 SBOM運用ガバナンス。
 - [Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)](gov-xml-guide.md): Architecture, supported Japanese official XML formats, FormatRegistry, xml_view v2 schemas, bounded XML parsing and DoctypePolicy, pure-Rust XSLT 1.0 form rendering, sorane-mark Fe…
 - [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。

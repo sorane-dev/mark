@@ -1,6 +1,8 @@
 ---
 title: e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）
+description: e-Gov公文書ビューアとの比較、日本行政様式XSLT 1.0互換マトリクス、XAdES/PAdES-LTVオフライン検証、Strict-CSP分割配備と同一オリジン失効プロキシ契約、JIS X 8341-3:2016 AA適合チェックリスト、CycloneDX 1.6 SBOM運用ガバナンス。
 lang: ja
+section: Guides
 ---
 
 # e-Gov・行政ポータル向け公文書ビューア導入ガイド

@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 const $ = (id) => document.getElementById(id);
-const isStrictCspMode = document.documentElement.dataset.viewerMode === "strict-csp";
-
-async function loadPublicTrust() {
-  const inline = $("public-trust")?.textContent?.trim();
-  if (inline) return JSON.parse(inline);
-  const response = await fetch("./public-trust.json", { credentials: "same-origin" });
-  if (!response.ok) throw new Error(`信頼アンカーの読み込みに失敗しました (HTTP ${response.status})`);
-  return response.json();
-}
-
-const publicTrust = await loadPublicTrust();
+const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "strict-csp";
+const inlineTrustText = $("public-trust")?.textContent?.trim();
+let publicTrust = inlineTrustText
+  ? JSON.parse(inlineTrustText)
+  : { id: "jp-public-documents", label: "", anchors: [], intermediates: [], optional_presets: [] };
 const fmt = new Intl.NumberFormat("ja-JP");
 const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
 const types = { xml: "XML", zip: "ZIP", pdf: "PDF" };
@@ -809,6 +803,7 @@ function activeTrustPresets() {
 }
 
 async function verificationInput(file, time) {
+  await trustReady;
   const signerFiles = trustFiles("signer-inputs");
   const tsaFiles = trustFiles("tsa-inputs");
   const requireRevocation = $("require-revocation").checked;
@@ -1028,20 +1023,24 @@ const MAX_VIRTUAL_ZIP_FILES = 512;
 const MAX_VIRTUAL_ZIP_BYTES = 64 * MiB;
 const MAX_DROP_DEPTH = 8;
 
-const crcTable = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[i] = c >>> 0;
+let crcTable;
+function getCrcTable() {
+  if (!crcTable) {
+    crcTable = new Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c >>> 0;
+    }
   }
-  return table;
-})();
+  return crcTable;
+}
 
 function crc32Bytes(bytes) {
+  const table = getCrcTable();
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
-    crc = crcTable[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -1282,11 +1281,11 @@ function applyPrintFit(frame) {
 }
 
 function setupRevocationProxy() {
-  const rawEndpoint = document.documentElement.dataset.revocationProxy?.trim();
+  const rawEndpoint = document.documentElement?.dataset?.revocationProxy?.trim();
   const box = $("revocation-proxy-box");
   const button = $("fetch-revocation-proxy");
   const statusEl = $("revocation-proxy-status");
-  if (!rawEndpoint || !box || !button || !isStrictCspMode) return;
+  if (!rawEndpoint || !box || !button || !isStrictCspMode || typeof window === "undefined") return;
   let endpointUrl;
   try {
     endpointUrl = new URL(rawEndpoint, window.location.href);
@@ -1360,25 +1359,47 @@ function updateTrustSummary() {
   $("trust-summary").textContent = active.length ? active.map((p) => p.label).join("・") : "手動入力";
 }
 
-for (const anchor of publicTrust.anchors) appendPresetCertItem(anchor);
-for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
+function renderTrustPresets() {
+  $("preset-anchors")?.replaceChildren();
+  $("optional-preset-toggles")?.replaceChildren();
+  for (const anchor of publicTrust.anchors ?? []) appendPresetCertItem(anchor);
+  for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
 
-for (const preset of publicTrust.optional_presets ?? []) {
-  const toggle = element("label", null, "preset-toggle");
-  const checkbox = element("input");
-  checkbox.id = `use-preset-${preset.id}`;
-  checkbox.type = "checkbox";
-  checkbox.checked = false;
-  checkbox.addEventListener("change", () => {
-    updateTrustSummary();
-    if (currentFile) verify();
-  });
-  toggle.append(checkbox, `${preset.label}を使用`);
-  $("optional-preset-toggles").append(toggle);
-  for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
-  for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
+  for (const preset of publicTrust.optional_presets ?? []) {
+    const toggle = element("label", null, "preset-toggle");
+    const checkbox = element("input");
+    checkbox.id = `use-preset-${preset.id}`;
+    checkbox.type = "checkbox";
+    checkbox.checked = false;
+    checkbox.addEventListener("change", () => {
+      updateTrustSummary();
+      if (currentFile) verify();
+    });
+    toggle.append(checkbox, `${preset.label}を使用`);
+    $("optional-preset-toggles").append(toggle);
+    for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
+    for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
+  }
+  updateTrustSummary();
 }
-updateTrustSummary();
+
+let trustReady = Promise.resolve();
+if (inlineTrustText) {
+  renderTrustPresets();
+} else if (typeof fetch === "function") {
+  trustReady = fetch("./public-trust.json", { credentials: "same-origin" })
+    .then((response) => {
+      if (!response.ok) throw new Error(`信頼アンカーの読み込みに失敗しました (HTTP ${response.status})`);
+      return response.json();
+    })
+    .then((loaded) => {
+      publicTrust = loaded;
+      renderTrustPresets();
+    })
+    .catch((error) => {
+      setStatus(error instanceof Error ? error.message : String(error));
+    });
+}
 setupRevocationProxy();
 $("use-public-trust").addEventListener("change", () => {
   updateTrustSummary();
