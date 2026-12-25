@@ -69,11 +69,12 @@ fn build_svgs(
     if !matches!(view.as_deref(), None | Some("both" | "map" | "profile")) {
         return Err("expected view=map, profile or both".into());
     }
-    crate::fence::parse_xml(source, 65_536).map_err(|error| match error {
+    let doc = crate::fence::parse_xml(source, 65_536).map_err(|error| match error {
         roxmltree::Error::DtdDetected => "GPX document types are unsupported".into(),
         other => other.to_string(),
     })?;
-    let gpx = gpx::read(source.as_bytes()).map_err(|error| error.to_string())?;
+    let canonical = canonicalize_gpx_xml(&doc);
+    let gpx = gpx::read(canonical.as_bytes()).map_err(|error| error.to_string())?;
     let mut map = Map {
         shapes: Vec::new(),
         count: 0,
@@ -326,4 +327,77 @@ fn distance((lon1, lat1): Point, (lon2, lat2): Point) -> f64 {
     let angle =
         half_lat.powi(2) + lat1.to_radians().cos() * lat2.to_radians().cos() * half_lon.powi(2);
     2.0 * 6_371_008.8 * angle.clamp(0.0, 1.0).sqrt().asin()
+}
+
+fn canonicalize_gpx_xml(doc: &roxmltree::Document<'_>) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    write_canonical_xml_node(doc.root_element(), &mut out);
+    out
+}
+
+fn write_canonical_xml_node(node: roxmltree::Node<'_, '_>, out: &mut String) {
+    match node.node_type() {
+        roxmltree::NodeType::Element => {
+            let local = node.tag_name().name();
+            let qname = if let Some(ns) = node.tag_name().namespace()
+                && let Some(prefix) = node.lookup_prefix(ns)
+            {
+                format!("{prefix}:{local}")
+            } else {
+                local.to_owned()
+            };
+            out.push('<');
+            out.push_str(&qname);
+
+            let parent_ns: Vec<(Option<&str>, &str)> = node
+                .parent_element()
+                .map(|p| p.namespaces().map(|ns| (ns.name(), ns.uri())).collect())
+                .unwrap_or_default();
+            for ns in node.namespaces() {
+                if parent_ns.contains(&(ns.name(), ns.uri())) {
+                    continue;
+                }
+                match ns.name() {
+                    Some(prefix) => {
+                        let _ = write!(out, r#" xmlns:{prefix}="{}""#, escape(ns.uri()));
+                    }
+                    None => {
+                        let _ = write!(out, r#" xmlns="{}""#, escape(ns.uri()));
+                    }
+                }
+            }
+
+            for attr in node.attributes() {
+                let attr_local = attr.name();
+                let aqname = if let Some(ns) = attr.namespace() {
+                    if ns == "http://www.w3.org/XML/1998/namespace" {
+                        format!("xml:{attr_local}")
+                    } else if let Some(prefix) = node.lookup_prefix(ns) {
+                        format!("{prefix}:{attr_local}")
+                    } else {
+                        attr_local.to_owned()
+                    }
+                } else {
+                    attr_local.to_owned()
+                };
+                let _ = write!(out, r#" {aqname}="{}""#, escape(attr.value()));
+            }
+
+            if !node.has_children() {
+                out.push_str("/>");
+                return;
+            }
+            out.push('>');
+            for child in node.children() {
+                write_canonical_xml_node(child, out);
+            }
+            let _ = write!(out, "</{qname}>");
+        }
+        roxmltree::NodeType::Text => {
+            if let Some(text) = node.text() {
+                out.push_str(&escape(text));
+            }
+        }
+        roxmltree::NodeType::Root | roxmltree::NodeType::Comment | roxmltree::NodeType::PI => {}
+    }
 }

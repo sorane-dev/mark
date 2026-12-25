@@ -326,7 +326,10 @@ pub(crate) fn render_fence_blocks_inner(
 
 /// Extract pixel `width` and `height` attributes (or `viewBox` dimensions) from an SVG fragment.
 pub fn parse_svg_dimensions(svg: &str) -> (Option<u32>, Option<u32>) {
-    let doc = match roxmltree::Document::parse(svg) {
+    if svg.len() > 2 * 1024 * 1024 {
+        return (None, None);
+    }
+    let doc = match crate::fence::parse_xml(svg, 65_536) {
         Ok(doc) => doc,
         Err(_) => return (None, None),
     };
@@ -484,7 +487,7 @@ fn normalize_opening_tag(tag: &str) -> String {
 
 pub(crate) fn html_to_blocks(html: &str) -> Vec<FenceBlock> {
     let wrapped = normalize_html_for_xml(html);
-    let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
+    let Ok(doc) = crate::fence::parse_xml(&wrapped, 65_536) else {
         let plain = strip_tags(html);
         if plain.is_empty() {
             return Vec::new();

@@ -1376,10 +1376,7 @@ pub(super) fn measure_svg_intrinsic_size(
     fontdb: &SvgFontDb,
     fallback: (f32, f32),
 ) -> (f32, f32) {
-    let opts = usvg::Options {
-        fontdb: fontdb.clone(),
-        ..Default::default()
-    };
+    let opts = crate::font::hardened_usvg_options(fontdb.clone());
     usvg::Tree::from_data(bytes, &opts)
         .map(|t| (t.size().width().max(1.0), t.size().height().max(1.0)))
         .unwrap_or(fallback)

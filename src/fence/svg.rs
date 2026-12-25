@@ -7,6 +7,7 @@ const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const MAX_SVG_USE_EXPAND: usize = 256;
 const MAX_SVG_EXPANDED_NODES: usize = 16_384;
+const MAX_XML_DEPTH: usize = 256;
 
 pub(crate) fn parse_xml(
     source: &str,
@@ -17,7 +18,19 @@ pub(crate) fn parse_xml(
         nodes_limit,
         ..Default::default()
     };
-    roxmltree::Document::parse_with_options(source, options)
+    let doc = roxmltree::Document::parse_with_options(source, options)?;
+    let mut stack = vec![(doc.root(), 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > MAX_XML_DEPTH {
+            return Err(roxmltree::Error::NodesLimitReached);
+        }
+        for child in node.children() {
+            if child.is_element() {
+                stack.push((child, depth + 1));
+            }
+        }
+    }
+    Ok(doc)
 }
 
 pub(super) fn svg_bytes(svg: String) -> Result<Vec<u8>, String> {

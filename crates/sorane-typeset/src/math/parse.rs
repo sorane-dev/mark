@@ -19,8 +19,18 @@ pub fn is_block_math_xml(xml: &str) -> bool {
     find_math_node(&dom, dom.root).is_some_and(|nid| is_block_math_dom(&dom, nid))
 }
 
+/// Maximum MathML nesting depth permitted to prevent stack overflow on hostile input.
+const MAX_MATHML_DEPTH: usize = 128;
+
 /// Parse a MathML subtree from an existing [`Dom`] starting at `node_id`.
 pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
+    parse_mathml_dom_depth(dom, node_id, 0)
+}
+
+fn parse_mathml_dom_depth(dom: &Dom, node_id: NodeId, depth: usize) -> Option<MathNode> {
+    if depth > MAX_MATHML_DEPTH {
+        return None;
+    }
     let el = dom.element(node_id)?;
     let attrs = MathAttrs {
         pairs: el.attrs.clone(),
@@ -30,13 +40,13 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
     match tag {
         "math" => Some(MathNode::Math {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "semantics" => {
             for &cid in &dom.node(node_id).children {
                 if let Some(cel) = dom.element(cid)
                     && !matches!(cel.tag.as_str(), "annotation" | "annotation-xml")
-                    && let Some(node) = parse_mathml_dom(dom, cid)
+                    && let Some(node) = parse_mathml_dom_depth(dom, cid, depth + 1)
                 {
                     return Some(node);
                 }
@@ -45,31 +55,31 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
         }
         "mrow" => Some(MathNode::Row {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mstyle" => Some(MathNode::Style {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mpadded" => Some(MathNode::Padded {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mphantom" => Some(MathNode::Phantom {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "merror" => Some(MathNode::Error {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "menclose" => Some(MathNode::Enclose {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mfenced" => Some(MathNode::Mfenced {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mi" => Some(MathNode::Mi {
             attrs,
@@ -94,7 +104,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
         "mspace" => Some(MathNode::Mspace { attrs }),
         "none" => Some(MathNode::NoneSlot),
         "mfrac" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let num = ch.next().unwrap_or(MathNode::NoneSlot);
             let den = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Mfrac {
@@ -104,7 +114,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "msup" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let sup = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Msup {
@@ -114,7 +124,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "msub" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let sub = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Msub {
@@ -124,7 +134,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "msubsup" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let sub = ch.next().unwrap_or(MathNode::NoneSlot);
             let sup = ch.next().unwrap_or(MathNode::NoneSlot);
@@ -157,7 +167,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
                     in_pre = true;
                     continue;
                 }
-                let Some(child_node) = parse_mathml_dom(dom, cid) else {
+                let Some(child_node) = parse_mathml_dom_depth(dom, cid, depth + 1) else {
                     continue;
                 };
                 if !seen_base {
@@ -189,10 +199,10 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
         }
         "msqrt" => Some(MathNode::Msqrt {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mroot" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let index = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Mroot {
@@ -202,7 +212,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "munder" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let under = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Munder {
@@ -212,7 +222,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "mover" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let over = ch.next().unwrap_or(MathNode::NoneSlot);
             Some(MathNode::Mover {
@@ -222,7 +232,7 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
             })
         }
         "munderover" => {
-            let mut ch = parse_child_nodes(dom, node_id).into_iter();
+            let mut ch = parse_child_nodes(dom, node_id, depth + 1).into_iter();
             let base = ch.next().unwrap_or(MathNode::NoneSlot);
             let under = ch.next().unwrap_or(MathNode::NoneSlot);
             let over = ch.next().unwrap_or(MathNode::NoneSlot);
@@ -235,10 +245,10 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
         }
         "mtable" => Some(MathNode::Mtable {
             attrs,
-            rows: parse_child_nodes(dom, node_id),
+            rows: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "mtr" | "mlabeledtr" => {
-            let mut cells = parse_child_nodes(dom, node_id);
+            let mut cells = parse_child_nodes(dom, node_id, depth + 1);
             if tag == "mlabeledtr" && !cells.is_empty() {
                 // Keep label as first cell only if there are no other cells; otherwise place at end.
                 if cells.len() > 1 {
@@ -250,12 +260,12 @@ pub fn parse_mathml_dom(dom: &Dom, node_id: NodeId) -> Option<MathNode> {
         }
         "mtd" => Some(MathNode::Mtd {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
         "annotation" | "annotation-xml" | "mprescripts" => None,
         _ => Some(MathNode::Row {
             attrs,
-            children: parse_child_nodes(dom, node_id),
+            children: parse_child_nodes(dom, node_id, depth + 1),
         }),
     }
 }
@@ -267,24 +277,28 @@ pub fn parse_mathml_xml(xml: &str) -> Option<MathNode> {
     parse_mathml_dom(&dom, math_id)
 }
 
-fn find_math_node(dom: &Dom, id: NodeId) -> Option<NodeId> {
-    if dom.element(id).is_some_and(|el| el.tag == "math") {
-        return Some(id);
-    }
-    for &cid in &dom.node(id).children {
-        if let Some(found) = find_math_node(dom, cid) {
-            return Some(found);
+fn find_math_node(dom: &Dom, root: NodeId) -> Option<NodeId> {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if dom.element(id).is_some_and(|el| el.tag == "math") {
+            return Some(id);
+        }
+        for &cid in dom.node(id).children.iter().rev() {
+            stack.push(cid);
         }
     }
     None
 }
 
-fn parse_child_nodes(dom: &Dom, parent: NodeId) -> Vec<MathNode> {
+fn parse_child_nodes(dom: &Dom, parent: NodeId, depth: usize) -> Vec<MathNode> {
+    if depth > MAX_MATHML_DEPTH {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for &cid in &dom.node(parent).children {
         match &dom.node(cid).kind {
             NodeKind::Element(_) => {
-                if let Some(node) = parse_mathml_dom(dom, cid) {
+                if let Some(node) = parse_mathml_dom_depth(dom, cid, depth) {
                     out.push(node);
                 }
             }
@@ -301,4 +315,25 @@ fn parse_child_nodes(dom: &Dom, parent: NodeId) -> Vec<MathNode> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_mathml_is_bounded_without_stack_overflow() {
+        let depth = MAX_MATHML_DEPTH + 100;
+        let mut xml = String::from("<math>");
+        for _ in 0..depth {
+            xml.push_str("<mrow>");
+        }
+        xml.push_str("<mi>x</mi>");
+        for _ in 0..depth {
+            xml.push_str("</mrow>");
+        }
+        xml.push_str("</math>");
+        let parsed = parse_mathml_xml(&xml);
+        assert!(parsed.is_some());
+    }
 }
