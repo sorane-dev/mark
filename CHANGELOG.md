@@ -2,14 +2,21 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.14.0] - 2026-12-25
 
-- **Fixed & Added (`sorane-xml` / `sorane-gov-xml`):**
-  - `gsi_gml` / `geo_ir`: Fixed `resolve_ring_node` / `extract_ring_spec` to include inline `<gml:curveMember><gml:Curve>` segments (including multi-segment `<gml:LineStringSegment>` curves) alongside `<gml:OrientableCurve>` and `xlink:href` members in document order, normalized relative `xlink:href` paths against the referencing file, and skipped incomplete rings containing unresolved `xlink:href` references without falling back to partial polygons or `parse_node_coords` (#130, #133).
-  - `geo_ir` / `gsi_gml`: Added `GeoDataset::feature_counts_by_file`, `GeoFeature::source_file`, and `FgdGmlOptions` extensions (`allowed_srs_names` / `with_allowed_srs_names`, `validate_srs` / `with_validate_srs`, and `include_gml_attributes` / `with_include_gml_attributes` preserving `gml:id`, `srsName`, and child elements wrapping `<gml:timePosition>`) (#130, #133).
-  - `landxml`: Added `LandXmlTinSurface::surf_type`, `LandXmlOptions` (`tin_surfaces_only`, `allow_invalid_point_ids`, `xml_options`), `parse_landxml_parsed` (avoiding double XML parsing when sharing `ParsedXml`), backwards-compatible `impl Into<LandXmlOptions>` on `parse_landxml_with_options`, and 3D collinear/coincident zero-area triangle rejection counted into `invalid_faces` (#130, #133).
-  - `plateau_citygml`: Added `first_descendant_text` fallback for `yearOfConstruction` in both `parse_plateau_citygml_with_options` and `inspect_parsed` (#130, #133).
-  - `sorane-gov-xml`: Re-exported `LandXmlOptions` and `parse_landxml_parsed` alongside all `sorane-xml` additions (#130, #133).
+- **Added & Changed (`sorane-xml` `v0.12.0`):**
+  - `signature`: Raised `MAX_XML_SIGNATURE_INPUT_BYTES` from 4 MiB to **16 MiB**, `MAX_C14N_BYTES` from 16 MiB to **32 MiB**, and e-Gov ZIP `MAX_METADATA_BYTES` from 16 MiB to **32 MiB** (#135).
+  - `signature` (XAdES & PAdES LTV): Added `XadesLtvInfo` (`XAdES-B`/`T`/`C`/`XL`/`A`) and `PdfLtvInfo` (`PAdES-B`/`T`/`LT`/`LTA`) detection plus bounded offline extraction and PKI harvesting of XAdES `<CertificateValues>`, `<RevocationValues>` (`<CRLValues>`, `<OCSPValues>`), `<TimeStampValidationData>`, `<ArchiveTimeStamp>` (v1.3.2 / v1.4.1), and PDF `/DSS` (`/Certs`, `/CRLs`, `/OCSPs`, `/VRI`) via `CertificateValidator::with_embedded_ltv` / `TimestampValidator::with_embedded_ltv` (#135).
+  - `gsi_gml` / `geo_ir`: Fixed `resolve_ring_node` / `extract_ring_spec` to include inline `<gml:curveMember><gml:Curve>` segments (including multi-segment `<gml:LineStringSegment>` curves) alongside `<gml:OrientableCurve>` and `xlink:href` members in document order, normalized relative `xlink:href` paths against the referencing file, skipped incomplete rings with unresolved `xlink:href`, and added `GeoDataset::feature_counts_by_file`, `GeoFeature::source_file`, and `FgdGmlOptions` (`allowed_srs_names`, `validate_srs`, `include_gml_attributes`) (#130, #133).
+  - `landxml` / `plateau_citygml`: Added `LandXmlTinSurface::surf_type`, `LandXmlOptions`, `parse_landxml_parsed`, backwards-compatible `impl Into<LandXmlOptions>`, 3D collinear/coincident zero-area triangle rejection, and `first_descendant_text` fallback for `yearOfConstruction` (#130, #133).
+  - Tests: Added `egov_official_xslt_compat.rs` covering Japanese official XSLT 1.0 patterns (JPS Shift_JIS/CP932, Hello Work `msxsl:node-set()`/`exsl:node-set()`, e-Gov `DOC` cover + nested ZIP + `../` include traversal guard), 16 MiB XML signature limit, and XAdES/PAdES LTV offline CRL harvesting (#135).
+- **Added & Changed (`sorane-gov-xml` `v0.12.0`):**
+  - Re-exported `LandXmlOptions`, `parse_landxml_parsed`, `XadesLtvInfo`, `PdfLtvInfo`, and all `sorane-xml` `0.12.0` enhancements (#133, #135).
+  - Viewer UX & accessibility: Added multi-file selection (`multiple` XML+XSL), `#document-folder` (`webkitdirectory`), recursive folder drop packed into an in-memory stored ZIP, A4 auto-fit print layout (`#print-layout`: `auto-a4` / `a4-portrait` / `a4-landscape` / `original`), XAdES/PAdES LTV display in signature cards, skip link (`本文へスキップ`), `prefers-reduced-motion`, and enhanced `forced-colors` support (#135).
+  - Strict-CSP split viewer build: Extended `assemble.mjs` and `viewer/build.sh` with `--strict-csp` (zero `'unsafe-inline'`, externalized assets, SHA-384 SRI, `manifest.json`, `SHA256SUMS.txt`) and optional same-origin `--revocation-proxy` hook while keeping standalone offline `viewer.html` strictly `connect-src 'none'` (#135).
+- **Docs, Governance & Release (`sorane-mark` `v0.14.0`):**
+  - Refreshed workspace READMEs, guides, `CHANGELOG.md`, and `docs/llms.txt` (#134).
+  - Added `SECURITY.md`, `docs/egov-adoption-readiness.md`, zero-dependency CycloneDX 1.6 JSON SBOM generator (`scripts/generate-sbom.mjs`), viewer assembly self-test (`scripts/test-viewer-assemble.mjs`), and release workflow publishing of `sorane-gov-xml-viewer-strict-*.tar.gz` and `sorane-*.cdx.json` SBOMs (#135).
 
 ## [0.13.1] - 2026-12-25
 
