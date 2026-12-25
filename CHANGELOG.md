@@ -2,6 +2,26 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-25
+
+- **Security & Fixed (`sorane-mark` `v0.13.1`):**
+  - `fence` / `svg`: Added an iterative `MAX_XML_DEPTH = 256` nesting depth guard inside `parse_xml`, and routed `parse_svg_dimensions` and `html_to_blocks` through bounded `parse_xml` (#131).
+  - `map/gpx`: Canonicalized validated `roxmltree` GPX documents into clean DTD/PI/comment-free UTF-8 XML prior to `gpx::read`, eliminating XML parser differentials (#131).
+- **Security & Hardened (`sorane-xml` `v0.11.1`):**
+  - `xml_util` / `pipeline` / `cli`: Added `DEFAULT_MAX_XML_DEPTH = 128` iterative nesting checks, `decode_xml_bytes_strict`, `XmlParseOptions::strict()`, UTF-8 BOM/declared encoding handling without Shift_JIS fallback, tightened `strip_external_doctype`, JSON pipeline limit clamping, and bounded CLI file reads (#131).
+  - `zip`: Rejected multi-disk and encrypted ZIPs, added overlapping-LFH ZIP bomb detection, verified decompressed entry sizes and IEEE CRC-32 checksums, and enforced shared cumulative decompression byte budgets (#131).
+  - `security_audit`: Failed closed (`safe: false`) on malformed/node-limited XML (`MalformedXml` / `UnsafeXmlEncoding` elevated to `High`), added UTF-7 BOM detection, descendant XSLT extension namespace and `<xsl:result-document>`/`<xsl:evaluate>`/AVT `document()`/`doc()`/`unparsed-text()`/`collection()` scanning, `wsu:Id` duplicate ID detection, and DTD PI skipping (#131).
+  - `disarm`: Respected caller `XmlParseOptions`, hardened XML comment sanitization, enforced strict SVG attribute allowlisting (`xml:base` stripped, duplicate `href`/`xlink:href` deduplicated, CSS escapes/comments normalized with fragment-only `url(#...)`), and added content-sniffing across ZIP entries (blocking hidden archives, unsanitized HTML when `xslt` is disabled, and PDFs under `Strict` profile) (#131).
+  - `sandbox`: Added `svg`, `frame`, `frameset`, `portal`, `animate`, `set`, `handler`, and `listener` to `DROPPED_BLOCK_TAGS`, handled HTML5 abrupt comments (`<!-->`, `<!--->`, `--!>`), hardened `find_tag_end` and attribute-name validation, decoded/filtered `<meta http-equiv>`, and blocked external URLs in `-webkit-image-set` / `cross-fade` / `src` (#131).
+  - `xslt`: Enforced `MAX_XPATH_DEPTH = 64`, stylesheet compile depth limits, `concat()` / AVT byte bounds, `format_number()` digit caps and O(N) zero-padding, `build_keys()` step limits, and XML name / comment / DOCTYPE validation in `serialize.rs` (#131).
+- **Fixed (`sorane-gov-xml` `v0.11.1`):**
+  - Standalone offline viewer (`viewer.html`): Reserved the red (`data-status="bad"`) state on the top-right details button strictly for authenticity/tampering/signature verification failures, mapping static security audit findings to yellow caution (`data-status="warn"`) (#131).
+  - Re-exported `DEFAULT_MAX_XML_DEPTH`, `decode_xml_bytes_strict`, and all `sorane-xml` `0.11.1` hardening improvements (#131).
+- **Security (`sorane-typeset` `v0.3.1`):**
+  - `font` / `pdf` / `layout`: Added `hardened_usvg_options` blocking local filesystem reads via `<image href="...">` and nested SVG/SVGZ data URIs while allowing bounded inline raster images up to 8 MiB (#131).
+  - `webpub`: Added `canonicalize`-based directory containment and regular-file validation in `resolve_contained_file` to prevent symlink escapes (#131).
+  - `math`: Bounded MathML recursion depth (`MAX_MATHML_DEPTH = 128`) and converted `find_math_node` to iterative traversal (#131).
+
 ## [0.13.0] - 2026-12-25
 
 - **Added (`sorane-mark` `v0.13.0`):**
