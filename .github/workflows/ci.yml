@@ -283,6 +283,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx playwright install chromium --with-deps
+          node scripts/test-viewer-webmcp.mjs
           node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html"
 
   preview-browser:
