@@ -17,9 +17,10 @@ grammar and fence catalog.
 | [domain-fences.md](domain-fences.md) | Domain fences: `amendment`, `egov-law`, `regex`, `tfplan`, `k8s`, `csp`, `dns`, `dockerfile`, `systemd`, `nginx`, `robots`, and `sitemap` |
 | [v05-machine-readable.md](v05-machine-readable.md) | v0.5 compliance, legislation, API workflow, reliability, and AI specs (`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`) |
 | [v06-semantic-specs.md](v06-semantic-specs.md) | v0.6 end-to-end semantic specification showcase (JSON-LD, `:::requirement`, typed cross-refs, `egov-law`, `decision-table` with FEEL tests, `rego`, `cedar`, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`) |
-| [gov-xml-showcase.md](gov-xml-showcase.md) | Japanese official XML showcase for `sorane-gov-xml` (`egov-xml`, `etax`, `tax-deduction`, `moj-touki`, `moj-map`, `edinet-xbrl`, `pmda-xml`, `jp-pint`, `fhir-xml`, `iso20022`, `jma-xml`, `egov-law-xml`, `gsi-gml`, `citygml`, `landxml`, `boring-xml`, `kml`, `xml_view` v2, and `gov-xml` fallback) |
 | [typesetting-and-editors.md](typesetting-and-editors.md) | Paged Media / Vivliostyle & Typst showcase (front matter title page, `[TOC]`, Ruby/emphasis dots/tate-chu-yoko, inline paged footnotes, `:::pagebreak`, `:::page landscape`/`colophon`, cross-refs) |
 | [publication-book/](publication-book/sorane-mark.toml) | Multi-chapter Vivliostyle / Web Publication book project (`sorane-mark.toml` `[publication]` + 3 ordered chapters `01-introduction.md`, `02-layout-and-notes.md`, `03-colophon.md`) |
+
+Japanese official XML fence examples (`gov-xml-showcase.md`) have moved to [`sorane-dev/xml`](https://github.com/sorane-dev/xml/blob/main/examples/gov-xml-showcase.md).
 
 ## Commands
 
@@ -45,13 +46,8 @@ cargo run --locked --bin sorane-render -- --spec-graph-mermaid examples/v06-sema
 cargo run --locked --bin sorane-render -- --verify-decisions-json examples/v06-semantic-specs.md
 cargo run --locked --bin sorane-render -- --diff --fail-on-breaking examples/v05-machine-readable.md examples/v06-semantic-specs.md
 
-# Inspect Japanese official XML files, validate xml_view JSON schemas, and list registered formats
-cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
-cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
-cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json
-
 # Lint with domain profiles, check links/headings, and emit SARIF 2.1.0 across all examples
 cargo run --locked --bin sorane-render -- --lint --deny-warnings examples/
-cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/ examples/v06-semantic-specs.md examples/typesetting-and-editors.md examples/gov-xml-showcase.md
+cargo run --locked --bin sorane-render -- --lint --lint-profile gov-accessible --deny-warnings docs/ examples/v06-semantic-specs.md examples/typesetting-and-editors.md
 cargo run --locked --bin sorane-render -- --lint-sarif examples/ > examples.sarif
 ```

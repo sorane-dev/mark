@@ -25,7 +25,6 @@ jobs:
       run_mark: ${{ steps.filter.outputs.run_mark }}
       run_typeset: ${{ steps.filter.outputs.run_typeset }}
       run_typeset_wasm: ${{ steps.filter.outputs.run_typeset_wasm }}
-      run_gov_xml: ${{ steps.filter.outputs.run_gov_xml }}
       run_preview: ${{ steps.filter.outputs.run_preview }}
       run_mark_wasm: ${{ steps.filter.outputs.run_mark_wasm }}
       run_size_budget: ${{ steps.filter.outputs.run_size_budget }}
@@ -40,7 +39,7 @@ jobs:
         id: filter
         run: |
           if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            for out in run_mark run_typeset run_typeset_wasm run_gov_xml run_preview run_mark_wasm run_size_budget run_binaries; do
+            for out in run_mark run_typeset run_typeset_wasm run_preview run_mark_wasm run_size_budget run_binaries; do
               echo "${out}=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -55,7 +54,6 @@ jobs:
           run_mark=false
           run_typeset=false
           run_typeset_wasm=false
-          run_gov_xml=false
           run_preview=false
           run_mark_wasm=false
           run_binaries=false
@@ -65,18 +63,6 @@ jobs:
             case "$f" in
               .github/workflows/ci.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|scripts/check-binary-paths.sh|scripts/generate-sbom.mjs|scripts/test-generate-sbom.mjs)
                 run_all=true
-                ;;
-              crates/sorane-gov-xml/wasm/*|scripts/test-viewer-*.mjs|scripts/test-local-document-viewer.mjs|scripts/test-gov-xml-wasm.mjs|scripts/test-xml-wasm.mjs|schemas/xml-view.schema.json)
-                run_gov_xml=true
-                ;;
-              docs/egov-adoption-readiness.md|docs/gov-xml-guide.md)
-                run_gov_xml=true
-                run_mark=true
-                ;;
-              crates/sorane-xml/*|crates/sorane-gov-xml/*)
-                run_gov_xml=true
-                run_typeset=true
-                run_binaries=true
                 ;;
               crates/sorane-typeset/*|examples/legislation/*|tests/fixtures/typesetting/*|scripts/compare-legislation*.py|scripts/test-typeset-wasm.mjs|docs/css-typesetting-spec.md)
                 run_typeset=true
@@ -96,7 +82,6 @@ jobs:
                 run_mark=true
                 run_typeset=true
                 run_typeset_wasm=true
-                run_gov_xml=true
                 run_preview=true
                 run_mark_wasm=true
                 run_binaries=true
@@ -108,7 +93,6 @@ jobs:
             run_mark=true
             run_typeset=true
             run_typeset_wasm=true
-            run_gov_xml=true
             run_preview=true
             run_mark_wasm=true
             run_binaries=true
@@ -122,7 +106,6 @@ jobs:
           echo "run_mark=$run_mark" >> "$GITHUB_OUTPUT"
           echo "run_typeset=$run_typeset" >> "$GITHUB_OUTPUT"
           echo "run_typeset_wasm=$run_typeset_wasm" >> "$GITHUB_OUTPUT"
-          echo "run_gov_xml=$run_gov_xml" >> "$GITHUB_OUTPUT"
           echo "run_preview=$run_preview" >> "$GITHUB_OUTPUT"
           echo "run_mark_wasm=$run_mark_wasm" >> "$GITHUB_OUTPUT"
           echo "run_size_budget=$run_size_budget" >> "$GITHUB_OUTPUT"
@@ -301,123 +284,6 @@ jobs:
           name: wasm-typeset-sizes
           path: ${{ runner.temp }}/wasm-typeset-sizes
           retention-days: 1
-
-  gov-xml:
-    name: XML crates (sorane-xml, sorane-gov-xml) & Wasm E2E
-    needs: changes
-    if: needs.changes.outputs.run_gov_xml == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - *ubuntu-apt
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: "npm"
-      - name: Install Rust and Wasm target
-        run: |
-          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          rustup override set 1.96.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: "gov-xml"
-      - name: Cache wasm-bindgen-cli
-        id: cache-wasm-bindgen
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-0.2.128-${{ runner.os }}-1.96.0
-      - name: Install wasm-bindgen-cli
-        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
-      - name: Cache Playwright browsers
-        id: cache-playwright
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Check formatting, lint, docs, wasm32 build, and tests for sorane-xml and sorane-gov-xml
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked -p sorane-xml --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --no-default-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features xslt --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features zip --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features jp-gov,jp-trust-anchors --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-gov-xml --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-gov-xml --no-default-features --all-targets -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --no-default-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --no-default-features
-          cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features wasm --lib
-          cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
-          cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --features wasm --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --lib
-          cargo test --locked -p sorane-xml
-          cargo test --locked -p sorane-xml --no-default-features
-          cargo test --locked -p sorane-xml --features jp-gov,jp-trust-anchors
-          cargo test --locked -p sorane-xml --all-features
-          cargo test --locked -p sorane-gov-xml --all-features
-          cargo test --locked -p sorane-gov-xml --no-default-features
-          mark_dep_ver=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "sorane-xml") | .dependencies[] | select(.name == "sorane-mark") | .req' |
-            sed 's/^\^//')
-          mark_status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'sorane-mark-ci' \
-            "https://crates.io/api/v1/crates/sorane-mark/${mark_dep_ver}" || echo "000")
-          if [[ "$mark_status" == "200" ]]; then
-            cargo package --locked -p sorane-xml --no-verify
-          else
-            echo "::notice::sorane-mark ${mark_dep_ver} is not yet published on crates.io; verifying sorane-xml package file list only"
-            cargo package --locked -p sorane-xml --list >/dev/null
-          fi
-          xml_dep_ver=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "sorane-gov-xml") | .dependencies[] | select(.name == "sorane-xml") | .req' |
-            sed 's/^\^//')
-          xml_status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'sorane-mark-ci' \
-            "https://crates.io/api/v1/crates/sorane-xml/${xml_dep_ver}" || echo "000")
-          if [[ "$xml_status" == "200" ]]; then
-            cargo package --locked -p sorane-gov-xml --no-verify
-          else
-            echo "::notice::sorane-xml ${xml_dep_ver} is not yet published on crates.io; verifying sorane-gov-xml package file list only"
-            cargo package --locked -p sorane-gov-xml --list >/dev/null
-          fi
-      - name: Build and verify @sorane/xml and @sorane/gov-xml Wasm packages (full and compact)
-        run: |
-          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-          repo_dir="$(pwd)"
-          remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
-          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
-          scripts/check-binary-paths.sh --self-test
-          cargo build --locked -p sorane-xml --features cli --bin sorane-xml
-          crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
-          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
-          node scripts/test-xml-wasm.mjs "$RUNNER_TEMP/sorane-xml-wasm" target/debug/sorane-xml
-          node scripts/test-xml-wasm.mjs "$RUNNER_TEMP/sorane-xml-wasm" target/debug/sorane-xml --compact
-          cargo build --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
-          crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml
-          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml --compact
-
-      - name: Verify the packaged public document viewer in Chromium
-        run: |
-          npm ci --ignore-scripts
-          if [ "${{ steps.cache-playwright.outputs.cache-hit }}" = "true" ]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install chromium --with-deps
-          fi
-          node scripts/test-viewer-assemble.mjs
-          node scripts/test-viewer-webmcp.mjs
-          node scripts/test-generate-sbom.mjs
-          node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html"
 
   preview-browser:
     name: Preview UI and Chromium visual checks
@@ -640,15 +506,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "windows-check"
-      - name: Check CLI, preview, LSP, typeset, xml, and gov-xml binaries on Windows
+      - name: Check CLI, preview, LSP, and typeset binaries on Windows
         shell: bash
         run: |
           cargo check --locked --bin sorane-render
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
           cargo check --locked -p sorane-typeset --features cli --bin sorane-typeset
-          cargo check --locked -p sorane-xml --features cli --bin sorane-xml
-          cargo check --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
 
   release-binary-paths:
     name: Release binary path-leak check
@@ -680,12 +544,8 @@ jobs:
           cargo build --locked --release --features preview-server --bin sorane-preview
           cargo build --locked --release --features lsp --bin sorane-lsp
           cargo build --locked --release -p sorane-typeset --features cli --bin sorane-typeset
-          cargo build --locked --release -p sorane-xml --features cli --bin sorane-xml
-          cargo build --locked --release -p sorane-gov-xml --features cli --bin sorane-gov-xml
           scripts/check-binary-paths.sh \
             target/release/sorane-render \
             target/release/sorane-preview \
             target/release/sorane-lsp \
-            target/release/sorane-typeset \
-            target/release/sorane-xml \
-            target/release/sorane-gov-xml
+            target/release/sorane-typeset

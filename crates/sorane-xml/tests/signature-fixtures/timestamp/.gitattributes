@@ -1,3 +1,0 @@
-# Preserve the exact signed bytes on checkouts that convert text line endings.
-signed.pdf binary
-signed-pdf-increment.bin binary

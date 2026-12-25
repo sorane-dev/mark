@@ -507,4 +507,4 @@ For specialized Japanese official XML formats (e-Gov, e-Tax, eLTAX, NTA deductio
 certificates, MOJ registration, MynaPortal/FHIR, JP PINT, ISO 20022/ZEDI, JMA/L-Alert,
 e-Gov Law XML, JPO, and CALS/EC), pure-Rust XSLT 1.0 form rendering, and ZIP package
 support, opt in to the companion crate `sorane-gov-xml` via
-[Japanese Official XML and XSLT 1.0 Guide](gov-xml-guide.md).
+[Japanese Official XML and XSLT 1.0 Guide](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md).
