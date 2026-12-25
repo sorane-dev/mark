@@ -13,5 +13,5 @@
 
 ## Guides
 
-- [Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)](gov-xml-guide.md): Architecture, supported Japanese official XML formats, FormatRegistry, xml_view v2 schemas, bounded XML parsing and DoctypePolicy, pure-Rust XSLT 1.0 form rendering, sorane-mark Fe…
+- [Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)](gov-xml-guide.md): Architecture, XML security auditing, Content Disarm & Reconstruction (CDR), supported formats, FormatRegistry, xml_view v2, bounded XML parsing, pure-Rust XSLT 1.0 rendering, typed…
 - [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
