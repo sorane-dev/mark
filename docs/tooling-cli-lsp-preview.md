@@ -210,18 +210,9 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
   `PublicationConfig::apply_metadata(&metadata)` populate unset page-setup
   fields (`title`, `author`, `lang`, `size`/`paper`/`page` + `orientation`,
   `margin`/`margins`, `writing_mode`) with strict CSS value sanitization.
-- **Host integration APIs (structured fences, capabilities, source maps, Wasm parity)**:
-  Query `fence_capabilities(info)` / `is_registered_fence_language(lang)` for
-  registry metadata (`FenceCapabilities`, `FenceOutputKind`), render built-in
-  fences directly to typed blocks via `render_fence_blocks` /
-  `render_fence_blocks_with_theme` (`FenceBlockDocument`, `FenceBlock`), map
-  top-level blocks back to original UTF-8 coordinates with `source_map`, and
-  auto-detect lint presets via `LintProfile::detect(source, file_path)`.
-  Corresponding `wasm_bindgen` exports (`fence_capabilities_json`,
-  `render_fence_blocks_json`, `detect_lint_profile`,
-  `extract_critic_markup_json`, `source_map_json`, `export_typst`,
-  `generate_webpub_manifest_json`, `json_schema_json`) are available under the
-  `wasm` feature.
+- **Host integration APIs (document IR, slides, structured fences, security, xml2rfc, Wasm parity)**:
+  Parse whole documents into typed blocks (`parse_document` / `parse_document_with_extensions` → `DocumentIr`), split or parse Marp-compatible slide decks (`split_slides`, `SlideSplitOptions`, `parse_slide_deck` → `SlideDeckIr` with `headingDivider` and `:::handout`), score CVSS / defang IoCs (`calculate_cvss`, `defang_ioc`, `collect_document_findings`), export RFC 7991 `xml2rfc v3` (`export_xml2rfc_v3`), query `fence_capabilities(info)` / `is_registered_fence_language(lang)` (`FenceCapabilities`, `FenceDocumentMode`, `FenceOutputKind`), render built-in or extension fences directly to typed blocks via `render_fence_blocks` / `render_fence_blocks_with_theme` (`FenceBlockDocument`, `FenceBlock`), map top-level blocks back to original UTF-8 coordinates with `source_map`, and auto-detect lint presets via `LintProfile::detect(source, file_path)`.
+  Corresponding `wasm_bindgen` exports (`fence_capabilities_json`, `render_fence_blocks_json`, `detect_lint_profile`, `extract_critic_markup_json`, `source_map_json`, `export_typst`, `generate_webpub_manifest_json`, `json_schema_json`) are available under the `wasm` feature.
 
 ### Preset domain lint profiles (`LintProfile`)
 
@@ -230,6 +221,7 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
 | `gov-accessible` (`gov`) | Accessible government & technical docs | Escalates `missing-image-alt`, `missing-diagram-alt`, `empty-link-text`, `generic-link-text`, `empty-table-header`, `heading-level-skip`, `broken-fragment-link` to `error`; activates `missing-h1` (`error`), `multiple-h1` (`warning`), `missing-document-lang` (`warning`), `bare-url-link` (`warning`), `unlabeled-code-block` (`warning`), `normative-ambiguity` (`warning`), `redundant-image-alt` (`warning`), `non-descriptive-heading` (`warning`). Opt-in `missing-table-caption` defaults to `off`. |
 | `agent-skill` (`skill`) | `SKILL.md` agent instruction files | Activates `skill-missing-front-matter` (`error`), `skill-missing-name` (`error`), `skill-missing-description` (`error`), `skill-excessive-length` (`warning`, >500 lines), `skill-missing-heading` (`warning`); escalates `draft-marker` (`warning`) and runs `potential-secret` (`error`) regardless of `audience`. |
 | `madr` (`adr`) | Architecture Decision Records | Activates `madr-missing-h1` (`error`), `madr-missing-status` (`error`), `madr-invalid-status` (`warning`: expects `proposed`, `accepted`, `rejected`, `deprecated`, or `superseded`), `madr-missing-context` (`error`), `madr-missing-decision` (`error`), `madr-missing-consequences` (`warning`). |
+| `standards` (`sdo`, `rfc`, `iso`) | Standards specifications (IETF RFC / ISO) | Activates `abnf-undefined-rule`, `cddl-undefined-rule`, `iso10241-missing-definition`, and `iso10241-circular-term` as `error`, plus `rfc2119-boilerplate`, `iso-directives-verb`, `ui-spec-crossref`, and `normative-ambiguity` as `warning` (backed by `lint_standards`). |
 
 ### Core lint rules
 
@@ -505,10 +497,10 @@ The authored Rust tests run offline once their dependencies have been fetched.
 ## Releases
 
 Update the version in `Cargo.toml` (and companion crate manifests such as
-`crates/sorane-xml/Cargo.toml` and `crates/sorane-gov-xml/Cargo.toml` when releasing them together) and refresh `Cargo.lock`.
-After CI passes on `main`, push the matching tag, for example `v0.10.1`. The
+`crates/sorane-xml/Cargo.toml`, `crates/sorane-gov-xml/Cargo.toml`, and `crates/sorane-typeset/Cargo.toml` when releasing them together) and refresh `Cargo.lock`.
+After CI passes on `main`, push the matching tag, for example `v0.13.1`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
-run for its commit, then publishes the crates (`sorane-mark`, `sorane-xml`, and `sorane-gov-xml`) using
+run for its commit, then publishes the crates (`sorane-mark`, `sorane-xml`, `sorane-gov-xml`, and `sorane-typeset`) using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
 builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the

@@ -2,6 +2,15 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **Fixed & Added (`sorane-xml` / `sorane-gov-xml`):**
+  - `gsi_gml` / `geo_ir`: Fixed `resolve_ring_node` / `extract_ring_spec` to include inline `<gml:curveMember><gml:Curve>` segments (including multi-segment `<gml:LineStringSegment>` curves) alongside `<gml:OrientableCurve>` and `xlink:href` members in document order, normalized relative `xlink:href` paths against the referencing file, and skipped incomplete rings containing unresolved `xlink:href` references without falling back to partial polygons or `parse_node_coords` (#130, #133).
+  - `geo_ir` / `gsi_gml`: Added `GeoDataset::feature_counts_by_file`, `GeoFeature::source_file`, and `FgdGmlOptions` extensions (`allowed_srs_names` / `with_allowed_srs_names`, `validate_srs` / `with_validate_srs`, and `include_gml_attributes` / `with_include_gml_attributes` preserving `gml:id`, `srsName`, and child elements wrapping `<gml:timePosition>`) (#130, #133).
+  - `landxml`: Added `LandXmlTinSurface::surf_type`, `LandXmlOptions` (`tin_surfaces_only`, `allow_invalid_point_ids`, `xml_options`), `parse_landxml_parsed` (avoiding double XML parsing when sharing `ParsedXml`), backwards-compatible `impl Into<LandXmlOptions>` on `parse_landxml_with_options`, and 3D collinear/coincident zero-area triangle rejection counted into `invalid_faces` (#130, #133).
+  - `plateau_citygml`: Added `first_descendant_text` fallback for `yearOfConstruction` in both `parse_plateau_citygml_with_options` and `inspect_parsed` (#130, #133).
+  - `sorane-gov-xml`: Re-exported `LandXmlOptions` and `parse_landxml_parsed` alongside all `sorane-xml` additions (#130, #133).
+
 ## [0.13.1] - 2026-12-25
 
 - **Security & Fixed (`sorane-mark` `v0.13.1`):**
