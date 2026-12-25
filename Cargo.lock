@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-gov-xml"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "js-sys",
  "sorane-xml",
@@ -3620,7 +3620,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-mark"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "abnf",
  "base64 0.23.1",
@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-typeset"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
@@ -3688,7 +3688,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-xml"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "base64 0.23.1",
  "bergshamra-c14n",
