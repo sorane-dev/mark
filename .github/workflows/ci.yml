@@ -18,8 +18,120 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      run_mark: ${{ steps.filter.outputs.run_mark }}
+      run_typeset: ${{ steps.filter.outputs.run_typeset }}
+      run_typeset_wasm: ${{ steps.filter.outputs.run_typeset_wasm }}
+      run_gov_xml: ${{ steps.filter.outputs.run_gov_xml }}
+      run_preview: ${{ steps.filter.outputs.run_preview }}
+      run_mark_wasm: ${{ steps.filter.outputs.run_mark_wasm }}
+      run_size_budget: ${{ steps.filter.outputs.run_size_budget }}
+      run_binaries: ${{ steps.filter.outputs.run_binaries }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            for out in run_mark run_typeset run_typeset_wasm run_gov_xml run_preview run_mark_wasm run_size_budget run_binaries; do
+              echo "${out}=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          files=$(git diff --name-only "${base_sha}...HEAD")
+          echo "Changed files:"
+          echo "$files"
+
+          run_all=false
+          run_mark=false
+          run_typeset=false
+          run_typeset_wasm=false
+          run_gov_xml=false
+          run_preview=false
+          run_mark_wasm=false
+          run_binaries=false
+
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              .github/workflows/ci.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|scripts/check-binary-paths.sh|scripts/generate-sbom.mjs|scripts/test-generate-sbom.mjs)
+                run_all=true
+                ;;
+              crates/sorane-gov-xml/wasm/*|scripts/test-viewer-*.mjs|scripts/test-local-document-viewer.mjs|scripts/test-gov-xml-wasm.mjs|scripts/test-xml-wasm.mjs|schemas/xml-view.schema.json)
+                run_gov_xml=true
+                ;;
+              docs/egov-adoption-readiness.md|docs/gov-xml-guide.md)
+                run_gov_xml=true
+                run_mark=true
+                ;;
+              crates/sorane-xml/*|crates/sorane-gov-xml/*)
+                run_gov_xml=true
+                run_typeset=true
+                run_binaries=true
+                ;;
+              crates/sorane-typeset/*|examples/legislation/*|tests/fixtures/typesetting/*|scripts/compare-legislation*.py|scripts/test-typeset-wasm.mjs|docs/css-typesetting-spec.md)
+                run_typeset=true
+                run_typeset_wasm=true
+                run_preview=true
+                run_binaries=true
+                ;;
+              wasm/*|scripts/test-markup-wasm*.mjs|scripts/report-wasm-sizes.mjs|scripts/test-wasm-*.mjs)
+                run_mark=true
+                run_mark_wasm=true
+                run_typeset_wasm=true
+                ;;
+              docs/*|README.md|examples/*)
+                run_mark=true
+                ;;
+              *)
+                run_mark=true
+                run_typeset=true
+                run_typeset_wasm=true
+                run_gov_xml=true
+                run_preview=true
+                run_mark_wasm=true
+                run_binaries=true
+                ;;
+            esac
+          done <<< "$files"
+
+          if [[ "$run_all" == "true" ]]; then
+            run_mark=true
+            run_typeset=true
+            run_typeset_wasm=true
+            run_gov_xml=true
+            run_preview=true
+            run_mark_wasm=true
+            run_binaries=true
+          fi
+
+          run_size_budget=false
+          if [[ "$run_mark_wasm" == "true" && "$run_typeset_wasm" == "true" ]]; then
+            run_size_budget=true
+          fi
+
+          echo "run_mark=$run_mark" >> "$GITHUB_OUTPUT"
+          echo "run_typeset=$run_typeset" >> "$GITHUB_OUTPUT"
+          echo "run_typeset_wasm=$run_typeset_wasm" >> "$GITHUB_OUTPUT"
+          echo "run_gov_xml=$run_gov_xml" >> "$GITHUB_OUTPUT"
+          echo "run_preview=$run_preview" >> "$GITHUB_OUTPUT"
+          echo "run_mark_wasm=$run_mark_wasm" >> "$GITHUB_OUTPUT"
+          echo "run_size_budget=$run_size_budget" >> "$GITHUB_OUTPUT"
+          echo "run_binaries=$run_binaries" >> "$GITHUB_OUTPUT"
+
   lint-and-test:
     name: Lint, tests, conformance, and packaging
+    needs: changes
+    if: needs.changes.outputs.run_mark == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +160,7 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --no-default-features
           node scripts/test-wasm-package-meta.mjs
           node scripts/test-wasm-size-report.mjs
+          node scripts/test-generate-sbom.mjs
       - name: Run regressions, compact features, and conformance corpora
         run: |
           cargo test --locked --all-features
@@ -68,6 +181,8 @@ jobs:
 
   typeset:
     name: Pure Rust CSS typesetting crate (sorane-typeset)
+    needs: changes
+    if: needs.changes.outputs.run_typeset == 'true'
     runs-on: ubuntu-latest
     steps:
       # Fonts and Chromium need only Ubuntu packages. Third-party indexes
@@ -125,6 +240,8 @@ jobs:
 
   typeset-wasm:
     name: Typeset Wasm E2E (full and compact)
+    needs: changes
+    if: needs.changes.outputs.run_typeset_wasm == 'true'
     runs-on: ubuntu-latest
     steps:
       - *ubuntu-apt
@@ -187,14 +304,18 @@ jobs:
 
   gov-xml:
     name: XML crates (sorane-xml, sorane-gov-xml) & Wasm E2E
+    needs: changes
+    if: needs.changes.outputs.run_gov_xml == 'true'
     runs-on: ubuntu-latest
     steps:
+      - *ubuntu-apt
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
+          cache: "npm"
       - name: Install Rust and Wasm target
         run: |
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
@@ -211,6 +332,12 @@ jobs:
       - name: Install wasm-bindgen-cli
         if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
         run: cargo install --locked wasm-bindgen-cli --version 0.2.128
+      - name: Cache Playwright browsers
+        id: cache-playwright
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Check formatting, lint, docs, wasm32 build, and tests for sorane-xml and sorane-gov-xml
         run: |
           cargo fmt --all --check
@@ -282,12 +409,20 @@ jobs:
       - name: Verify the packaged public document viewer in Chromium
         run: |
           npm ci --ignore-scripts
-          npx playwright install chromium --with-deps
+          if [ "${{ steps.cache-playwright.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install chromium --with-deps
+          fi
+          node scripts/test-viewer-assemble.mjs
           node scripts/test-viewer-webmcp.mjs
+          node scripts/test-generate-sbom.mjs
           node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html"
 
   preview-browser:
     name: Preview UI and Chromium visual checks
+    needs: changes
+    if: needs.changes.outputs.run_preview == 'true'
     runs-on: ubuntu-latest
     steps:
       - *ubuntu-apt
@@ -334,6 +469,8 @@ jobs:
 
   wasm-monolithic:
     name: Monolithic Wasm (full and compact)
+    needs: changes
+    if: needs.changes.outputs.run_mark_wasm == 'true'
     runs-on: ubuntu-latest
     steps:
       - *ubuntu-apt
@@ -397,6 +534,8 @@ jobs:
 
   wasm-split:
     name: Split Wasm lazy modules
+    needs: changes
+    if: needs.changes.outputs.run_mark_wasm == 'true'
     runs-on: ubuntu-latest
     steps:
       - *ubuntu-apt
@@ -459,7 +598,8 @@ jobs:
 
   wasm-size-budget:
     name: Wasm size budgets
-    needs: [wasm-monolithic, wasm-split, typeset-wasm]
+    needs: [changes, wasm-monolithic, wasm-split, typeset-wasm]
+    if: needs.changes.outputs.run_size_budget == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -485,6 +625,8 @@ jobs:
 
   windows-check:
     name: Windows binary compilation check
+    needs: changes
+    if: needs.changes.outputs.run_binaries == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -510,6 +652,8 @@ jobs:
 
   release-binary-paths:
     name: Release binary path-leak check
+    needs: changes
+    if: needs.changes.outputs.run_binaries == 'true'
     runs-on: ubuntu-latest
     env:
       CARGO_INCREMENTAL: "0"
