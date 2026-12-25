@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use sorane_mark::{
-    CvssSeverity, CvssVersion, LintOptions, LintProfile, RenderOptions, SlideLayoutKind,
+    CvssSeverity, CvssVersion, LintOptions, LintProfile, RenderOptions, SlideLayoutKind, SlideSpan,
     SlideVisualBlock, calculate_cvss, check_ui_spec_cross_references, collect_document_findings,
     defang_ioc, export_xml2rfc_v3, lint, lint_standards, parse_iso_timestamp_sort_key,
-    parse_slide_deck, render,
+    parse_slide_deck, render, split_slides,
 };
 
 #[test]
@@ -744,4 +744,84 @@ Setext H2 Body
     assert_eq!(deck2.slides[1].title.as_deref(), Some("Slide B"));
     assert_eq!(deck2.slides[2].title.as_deref(), Some("Slide C"));
     assert!(deck2.slides.iter().all(|s| s.separator.is_none()));
+}
+
+#[test]
+fn lightweight_split_slides_handles_fragments_heading_divider_and_lossless_spans() {
+    // Fragment without YAML front matter (including fences, containers, comments, Setext, *** / ___)
+    let body = "\
+# Slide One
+
+Setext Title
+---
+Body text.
+
+```md
+---
+# Not a heading split
+```
+
+:::notes
+---
+:::
+
+<!-- headingDivider: 2 -->
+
+## Slide Two by Inline Heading Divider
+
+Text before asterisks.
+***
+Slide Three
+___
+Slide Four
+";
+    let spans: Vec<SlideSpan> = split_slides(body, &[]);
+    assert_eq!(spans.len(), 4, "spans={spans:?}");
+    assert_eq!(spans[0].separator, None);
+    assert!(body[spans[0].span.start..spans[0].span.end].contains("Setext Title\n---"));
+    assert_eq!(spans[1].separator, None);
+    assert!(
+        body[spans[1].span.start..spans[1].span.end]
+            .starts_with("## Slide Two by Inline Heading Divider")
+    );
+    let sep2 = spans[2].separator.expect("separator for ***");
+    assert_eq!(&body[sep2.start..sep2.end], "***\n");
+    assert_eq!(
+        &body[spans[2].span.start..spans[2].span.end],
+        "Slide Three\n"
+    );
+    let sep3 = spans[3].separator.expect("separator for ___");
+    assert_eq!(&body[sep3.start..sep3.end], "___\n");
+    assert_eq!(
+        &body[spans[3].span.start..spans[3].span.end],
+        "Slide Four\n"
+    );
+
+    // Lossless byte-for-byte reconstruction of `body`.
+    let mut reconstructed = String::new();
+    for slide in &spans {
+        if let Some(sep) = slide.separator {
+            reconstructed.push_str(&body[sep.start..sep.end]);
+        }
+        reconstructed.push_str(&body[slide.span.start..slide.span.end]);
+    }
+    assert_eq!(reconstructed, body);
+
+    // Explicit heading_divider argument without front matter.
+    let frag = "# First\nIntro\n## Second\nMore\nSetext H2\n---\nEnd\n";
+    let h2_spans = split_slides(frag, &[1, 2]);
+    assert_eq!(h2_spans.len(), 3);
+    assert_eq!(
+        &frag[h2_spans[0].span.start..h2_spans[0].span.end],
+        "# First\nIntro\n"
+    );
+    assert_eq!(
+        &frag[h2_spans[1].span.start..h2_spans[1].span.end],
+        "## Second\nMore\n"
+    );
+    assert_eq!(
+        &frag[h2_spans[2].span.start..h2_spans[2].span.end],
+        "Setext H2\n---\nEnd\n"
+    );
+    assert!(h2_spans.iter().all(|s| s.separator.is_none()));
 }
