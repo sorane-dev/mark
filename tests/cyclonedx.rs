@@ -94,3 +94,62 @@ fn rejects_invalid_source_attribute() {
             .is_err()
     );
 }
+
+#[test]
+fn surfaces_cbom_pqc_security_levels_and_readiness_summary() {
+    let cbom = r#"{
+      "bomFormat": "CycloneDX",
+      "specVersion": "1.7",
+      "version": 1,
+      "metadata": {"component": {"type": "application", "name": "Signer"}},
+      "components": [
+        {
+          "type": "cryptographic-asset",
+          "name": "ML-DSA-65",
+          "bom-ref": "mldsa65",
+          "cryptoProperties": {
+            "assetType": "algorithm",
+            "oid": "2.16.840.1.101.3.4.3.18",
+            "algorithmProperties": {
+              "primitive": "signature",
+              "parameterSetIdentifier": "65",
+              "cryptoFunctions": ["sign", "verify"],
+              "classicalSecurityLevel": 192,
+              "nistQuantumSecurityLevel": 3,
+              "executionEnvironment": "software-plain-ram"
+            }
+          }
+        },
+        {
+          "type": "cryptographic-asset",
+          "name": "RSA-2048",
+          "bom-ref": "rsa2048",
+          "cryptoProperties": {
+            "assetType": "algorithm",
+            "oid": "1.2.840.113549.1.1.11",
+            "algorithmProperties": {
+              "primitive": "signature",
+              "parameterSetIdentifier": "2048",
+              "padding": "pkcs1v15",
+              "classicalSecurityLevel": 112,
+              "nistQuantumSecurityLevel": 0
+            }
+          }
+        }
+      ]
+    }"#;
+
+    let html = render_fence(cbom, "cyclonedx preview view=crypto")
+        .unwrap()
+        .unwrap();
+    assert!(html.contains(
+        "<dt>PQC readiness</dt><dd>1 quantum-safe (NIST L1+), 1 quantum-vulnerable (L0)</dd>"
+    ));
+    assert!(html.contains("<dt>NIST quantum security level</dt><dd>NIST Category 3</dd>"));
+    assert!(
+        html.contains("<dt>NIST quantum security level</dt><dd>0 (not quantum-resistant)</dd>")
+    );
+    assert!(html.contains("<dt>Classical security level</dt><dd>192</dd>"));
+    assert!(html.contains("<dt>Padding</dt><dd>pkcs1v15</dd>"));
+    assert!(html.contains("<dt>Execution environment</dt><dd>software-plain-ram</dd>"));
+}

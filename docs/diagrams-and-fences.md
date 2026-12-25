@@ -58,7 +58,7 @@ Desk --> Applicant: 受付番号
 | `bibtex preview`, `csl-json preview` | A numbered bibliography with links from inline citations. |
 | `typst preview` | Static SVG of a Typst document fragment with the optional native compiler. |
 | `ascii-art`, `aasvg`, `ditaa`, `rfc-diagram`, `svgbob`, `tree` / `filetree`, `packet`, `bitfield` | Static diagrams from text using the ASCII renderer (`caption=`, `source=full`; `svgbob` uses theme colors), plus themed bit-ruler, YAML/JSON, or compact bit-range `packet` / `bitfield` SVGs (`bits=`, `msb=`). |
-| `jwt preview`, `jwks preview` | Unverified static inspection of compact JWTs and JWKS documents with UTC timestamp formatting, security warnings (`alg=none`, missing `exp`), and automatic private/symmetric JWK parameter redaction (`redact=`, `kid=`, `kty=`, `use=`). |
+| `jwt preview`, `jwks preview` | Unverified static inspection of compact JWTs and JWKS documents with UTC timestamp formatting, security warnings (`alg=none`, missing `exp`), RFC 9964 (`ML-DSA-*` / `AKP`) metadata notes, and automatic private/symmetric JWK parameter redaction including `priv` (`redact=`, `kid=`, `kty=`, `use=`). |
 | `cron preview`, `crontab preview` | Crontab / YAML schedule validation, English summaries, and deterministic next UTC run timestamps (`from=`, `count=1..10`, `seconds=true`). |
 | `dotenv preview` / `env preview`, `ini preview`, `properties preview` | Configuration tables with automatic secret masking (`mask=false` to unmask, `prefix=`, `section=`). |
 | `prometheus preview`, `openmetrics preview` | Prometheus and OpenMetrics family and sample tables (`metric=`, `type=`). |
@@ -268,7 +268,10 @@ and the [CSL-JSON example](../tests/fixtures/compatibility/csl-publication.md).
   when it is the only section. Use `view=components`, `view=crypto`, or
   `view=dependencies` to filter the structured preview. In the disclosure view,
   `source=full` adds a collapsed copy of the entire input JSON. `layout=json`
-  shows the input as code. Use `layout=table` for the tabular output. Inputs
+  shows the input as code. Use `layout=table` for the tabular output. For
+  CBOM entries carrying `nistQuantumSecurityLevel`, the preview also displays
+  extended algorithm/material metadata and summarizes quantum-safe vs.
+  quantum-vulnerable assets. Inputs
   may contain up to 256 KiB and 6,000 lines. Structured previews support
   512 components and 2,048 displayed dependency edges.
 - `turtle preview view=shacl` displays SHACL Core shapes and paths as
