@@ -691,28 +691,31 @@ fn xml_nesting_depth_and_gpx_canonicalization_are_enforced() {
     );
     assert_eq!(sorane_mark::parse_svg_dimensions(&deep_svg), (None, None));
 
-    let gpx_with_dtd = concat!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
-        r#"<!DOCTYPE gpx [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>"#,
-        r#"<gpx version="1.1" creator="test"><wpt lat="35.68" lon="139.76"><name>&xxe;</name></wpt></gpx>"#,
-    );
-    assert!(
-        render_fence(gpx_with_dtd, "gpx preview view=map")
-            .unwrap()
-            .is_err(),
-        "GPX with DOCTYPE must be rejected"
-    );
+    #[cfg(feature = "maps")]
+    {
+        let gpx_with_dtd = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<!DOCTYPE gpx [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>"#,
+            r#"<gpx version="1.1" creator="test"><wpt lat="35.68" lon="139.76"><name>&xxe;</name></wpt></gpx>"#,
+        );
+        assert!(
+            render_fence(gpx_with_dtd, "gpx preview view=map")
+                .unwrap()
+                .is_err(),
+            "GPX with DOCTYPE must be rejected"
+        );
 
-    let gpx_with_comment = concat!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
-        r#"<!-- benign comment -->"#,
-        r#"<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">"#,
-        r#"<wpt lat="35.6812" lon="139.7671"><name>Tokyo</name><ele>10</ele></wpt>"#,
-        r#"</gpx>"#,
-    );
-    let rendered = render_fence(gpx_with_comment, "gpx preview view=map").unwrap();
-    assert!(
-        rendered.is_ok(),
-        "canonicalized valid GPX should render cleanly: {rendered:?}"
-    );
+        let gpx_with_comment = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<!-- benign comment -->"#,
+            r#"<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">"#,
+            r#"<wpt lat="35.6812" lon="139.7671"><name>Tokyo</name><ele>10</ele></wpt>"#,
+            r#"</gpx>"#,
+        );
+        let rendered = render_fence(gpx_with_comment, "gpx preview view=map").unwrap();
+        assert!(
+            rendered.is_ok(),
+            "canonicalized valid GPX should render cleanly: {rendered:?}"
+        );
+    }
 }
