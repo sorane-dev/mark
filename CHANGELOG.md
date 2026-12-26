@@ -2,6 +2,19 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **Changed & Extracted (Phase A — `sorane-typeset` split & XML cleanup):**
+  - Extracted `sorane-typeset` / `@sorane/typeset`, legislative typesetting fixtures, and CSS Paged Media specs into the dedicated [`sorane-dev/typeset`](https://github.com/sorane-dev/typeset) repository, removing `crates/sorane-typeset` and related workspace/CI/release configuration from `sorane-mark`.
+  - Updated remaining `sorane-gov-xml` / `@sorane/gov-xml` documentation and SBOM test references to `sorane-xml` / `@sorane/xml`.
+- **Added & Changed (Phase B — `@sorane/mark` Wasm & editors):**
+  - Switched `@sorane/mark` Wasm builds (`wasm/build.sh` and monolithic CI) to `--profile wasm-release` with optional `wasm-opt -Oz`.
+  - Added `split_slides_json` and `parse_slide_deck_json` to `src/wasm.rs`, synced `wasm/loader.mjs` and `wasm/loader.d.mts` API parity across core and specification exports, and added export-parity checks to `scripts/test-wasm-package-meta.mjs`.
+  - Updated VS Code and Zed extensions to `0.14.0`, added the `standards` lint profile to VS Code settings, and added editor manifest/schema/format checks to CI.
+- **Refactored & Hardened (Phase C — features & modularity):**
+  - Split `specifications` into `spec-core`, `spec-sql`, and `spec-bdd` sub-features (keeping `specifications` as a compatible meta-feature).
+  - Modularized `src/spec/decision/verify.rs` and `src/spec/dispatch.rs`, and hardened non-test `unwrap()` paths in `src/myst/emit.rs` and `src/legislation.rs`.
+
 ## [0.14.0] - 2026-12-25
 
 - **Added & Changed (`sorane-xml` `v0.12.0`):**

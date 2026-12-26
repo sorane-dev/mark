@@ -17,6 +17,7 @@ use crate::{
 pub struct ConfigError(String);
 
 impl ConfigError {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }

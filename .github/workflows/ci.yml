@@ -166,7 +166,16 @@ jobs:
     if: needs.changes.outputs.run_preview == 'true'
     runs-on: ubuntu-latest
     steps:
-      - *ubuntu-apt
+      # Chromium and poppler need only Ubuntu packages. Third-party indexes
+      # preinstalled on hosted runners can fail independently (e.g. HTTP 403).
+      - &ubuntu-apt
+        name: Use Ubuntu archives for browser dependencies
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo tee /etc/apt/apt.conf.d/99-sorane-archives >/dev/null <<'EOF'
+          Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          EOF
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -197,14 +206,13 @@ jobs:
           fi
       - name: Check live preview and public publication
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils python3-venv
+          python3 -m venv "$RUNNER_TEMP/mark-publication-venv"
+          export PATH="$RUNNER_TEMP/mark-publication-venv/bin:$PATH"
+          python3 -m pip install pypdf==6.13.3
           cargo build --locked -p sorane-mark --features preview-server --bin sorane-preview --bin sorane-render
-          cat > "$RUNNER_TEMP/mock-typeset" <<'EOF'
-          #!/bin/sh
-          cat >/dev/null
-          printf '%%PDF-1.4\n%%mock\n'
-          EOF
-          chmod +x "$RUNNER_TEMP/mock-typeset"
-          node scripts/test-preview.mjs target/debug/sorane-preview "$RUNNER_TEMP/mock-typeset"
+          node scripts/test-preview.mjs target/debug/sorane-preview
           node scripts/test-visual-transparency.mjs
           python3 scripts/test-check-publication.py
 
