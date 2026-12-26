@@ -76,7 +76,7 @@ impl Server {
                 let Some(uri) = args.first().and_then(Value::as_str) else {
                     return invalid_params_msg(id, "sorane.verifyDecisions requires [uri]");
                 };
-                #[cfg(feature = "specifications")]
+                #[cfg(feature = "spec-core")]
                 {
                     let Some(text) = self.doc_text(uri) else {
                         return respond(id, json!({ "supported": true, "ok": true, "tables": [] }));
@@ -88,7 +88,7 @@ impl Server {
                         Err(err) => respond(id, json!({ "ok": false, "error": err.to_string() })),
                     }
                 }
-                #[cfg(not(feature = "specifications"))]
+                #[cfg(not(feature = "spec-core"))]
                 {
                     let _ = uri;
                     respond(id, json!({ "supported": false }))

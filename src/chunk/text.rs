@@ -237,11 +237,11 @@ pub(crate) fn expand_fence_text(
             let spec = crate::visuals::parse_annotated_image_fence(source).ok()?;
             Some(crate::visuals::format_annotated_image_plain_text(&spec))
         }
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         _ => crate::fence::is_registered_fence(&lang_lower, _attrs)
             .then(|| crate::spec::expand_plain_text(&lang_lower, source))
             .flatten(),
-        #[cfg(not(feature = "specifications"))]
+        #[cfg(not(feature = "spec-core"))]
         _ => None,
     }
 }

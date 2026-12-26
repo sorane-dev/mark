@@ -316,7 +316,7 @@ impl Output {
                             self.push(&format!("{prefix}> **"), line.offset, false);
                             self.push(
                                 argument,
-                                line.offset + line.text.rfind(argument).unwrap(),
+                                line.offset + line.text.rfind(argument).unwrap_or(0),
                                 true,
                             );
                             self.push("**\n", line.offset, false);

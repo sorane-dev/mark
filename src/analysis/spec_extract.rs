@@ -195,7 +195,7 @@ pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
 
 /// Core-only lightweight scan of declared spec entities across document fences.
 ///
-/// Operates identically whether `feature = "specifications"` is enabled or not,
+/// Operates identically whether `feature = "spec-core"` is enabled or not,
 /// allowing `PreparedDocument`, `core.wasm`, and `sorane-lsp` to share one target table.
 pub fn scan_document_entities(fences: &[AnalyzedFence]) -> Vec<(ExtractedEntity, TextSpan)> {
     let mut out = Vec::new();
@@ -1243,7 +1243,7 @@ pub fn extract_specs(
         } else if resolved.is_specifications
             || matches!(canonical, "openapi" | "json-schema" | "sql-ddl")
         {
-            #[cfg(feature = "specifications")]
+            #[cfg(feature = "spec-core")]
             {
                 Some(crate::spec::extract_spec_block(
                     canonical,
@@ -1251,7 +1251,7 @@ pub fn extract_specs(
                     &fence.source,
                 ))
             }
-            #[cfg(not(feature = "specifications"))]
+            #[cfg(not(feature = "spec-core"))]
             {
                 let _ = attrs;
                 None

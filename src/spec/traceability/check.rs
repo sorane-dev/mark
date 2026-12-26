@@ -129,6 +129,7 @@ fn verify<'a>(
     }
 }
 
+#[cfg(feature = "spec-bdd")]
 fn scenario_tags(source: &str) -> Option<HashSet<String>> {
     let feature =
         gherkin::Feature::parse(source.trim_start_matches('\u{feff}'), Default::default()).ok()?;
@@ -151,4 +152,9 @@ fn scenario_tags(source: &str) -> Option<HashSet<String>> {
         }));
     }
     Some(tags)
+}
+
+#[cfg(not(feature = "spec-bdd"))]
+fn scenario_tags(_source: &str) -> Option<HashSet<String>> {
+    None
 }

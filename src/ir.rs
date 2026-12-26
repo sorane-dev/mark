@@ -448,7 +448,7 @@ fn matching_code_block_end(events: &[SpannedEvent<'_>], start: usize) -> usize {
     events.len().saturating_sub(1)
 }
 
-#[cfg(any(test, feature = "specifications"))]
+#[cfg(any(test, feature = "spec-core"))]
 pub(crate) fn extract_explicit_heading_ids(
     source: &str,
     options: &RenderOptions,

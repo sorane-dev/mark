@@ -104,7 +104,7 @@ pub(crate) struct Section {
     pub(crate) entry_ids: Vec<Option<String>>,
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 impl Section {
     pub(crate) fn new(title: impl Into<String>, columns: &[&str], entries: Vec<Entry>) -> Self {
         Self {
@@ -250,7 +250,7 @@ pub(crate) fn render_tree(
     render_tree_mode(config, overview, sections, true)
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn render_print_tree(
     config: &RenderConfig<'_>,
     overview: &[(&str, &str)],
@@ -486,7 +486,7 @@ fn field(html: &mut String, label: &str, value: &str) {
     }
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications", feature = "canvases"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core", feature = "canvases"))]
 pub(crate) fn render_section_table(title: &str, section: &Section) -> String {
     let columns: Vec<&str> = section.columns.iter().map(String::as_str).collect();
     let rows = section.entries.iter().map(|entry| {
@@ -503,14 +503,14 @@ pub(crate) fn render_section_table(title: &str, section: &Section) -> String {
     )
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 pub(crate) fn append_section_tables(html: &mut String, sections: &[Section]) {
     for section in sections {
         html.push_str(&render_section_table(&section.title, section));
     }
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 pub(crate) fn render_disclosure_view(
     layout: Layout,
     config: &RenderConfig<'_>,
@@ -691,7 +691,7 @@ fn tree_to_blocks(
     blocks
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 fn table_to_blocks(
     config: &RenderConfig<'_>,
     overview: &[(&str, &str)],

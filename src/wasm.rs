@@ -69,7 +69,7 @@ pub(crate) fn render_document_with_fence_results_json(
 mod bindings {
     use wasm_bindgen::prelude::*;
 
-    #[cfg(any(feature = "wasm", feature = "specifications"))]
+    #[cfg(any(feature = "wasm", feature = "spec-core"))]
     fn options(options_json: Option<String>) -> Result<crate::RenderOptions, JsError> {
         match options_json {
             Some(json) => {
@@ -80,7 +80,7 @@ mod bindings {
     }
 
     /// Check a traceability fence against host-supplied source files.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn check_traceability_json(
         source: &str,
@@ -95,7 +95,7 @@ mod bindings {
     }
 
     /// Extract typed structured specifications from Markdown using the specifications module.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn extract_specs_json(
         source: &str,
@@ -107,7 +107,7 @@ mod bindings {
     }
 
     /// Build a cross-document specification dependency graph from `[{path, source}]` JSON.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn build_spec_graph_json(
         files_json: &str,
@@ -130,7 +130,7 @@ mod bindings {
     }
 
     /// Verify decision tables against FEEL static checks and linked test vectors.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn verify_decision_tables_json(
         source: &str,
@@ -142,7 +142,7 @@ mod bindings {
     }
 
     /// Compare two Markdown documents semantically and return the JSON diff report.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn diff_specs_json(
         before: &str,
@@ -155,7 +155,7 @@ mod bindings {
     }
 
     /// Export a legal document (e-Gov XML, Akoma Ntoso XML, or YAML/JSON) as `egov` or `akoma-ntoso` XML.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn export_law_xml(source: &str, format: &str) -> Result<String, JsError> {
         let fmt: crate::LawXmlFormat = format.parse().map_err(|e: String| JsError::new(&e))?;
@@ -163,7 +163,7 @@ mod bindings {
     }
 
     /// Diff two legal documents and emit YAML compatible with the `amendment` fence.
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn diff_laws_to_amendment_yaml(before: &str, after: &str) -> Result<String, JsError> {
         crate::diff_laws_to_amendment(before, after).map_err(|e| JsError::new(&e))
@@ -702,7 +702,7 @@ mod bindings {
         feature = "diagrams",
         feature = "plantuml",
         feature = "maps",
-        feature = "specifications",
+        feature = "spec-core",
         feature = "grammars",
         feature = "canvases",
         feature = "browser-mockups"

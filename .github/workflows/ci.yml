@@ -120,6 +120,7 @@ jobs:
           rustfmt --edition 2021 --check editors/zed/src/*.rs
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features -- -D warnings
+          cargo clippy --locked -p sorane-mark --no-default-features --features spec-core -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features standard-fences -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features lsp --bin sorane-lsp -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features preview-server --bin sorane-preview -- -D warnings

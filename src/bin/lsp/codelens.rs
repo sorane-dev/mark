@@ -107,7 +107,7 @@ pub(crate) fn code_lenses(
     }
 
     // Decision table FEEL verification status
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     if let Some(a) = analysis {
         let decision_fences: Vec<_> = a
             .fences
@@ -145,7 +145,7 @@ pub(crate) fn code_lenses(
         }
     }
 
-    #[cfg(not(feature = "specifications"))]
+    #[cfg(not(feature = "spec-core"))]
     let _ = analysis;
 
     lenses

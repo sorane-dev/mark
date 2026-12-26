@@ -24,7 +24,7 @@ pub(crate) use attrs::optional_uint_attr;
 pub(crate) use attrs::{attribute, nonempty_attr, uint_attr};
 #[cfg(any(
     feature = "diagrams",
-    feature = "specifications",
+    feature = "spec-core",
     feature = "rdf",
     feature = "canvases"
 ))]
@@ -41,7 +41,7 @@ pub use registry::{
 #[cfg(feature = "lsp")]
 pub use registry::{FenceSpec, default_alt_text, fence_specs, lookup_fence_spec};
 use registry::{FenceTarget, InputLimit};
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) use registry::{catalog_title, is_registered as is_registered_fence};
 #[cfg(feature = "browser-mockups")]
 pub(crate) use svg::has_external_css_url;
@@ -101,7 +101,7 @@ macro_rules! define_fence_modules {
                     Self::Diagrams => cfg!(feature = "diagrams"),
                     Self::Maps => cfg!(feature = "maps"),
                     Self::Plantuml => cfg!(feature = "plantuml"),
-                    Self::Specifications => cfg!(feature = "specifications"),
+                    Self::Specifications => cfg!(feature = "spec-core"),
                     Self::BrowserMockups => cfg!(feature = "browser-mockups"),
                     Self::Calendars => cfg!(feature = "calendars"),
                     Self::Canvases => cfg!(feature = "canvases"),
@@ -249,7 +249,7 @@ fn render_fence_svg_with_options(
                 Err(error) => Err(error),
             }
         }
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         FenceTarget::Module(FenceModule::Specifications) => {
             match crate::spec::render_svg_only(language, source_stripped, attrs, _theme) {
                 Ok(Some(svg)) => Ok(svg),
@@ -421,7 +421,7 @@ fn render_module(
         #[cfg(feature = "browser-mockups")]
         FenceModule::BrowserMockups => crate::browser::render(_source, attrs, _theme)
             .and_then(|image| render_image(_source, language, attrs, image)),
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         FenceModule::Specifications => crate::spec::render(language, _source, attrs, _theme),
         #[cfg(feature = "calendars")]
         FenceModule::Calendars => crate::calendar::render(_source, attrs),

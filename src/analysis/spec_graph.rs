@@ -170,7 +170,7 @@ pub fn build_spec_graph(
             }
         }
 
-        // Core fallback ensures consistent graph nodes when `feature = "specifications"` is off.
+        // Core fallback ensures consistent graph nodes when `feature = "spec-core"` is off.
         for (entity, span) in scan_source_entities(source, &analyzed.fences) {
             let prefix = entity_prefix_for_kind(&entity.kind);
             let key = format!("{prefix}:{}", entity.id);

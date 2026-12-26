@@ -154,7 +154,7 @@ impl Theme {
                 feature = "diagrams",
                 feature = "plantuml",
                 feature = "maps",
-                feature = "specifications",
+                feature = "spec-core",
                 feature = "grammars",
                 feature = "canvases",
                 feature = "browser-mockups"

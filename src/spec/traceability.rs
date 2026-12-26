@@ -3,10 +3,14 @@
 use serde::Deserialize;
 
 use crate::disclosure::{Cell, Entry, Layout, Section};
-use crate::fence::{attribute, nonempty_attr, table};
+use crate::fence::nonempty_attr;
+#[cfg(feature = "spec-sql")]
+use crate::fence::{attribute, table};
 use crate::metadata::parse_yaml;
 
-use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang, join_nonempty, push_section};
+use super::{MAX_SPEC_ROWS, Rendered, SpecLayout, detect_source_lang};
+#[cfg(feature = "spec-sql")]
+use super::{join_nonempty, push_section};
 
 mod check;
 pub use check::{ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability};
@@ -262,6 +266,7 @@ pub(super) fn read_requirements(source: &str) -> Result<Traceability, String> {
     Ok(trace)
 }
 
+#[cfg(feature = "spec-sql")]
 pub(super) fn sql_ddl(source: &str, attrs: &str) -> Rendered {
     use sqlparser::{
         ast::Statement,

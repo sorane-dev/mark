@@ -122,7 +122,7 @@ pub(super) struct FenceEntry {
     pub(super) input_limit: InputLimit,
     pub(super) visual: VisualRule,
     pub(super) default_alt: Option<&'static str>,
-    #[cfg(any(test, feature = "specifications"))]
+    #[cfg(any(test, feature = "spec-core"))]
     pub(super) catalog_title: Option<&'static str>,
     #[cfg(any(test, feature = "lsp"))]
     pub(super) lsp: Option<LspFenceDoc>,
@@ -482,12 +482,12 @@ pub(super) fn resolve(language: &str, attrs: &str) -> Option<ResolvedFence> {
     })
 }
 
-#[cfg(any(test, feature = "specifications"))]
+#[cfg(any(test, feature = "spec-core"))]
 pub(crate) fn catalog_title(language: &str) -> Option<&'static str> {
     lookup(language).and_then(|entry| entry.catalog_title)
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn is_registered(language: &str, attrs: &str) -> bool {
     resolve(language, attrs).is_some()
 }
@@ -526,7 +526,7 @@ macro_rules! fence_entry {
             input_limit: $limit,
             visual: $visual,
             default_alt: $alt,
-            #[cfg(any(test, feature = "specifications"))]
+            #[cfg(any(test, feature = "spec-core"))]
             catalog_title: $catalog,
             #[cfg(any(test, feature = "lsp"))]
             lsp: $lsp,

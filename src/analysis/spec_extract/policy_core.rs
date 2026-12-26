@@ -5,7 +5,7 @@ use super::ENTITY_REF_PREFIXES;
 const MAX_POLICY_STATEMENTS: usize = 1024;
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "specifications"), allow(dead_code))]
+#[cfg_attr(not(feature = "spec-core"), allow(dead_code))]
 pub(crate) struct ParsedRegoRule {
     pub(crate) name: String,
     pub(crate) entity_id: String,
@@ -17,7 +17,7 @@ pub(crate) struct ParsedRegoRule {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "specifications"), allow(dead_code))]
+#[cfg_attr(not(feature = "spec-core"), allow(dead_code))]
 pub(crate) struct ParsedRegoDoc {
     pub(crate) package: Option<String>,
     pub(crate) imports: Vec<String>,
@@ -26,7 +26,7 @@ pub(crate) struct ParsedRegoDoc {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "specifications"), allow(dead_code))]
+#[cfg_attr(not(feature = "spec-core"), allow(dead_code))]
 pub(crate) struct ParsedCedarPolicy {
     pub(crate) id: String,
     pub(crate) explicit_id: Option<String>,

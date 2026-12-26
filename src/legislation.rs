@@ -146,7 +146,7 @@ impl Clause {
         let number = self.paragraph.filter(|&n| n > 1).map(|n| {
             n.to_string()
                 .chars()
-                .map(|c| char::from_u32(c as u32 + 0xfee0).unwrap())
+                .map(|c| char::from_u32(c as u32 + 0xfee0).unwrap_or(c))
                 .collect::<String>()
         });
         let label = self

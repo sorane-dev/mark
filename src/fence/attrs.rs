@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 #[cfg(any(
     feature = "diagrams",
-    feature = "specifications",
+    feature = "spec-core",
     feature = "rdf",
     feature = "canvases"
 ))]
@@ -208,7 +208,7 @@ pub(crate) fn uint_attr(
 
 #[cfg(any(
     feature = "diagrams",
-    feature = "specifications",
+    feature = "spec-core",
     feature = "rdf",
     feature = "canvases"
 ))]
@@ -223,7 +223,7 @@ pub(crate) fn table(
 
 #[cfg(any(
     feature = "diagrams",
-    feature = "specifications",
+    feature = "spec-core",
     feature = "rdf",
     feature = "canvases"
 ))]

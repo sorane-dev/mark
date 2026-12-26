@@ -58,7 +58,7 @@ mod references;
 mod render;
 mod schema;
 mod sheet;
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 mod spec;
 #[cfg(feature = "diagrams")]
 mod structurizr;
@@ -201,17 +201,17 @@ pub use publication::{
     Audience, CriticChange, CriticChangeKind, CriticMarkup, EditionContainerMode, ManualProfile,
     SelectedBody, SourceSpan, extract_critic_markup, select_body,
 };
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub use spec::decision::{
     DECISION_VERIFY_SCHEMA_VERSION, DecisionTableVerification, DecisionTestResult,
     DecisionVerificationReport, verify_decision_tables,
 };
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub use spec::law::{
     LawXmlFormat, diff_laws_to_amendment, export_law_akoma_ntoso_xml, export_law_egov_xml,
     export_law_xml,
 };
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub use spec::traceability::{
     ReferenceCheck, ReferenceStatus, RequirementCheck, check_traceability,
 };

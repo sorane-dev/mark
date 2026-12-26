@@ -452,7 +452,7 @@ fn active_feature_mask() -> u32 {
         cfg!(feature = "diagrams"),
         cfg!(feature = "maps"),
         cfg!(feature = "plantuml"),
-        cfg!(feature = "specifications"),
+        cfg!(feature = "spec-core"),
         cfg!(feature = "browser-mockups"),
         cfg!(feature = "calendars"),
         cfg!(feature = "canvases"),

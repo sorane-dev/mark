@@ -1268,7 +1268,7 @@ fn strip_tags(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-#[cfg(all(test, feature = "specifications"))]
+#[cfg(all(test, feature = "spec-core"))]
 mod tests {
     use super::*;
 

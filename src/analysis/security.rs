@@ -655,7 +655,7 @@ fn finding_row_from_value(val: &Value) -> Option<FindingSummaryRow> {
 }
 
 /// Enrich a parsed `finding` / `vuln` JSON [`Value`] with computed `cvss_score` and `severity`.
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn enrich_finding_value(val: &mut Value) {
     match val {
         Value::Object(map) => {

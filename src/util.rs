@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 use std::borrow::Cow;
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IsoDateError {
     Format,
@@ -11,7 +11,7 @@ pub(crate) enum IsoDateError {
     Day,
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 pub(crate) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), IsoDateError> {
     let bytes = raw.as_bytes();
     if bytes.len() != 10
@@ -42,7 +42,7 @@ pub(crate) fn parse_iso_date(raw: &str) -> Result<(i64, u32, u32), IsoDateError>
     Ok((year, month, day))
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = year - i64::from(month <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -54,7 +54,7 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -68,7 +68,7 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y + i64::from(m <= 2), m as u32, d as u32)
 }
 
-#[cfg(any(feature = "diagrams", feature = "specifications"))]
+#[cfg(any(feature = "diagrams", feature = "spec-core"))]
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for (idx, ch) in text.chars().enumerate() {
@@ -81,7 +81,7 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return if text.is_empty() {
@@ -102,7 +102,7 @@ pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
     text.to_owned()
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn truncate_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
@@ -194,7 +194,7 @@ pub(crate) fn percent_decode_lenient(input: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn percent_decode_strict(input: &str) -> Option<Cow<'_, str>> {
     if !input.as_bytes().contains(&b'%') {
         return Some(Cow::Borrowed(input));
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(scanner.step("    ```rust"), FenceState::Outside);
     }
 
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     #[test]
     fn spec_gated_util_helpers() {
         use std::borrow::Cow;

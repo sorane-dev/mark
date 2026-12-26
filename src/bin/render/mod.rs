@@ -49,7 +49,7 @@ fn traceability(
     targets: OsString,
     options: &RenderOptions,
 ) -> CliResult<()> {
-    #[cfg(feature = "specifications")]
+    #[cfg(feature = "spec-core")]
     {
         let targets = serde_json::from_str(&fs::read_to_string(targets)?)?;
         let source = match input {
@@ -60,14 +60,14 @@ fn traceability(
         println!("{}", serde_json::to_string(&report)?);
         Ok(())
     }
-    #[cfg(not(feature = "specifications"))]
+    #[cfg(not(feature = "spec-core"))]
     {
         let _ = (input, targets, options);
         Err("--check-traceability requires the specifications feature".into())
     }
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 fn extract_law_source(raw: &str, options: &RenderOptions) -> String {
     if let Ok(analysis) = analyze(raw, options) {
         for fence in analysis.fences {
@@ -168,7 +168,7 @@ fn run() -> CliResult<ExitCode> {
     }
 
     if args.law_amendment {
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         {
             let before_raw = fs::read_to_string(&args.inputs[0])?;
             let after_raw = fs::read_to_string(&args.inputs[1])?;
@@ -178,14 +178,14 @@ fn run() -> CliResult<ExitCode> {
             print!("{yaml}");
             return Ok(ExitCode::SUCCESS);
         }
-        #[cfg(not(feature = "specifications"))]
+        #[cfg(not(feature = "spec-core"))]
         {
             return Err("--law-amendment requires the specifications feature".into());
         }
     }
 
     if let Some(ref format_name) = args.export_law_xml {
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         {
             let fmt: sorane_mark::LawXmlFormat = format_name.parse()?;
             let raw = match args.inputs.first().map(OsString::as_os_str) {
@@ -197,7 +197,7 @@ fn run() -> CliResult<ExitCode> {
             print!("{xml}");
             return Ok(ExitCode::SUCCESS);
         }
-        #[cfg(not(feature = "specifications"))]
+        #[cfg(not(feature = "spec-core"))]
         {
             let _ = format_name;
             return Err("--export-law-xml requires the specifications feature".into());
@@ -303,7 +303,7 @@ fn run() -> CliResult<ExitCode> {
             serde_json::to_string(&extract_specs(&source, &options)?)?
         );
     } else if args.verify_decisions_json {
-        #[cfg(feature = "specifications")]
+        #[cfg(feature = "spec-core")]
         {
             let report = sorane_mark::verify_decision_tables(&source, &options)?;
             println!("{}", serde_json::to_string(&report)?);
@@ -311,7 +311,7 @@ fn run() -> CliResult<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        #[cfg(not(feature = "specifications"))]
+        #[cfg(not(feature = "spec-core"))]
         {
             return Err("--verify-decisions-json requires the specifications feature".into());
         }

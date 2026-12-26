@@ -62,7 +62,7 @@ pub(crate) fn uses_events(attrs: &str) -> bool {
     attribute(attrs, "format").is_some() || diagram(attrs)
 }
 
-#[cfg(feature = "specifications")]
+#[cfg(feature = "spec-core")]
 pub(crate) fn is_event_incident(source: &str, attrs: &str) -> bool {
     if uses_events(attrs) {
         return true;
