@@ -11,10 +11,14 @@ trap 'rm -rf "$scratch"' EXIT
 build_module() {
   local module=$1 features=$2
   cargo build --locked --manifest-path "$crate/Cargo.toml" -p sorane-mark \
-    --target-dir "$target" --target wasm32-unknown-unknown --release --lib \
+    --target-dir "$target" --target wasm32-unknown-unknown --profile wasm-release --lib \
     --no-default-features --features "$features"
   wasm-bindgen --target web --out-dir "$scratch/$module" \
-    "$target/wasm32-unknown-unknown/release/sorane_mark.wasm"
+    "$target/wasm32-unknown-unknown/wasm-release/sorane_mark.wasm"
+  if command -v wasm-opt >/dev/null 2>&1; then
+    wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int \
+      "$scratch/$module/sorane_mark_bg.wasm" -o "$scratch/$module/sorane_mark_bg.wasm"
+  fi
 }
 
 build_module core wasm

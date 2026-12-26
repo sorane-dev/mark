@@ -18,17 +18,49 @@ assert.ok(
 );
 
 const loaderSource = readFileSync(resolve(root, "wasm/loader.mjs"), "utf8");
-assert.ok(
-  loaderSource.includes("export async function builtinThemeYaml(")
-    && loaderSource.includes("core.builtin_theme_yaml("),
-  "wasm/loader.mjs exports builtinThemeYaml delegating to core.builtin_theme_yaml",
-);
-
 const loaderTypes = readFileSync(resolve(root, "wasm/loader.d.mts"), "utf8");
-assert.ok(
-  loaderTypes.includes("export function builtinThemeYaml("),
-  "wasm/loader.d.mts declares builtinThemeYaml",
-);
+const wasmRsSource = readFileSync(resolve(root, "src/wasm.rs"), "utf8");
+
+for (const [jsName, rustName] of [
+  ["selectBodyJson", "select_body_json"],
+  ["analyzeJson", "analyze_json"],
+  ["lintJson", "lint_json"],
+  ["chunksJson", "chunks_json"],
+  ["resolveMarkdown", "resolve_markdown"],
+  ["checkTraceabilityJson", "check_traceability_json"],
+  ["extractSpecsJson", "extract_specs_json"],
+  ["buildSpecGraphJson", "build_spec_graph_json"],
+  ["verifyDecisionTablesJson", "verify_decision_tables_json"],
+  ["diffSpecsJson", "diff_specs_json"],
+  ["exportLawXml", "export_law_xml"],
+  ["diffLawsToAmendmentYaml", "diff_laws_to_amendment_yaml"],
+  ["exportAiMarkdownJson", "export_ai_markdown_json"],
+  ["generateLlmsTxt", "generate_llms_txt"],
+  ["detectLintProfile", "detect_lint_profile"],
+  ["extractCriticMarkupJson", "extract_critic_markup_json"],
+  ["sourceMapJson", "source_map_json"],
+  ["exportTypst", "export_typst"],
+  ["generateWebpubManifestJson", "generate_webpub_manifest_json"],
+  ["jsonSchemaJson", "json_schema_json"],
+  ["splitSlidesJson", "split_slides_json"],
+  ["parseSlideDeckJson", "parse_slide_deck_json"],
+  ["fenceCapabilitiesJson", "fence_capabilities_json"],
+  ["builtinThemeYaml", "builtin_theme_yaml"],
+  ["previewJson", "preview_json"],
+]) {
+  assert.ok(
+    loaderSource.includes(`export async function ${jsName}(`),
+    `wasm/loader.mjs exports ${jsName}`,
+  );
+  assert.ok(
+    loaderTypes.includes(`export function ${jsName}(`),
+    `wasm/loader.d.mts declares ${jsName}`,
+  );
+  assert.ok(
+    wasmRsSource.includes(`pub fn ${rustName}(`),
+    `src/wasm.rs exports ${rustName}`,
+  );
+}
 
 const themeRsSource = readFileSync(resolve(root, "src/theme.rs"), "utf8");
 assert.ok(
@@ -38,7 +70,6 @@ assert.ok(
   "src/theme.rs embeds built-in YAML presets via Theme::builtin_yaml",
 );
 
-const wasmRsSource = readFileSync(resolve(root, "src/wasm.rs"), "utf8");
 assert.ok(
   wasmRsSource.includes("pub fn builtin_theme_yaml(")
     && wasmRsSource.includes("Theme::builtin_yaml("),

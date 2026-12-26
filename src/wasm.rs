@@ -662,6 +662,33 @@ mod bindings {
             let schema = crate::json_schema(schema_target);
             serde_json::to_string(&schema).map_err(|error| JsError::new(&error.to_string()))
         }
+
+        /// Split a Markdown slide deck body into lightweight `SlideSpan` byte ranges as JSON.
+        #[wasm_bindgen]
+        pub fn split_slides_json(
+            body: &str,
+            heading_divider_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let heading_divider: Vec<u8> = match heading_divider_json {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
+                }
+                None => Vec::new(),
+            };
+            let spans = crate::split_slides(body, &heading_divider);
+            serde_json::to_string(&spans).map_err(|error| JsError::new(&error.to_string()))
+        }
+
+        /// Parse a Marp-compatible Markdown deck into structured `SlideDeckIr` JSON.
+        #[wasm_bindgen]
+        pub fn parse_slide_deck_json(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            let deck = crate::parse_slide_deck(source, &options(options_json)?)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            serde_json::to_string(&deck).map_err(|error| JsError::new(&error.to_string()))
+        }
     }
 
     /// Render a single fence as HTML, or return no result for an unknown language.

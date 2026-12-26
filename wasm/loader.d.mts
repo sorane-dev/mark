@@ -40,6 +40,43 @@ export function buildSpecGraphJson(
   files: string | Array<{ path: string; source: string }>,
   optionsJson?: string,
 ): Promise<string>;
+export function verifyDecisionTablesJson(source: string, optionsJson?: string): Promise<string>;
+export function diffSpecsJson(
+  before: string,
+  after: string,
+  optionsJson?: string,
+): Promise<string>;
+export function exportLawXml(source: string, format: "egov" | "akoma-ntoso" | string): Promise<string>;
+export function diffLawsToAmendmentYaml(before: string, after: string): Promise<string>;
+export function exportAiMarkdownJson(
+  source: string,
+  optionsJson?: string,
+  aiOptionsJson?: string,
+): Promise<string>;
+export function generateLlmsTxt(
+  entries: string | Array<Record<string, unknown>>,
+  llmsOptionsJson?: string,
+): Promise<string>;
+export function detectLintProfile(source: string, filePath?: string): Promise<string | undefined>;
+export function extractCriticMarkupJson(source: string, optionsJson?: string): Promise<string>;
+export function sourceMapJson(source: string, optionsJson?: string): Promise<string>;
+export function exportTypst(
+  source: string,
+  optionsJson?: string,
+  typstOptionsJson?: string,
+): Promise<string>;
+export function generateWebpubManifestJson(
+  config: string | Record<string, unknown>,
+  entries: string | Array<Record<string, unknown>>,
+  resources: string | Array<string>,
+): Promise<string>;
+export function jsonSchemaJson(target: "config" | "options" | "lint" | string): Promise<string>;
+export function splitSlidesJson(
+  body: string,
+  headingDivider?: string | Array<number>,
+): Promise<string>;
+export function parseSlideDeckJson(source: string, optionsJson?: string): Promise<string>;
+export function fenceCapabilitiesJson(info: string): Promise<string | undefined>;
 export function fenceCacheKey(
   source: string, info: string, themeTokensJson?: string,
 ): Promise<string>;

@@ -117,6 +117,7 @@ jobs:
         run: |
           cargo fmt --all --check
           rustfmt --edition 2024 --check fuzz/fuzz_targets/*.rs
+          rustfmt --edition 2021 --check editors/zed/src/*.rs
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features standard-fences -- -D warnings
@@ -127,6 +128,19 @@ jobs:
           node scripts/test-wasm-package-meta.mjs
           node scripts/test-wasm-size-report.mjs
           node scripts/test-generate-sbom.mjs
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("editors/vscode/package.json", "utf8"));
+            JSON.parse(fs.readFileSync("editors/vscode/syntaxes/sorane-mark.tmLanguage.json", "utf8"));
+            const opts = fs.readFileSync("schemas/options.schema.json", "utf8");
+            const vsOpts = fs.readFileSync("editors/vscode/schemas/options.schema.json", "utf8");
+            const lint = fs.readFileSync("schemas/lint.schema.json", "utf8");
+            const vsLint = fs.readFileSync("editors/vscode/schemas/lint.schema.json", "utf8");
+            if (opts !== vsOpts || lint !== vsLint) throw new Error("VS Code schemas drifted from schemas/");
+            if (!pkg.contributes.configuration.properties["soraneMark.lint.profile"].enum.includes("standards")) {
+              throw new Error("VS Code lint.profile enum missing standards");
+            }
+          '
       - name: Run regressions, compact features, and conformance corpora
         run: |
           cargo test --locked --all-features
@@ -240,13 +254,13 @@ jobs:
       - name: Compare native and Wasm output (full and compact)
         run: |
           cargo build --locked -p sorane-mark --bin sorane-render
-          cargo build --locked -p sorane-mark --target wasm32-unknown-unknown --features wasm --release --lib
-          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/sorane-mark-wasm" target/wasm32-unknown-unknown/release/sorane_mark.wasm
+          cargo build --locked -p sorane-mark --target wasm32-unknown-unknown --features wasm --profile wasm-release --lib
+          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/sorane-mark-wasm" target/wasm32-unknown-unknown/wasm-release/sorane_mark.wasm
           node scripts/test-markup-wasm.mjs "$RUNNER_TEMP/sorane-mark-wasm" target/debug/sorane-render --browser
 
           cargo build --locked -p sorane-mark --bin sorane-render --no-default-features --features standard-fences
-          cargo build --locked -p sorane-mark --target wasm32-unknown-unknown --no-default-features --features wasm,standard-fences --release --lib
-          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/sorane-mark-compact" target/wasm32-unknown-unknown/release/sorane_mark.wasm
+          cargo build --locked -p sorane-mark --target wasm32-unknown-unknown --no-default-features --features wasm,standard-fences --profile wasm-release --lib
+          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/sorane-mark-compact" target/wasm32-unknown-unknown/wasm-release/sorane_mark.wasm
           node scripts/test-markup-wasm.mjs "$RUNNER_TEMP/sorane-mark-compact" target/debug/sorane-render --compact --browser
 
           mkdir -p "$RUNNER_TEMP/wasm-mono-sizes/full" "$RUNNER_TEMP/wasm-mono-sizes/compact"

@@ -2,7 +2,7 @@
   "name": "sorane-mark",
   "displayName": "soraneMark",
   "description": "Language server, semantic tokens, live scroll-synced preview, edition switching, and TextMate syntax injection for soraneMark Markdown.",
-  "version": "0.10.0",
+  "version": "0.14.0",
   "publisher": "sorane-dev",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -106,7 +106,7 @@
         },
         "soraneMark.lint.profile": {
           "type": ["string", "null"],
-          "enum": [null, "gov-accessible", "agent-skill", "madr"],
+          "enum": [null, "gov-accessible", "agent-skill", "madr", "standards"],
           "default": null,
           "description": "Optional domain lint profile preset."
         },
