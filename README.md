@@ -49,9 +49,6 @@ cargo run --locked -p sorane-mark --bin sorane-render -- --lint-sarif docs/ > re
 # Live browser preview with background switcher (Auto / Light / Dark / Grid) and optional editor sync
 cargo run --locked --features preview-server --bin sorane-preview -- --theme auto --highlight --watch --editor-sync examples/preview.md
 
-# Browser-free deterministic PDF typesetting (horizontal, vertical-rl JLREQ, 2D MathML, WebPub)
-cargo run --locked -p sorane-typeset --features cli -- --auto-fonts --highlight --page-size A4 -o page.pdf page.md
-
 # Stdio Language Server Protocol server (LSP 3.17) and JSON Schema export
 cargo run --locked --features lsp --bin sorane-lsp -- --options tests/fixtures/docs-options.json
 cargo run --locked -p sorane-mark --bin sorane-render -- --schema config > sorane-mark.toml.schema.json
@@ -68,10 +65,10 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra/PQC CBOM/JWT previews, Typst, structured data previews |
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader |
-| [Pure Rust CSS Paged Media Typesetting (`sorane-typeset`)](crates/sorane-typeset/README.md) | Browser-free PDF engine (`MIT OR Apache-2.0`), CSS Paged Media spec ([docs/css-typesetting-spec.md](docs/css-typesetting-spec.md)), 2D MathML, `vertical-rl` JLREQ, named fonts/`@font-face`, hardened SVG/WebPub/MathML limits, CLI, `@sorane/typeset` WASM ([wasm/README.md](crates/sorane-typeset/wasm/README.md)), `sorane-preview` PDF export |
-| [General-Purpose XML (`sorane-xml`) & Japanese Official XML (`sorane-gov-xml`)](https://github.com/sorane-dev/xml) | Maintained in the dedicated [`sorane-dev/xml`](https://github.com/sorane-dev/xml) repository (clean-room XML security auditor, CDR disarming, pure-Rust XSLT 1.0 renderer, XMLDSig/XAdES/PAdES verifier, and offline / Strict-CSP 公文書ビューア) |
-| [Japanese legislative typesetting](examples/legislation/README.md) | Five papers from a single amendment manuscript, paired old/new text, vertical columns, Japanese line and character grids |
-| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML/`xml2rfc v3` tools, Marp `split_slides`, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles (`gov-accessible`/`agent-skill`/`madr`/`standards`)/SARIF, `sorane-lsp` workspace navigation & code actions, `sorane-preview` (with PDF export), `sorane-typeset`, test corpora, releases |
+| [Pure Rust CSS Paged Media Typesetting (`sorane-typeset`)](https://github.com/sorane-dev/typeset) | Maintained in the dedicated [`sorane-dev/typeset`](https://github.com/sorane-dev/typeset) repository (browser-free PDF engine, CSS Paged Media spec, 2D MathML, `vertical-rl` JLREQ, `@sorane/typeset` WASM, `sorane-preview` PDF export) |
+| [General-Purpose XML & Japanese Official XML (`sorane-xml`)](https://github.com/sorane-dev/xml) | Maintained in the dedicated [`sorane-dev/xml`](https://github.com/sorane-dev/xml) repository (clean-room XML security auditor, CDR disarming, pure-Rust XSLT 1.0 renderer, XMLDSig/XAdES/PAdES verifier, and offline / Strict-CSP 公文書ビューア) |
+| [Japanese legislative typesetting](https://github.com/sorane-dev/typeset/blob/main/examples/legislation/README.md) | Five papers from a single amendment manuscript, paired old/new text, vertical columns, Japanese line and character grids |
+| [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML/`xml2rfc v3` tools, Marp `split_slides`, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles (`gov-accessible`/`agent-skill`/`madr`/`standards`)/SARIF, `sorane-lsp` workspace navigation & code actions, `sorane-preview` (with PDF export), test corpora, releases |
 | [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |

@@ -6,7 +6,7 @@ use sorane_mark::{
 
 #[test]
 fn profiles_resolve_consistently_across_standalone_and_legislation() {
-    let src = include_str!("../examples/legislation/amendment.law.json");
+    let src = include_str!("fixtures/typesetting/amendment.law.json");
     for name in [
         "jp-general",
         "jp-government",

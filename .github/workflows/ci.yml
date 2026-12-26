@@ -23,8 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_mark: ${{ steps.filter.outputs.run_mark }}
-      run_typeset: ${{ steps.filter.outputs.run_typeset }}
-      run_typeset_wasm: ${{ steps.filter.outputs.run_typeset_wasm }}
       run_preview: ${{ steps.filter.outputs.run_preview }}
       run_mark_wasm: ${{ steps.filter.outputs.run_mark_wasm }}
       run_size_budget: ${{ steps.filter.outputs.run_size_budget }}
@@ -39,7 +37,7 @@ jobs:
         id: filter
         run: |
           if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            for out in run_mark run_typeset run_typeset_wasm run_preview run_mark_wasm run_size_budget run_binaries; do
+            for out in run_mark run_preview run_mark_wasm run_size_budget run_binaries; do
               echo "${out}=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -52,8 +50,6 @@ jobs:
 
           run_all=false
           run_mark=false
-          run_typeset=false
-          run_typeset_wasm=false
           run_preview=false
           run_mark_wasm=false
           run_binaries=false
@@ -64,24 +60,15 @@ jobs:
               .github/workflows/ci.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|scripts/check-binary-paths.sh|scripts/generate-sbom.mjs|scripts/test-generate-sbom.mjs)
                 run_all=true
                 ;;
-              crates/sorane-typeset/*|examples/legislation/*|tests/fixtures/typesetting/*|scripts/compare-legislation*.py|scripts/test-typeset-wasm.mjs|docs/css-typesetting-spec.md)
-                run_typeset=true
-                run_typeset_wasm=true
-                run_preview=true
-                run_binaries=true
-                ;;
               wasm/*|scripts/test-markup-wasm*.mjs|scripts/report-wasm-sizes.mjs|scripts/test-wasm-*.mjs)
                 run_mark=true
                 run_mark_wasm=true
-                run_typeset_wasm=true
                 ;;
               docs/*|README.md|examples/*)
                 run_mark=true
                 ;;
               *)
                 run_mark=true
-                run_typeset=true
-                run_typeset_wasm=true
                 run_preview=true
                 run_mark_wasm=true
                 run_binaries=true
@@ -91,21 +78,17 @@ jobs:
 
           if [[ "$run_all" == "true" ]]; then
             run_mark=true
-            run_typeset=true
-            run_typeset_wasm=true
             run_preview=true
             run_mark_wasm=true
             run_binaries=true
           fi
 
           run_size_budget=false
-          if [[ "$run_mark_wasm" == "true" && "$run_typeset_wasm" == "true" ]]; then
+          if [[ "$run_mark_wasm" == "true" ]]; then
             run_size_budget=true
           fi
 
           echo "run_mark=$run_mark" >> "$GITHUB_OUTPUT"
-          echo "run_typeset=$run_typeset" >> "$GITHUB_OUTPUT"
-          echo "run_typeset_wasm=$run_typeset_wasm" >> "$GITHUB_OUTPUT"
           echo "run_preview=$run_preview" >> "$GITHUB_OUTPUT"
           echo "run_mark_wasm=$run_mark_wasm" >> "$GITHUB_OUTPUT"
           echo "run_size_budget=$run_size_budget" >> "$GITHUB_OUTPUT"
@@ -162,129 +145,6 @@ jobs:
           cargo check --manifest-path fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/fuzz-target"
           rm -f fuzz/Cargo.lock
 
-  typeset:
-    name: Pure Rust CSS typesetting crate (sorane-typeset)
-    needs: changes
-    if: needs.changes.outputs.run_typeset == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      # Fonts and Chromium need only Ubuntu packages. Third-party indexes
-      # preinstalled on hosted runners can fail independently (e.g. HTTP 403).
-      - &ubuntu-apt
-        name: Use Ubuntu archives for fonts and browser dependencies
-        run: |
-          test -s /etc/apt/sources.list.d/ubuntu.sources
-          sudo tee /etc/apt/apt.conf.d/99-sorane-archives >/dev/null <<'EOF'
-          Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";
-          Dir::Etc::sourceparts "-";
-          EOF
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install deterministic test fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic fonts-noto-cjk poppler-utils
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          rustup override set 1.96.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: "typeset"
-      - name: Check formatting, lint, docs, wasm32 build, and tests for sorane-typeset
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked -p sorane-typeset --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-typeset --no-default-features -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-typeset --no-deps --all-features
-          cargo check --locked -p sorane-typeset --target wasm32-unknown-unknown --features wasm --lib
-          cargo check --locked -p sorane-typeset --target wasm32-unknown-unknown --no-default-features --features wasm --lib
-          cargo test --locked -p sorane-typeset
-          cargo test --locked -p sorane-typeset --features cli
-          cargo test --locked -p sorane-typeset --no-default-features --test cli_and_wasm_surface
-      - name: Compare vertical table rules against published layouts
-        run: |
-          cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
-          for profile in gazette-two continuous; do
-            pdf="$RUNNER_TEMP/$profile.pdf"
-            target/debug/sorane-typeset --font-regular /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf \
-              "examples/legislation/$profile.html" -o "$pdf"
-            python3 scripts/compare-legislation.py "$profile" "$pdf"
-          done
-      - name: Verify line and page breaks on two bill fixtures
-        run: |
-          python3 scripts/compare-legislation-body.py \
-            --font /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf \
-            --output "$RUNNER_TEMP/bill-body"
-          python3 scripts/compare-legislation-body.py --labour \
-            --font /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf \
-            --output "$RUNNER_TEMP/bill-body"
-
-  typeset-wasm:
-    name: Typeset Wasm E2E (full and compact)
-    needs: changes
-    if: needs.changes.outputs.run_typeset_wasm == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - *ubuntu-apt
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: "npm"
-      - name: Install deterministic test fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-ipafont-gothic
-      - name: Install Rust and Wasm target
-        run: |
-          rustup toolchain install 1.96.0 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.96.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: "typeset-wasm"
-      - name: Cache wasm-bindgen-cli
-        id: cache-wasm-bindgen
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-0.2.128-${{ runner.os }}-1.96.0
-      - name: Install wasm-bindgen-cli
-        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
-      - name: Cache Playwright browsers
-        id: cache-playwright
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Install browser test dependencies
-        run: |
-          npm ci --ignore-scripts
-          if [ "${{ steps.cache-playwright.outputs.cache-hit }}" = "true" ]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install chromium --with-deps
-          fi
-      - name: Compare native CLI and Wasm PDF output (full and compact)
-        run: |
-          cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
-          crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
-          node scripts/test-typeset-wasm.mjs "$RUNNER_TEMP/sorane-typeset-wasm" target/debug/sorane-typeset --browser
-          node scripts/test-typeset-wasm.mjs "$RUNNER_TEMP/sorane-typeset-wasm" target/debug/sorane-typeset --compact --browser
-
-          mkdir -p "$RUNNER_TEMP/wasm-typeset-sizes/full" "$RUNNER_TEMP/wasm-typeset-sizes/compact"
-          cp "$RUNNER_TEMP/sorane-typeset-wasm/full/sorane_typeset_bg.wasm" "$RUNNER_TEMP/wasm-typeset-sizes/full/sorane_typeset_bg.wasm"
-          cp "$RUNNER_TEMP/sorane-typeset-wasm/compact/sorane_typeset_bg.wasm" "$RUNNER_TEMP/wasm-typeset-sizes/compact/sorane_typeset_bg.wasm"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wasm-typeset-sizes
-          path: ${{ runner.temp }}/wasm-typeset-sizes
-          retention-days: 1
-
   preview-browser:
     name: Preview UI and Chromium visual checks
     needs: changes
@@ -322,16 +182,16 @@ jobs:
           fi
       - name: Check live preview and public publication
         run: |
-          sudo apt-get install -y --no-install-recommends poppler-utils python3-venv fonts-dejavu-core fonts-ipafont-gothic
-          python3 -m venv "$RUNNER_TEMP/mark-publication-venv"
-          export PATH="$RUNNER_TEMP/mark-publication-venv/bin:$PATH"
-          python3 -m pip install pypdf==6.13.3
           cargo build --locked -p sorane-mark --features preview-server --bin sorane-preview --bin sorane-render
-          cargo build --locked -p sorane-typeset --features cli --bin sorane-typeset
-          node scripts/test-preview.mjs target/debug/sorane-preview target/debug/sorane-typeset
+          cat > "$RUNNER_TEMP/mock-typeset" <<'EOF'
+          #!/bin/sh
+          cat >/dev/null
+          printf '%%PDF-1.4\n%%mock\n'
+          EOF
+          chmod +x "$RUNNER_TEMP/mock-typeset"
+          node scripts/test-preview.mjs target/debug/sorane-preview "$RUNNER_TEMP/mock-typeset"
           node scripts/test-visual-transparency.mjs
           python3 scripts/test-check-publication.py
-          node scripts/check-incident-publication.mjs target/debug/sorane-render target/debug/sorane-typeset "$RUNNER_TEMP/incident-publication"
 
   wasm-monolithic:
     name: Monolithic Wasm (full and compact)
@@ -464,7 +324,7 @@ jobs:
 
   wasm-size-budget:
     name: Wasm size budgets
-    needs: [changes, wasm-monolithic, wasm-split, typeset-wasm]
+    needs: [changes, wasm-monolithic, wasm-split]
     if: needs.changes.outputs.run_size_budget == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -482,12 +342,8 @@ jobs:
         with:
           name: wasm-split-sizes
           path: ${{ runner.temp }}/wasm-split-sizes
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wasm-typeset-sizes
-          path: ${{ runner.temp }}/wasm-typeset-sizes
       - name: Check Wasm size budgets
-        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --typeset-full "$RUNNER_TEMP/wasm-typeset-sizes/full" --typeset-compact "$RUNNER_TEMP/wasm-typeset-sizes/compact" --max-typeset-full-gzip 2200000 --max-typeset-compact-gzip 1700000 --github-summary --check-budgets
+        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --github-summary --check-budgets
 
   windows-check:
     name: Windows binary compilation check
@@ -506,13 +362,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "windows-check"
-      - name: Check CLI, preview, LSP, and typeset binaries on Windows
+      - name: Check CLI, preview, and LSP binaries on Windows
         shell: bash
         run: |
           cargo check --locked --bin sorane-render
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
-          cargo check --locked -p sorane-typeset --features cli --bin sorane-typeset
 
   release-binary-paths:
     name: Release binary path-leak check
@@ -543,9 +398,7 @@ jobs:
           cargo build --locked --release --bin sorane-render
           cargo build --locked --release --features preview-server --bin sorane-preview
           cargo build --locked --release --features lsp --bin sorane-lsp
-          cargo build --locked --release -p sorane-typeset --features cli --bin sorane-typeset
           scripts/check-binary-paths.sh \
             target/release/sorane-render \
             target/release/sorane-preview \
-            target/release/sorane-lsp \
-            target/release/sorane-typeset
+            target/release/sorane-lsp

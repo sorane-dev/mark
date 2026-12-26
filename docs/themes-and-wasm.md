@@ -112,7 +112,7 @@ document, while page chrome and webfont delivery belong to the host.
     fence info, and source.
   - Custom renderers override `FenceRenderer::cache_key` to return a
     configuration-scoped key or `None` to bypass caching when state is opaque
-    (used by `GovXmlFenceRenderer` and `@sorane/gov-xml`; see the
+    (used by `XmlFenceRenderer` and `@sorane/xml`; see the
     [Japanese Official XML and XSLT 1.0 Guide](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)).
 - **Core Wasm AI, chunking, and lint exports**: the core Wasm module exposes
   `export_ai_markdown_json`, `generate_llms_txt`, `chunks_json` / `chunksJson`,

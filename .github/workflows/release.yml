@@ -24,7 +24,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      typeset_version: ${{ steps.meta.outputs.typeset_version }}
       commit: ${{ steps.meta.outputs.commit }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
@@ -42,9 +41,7 @@ jobs:
         run: |
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
           mark_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-mark") | .version')
-          typeset_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-typeset") | .version')
           echo "version=$mark_version" >> "$GITHUB_OUTPUT"
-          echo "typeset_version=$typeset_version" >> "$GITHUB_OUTPUT"
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           tag="$REQUESTED_TAG"
@@ -116,7 +113,7 @@ jobs:
         with:
           shared-key: "release-${{ matrix.target }}"
           cache-on-failure: false
-      - name: Build CLI, preview, LSP, and typeset binaries
+      - name: Build CLI, preview, and LSP binaries
         shell: bash
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
@@ -135,7 +132,6 @@ jobs:
           cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
           cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
           cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
-          cargo build --locked --release --target "${{ matrix.target }}" -p sorane-typeset --features cli --bin sorane-typeset
       - name: Check release binaries for leaked host paths
         shell: bash
         run: |
@@ -148,8 +144,7 @@ jobs:
           scripts/check-binary-paths.sh \
             "target/${target}/release/sorane-render${exe}" \
             "target/${target}/release/sorane-preview${exe}" \
-            "target/${target}/release/sorane-lsp${exe}" \
-            "target/${target}/release/sorane-typeset${exe}"
+            "target/${target}/release/sorane-lsp${exe}"
       - name: Package release archive
         shell: bash
         run: |
@@ -166,7 +161,6 @@ jobs:
           cp "target/${target}/release/sorane-render${exe}" "$stage/"
           cp "target/${target}/release/sorane-preview${exe}" "$stage/"
           cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
-          cp "target/${target}/release/sorane-typeset${exe}" "$stage/"
           cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
           cat assets/sorane-mark.css assets/sorane-mark-stix-print.css > "$stage/sorane-mark.css"
           cp assets/themes/*.yaml "$stage/themes/"
@@ -182,7 +176,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/sorane-*
 
   build-wasm:
-    name: Build @sorane/mark and @sorane/typeset npm/Wasm packages
+    name: Build @sorane/mark npm/Wasm package
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -221,20 +215,15 @@ jobs:
           remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           version="${{ needs.verify.outputs.version }}"
-          typeset_version="${{ needs.verify.outputs.typeset_version }}"
           node scripts/test-wasm-package-meta.mjs
           node scripts/test-generate-sbom.mjs
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           scripts/check-binary-paths.sh --self-test
           wasm/build.sh "$RUNNER_TEMP/sorane-mark-wasm"
-          crates/sorane-typeset/wasm/build.sh "$RUNNER_TEMP/sorane-typeset-wasm"
-          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm" "$RUNNER_TEMP/sorane-typeset-wasm"
+          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-mark-wasm"
           (cd "$RUNNER_TEMP/sorane-mark-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-          (cd "$RUNNER_TEMP/sorane-typeset-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}-wasm.tar.gz" sorane-mark-wasm
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-typeset-${typeset_version}-wasm.tar.gz" sorane-typeset-wasm
           node scripts/generate-sbom.mjs --package sorane-mark "$RUNNER_TEMP/wasm-pack/sorane-mark-${version}.cdx.json"
-          node scripts/generate-sbom.mjs --package sorane-typeset "$RUNNER_TEMP/wasm-pack/sorane-typeset-${typeset_version}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-package
@@ -269,7 +258,7 @@ jobs:
         run: |
           cd dist
           shopt -s nullglob
-          files=(sorane-mark-* sorane-typeset-*)
+          files=(sorane-mark-*)
           if [[ ${#files[@]} -eq 0 ]]; then
             echo "::error::No release assets found in dist"
             exit 1

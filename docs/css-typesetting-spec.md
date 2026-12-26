@@ -11,7 +11,7 @@ section: Reference
 
 本ドキュメントは、ブラウザ（Chromium 等）に依存せず Pure Rust で Vivliostyle 相当の書籍・技術書・公文書組版を実現するための **Phase 0 仕様書（Normative Contract）** である。対象を汎用 Web CSS ではなく「組版用 CSS Paged Media サブセット」に限定し、Markdown タグレベルでは `soraneDocs`（`sorane-dev/docs`）との互換性を目標に定める。
 
-共通の改正原稿からの五点セット生成、縦書き段組、字詰め、禁則、新旧対照表の指定方法と制限は[組版見本](../examples/legislation/README.md)を参照。
+共通の改正原稿からの五点セット生成、縦書き段組、字詰め、禁則、新旧対照表の指定方法と制限は[組版見本](https://github.com/sorane-dev/typeset/blob/main/examples/legislation/README.md)を参照。
 
 ## 目的と設計原則
 
@@ -219,7 +219,7 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 
 ## 実装ステータス（`crates/sorane-typeset`）
 
-本仕様に基づく Pure Rust 組版エンジンは [`crates/sorane-typeset`](../crates/sorane-typeset/README.md)（`MIT OR Apache-2.0`）として実装済みである。
+本仕様に基づく Pure Rust 組版エンジンは [`sorane-dev/typeset`](https://github.com/sorane-dev/typeset/blob/main/crates/sorane-typeset/README.md)（`MIT OR Apache-2.0`）として実装済みである。
 
 - **Phase 1–5（PR #55）**: HTML5/CSS Paged Media パース・論理 Box Tree、横書き/縦書き Fragmentation、テーブル繰り返し `thead`、動的脚注領域、`taffy` Flex/Grid、多パス収束、`bleed`/`marks`、CMYK/特色、`PDF/A-2b` / `PDF/UA-1`、WebPub 連結出力
 - **モジュール分割・視覚仕上げ（PR #56）**: `layout/` 6 モジュール分割、`BoldItalic`、`text-decoration`、インラインチップ、両端揃え、コンテンツ駆動テーブル幅、PNG/JPEG/WebP アスペクト比維持
@@ -227,7 +227,7 @@ Phase 0 の検証資産は `tests/fixtures/typesetting/` と `tests/typesetting_
 - **表現力・フォント・シンタックスハイライト（PR #59–#60）**: `var()`、`border-radius`、片側アクセントボーダー、`line-height`/`text-indent`/`letter-spacing`、名前付きフォントファミリー、インライン `@font-face`、`<pre><code>` `.hl-*` ハイライト保持
 - **ページ跨ぎ装飾・サイズ制御・厳密な `avoid`（PR #61）**: `box-decoration-break`、横/縦書きコンテナフレームスタック、`width`/`max-width`/`margin: auto` 中央揃え、スナップショット＆リトライ方式の `break-inside: avoid`
 - **Pure Rust MathML 2D 組版（PR #62）**: `<mfrac>`, `<msup>`, `<msub>`, `<msubsup>`, `<mmultiscripts>`, `<msqrt>`, `<mroot>`, `<munder>`, `<mover>`, `<munderover>`, `<mtable>`, 伸縮ベクター括弧、大型演算子中央揃え、Plane-1 フォールバック
-- **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（PR #63）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`crates/sorane-typeset/README.md`](../crates/sorane-typeset/README.md) 整備
+- **縦書き JLREQ 深化・`sorane-preview` PDF 出力連携・ドキュメント整備（PR #63）**: 連続約物詰め（JLREQ §3.1.4）、和欧間アキ（§3.2.2）、ルビ `space-around`/`space-between`、縦組み両端揃え、`sorane-preview` `/export.pdf` 連携、[`sorane-typeset` README](https://github.com/sorane-dev/typeset/blob/main/crates/sorane-typeset/README.md) 整備
 - **リリース同梱・WASM サイズ予算・クロス OS `--auto-fonts`（PR #65）**: 配布アーカイブへの `sorane-typeset` 同梱、`@sorane/typeset` WASM サイズ予算ゲート、macOS/Windows フォント候補追加
 - **Gate 5 PDF テキスト抽出/IVS 復元監査・実文書ドッグフーディング修正・残存 `soraneDocs` ギャップ解消（PR #67）**: `taffy` Flex/Grid 内の置換画像・MathML サイズ計測＆重なり解消、`:::finding-summary` / `:::ioc` / `:::timeline` および `::: bibliography <locale>` 対応、Pure Rust `/ToUnicode`・`/ActualText` 抽出による Gate 5 検証スイート（`phase12_audit_and_gate5.rs`）追加
 - **OpenType `MATH` v1.0 対応・`math/` 分割（PR #70）**: `math.rs` を 5 モジュール（`mod`, `opentype`, `parse`, `operators`, `layout`）へ分割し、`skrifa` 経由の Pure Rust OpenType `MATH` v1.0 テーブルパーサ（`MathConstants`, `italicsCorrection`, `topAccentAttachment`, `MathVariants`）と検証スイート（`phase13_opentype_math.rs`）を追加

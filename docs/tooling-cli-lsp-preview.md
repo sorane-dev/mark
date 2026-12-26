@@ -15,7 +15,7 @@ Use `sorane-render --standalone --typesetting-profile jp-book` for HTML or
 `sorane-typeset check --profile jp-book --font-regular FONT document.md`
 for a JSON layout report. Preview offers **Check layout** using the PDF export
 fonts. The language server checks the front matter settings. See the
-[profile list and validation examples](../examples/legislation/README.md).
+[profile list and validation examples](https://github.com/sorane-dev/typeset/blob/main/examples/legislation/README.md).
 
 ## Use from the command line
 
@@ -417,20 +417,20 @@ returning the PDF.
 For browser-free, deterministic CSS Paged Media PDF rendering (including Pure Rust 2D MathML,
 `vertical-rl` JLREQ typography, named font families, `@font-face`, syntax-highlighted code blocks,
 CMYK/spot colors, `PDF/A-2b` / `PDF/UA-1`, and WebPub manifests), use the companion
-[`crates/sorane-typeset`](../crates/sorane-typeset/README.md) crate and CLI:
+[`sorane-dev/typeset`](https://github.com/sorane-dev/typeset) crate and CLI:
 
 ```sh
-cargo run --locked -p sorane-typeset --features cli -- --auto-fonts --highlight --page-size A4 -o out.pdf page.md
-cargo run --locked -p sorane-typeset --features cli -- --webpub --auto-fonts -o book.pdf examples/publication-book/
+sorane-typeset --auto-fonts --highlight --page-size A4 -o out.pdf page.md
+sorane-typeset --webpub --auto-fonts -o book.pdf examples/publication-book/
 ```
 
-See [crates/sorane-typeset/README.md](../crates/sorane-typeset/README.md) and
-[crates/sorane-typeset/wasm/README.md](../crates/sorane-typeset/wasm/README.md) for the full
+See [`crates/sorane-typeset/README.md`](https://github.com/sorane-dev/typeset/blob/main/crates/sorane-typeset/README.md) and
+[`crates/sorane-typeset/wasm/README.md`](https://github.com/sorane-dev/typeset/blob/main/crates/sorane-typeset/wasm/README.md) for the full
 library, CLI, and `@sorane/typeset` WebAssembly reference.
 
-## XML security auditing, Japanese official XML inspection, and XSLT rendering (`sorane-xml` / `sorane-gov-xml`)
+## XML security auditing, Japanese official XML inspection, and XSLT rendering (`sorane-xml`)
 
-`sorane-xml`, `sorane-gov-xml`, `@sorane/xml`, `@sorane/gov-xml`, and the standalone / Strict-CSP
+`sorane-xml`, `@sorane/xml`, and the standalone / Strict-CSP
 public document viewer (`viewer.html`) are maintained in the dedicated
 [`sorane-dev/xml`](https://github.com/sorane-dev/xml) repository. See the
 [Japanese Official XML and XSLT 1.0 Guide](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)
