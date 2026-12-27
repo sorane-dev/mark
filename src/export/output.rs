@@ -166,6 +166,7 @@ fn default_true() -> bool {
 /// Writing direction for standalone HTML and publication exports.
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum WritingMode {
     /// Standard left-to-right horizontal layout (default).
     #[serde(alias = "horizontal-tb")]

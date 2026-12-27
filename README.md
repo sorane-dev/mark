@@ -70,6 +70,7 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [Japanese legislative typesetting](https://github.com/sorane-dev/typeset/blob/main/examples/legislation/README.md) | Five papers from a single amendment manuscript, paired old/new text, vertical columns, Japanese line and character grids |
 | [CLI, Language Server, Live Preview, and Testing](docs/tooling-cli-lsp-preview.md) | `sorane-render` flags, semantic spec IR/graph/diff/law-XML/`xml2rfc v3` tools, Marp `split_slides`, AI Markdown/`llms.txt` export, `analyze`/`lint` profiles (`gov-accessible`/`agent-skill`/`madr`/`standards`)/SARIF, `sorane-lsp` workspace navigation & code actions, `sorane-preview` (with PDF export), test corpora, releases |
 | [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `identity-security-and-ops.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
+| [v1.0 Stability & SemVer Policy](docs/v1-stability-policy.md) | Stable Rust/CLI/Wasm/JSON Schema surfaces, `#[non_exhaustive]` guarantees, opt-in experimental features, and security/robustness invariants |
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |
 

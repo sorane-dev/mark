@@ -47,6 +47,7 @@ pub struct AnalyzedHeading {
 /// Kind of explicit anchor label declared in a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LabelKind {
     Heading,
     Figure,
@@ -67,6 +68,7 @@ pub struct AnalyzedLabel {
 /// Kind of link or reference found in the selected document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LinkKind {
     Markdown,
     Autolink,
@@ -230,6 +232,7 @@ pub fn analyze(source: &str, options: &RenderOptions) -> Result<DocumentAnalysis
 /// Classification of a top-level Markdown block in [`DocumentSourceMap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SourceBlockKind {
     Heading,
     Paragraph,

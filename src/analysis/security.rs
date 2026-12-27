@@ -17,6 +17,7 @@ use crate::{inline::escape, metadata::parse_json_or_yaml_value};
 /// CVSS specification version parsed from a vector string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CvssVersion {
     #[serde(rename = "3.0")]
     V3_0,

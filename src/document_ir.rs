@@ -121,6 +121,7 @@ pub struct DocumentDefinitionItem {
 /// Inline element inside a [`DocumentBlock`] or [`DocumentTableCell`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum DocumentInline {
     Text {
         text: String,
@@ -235,6 +236,7 @@ pub enum DocumentInline {
 /// Top-level or nested block element inside [`DocumentIr::blocks`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum DocumentBlock {
     Heading {
         level: u8,

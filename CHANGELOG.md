@@ -2,6 +2,15 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **v1.0 Readiness — SemVer Stability, Contract Tests & Adversarial Hardening:**
+  - Enforced `#![forbid(unsafe_code)]` at the crate root (`src/lib.rs`).
+  - Marked 28 additional extensible public enums `#[non_exhaustive]` (`HeadingIds`, `FootnoteMode`, `Audience`, `ManualProfile`, `EditionContainerMode`, `FenceCellTone`, `FenceInline`, `FenceBlock`, `DocumentInline`, `DocumentBlock`, `SchemaTarget`, `LintError`, `LintProfile`, `LabelKind`, `LinkKind`, `SourceBlockKind`, `CvssVersion`, `FenceOutputKind`, `FenceDocumentMode`, `WritingMode`, `SlideLayoutKind`, `SlideVisualBlock`, `typesetting::Profile`, `typesetting::Font`, `SheetImage`, `LawXmlFormat`, `ReferenceStatus`, `MetadataFormat`) for strict SemVer `1.x` forward compatibility, while keeping fixed-domain enums exhaustively matchable.
+  - Published `docs/v1-stability-policy.md` and added `tests/public_api_v1_contract.rs` pinning core public signatures, `Send + Sync` bounds, `#[non_exhaustive]` matching, and Draft 2020-12 JSON Schema / schema version invariants.
+  - Added `tests/v1_adversarial_fuzz.rs` exercising deeply nested ASN.1 DER/CBOR/EBNF/CDDL/JSON inputs, XSS payloads, and deterministic mutation fuzzing across all new fences and pipelines with zero panics, and expanded `fuzz/fuzz_targets/fences_and_workspace.rs` with 34 new fence targets.
+  - Updated `.github/workflows/release.yml` to mark prerelease tags (`*-*`) with `--prerelease` on GitHub Releases and publish prerelease `@sorane/mark` packages under the npm `next` dist-tag so `@latest` stays on stable releases.
+
 ## [0.16.0] - 2026-12-27
 
 - **Added (Wave 1 — SDO grammars, PKI/PQC, Digital Identity, SecOps & Cloud IAM fences):**

@@ -1090,6 +1090,7 @@ fn parse_structured_item(value: &Value, idx: usize, depth: usize) -> Result<LawI
 
 /// Target XML standard for exporting legal documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LawXmlFormat {
     /// Japanese e-Gov Law XML schema.
     EGov,

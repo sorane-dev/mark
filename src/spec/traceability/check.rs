@@ -9,6 +9,7 @@ use crate::{CriticMarkup, FenceError, RenderOptions};
 /// The result of looking up a named fragment in the supplied sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ReferenceStatus {
     Found,
     Unchecked,

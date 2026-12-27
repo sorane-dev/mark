@@ -170,6 +170,7 @@ impl DocumentViewOverride {
         let aud = self.audience.map(|a| match a {
             Audience::External => 0,
             Audience::Internal => 1,
+            _ => 255,
         });
         (aud, self.target.clone())
     }
@@ -515,6 +516,7 @@ impl Snapshot {
         let aud_str = match view.audience {
             Some(Audience::External) => "external",
             Some(Audience::Internal) => "internal",
+            Some(_) => "other",
             None => "",
         };
         let tgt_str = view.target.as_deref().unwrap_or("");

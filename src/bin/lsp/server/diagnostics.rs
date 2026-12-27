@@ -395,6 +395,13 @@ impl Server {
                 "code": "invalid-pattern",
                 "message": message
             })],
+            Err(other) => vec![json!({
+                "range": index.diagnostic_range(0, 0),
+                "severity": 1,
+                "source": "soraneMark",
+                "code": "lint-error",
+                "message": other.to_string()
+            })],
         };
         json!({
             "jsonrpc": "2.0",

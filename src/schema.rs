@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 /// Configuration file format for which [`json_schema`] produces a JSON Schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SchemaTarget {
     /// `sorane-mark.toml` (`ProjectConfig`).
     ProjectConfig,
