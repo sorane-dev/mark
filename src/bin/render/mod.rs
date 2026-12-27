@@ -134,6 +134,9 @@ fn run() -> CliResult<ExitCode> {
     if args.sectionize {
         options.sectionize = true;
     }
+    if args.allow_safe_html {
+        options.allow_safe_html = true;
+    }
     if args.needs_includes()
         && let Some(dir) = &eff_include_dir
     {

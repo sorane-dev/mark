@@ -171,6 +171,11 @@ fn render_options_schema() -> Value {
                 "default": false,
                 "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
             },
+            "allow_safe_html": {
+                "type": "boolean",
+                "default": false,
+                "description": "Allow a strict, XSS-safe subset of raw HTML tags and attributes instead of escaping them as text."
+            },
             "edition_containers": {
                 "type": "string",
                 "enum": ["unwrap", "preserve-authoring"],
@@ -357,6 +362,7 @@ fn publication_config_schema() -> Value {
             "spread": { "type": "boolean", "default": false, "description": "Emit asymmetric :left/:right spread page margin boxes." },
             "inline_footnotes": { "type": "boolean", "default": true, "description": "Render footnotes inline for CSS Paged Media." },
             "sectionize": { "type": "boolean", "default": true, "description": "Wrap headings in nested <section> elements with DPUB-ARIA roles." },
+            "allow_safe_html": { "type": "boolean", "default": false, "description": "Allow a strict, XSS-safe subset of raw HTML tags and attributes in chapter Markdown." },
             "target_counter_pages": { "type": "boolean", "default": true, "description": "Emit target-counter() page number rules for TOC and cross-references." }
         }
     })

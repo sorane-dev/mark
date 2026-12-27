@@ -2,6 +2,15 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc.2] - 2026-12-27
+
+- **Added (Book Authoring & Direct Typesetting Compatibility):**
+  - Added opt-in `RenderOptions::allow_safe_html`, `PublicationConfig::allow_safe_html`, `sorane-mark.toml` / Draft 2020-12 JSON Schema support, and `sorane-render --allow-safe-html` (default `false`), backed by a strict XSS-safe tag and attribute allowlist (`src/render/safe_html.rs`).
+  - Re-serializes only allowed tags and attributes with entity-decoded `safe_url` checks on `href`/`src` (and `web_url` rewriting on `a[href]`), escapes HTML comments (preventing internal `<!--sorane-sl:N-->` spoofing), disallowed tags (`<script>`, `<style>`, `<iframe>`, `<svg>`, etc.), malformed tags, and prose angle-bracket placeholders (e.g., `<issuer のホスト>`), and tracks `<nav>`, `<article>`, `<header>`, `<footer>`, and `<main>` in `sectionize` container depth.
+  - Preserved validated ASCII CSS classes from heading brace attributes (e.g., `# Title {.no-number}`) when `allow_safe_html` is enabled while keeping default `RenderOptions` backwards compatible.
+  - Wrapped standalone VFM/Pandoc images with trailing brace attributes (`![caption](src){.figure}`, `![](src){.mermaid-figure}`) in `<figure>` (emitting `<figcaption>` when `alt` is non-empty).
+  - Added integration test suite `tests/book_compat.rs`.
+
 ## [1.0.0-rc.1] - 2026-12-27
 
 - **v1.0 Readiness — SemVer Stability, Contract Tests & Adversarial Hardening:**

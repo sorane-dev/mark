@@ -14,7 +14,7 @@ use sorane_mark::{
 
 use crate::cli_support::{CliResult, options};
 
-pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize] [--allow-safe-html]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 pub(super) struct CliArgs {
     pub(super) json: bool,
@@ -67,6 +67,7 @@ pub(super) struct CliArgs {
     pub(super) title_page: bool,
     pub(super) inline_footnotes: bool,
     pub(super) sectionize: bool,
+    pub(super) allow_safe_html: bool,
     pub(super) vivliostyle: bool,
     pub(super) typst: bool,
     pub(super) typst_paper: Option<String>,
@@ -858,6 +859,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut title_page = false;
     let mut inline_footnotes = false;
     let mut sectionize = false;
+    let mut allow_safe_html = false;
     let mut vivliostyle = false;
     let mut typst = false;
     let mut typst_paper: Option<String> = None;
@@ -1067,6 +1069,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--title-page") => title_page = true,
             Some("--inline-footnotes") => inline_footnotes = true,
             Some("--sectionize") => sectionize = true,
+            Some("--allow-safe-html") => allow_safe_html = true,
             Some("--vivliostyle" | "--webpub") => vivliostyle = true,
             Some("--typst") => typst = true,
             Some("--typst-paper") => {
@@ -1252,6 +1255,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         title_page,
         inline_footnotes,
         sectionize,
+        allow_safe_html,
         vivliostyle,
         typst,
         typst_paper,
