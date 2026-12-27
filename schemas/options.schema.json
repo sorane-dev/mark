@@ -156,6 +156,11 @@
       "default": false,
       "description": "Wrap headings in nested <section> elements and emit DPUB-ARIA roles and .sorane-xref classes."
     },
+    "allow_safe_html": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow a strict, XSS-safe subset of raw HTML tags and attributes instead of escaping them as text."
+    },
     "edition_containers": {
       "type": "string",
       "enum": [
