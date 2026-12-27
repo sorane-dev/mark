@@ -10,6 +10,7 @@
 - [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
 - [Themes, Design Tokens, and WebAssembly](themes-and-wasm.md): Light/dark presets, DADS/Carbon/DTCG design token integration, dual-theme output, opt-in syntax highlighting, caching hooks, and split WebAssembly loading.
 - [CLI, Language Server, Live Preview, and Testing](tooling-cli-lsp-preview.md): CLI flags, AI Markdown & llms.txt exports, sorane-mark.toml config, lint profiles, SARIF, sorane-lsp, live preview with PDF export, sorane-typeset CLI/WASM, and tests.
+- [soraneMark v1.0 Stability & SemVer Policy](v1-stability-policy.md): SemVer 1.x stability guarantees, non-exhaustive public enums, JSON Schema contracts, Wasm API boundaries, and security/robustness invariants for sorane-mark and @sorane/mark.
 
 ## Guides
 

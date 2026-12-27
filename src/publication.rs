@@ -22,6 +22,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Audience {
     External,
     Internal,
@@ -29,6 +30,7 @@ pub enum Audience {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ManualProfile {
     Student,
     Instructor,
@@ -38,6 +40,7 @@ pub enum ManualProfile {
 /// are emitted by [`select_body`] and [`crate::resolve_markdown`].
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum EditionContainerMode {
     /// Unwrap visible edition containers to their inner body (default).
     #[default]

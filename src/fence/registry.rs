@@ -288,6 +288,7 @@ pub fn fence_specs() -> &'static [FenceSpec] {
 /// Output representation class produced by a resolved built-in fence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FenceOutputKind {
     /// Standalone vector SVG output (`render_fence_svg` / `<svg>`).
     Svg,
@@ -300,6 +301,7 @@ pub enum FenceOutputKind {
 /// Preferred document representation mode for host converters such as DOCX/PPTX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FenceDocumentMode {
     /// Emit raw source as a formatted code block (e.g. `prompt`, `vtt`, `srt`, `typst`, or `layout=source`).
     SourceCode,

@@ -9,6 +9,8 @@
 //! font files listed in `SORANE_TYPST_FONTS`). See the crate README for the
 //! syntax and output contract.
 
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "references")]
 mod academic;
 mod analysis;
@@ -220,6 +222,7 @@ pub use theme::{Theme, ThemeError, ThemeStylesheet, ThemeTokenSource};
 /// Policy for automatically generated heading IDs. Explicit labels take precedence.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum HeadingIds {
     /// Preserve existing Sites fragment identifiers.
     #[default]
@@ -231,6 +234,7 @@ pub enum HeadingIds {
 /// How Markdown footnotes are emitted in rendered HTML.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum FootnoteMode {
     /// Emit numbered superscript links and footnote definitions at their source positions (default).
     #[default]

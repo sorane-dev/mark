@@ -10,6 +10,7 @@ use toml_parser::{Source, lexer::TokenKind};
 /// Metadata syntax used in a standalone input or a front matter block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum MetadataFormat {
     Yaml,
     Toml,

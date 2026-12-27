@@ -22,6 +22,7 @@ pub struct SheetBanner {
 /// An image inside a sheet column (path string or object with caption/alt).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum SheetImage {
     Path(String),
     Detailed {

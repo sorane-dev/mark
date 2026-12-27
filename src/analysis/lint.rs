@@ -34,6 +34,7 @@ const CUSTOM_REGEX_SIZE_LIMIT: usize = 1 << 20;
 
 /// Errors returned when linting cannot proceed (invalid metadata or lint configuration).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LintError {
     Metadata(MetadataError),
     InvalidPattern { pattern: String, message: String },
@@ -90,6 +91,7 @@ pub enum RuleLevel {
 /// Built-in preset lint profile for specialized documentation domains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum LintProfile {
     /// Strict accessibility and structural rules for public government documents.
     GovAccessible,

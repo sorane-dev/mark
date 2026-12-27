@@ -71,6 +71,7 @@ pub struct SlideBackgroundImage {
 /// High-level inferred slide layout category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SlideLayoutKind {
     Title,
     Section,
@@ -118,6 +119,7 @@ pub struct SlideTimelineItem {
 /// Structured visual slide block normalized for PPTX / AutoShape renderers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SlideVisualBlock {
     Cards {
         #[serde(skip_serializing_if = "Option::is_none")]

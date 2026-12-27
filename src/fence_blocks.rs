@@ -25,6 +25,7 @@ pub enum FenceTableAlign {
 /// Semantic tone token for a [`FenceTableCell`] (badges, severity, status cells).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FenceCellTone {
     #[default]
     Neutral,
@@ -88,6 +89,7 @@ pub struct ChartSpec {
 /// Inline rich-text element inside a [`FenceBlock`] or [`FenceTableCell`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FenceInline {
     Text {
         text: String,
@@ -178,6 +180,7 @@ impl FenceTableCell {
 /// A structured block produced from a recognized built-in or extension fence.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FenceBlock {
     Heading {
         level: u8,

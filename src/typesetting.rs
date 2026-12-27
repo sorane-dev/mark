@@ -8,6 +8,7 @@ use std::fmt::Write;
 /// Named layouts. These are editable starting points, not submission standards.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Profile {
     /// General Japanese prose.
     JpGeneral,
@@ -95,6 +96,7 @@ fn grid_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
 /// Generic font preference; the PDF engine still needs a supplied font.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Font {
     /// Japanese serif type.
     Mincho,
