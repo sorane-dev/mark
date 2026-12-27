@@ -482,3 +482,83 @@ fn typesetting_samples_validate_end_to_end() {
         "expected inline footnote in 02-layout-and-notes.html"
     );
 }
+
+#[cfg(feature = "specifications")]
+#[test]
+fn identity_security_and_ops_showcase_validates_end_to_end() {
+    let root = repo_root();
+    let rel = "examples/identity-security-and-ops.md";
+    let src = fs::read_to_string(root.join(rel)).unwrap();
+    let opts = RenderOptions::default();
+
+    let doc = render(&src, &opts).unwrap();
+    assert!(
+        doc.diagnostics.is_empty(),
+        "unexpected render diagnostics in {rel}: {:?}",
+        doc.diagnostics
+    );
+
+    for expected in [
+        "Credential URI の EBNF 構文図",
+        "wallet-envelope",
+        "CN=wallet.sorane.example",
+        "ML-DSA-65",
+        "Verified in _sd",
+        "Hanako",
+        "did:web:issuer.sorane.example",
+        "ResidentCardCredential",
+        "security@sorane.example",
+        "GHSA-2026-sorane-0001",
+        "T1552.004",
+        "SignCredentialsOnly",
+        "wallet-bastion",
+        "WalletIssuanceLatencyHigh",
+        "Public Portal Redaction Overlay",
+        "wallet.issueCredential",
+        "3/3 Supports (100%)",
+    ] {
+        assert!(
+            doc.html.contains(expected),
+            "{rel} HTML missing {expected:?}"
+        );
+    }
+
+    // Dual-theme <picture> switch across all 8 diagram fences (ebnf, cddl, gitlab-ci,
+    // github-actions, docker-compose, k8s, wireguard, otel-collector)
+    let light = Theme::light();
+    let dark = Theme::dark();
+    let dual = Renderer::with_options(&opts)
+        .theme_pair(&light, &dark)
+        .render(&src)
+        .unwrap();
+    assert!(
+        dual.document.html.matches("<picture><source").count() >= 8,
+        "expected >= 8 dual-theme <picture> blocks in {rel}"
+    );
+
+    let extracted = sorane_mark::extract_specs(&src, &opts).unwrap();
+    assert!(
+        extracted.specs.len() >= 18,
+        "expected >= 18 extracted spec blocks in {rel}, got {}",
+        extracted.specs.len()
+    );
+
+    let lint_out = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .current_dir(&root)
+        .args([
+            "--no-config",
+            "--lint",
+            "--lint-profile",
+            "gov-accessible",
+            "--deny-warnings",
+            rel,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        lint_out.status.success(),
+        "{rel} failed gov-accessible lint:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lint_out.stdout),
+        String::from_utf8_lossy(&lint_out.stderr)
+    );
+}

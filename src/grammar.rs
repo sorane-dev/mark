@@ -12,6 +12,7 @@ use railroad::{
 };
 use railroad::{Diagram, Node as Track, VerticalGrid};
 
+mod ebnf;
 mod regex;
 
 #[cfg(feature = "grammars")]
@@ -133,6 +134,9 @@ pub(crate) fn render(
     if language == "regex" {
         return regex::render(source, attrs, theme, false);
     }
+    if language == "ebnf" {
+        return ebnf::render(source, attrs, theme, false);
+    }
     render_inner(source, attrs, theme, false)
 }
 
@@ -148,6 +152,9 @@ pub(crate) fn render_svg_only(
     }
     if language == "regex" {
         return regex::render(source, attrs, theme, true).map(Some);
+    }
+    if language == "ebnf" {
+        return ebnf::render(source, attrs, theme, true).map(Some);
     }
     render_inner(source, attrs, theme, true).map(Some)
 }

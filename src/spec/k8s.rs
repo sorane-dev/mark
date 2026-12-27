@@ -12,7 +12,17 @@ use super::{
     join_nonempty, nonempty_attr, push_section, repr, text,
 };
 
-pub(super) fn render(source: &str, attrs: &str) -> Rendered {
+pub(super) fn render(source: &str, attrs: &str, theme: Option<&crate::Theme>) -> Rendered {
+    if let Some(svg) = super::infra_diagrams::render_k8s_svg(source, attrs, theme)? {
+        return super::infra_diagrams::wrap_diagram_html(
+            source,
+            "k8s",
+            "yaml",
+            "Kubernetes topology",
+            attrs,
+            svg,
+        );
+    }
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let mask = bool_attr(attrs, "mask", true)?;
     let kind_filter = attribute(attrs, "kind");

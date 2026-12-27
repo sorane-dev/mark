@@ -1,6 +1,6 @@
 ---
 title: soraneMark 記法完全ガイド
-description: CommonMark/GFM 基盤から日本語組版、エディション制御、全144種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
+description: CommonMark/GFM 基盤から日本語組版、エディション制御、全164種のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
 lang: ja
 section: Guides
 ---
@@ -294,7 +294,7 @@ series:
 
 - **地図・ジオメトリ**: `geojson`、`topojson`（Web メルカトル静的地図、`role: "basemap"` 背景、`simplestyle-spec` 属性、`labels=false`, `legend=true`, `scale=true`, `north=true`, `attribution=` 対応）、`gpx` `(要 preview)`（ルート図および標高プロファイル `view=both|map|profile`）。
 - **スケジュール・キャンバス・RDF/意味ウェブ**: `icalendar` `(要 preview)`（`from=YYYY-MM-DD to=YYYY-MM-DD`・`timezone=`・最大 512 反復展開・`PRIVATE`/`CONFIDENTIAL`/`CANCELLED` 除外）、`jsoncanvas`（`layout=svg|tree|table|source`、最大 256 ノード/512 エッジ）、`turtle`（別名 `ttl`、`(要 preview)`）、`ntriples` `(要 preview)`（RDF トリプル表のほか `view=skos lang=ja` で SKOS 語彙階層表、`view=shacl` で SHACL Core 制約表）。
-- **正規表現・ABNF 文法鉄道図**: `abnf` `(要 preview)`（RFC 5234 / 7405、`rule=A,B` 選択、`layout=diagram|source`）、`regex` `(要 preview)`（名前付きグループ・先読み・後方参照・文字クラス対応）。
+- **正規表現・ABNF/EBNF/CDDL 文法図**: `abnf` `(要 preview)`（RFC 5234 / 7405、`rule=A,B` 選択、`layout=diagram|source`）、`ebnf` `(要 preview)`（ISO/IEC 14977・W3C EBNF 鉄道図、`rule=` 選択）、`cddl` `(要 preview)`（RFC 8610 CBOR スキーマ表・未定義/未使用ルール監査・`layout=diagram` 依存関係 SVG 図）、`regex` `(要 preview)`（名前付きグループ・先読み・後方参照・文字クラス対応）。
 - **プロンプト・端末・差分・字幕・文献・組版**: `prompt`（コピー用定型プロンプト箱）、`ansi` `(要 preview)`（16/256/RGB エスケープ画面スナップショット、`cols=`/`rows=`/`meta=true`）、`asciicast` `(要 preview)`（v2/v3、`at=秒数`）、`diff`（別名 `patch`、`(要 preview)`、変更統計付き差分ビュー）、`vtt`（別名 `webvtt`、`(要 preview)`、`speaker=`・`ids=true`・`chapters=true`）、`srt` `(要 preview)`、`bibtex` `(要 preview)`、`csl-json` `(要 preview)`、`word-bibliography`（レガシー互換、通常は `--features legacy-word-bibliography` のみ）、`typst` `(要 preview)`（`--features typst-preview` 時のみ、純粋自己完結フラグメント描画）。
 
 ### 7.3 法令・行政データ・セマンティック Web
@@ -312,23 +312,27 @@ series:
   - `dcat`（別名 `dcat-ap`）: W3C DCAT / DCAT-AP データカタログと配布 URL を表・ツリー表示し、ライセンス/発行者/連絡先欠落や危険 URI を監査します。
   - `dpia`（別名 `pia`）: データ保護影響評価（DPIA/PIA）のデータ分類・リスク・統制を整理し、法的根拠欠落・高リスク対策欠落・要配慮情報の保存期間欠落を監査します。
   - `ocds`（別名 `open-contracting`）: Open Contracting Data Standard 1.1 のリリース・調達・落札・契約を監査し、OCID 欠落・随意契約理由欠落・未知の `awardID`・予定価格超過（>20%）を検出します。
+  - `vpat`（別名 `acr`）: WCAG 2.1/2.2・JIS X 8341-3 向けアクセシビリティ適合性報告（VPAT/ACR）表と適合率サマリを生成し、レベル A/AA 不適合および備考欠落を監査します（`level=`, `status=`）。
 - **多言語対訳テキスト (`bilingual` / 別名 `parallel-text`)**: 法令・条約・行政文書の左右対訳（既定 `layout=parallel`、`lang` 属性付き）および表・ツリー表示を提供し、訳文欠落・重複 ID・`untranslated`/`diverged`/`needs-review` 状態を監査します。
 
 ### 7.4 セキュリティ・コンプライアンス・SBOM・サプライチェーン
 
 - **米国 NIST 準拠セキュリティ評価 (`oscal` `(要 preview)`)**: OSCAL 1.x JSON (`catalog`, `profile`, `component-definition`, `system-security-plan`, `assessment-results`, `plan-of-action-and-milestones`) 全 6 モデルを自動判別し、コントロール・実装ステータス・UUID 整合・POAM 期限を監査します（`kind=`, `status=` フィルタ）。
-- **脆弱性情報交換・VEX (`csaf` / 別名 `csaf-vex` `(要 preview)` ・ `vex` `(要 preview)`)**: OASIS CSAF 2.0 における `product_tree` 再帰解決・製品ステータス・CVSS v3/v2 スコア・正当化理由欠落監査を提供し、`vex preview` は OpenVEX JSON を表示します（`status=`, `product=`）。
+- **脆弱性情報交換・VEX・OSV (`csaf` / 別名 `csaf-vex` `(要 preview)` ・ `vex` `(要 preview)` ・ `osv` `(要 preview)`)**: OASIS CSAF 2.0 における `product_tree` 再帰解決・製品ステータス・CVSS v3/v2 スコア・正当化理由欠落監査、`vex preview` による OpenVEX JSON 表示、および `osv preview` による OSV Schema 脆弱性アドバイザリ（CVSS 自動計算・影響範囲・修正バージョン監査、`ecosystem=`, `package=`）を提供します。
 - **SBOM (`cyclonedx` `(要 preview)` ・ `spdx` `(要 preview)`)**: CycloneDX 1.6/1.7 のソフトウェア・暗号資産 (CBOM)・依存関係グラフおよび SPDX 2.x の PURL・ファイル・関係性（`view=all|packages|files|relationships`）を表示します。
 - **ビルド来歴・署名証明 (`slsa` / 別名 `in-toto` / `intoto` `(要 preview)`)**: in-toto Statement v1 / v0.1・DSSE エンベロープ（ペイロードを基底 Base64 デコードして検査、署名検証自体は行いません）・SLSA Provenance v1 / v0.2・SLSA VSA を解析し、ダイジェストやビルド主体・素材の一致と未保護秘密値を監査します（`subject=`）。
-- **コード解析結果 (`sarif` `(要 preview)`)**: SARIF 2.1.0 のツールドライバ・重大度集計・指摘・ルール一覧を表示します（`view=findings|rules|all`, `level=`, `rule=`）。
-- **Web トークン・セキュリティポリシー (`jwt` `(要 preview)` ・ `jwks` `(要 preview)` ・ `csp` `(要 preview)`)**: コンパクト JWT（署名検証なし、UTC 時刻変換、`alg=none`/期限切れ警告、秘密情報自動赤字マスク `redact=`）、JWKS（秘密鍵パラメータ `d`/`p`/`q`/`k` 自動マスク）、Content Security Policy（`Report-Only`、`unsafe-inline`、欠落ディレクティブ監査 `directive=`）を提供します。
-- **ポリシーコード（アクセス制御 DSL）**: `rego`（別名 `opa`、`(要 preview)`、OPA Rego `package`・`default`・ルール抽出・`default allow := false` 欠落と無条件 `allow := true` 監査）、`cedar` `(要 preview)`（AWS Cedar `permit`/`forbid` スコープ・`when`/`unless`・無制限 `permit` と重複 `@id` 監査）。
+- **コード解析結果・検知ルール (`sarif` `(要 preview)` ・ `sigma` `(要 preview)`)**: SARIF 2.1.0 のツールドライバ・重大度集計・指摘・ルール一覧（`view=findings|rules|all`, `level=`, `rule=`）に加え、`sigma preview` で Sigma 検知ルールの `logsource`・`detection`・MITRE ATT&CK タグ抽出・未定義/未使用セレクション監査を行います。
+- **PKI・証明書・デジタル ID・CBOR (`x509` / 別名 `pem` / `csr` `(要 preview)` ・ `sd-jwt` `(要 preview)` ・ `cose` / 別名 `cwt` `(要 preview)` ・ `did` / 別名 `did-doc` `(要 preview)` ・ `vc` / 別名 `verifiable-credential` `(要 preview)`)**: 純粋 Rust ASN.1 DER 解析による X.509 証明書・PKCS#10 CSR 検査（ML-DSA/ML-KEM/SLH-DSA PQC OID 認識、弱アルゴリズム・SAN 欠落監査、秘密鍵 PEM 自動赤字マスク `mask=false`）、RFC 9901 SD-JWT の SHA-256 選択的開示ダイジェスト突合・Key Binding JWT 検査、純粋 Rust CBOR デコーダによる COSE/CWT（RFC 9052 / RFC 8392・PQC アルゴリズム対応）検査、W3C DID Document の検証鍵・サービス監査（`method=`）、W3C Verifiable Credentials 1.1/2.0 の有効期間・失効・署名監査を提供します。
+- **Web トークン・セキュリティポリシー (`jwt` `(要 preview)` ・ `jwks` `(要 preview)` ・ `csp` `(要 preview)` ・ `security-txt` / 別名 `security.txt` `(要 preview)`)**: コンパクト JWT（署名検証なし、UTC 時刻変換、`alg=none`/期限切れ警告、秘密情報自動赤字マスク `redact=`）、JWKS（秘密鍵パラメータ `d`/`p`/`q`/`k` 自動マスク）、Content Security Policy（`Report-Only`、`unsafe-inline`、欠落ディレクティブ監査 `directive=`）、および RFC 9116 `security.txt`（OpenPGP クリア署名認識・必須 `Contact`/`Expires`・HTTPS 監査）を提供します。
+- **ポリシーコード（アクセス制御 DSL / クラウド IAM）**: `rego`（別名 `opa`、`(要 preview)`、OPA Rego `package`・`default`・ルール抽出・`default allow := false` 欠落と無条件 `allow := true` 監査）、`cedar` `(要 preview)`（AWS Cedar `permit`/`forbid` スコープ・`when`/`unless`・無制限 `permit` と重複 `@id` 監査）、`aws-iam`（別名 `iam-policy`、`(要 preview)`、AWS IAM / S3 / SCP ポリシーのステートメント表・最小権限ワイルドカード監査 `effect=`, `action=`）。
 - **要求仕様コンテナ (`:::requirement`)**: `:::requirement{id=REQ-01 level=MUST basis=law:APPI-24}` で規範要求を構造化し、型付きリンク（`[[req:REQ-01]]`）や仕様依存グラフ・あいまい表現診断 (`normative-ambiguity`) と連携します。
 
 ### 7.5 API・ワークフロー・イベント・信頼性・AI エージェント
 
-- **OpenAPI / AsyncAPI / JSON Schema / GraphQL / Arazzo**:
+- **OpenAPI / AsyncAPI / JSON Schema / GraphQL / Arazzo / Overlay / OpenRPC**:
   - `openapi`: 直接表/ツリー描画、または `openapi diagram` でスキーマクラス図。`operation=` / `tag=` で絞り込み、`$ref`（最大 16 ホップ）・`oneOf`/`anyOf`/`allOf` を展開します。
+  - `openapi-overlay` `(要 preview)`: OpenAPI Overlay 1.0 の JSONPath `update`/`remove` アクション一覧と静的監査を表示します。
+  - `openrpc` `(要 preview)`: OpenRPC 1.x の JSON-RPC メソッド・引数・返り値・エラー定義を一覧化し、重複名・予約 `rpc.` 接頭辞・スキーマ欠落を監査します（`method=`）。
   - `asyncapi`: カタログ形式、および `asyncapi preview` で AsyncAPI 3.0/3.1 のチャネル・操作・メッセージ詳細を表示します（`operation=`, `channel=`）。
   - `json-schema`: 直接プレビューまたは `json-schema diagram`。
   - `graphql` `(要 preview)`: SDL 型定義・実行オペレーションの一覧表（無印 `graphql` は図描画）。
@@ -363,9 +367,9 @@ workflows:
 
 ### 7.6 インフラ・サーバ・運用・クロール・設定
 
-- **IaC と Kubernetes**: `tfplan`（別名 `terraform-plan`、`(要 preview)`、変更アクション別集計・属性差分・`replace_paths`・機密値自動マスク `action=`, `noop=true`, `mask=`）、`k8s`（別名 `kubernetes`、`(要 preview)`、マルチドキュメント YAML/JSON/`List`、`Secret` マスク、`latest`/タグ未固定・`privileged`・`runAsUser=0`・制限欠落・ワイルドカード RBAC 監査 `kind=`, `namespace=`）。
-- **ネットワーク・コンテナ・Linux・Web サーバ**: `dns`（別名 `zonefile`、`(要 preview)`、RFC 1035 / `$ORIGIN` / `$TTL` / `$INCLUDE` 拒否 / SPF ルックアップ上限・DMARC/DKIM/CNAME 競合監査）、`dockerfile`（別名 `containerfile`、`(要 preview)`、ヒアドキュメント対応・秘密環境変数マスク・`latest`/root/リモート `ADD`/`HEALTHCHECK` 監査 `stage=`）、`systemd`（別名 `systemd-unit`、`(要 preview)`、`Environment=` マスクおよびセキュリティ強化診断 `section=`）、`nginx` `(要 preview)`（`autoindex`・旧 `ssl_protocols`・`alias` トラバーサル・`add_header` 上書き監査 `server=`）。
-- **Web クロール・CI/Compose・運用設定・計測**: `robots`（別名 `robots-txt`、`(要 preview)`、RFC 9309 `agent=`）、`sitemap` `(要 preview)`（`limit=1..500`, `host=`）、`github-actions` `(要 preview)`（`job=`, SHA 固定検査）、`docker-compose` `(要 preview)`（`service=`, 環境変数マスク）、`cron`（別名 `crontab`、`(要 preview)`、`from=`, `count=1..10`, `seconds=true`）、`dotenv`（別名 `env`、`(要 preview)`、`prefix=`）、`ini` `(要 preview)`、`properties` `(要 preview)`、`prometheus` `(要 preview)`、`openmetrics` `(要 preview)`、`json-patch` `(要 preview)`（RFC 6902、`op=`）、`json-merge-patch` `(要 preview)`（RFC 7396）、`rss` `(要 preview)`（`limit=`, `category=`）、`atom` `(要 preview)`。
+- **IaC と Kubernetes**: `tfplan`（別名 `terraform-plan`、`(要 preview)`、変更アクション別集計・属性差分・`replace_paths`・機密値自動マスク `action=`, `noop=true`, `mask=`）、`k8s`（別名 `kubernetes`、`(要 preview)`、マルチドキュメント YAML/JSON/`List`、`Secret` マスク、`latest`/タグ未固定・`privileged`・`runAsUser=0`・制限欠落・ワイルドカード RBAC 監査・`layout=diagram` トポロジ SVG `kind=`, `namespace=`）。
+- **ネットワーク・VPN・SSH・コンテナ・Linux・Web サーバ**: `dns`（別名 `zonefile`、`(要 preview)`、RFC 1035 / `$ORIGIN` / `$TTL` / `$INCLUDE` 拒否 / SPF ルックアップ上限・DMARC/DKIM/CNAME 競合監査）、`wireguard`（別名 `wg`、`(要 preview)`、`PrivateKey`/`PresharedKey` 自動マスク・`layout=diagram` トポロジ SVG）、`ssh-config` `(要 preview)`（`ForwardAgent`/`StrictHostKeyChecking`/旧暗号監査 `host=`）、`dockerfile`（別名 `containerfile`、`(要 preview)`、ヒアドキュメント対応・秘密環境変数マスク・`latest`/root/リモート `ADD`/`HEALTHCHECK` 監査 `stage=`）、`systemd`（別名 `systemd-unit`、`(要 preview)`、`Environment=` マスクおよびセキュリティ強化診断 `section=`）、`nginx` `(要 preview)`（`autoindex`・旧 `ssl_protocols`・`alias` トラバーサル・`add_header` 上書き監査 `server=`）。
+- **Web クロール・CI/Compose・運用設定・計測**: `robots`（別名 `robots-txt`、`(要 preview)`、RFC 9309 `agent=`）、`sitemap` `(要 preview)`（`limit=1..500`, `host=`）、`github-actions` `(要 preview)`（`job=`, SHA 固定検査・`layout=diagram` ジョブ DAG）、`gitlab-ci` `(要 preview)`（`stage=`, `job=`, 秘密変数マスク・`layout=diagram` パイプライン DAG）、`docker-compose` `(要 preview)`（`service=`, 環境変数マスク・`layout=diagram` サービス依存図）、`cron`（別名 `crontab`、`(要 preview)`、`from=`, `count=1..10`, `seconds=true`）、`dotenv`（別名 `env`、`(要 preview)`、`prefix=`）、`ini` `(要 preview)`、`properties` `(要 preview)`、`prometheus` `(要 preview)`、`openmetrics` `(要 preview)`、`prom-rules`（別名 `prometheus-rules`、`(要 preview)`、`group=`, `severity=`）、`otel-collector` `(要 preview)`（`pipeline=`, `memory_limiter`/TLS 監査・`layout=diagram` パイプライン SVG）、`json-patch` `(要 preview)`（RFC 6902、`op=`）、`json-merge-patch` `(要 preview)`（RFC 7396）、`rss` `(要 preview)`（`limit=`, `category=`）、`atom` `(要 preview)`。
 
 ### 7.7 単一ソース設計書・ビジュアルシート・カタログ・構造化データ
 
