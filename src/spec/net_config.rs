@@ -16,33 +16,14 @@ use crate::{
 
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, bool_attr,
-    findings_section, findings_summary_count, findings_to_extract, nonempty_attr, push_finding,
-    push_section,
+    diagram_util::{DiagramLayout, SvgPalette, start_svg},
+    findings_section, findings_summary_count, findings_to_extract, nonempty_attr, or_dash,
+    push_finding, push_section,
 };
 
 // ============================================================================
 // 1. WireGuard (`wireguard preview` / `wg preview`)
 // ============================================================================
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WgLayout {
-    Table,
-    Tree,
-    Diagram,
-    Source,
-}
-
-impl WgLayout {
-    fn parse(attrs: &str) -> Result<Self, String> {
-        match attribute(attrs, "layout").as_deref() {
-            None | Some("table") => Ok(Self::Table),
-            Some("tree") => Ok(Self::Tree),
-            Some("diagram" | "svg") => Ok(Self::Diagram),
-            Some("source") => Ok(Self::Source),
-            Some(_) => Err("expected layout=table, tree, diagram, svg, or source".into()),
-        }
-    }
-}
 
 struct WgPeer {
     label: String,
@@ -63,7 +44,7 @@ struct ParsedWireGuard {
 }
 
 pub(super) fn render_wireguard(source: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
-    let layout = WgLayout::parse(attrs)?;
+    let layout = DiagramLayout::parse(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let mask = bool_attr(attrs, "mask", true)?;
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "WireGuard configuration".into());
@@ -87,8 +68,8 @@ pub(super) fn render_wireguard(source: &str, attrs: &str, theme: Option<&Theme>)
     };
 
     match layout {
-        WgLayout::Source => Ok(render_source_only(&config)),
-        WgLayout::Diagram => {
+        DiagramLayout::Source => Ok(render_source_only(&config)),
+        DiagramLayout::Diagram => {
             let svg = render_wg_svg(&parsed, theme)?;
             let mut html = render_image(source, "wireguard", attrs, DiagramImage::Svg(svg))?;
             if include_source {
@@ -96,7 +77,7 @@ pub(super) fn render_wireguard(source: &str, attrs: &str, theme: Option<&Theme>)
             }
             Ok(html)
         }
-        WgLayout::Table | WgLayout::Tree => {
+        DiagramLayout::Table | DiagramLayout::Tree => {
             let mut sections = Vec::new();
             push_section(
                 &mut sections,
@@ -111,16 +92,8 @@ pub(super) fn render_wireguard(source: &str, attrs: &str, theme: Option<&Theme>)
                     name: p.label.clone(),
                     cells: vec![
                         Cell::Text(truncate_chars(&p.public_key, 24)),
-                        Cell::Text(if p.allowed_ips.is_empty() {
-                            "—".into()
-                        } else {
-                            p.allowed_ips.clone()
-                        }),
-                        Cell::Text(if p.endpoint.is_empty() {
-                            "—".into()
-                        } else {
-                            p.endpoint.clone()
-                        }),
+                        Cell::Text(or_dash(&p.allowed_ips)),
+                        Cell::Text(or_dash(&p.endpoint)),
                         Cell::Text(
                             if p.has_psk {
                                 "Configured (masked)"
@@ -172,12 +145,12 @@ pub(super) fn render_wireguard(source: &str, attrs: &str, theme: Option<&Theme>)
             if !finding_summary.is_empty() {
                 overview.push(("Audits", finding_summary.as_str()));
             }
-            let disc = if layout == WgLayout::Tree {
-                Layout::Tree
-            } else {
-                Layout::Table
-            };
-            Ok(render_disclosure_view(disc, &config, &overview, &sections))
+            Ok(render_disclosure_view(
+                layout.to_disclosure_layout(),
+                &config,
+                &overview,
+                &sections,
+            ))
         }
     }
 }
@@ -187,7 +160,7 @@ pub(super) fn render_wireguard_svg(
     attrs: &str,
     theme: Option<&Theme>,
 ) -> Result<Option<String>, String> {
-    if WgLayout::parse(attrs)? != WgLayout::Diagram {
+    if DiagramLayout::parse(attrs)? != DiagramLayout::Diagram {
         return Ok(None);
     }
     let parsed = parse_wireguard(source, true)?;
@@ -312,7 +285,9 @@ fn parse_wireguard(source: &str, mask: bool) -> Result<ParsedWireGuard, String> 
                 });
             }
             Some("Peer") => {
-                let peer = peers.last_mut().expect("peer initialized");
+                let Some(peer) = peers.last_mut() else {
+                    return Err("internal error: WireGuard [Peer] section not initialized".into());
+                };
                 if k.eq_ignore_ascii_case("PublicKey") {
                     peer.public_key = v.to_owned();
                     if !seen_pubkeys.insert(v.to_owned()) {
@@ -425,16 +400,7 @@ fn render_wg_svg(parsed: &ParsedWireGuard, theme: Option<&Theme>) -> Result<Stri
     if parsed.peers.len() > 24 {
         return Err("WireGuard diagram supports at most 24 peers".into());
     }
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     let pad = 24usize;
     let hub_w = 200usize;
@@ -453,10 +419,7 @@ fn render_wg_svg(parsed: &ParsedWireGuard, theme: Option<&Theme>) -> Result<Stri
     let peer_x = pad + hub_w + gap_x;
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-sans-serif,system-ui,sans-serif\">"
-    );
+    start_svg(&mut svg, width, height, false, None);
 
     // Hub box
     let hub_sub = if parsed.address.is_empty() {
@@ -466,19 +429,22 @@ fn render_wg_svg(parsed: &ParsedWireGuard, theme: Option<&Theme>) -> Result<Stri
     };
     let _ = writeln!(
         svg,
-        "<g><rect x=\"{hub_x}\" y=\"{hub_y}\" width=\"{hub_w}\" height=\"{hub_h}\" rx=\"10\" fill=\"{surface}\" stroke=\"{accent}\" stroke-width=\"2\"/>"
+        "<g><rect x=\"{hub_x}\" y=\"{hub_y}\" width=\"{hub_w}\" height=\"{hub_h}\" rx=\"10\" fill=\"{}\" stroke=\"{}\" stroke-width=\"2\"/>",
+        p.surface, p.accent
     );
     let _ = writeln!(
         svg,
-        "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{text_color}\">Local Interface</text>",
+        "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">Local Interface</text>",
         hub_x + 14,
-        hub_y + 26
+        hub_y + 26,
+        p.text
     );
     let _ = writeln!(
         svg,
-        "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{muted}\">{}</text></g>",
+        "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{}\">{}</text></g>",
         hub_x + 14,
         hub_y + 46,
+        p.muted,
         escape(&hub_sub)
     );
 
@@ -497,7 +463,8 @@ fn render_wg_svg(parsed: &ParsedWireGuard, theme: Option<&Theme>) -> Result<Stri
         };
         let _ = writeln!(
             svg,
-            "<path d=\"M {x1} {y1} C {mid} {y1}, {mid} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.6\"{dash}/>"
+            "<path d=\"M {x1} {y1} C {mid} {y1}, {mid} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.6\"{dash}/>",
+            p.accent
         );
         let title_lbl = truncate_chars(&peer.label, 24);
         let sub = if !peer.allowed_ips.is_empty() {
@@ -507,20 +474,23 @@ fn render_wg_svg(parsed: &ParsedWireGuard, theme: Option<&Theme>) -> Result<Stri
         };
         let _ = writeln!(
             svg,
-            "<g><rect x=\"{peer_x}\" y=\"{py}\" width=\"{peer_w}\" height=\"{peer_h}\" rx=\"8\" fill=\"{surface}\" stroke=\"{border}\" stroke-width=\"1.5\"/>"
+            "<g><rect x=\"{peer_x}\" y=\"{py}\" width=\"{peer_w}\" height=\"{peer_h}\" rx=\"8\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.5\"/>",
+            p.surface, p.border
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{text_color}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">{}</text>",
             peer_x + 12,
             py + 22,
+            p.text,
             escape(&title_lbl)
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{muted}\">{}</text></g>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{}\">{}</text></g>",
             peer_x + 12,
             py + 40,
+            p.muted,
             escape(&sub)
         );
     }
@@ -692,7 +662,9 @@ fn parse_ssh_config(source: &str) -> Result<ParsedSshConfig, String> {
                 extra: Vec::new(),
             });
         }
-        let cur = hosts.last_mut().expect("host block");
+        let Some(cur) = hosts.last_mut() else {
+            return Err("internal error: SSH host block not initialized".into());
+        };
         let vl = val.to_ascii_lowercase();
         match lower.as_str() {
             "hostname" => cur.hostname = val.to_owned(),
@@ -769,12 +741,4 @@ fn split_ssh_kv(line: &str) -> Option<(&str, &str)> {
     let key = line[..idx].trim();
     let val = line[idx + 1..].trim_start_matches([' ', '\t', '=']).trim();
     (!key.is_empty() && !val.is_empty()).then_some((key, val))
-}
-
-fn or_dash(s: &str) -> String {
-    if s.is_empty() {
-        "—".into()
-    } else {
-        s.to_owned()
-    }
 }

@@ -33,6 +33,7 @@ mod csvw;
 mod cyclonedx;
 pub(crate) mod decision;
 mod devops;
+mod diagram_util;
 mod dns;
 mod dockerfile;
 mod feed;
@@ -963,6 +964,44 @@ pub(super) fn str_at<'a>(mut val: &'a Value, path: &[&str]) -> &'a str {
         val = next;
     }
     val.as_str().map(str::trim).unwrap_or("")
+}
+
+pub(super) fn map_str(map: &serde_json::Map<String, Value>, key: &str) -> String {
+    map.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned()
+}
+
+pub(super) fn value_str_list(val: Option<&Value>) -> Vec<String> {
+    match val {
+        Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_owned()],
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn or_dash(s: &str) -> String {
+    if s.is_empty() {
+        "—".into()
+    } else {
+        s.to_owned()
+    }
+}
+
+pub(super) fn join_or_dash(items: &[String]) -> String {
+    if items.is_empty() {
+        "—".into()
+    } else {
+        items.join(", ")
+    }
 }
 
 pub(super) fn array_at<'a>(mut val: &'a Value, path: &[&str]) -> &'a [Value] {

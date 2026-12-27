@@ -16,7 +16,7 @@ pub(super) fn render_github_actions(
     theme: Option<&crate::Theme>,
 ) -> Rendered {
     if let Some(svg) = super::infra_diagrams::render_github_actions_svg(source, attrs, theme)? {
-        return super::infra_diagrams::wrap_diagram_html(
+        return super::diagram_util::wrap_diagram_html(
             source,
             "github-actions",
             "yaml",
@@ -182,7 +182,7 @@ pub(super) fn render_docker_compose(
     theme: Option<&crate::Theme>,
 ) -> Rendered {
     if let Some(svg) = super::infra_diagrams::render_docker_compose_svg(source, attrs, theme)? {
-        return super::infra_diagrams::wrap_diagram_html(
+        return super::diagram_util::wrap_diagram_html(
             source,
             "docker-compose",
             "yaml",
@@ -202,7 +202,7 @@ pub(super) fn render_docker_compose(
         .ok_or("expected a Docker Compose YAML/JSON mapping")?;
     let services_val = obj
         .get("services")
-        .filter(|v| v.is_object() && !v.as_object().expect("obj").is_empty())
+        .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         .ok_or("Docker Compose specification requires a non-empty 'services' mapping")?;
 
     let title = custom_title.unwrap_or_else(|| {

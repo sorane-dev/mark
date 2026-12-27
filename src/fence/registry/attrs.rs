@@ -144,3 +144,11 @@ pub(super) const ATTRS_TRACE: &[(&str, &str)] = &[
     ("layout=source", "Show original source only"),
     ("source=full", "Include collapsible original source"),
 ];
+
+pub(super) const ATTRS_SPEC_PREVIEW: &[(&str, &str)] = &[
+    ("layout=table", "Render table view (default)"),
+    ("layout=tree", "Render collapsible tree view"),
+    ("layout=source", "Show original source only"),
+    ("source=full", "Include collapsible original source"),
+    ("title=\"\"", "Custom title"),
+];

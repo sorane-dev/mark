@@ -11,8 +11,8 @@ use crate::{
 
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
-    findings_summary_count, findings_to_extract, nonempty_attr, push_finding, push_section,
-    value_with_lang,
+    findings_summary_count, findings_to_extract, map_str as str_at, nonempty_attr, push_finding,
+    push_section, value_with_lang,
 };
 
 struct ParsedVpat {
@@ -305,12 +305,4 @@ fn parse_vpat(
         entries,
         findings,
     })
-}
-
-fn str_at(map: &serde_json::Map<String, Value>, key: &str) -> String {
-    map.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-        .to_owned()
 }

@@ -11,7 +11,8 @@ use crate::{
 
 use super::{
     AuditFinding, Rendered, Severity, SpecLayout, findings_section, findings_summary_count,
-    findings_to_extract, nonempty_attr, push_finding, push_section, repr, value_with_lang,
+    findings_to_extract, map_str as get_str, nonempty_attr, push_finding, push_section, repr,
+    value_with_lang,
 };
 
 const SIGMA_CONDITION_KEYWORDS: &[&str] = &[
@@ -362,12 +363,4 @@ fn contains_unbounded_wildcard(v: &Value) -> bool {
         Value::Object(map) => map.values().any(contains_unbounded_wildcard),
         _ => false,
     }
-}
-
-fn get_str(map: &serde_json::Map<String, Value>, key: &str) -> String {
-    map.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-        .to_owned()
 }

@@ -14,7 +14,7 @@ use super::{
 
 pub(super) fn render(source: &str, attrs: &str, theme: Option<&crate::Theme>) -> Rendered {
     if let Some(svg) = super::infra_diagrams::render_k8s_svg(source, attrs, theme)? {
-        return super::infra_diagrams::wrap_diagram_html(
+        return super::diagram_util::wrap_diagram_html(
             source,
             "k8s",
             "yaml",

@@ -11,19 +11,19 @@ use crate::{
     Theme,
     analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction},
     disclosure::{
-        Cell, Entry, Layout, RenderConfig, append_source_disclosure, parse_include_source,
-        render_disclosure_view, render_source_only, source_label_for_lang,
+        Cell, Entry, RenderConfig, parse_include_source, render_disclosure_view,
+        render_source_only, source_label_for_lang,
     },
-    fence::{DiagramImage, render_image},
     inline::escape,
     util::truncate_chars,
 };
 
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, attribute, bool_attr,
-    config::mask_secret_if_sensitive, findings_section, findings_summary_count,
-    findings_to_extract, is_unpinned_image, nonempty_attr, push_finding, push_section, repr,
-    value_with_lang,
+    config::mask_secret_if_sensitive,
+    diagram_util::{DiagramLayout, SvgPalette, start_svg, wrap_diagram_html},
+    findings_section, findings_summary_count, findings_to_extract, is_unpinned_image, join_or_dash,
+    nonempty_attr, or_dash, push_finding, push_section, repr, value_with_lang,
 };
 
 const RESERVED_TOP_KEYS: &[&str] = &[
@@ -42,26 +42,6 @@ const RESERVED_TOP_KEYS: &[&str] = &[
 
 const MAX_DIAGRAM_JOBS: usize = 48;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CiLayout {
-    Table,
-    Tree,
-    Diagram,
-    Source,
-}
-
-impl CiLayout {
-    fn parse(attrs: &str) -> Result<Self, String> {
-        match attribute(attrs, "layout").as_deref() {
-            None | Some("table") => Ok(Self::Table),
-            Some("tree") => Ok(Self::Tree),
-            Some("diagram" | "svg") => Ok(Self::Diagram),
-            Some("source") => Ok(Self::Source),
-            Some(_) => Err("expected layout=table, tree, diagram, svg, or source".into()),
-        }
-    }
-}
-
 struct CiJob {
     name: String,
     stage: String,
@@ -79,7 +59,7 @@ struct ParsedGitLabCi {
 }
 
 pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
-    let layout = CiLayout::parse(attrs)?;
+    let layout = DiagramLayout::parse(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let mask = bool_attr(attrs, "mask", true)?;
     let stage_filter = attribute(attrs, "stage");
@@ -113,16 +93,19 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
     };
 
     match layout {
-        CiLayout::Source => Ok(render_source_only(&config)),
-        CiLayout::Diagram => {
+        DiagramLayout::Source => Ok(render_source_only(&config)),
+        DiagramLayout::Diagram => {
             let svg = render_diagram_svg(&parsed.stages, &filtered, theme)?;
-            let mut html = render_image(source, "gitlab-ci", attrs, DiagramImage::Svg(svg))?;
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            wrap_diagram_html(
+                source,
+                "gitlab-ci",
+                source_lang,
+                "GitLab CI pipeline",
+                attrs,
+                svg,
+            )
         }
-        CiLayout::Table | CiLayout::Tree => {
+        DiagramLayout::Table | DiagramLayout::Tree => {
             let mut sections = Vec::new();
             let job_entries: Vec<Entry> = filtered
                 .iter()
@@ -130,16 +113,8 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
                     name: j.name.clone(),
                     cells: vec![
                         Cell::Text(j.stage.clone()),
-                        Cell::Text(if j.image.is_empty() {
-                            "—".into()
-                        } else {
-                            j.image.clone()
-                        }),
-                        Cell::Text(if j.needs.is_empty() {
-                            "—".into()
-                        } else {
-                            j.needs.join(", ")
-                        }),
+                        Cell::Text(or_dash(&j.image)),
+                        Cell::Text(join_or_dash(&j.needs)),
                         Cell::Text(j.rules_summary.clone()),
                         Cell::Text(format!("{} cmd(s)", j.script_count)),
                     ],
@@ -190,12 +165,12 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
             if !finding_summary.is_empty() {
                 overview.push(("Audits", finding_summary.as_str()));
             }
-            let disc = if layout == CiLayout::Tree {
-                Layout::Tree
-            } else {
-                Layout::Table
-            };
-            Ok(render_disclosure_view(disc, &config, &overview, &sections))
+            Ok(render_disclosure_view(
+                layout.to_disclosure_layout(),
+                &config,
+                &overview,
+                &sections,
+            ))
         }
     }
 }
@@ -205,7 +180,7 @@ pub(super) fn render_svg(
     attrs: &str,
     theme: Option<&Theme>,
 ) -> Result<Option<String>, String> {
-    if CiLayout::parse(attrs)? != CiLayout::Diagram {
+    if DiagramLayout::parse(attrs)? != DiagramLayout::Diagram {
         return Ok(None);
     }
     let (data, _) = value_with_lang(source)?;
@@ -439,16 +414,7 @@ fn render_diagram_svg(
         ));
     }
 
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     // Group jobs by stage preserving stage order
     let mut stage_cols: Vec<(&str, Vec<&CiJob>)> = Vec::new();
@@ -483,23 +449,17 @@ fn render_diagram_svg(
     }
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-sans-serif,system-ui,sans-serif\">"
-    );
-    let _ = writeln!(
-        svg,
-        "<defs><marker id=\"gl-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"{accent}\"/></marker></defs>"
-    );
+    start_svg(&mut svg, width, height, false, Some(("gl-arrow", p.accent)));
 
     // Stage headers
     for (c_idx, (stage_name, _)) in stage_cols.iter().enumerate() {
         let x = pad + c_idx * (col_w + col_gap);
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"700\" fill=\"{muted}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 4,
             pad + 16,
+            p.muted,
             escape(&stage_name.to_ascii_uppercase())
         );
     }
@@ -520,7 +480,8 @@ fn render_diagram_svg(
             let mid = (x1 + x2) / 2;
             let _ = writeln!(
                 svg,
-                "<path d=\"M {x1} {y1} C {mid} {y1}, {mid} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.6\" marker-end=\"url(#gl-arrow)\"/>"
+                "<path d=\"M {x1} {y1} C {mid} {y1}, {mid} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.6\" marker-end=\"url(#gl-arrow)\"/>",
+                p.accent
             );
         }
     }
@@ -538,20 +499,23 @@ fn render_diagram_svg(
             };
             let _ = writeln!(
                 svg,
-                "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{surface}\" stroke=\"{border}\" stroke-width=\"1.5\"/>"
+                "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.5\"/>",
+                p.surface, p.border
             );
             let _ = writeln!(
                 svg,
-                "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{text_color}\">{}</text>",
+                "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">{}</text>",
                 x + 12,
                 y + 22,
+                p.text,
                 escape(&title_lbl)
             );
             let _ = writeln!(
                 svg,
-                "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{muted}\">{}</text></g>",
+                "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{}\">{}</text></g>",
                 x + 12,
                 y + 40,
+                p.muted,
                 escape(&sub)
             );
         }

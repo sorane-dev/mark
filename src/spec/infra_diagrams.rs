@@ -7,51 +7,14 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{
-    Theme,
-    disclosure::{
-        RenderConfig, append_source_disclosure, parse_include_source, source_label_for_lang,
-    },
-    fence::{DiagramImage, render_image},
-    inline::escape,
-    util::truncate_chars,
+use crate::{Theme, inline::escape, util::truncate_chars};
+
+use super::{
+    diagram_util::{SvgPalette, draw_box_edge, is_diagram_layout, start_svg},
+    entries, items, text, value_with_lang,
 };
 
-use super::{Rendered, attribute, entries, items, nonempty_attr, text, value_with_lang};
-
 const MAX_DIAGRAM_NODES: usize = 48;
-
-pub(super) fn is_diagram_layout(attrs: &str) -> bool {
-    matches!(
-        attribute(attrs, "layout").as_deref(),
-        Some("diagram" | "svg")
-    )
-}
-
-pub(super) fn wrap_diagram_html(
-    source: &str,
-    lang: &str,
-    source_lang: &str,
-    default_title: &str,
-    attrs: &str,
-    svg: String,
-) -> Rendered {
-    let include_source = parse_include_source(attrs)?;
-    let title = nonempty_attr(attrs, "title").unwrap_or_else(|| default_title.into());
-    let mut html = render_image(source, lang, attrs, DiagramImage::Svg(svg))?;
-    if include_source {
-        let config = RenderConfig {
-            prefix: "spec",
-            title: &title,
-            source,
-            source_lang,
-            source_label: source_label_for_lang(lang),
-            include_source: true,
-        };
-        append_source_disclosure(&mut html, &config);
-    }
-    Ok(html)
-}
 
 // ============================================================================
 // 1. GitHub Actions Job DAG (`github-actions preview layout=diagram`)
@@ -68,7 +31,7 @@ pub(super) fn render_github_actions_svg(
     let (root, _) = value_with_lang(source)?;
     let jobs_val = root
         .get("jobs")
-        .filter(|v| v.is_object() && !v.as_object().expect("obj").is_empty())
+        .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         .ok_or("GitHub Actions workflow requires a non-empty 'jobs' mapping")?;
 
     let mut nodes: Vec<(String, String, Vec<String>)> = Vec::new();
@@ -125,7 +88,7 @@ pub(super) fn render_docker_compose_svg(
     let (root, _) = value_with_lang(source)?;
     let services_val = root
         .get("services")
-        .filter(|v| v.is_object() && !v.as_object().expect("obj").is_empty())
+        .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
         .ok_or("Docker Compose specification requires a non-empty 'services' mapping")?;
 
     let mut nodes: Vec<(String, String, Vec<String>)> = Vec::new();
@@ -321,16 +284,7 @@ pub(super) fn render_k8s_svg(
         "Workloads",
         "Config & Storage",
     ];
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     let pad = 20usize;
     let col_w = 195usize;
@@ -359,13 +313,12 @@ pub(super) fn render_k8s_svg(
     }
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-sans-serif,system-ui,sans-serif\">"
-    );
-    let _ = writeln!(
-        svg,
-        "<defs><marker id=\"k8s-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"{accent}\"/></marker></defs>"
+    start_svg(
+        &mut svg,
+        width,
+        height,
+        false,
+        Some(("k8s-arrow", p.accent)),
     );
 
     for (col_idx, (layer_id, _)) in active_layers.iter().enumerate() {
@@ -373,9 +326,10 @@ pub(super) fn render_k8s_svg(
         let label = layer_titles.get(*layer_id).copied().unwrap_or("Resources");
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"700\" fill=\"{muted}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 4,
             pad + 14,
+            p.muted,
             escape(label)
         );
     }
@@ -394,7 +348,18 @@ pub(super) fn render_k8s_svg(
                     && drawn_edges.insert((src.key.as_str(), dst.key.as_str()))
                     && let Some(&(tx, ty)) = pos.get(dst.key.as_str())
                 {
-                    draw_edge(&mut svg, sx, sy, tx, ty, col_w, box_h, accent, "k8s-arrow");
+                    draw_box_edge(
+                        &mut svg,
+                        sx,
+                        sy,
+                        tx,
+                        ty,
+                        col_w,
+                        box_h,
+                        p.accent,
+                        "k8s-arrow",
+                        None,
+                    );
                 }
             }
         }
@@ -409,7 +374,18 @@ pub(super) fn render_k8s_svg(
                     && drawn_edges.insert((src.key.as_str(), dst.key.as_str()))
                     && let Some(&(tx, ty)) = pos.get(dst.key.as_str())
                 {
-                    draw_edge(&mut svg, sx, sy, tx, ty, col_w, box_h, accent, "k8s-arrow");
+                    draw_box_edge(
+                        &mut svg,
+                        sx,
+                        sy,
+                        tx,
+                        ty,
+                        col_w,
+                        box_h,
+                        p.accent,
+                        "k8s-arrow",
+                        None,
+                    );
                 }
             }
         }
@@ -422,20 +398,23 @@ pub(super) fn render_k8s_svg(
         };
         let _ = writeln!(
             svg,
-            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{surface}\" stroke=\"{border}\" stroke-width=\"1.5\"/>"
+            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.5\"/>",
+            p.surface, p.border
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"10\" font-weight=\"700\" fill=\"{accent}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"10\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 12,
             y + 18,
+            p.accent,
             escape(&node.kind)
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"600\" fill=\"{text_color}\">{}</text></g>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"600\" fill=\"{}\">{}</text></g>",
             x + 12,
             y + 38,
+            p.text,
             escape(&truncate_chars(&node.name, 22))
         );
     }
@@ -553,16 +532,7 @@ fn render_layered_dag_svg(
     nodes: &[(String, String, Vec<String>)],
     theme: Option<&Theme>,
 ) -> String {
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     // Compute topological depth (bounded to avoid cycles)
     let mut depth_map: HashMap<&str, usize> = HashMap::new();
@@ -615,13 +585,12 @@ fn render_layered_dag_svg(
     }
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-sans-serif,system-ui,sans-serif\">"
-    );
-    let _ = writeln!(
-        svg,
-        "<defs><marker id=\"dag-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"{accent}\"/></marker></defs>"
+    start_svg(
+        &mut svg,
+        width,
+        height,
+        false,
+        Some(("dag-arrow", p.accent)),
     );
 
     // Draw edges dep -> node
@@ -631,7 +600,18 @@ fn render_layered_dag_svg(
         };
         for dep in deps {
             if let Some(&(sx, sy)) = pos.get(dep.as_str()) {
-                draw_edge(&mut svg, sx, sy, tx, ty, col_w, box_h, accent, "dag-arrow");
+                draw_box_edge(
+                    &mut svg,
+                    sx,
+                    sy,
+                    tx,
+                    ty,
+                    col_w,
+                    box_h,
+                    p.accent,
+                    "dag-arrow",
+                    None,
+                );
             }
         }
     }
@@ -643,77 +623,42 @@ fn render_layered_dag_svg(
         };
         let _ = writeln!(
             svg,
-            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{surface}\" stroke=\"{border}\" stroke-width=\"1.5\"/>"
+            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.5\"/>",
+            p.surface, p.border
         );
         let _ = writeln!(
             svg,
-            "<rect x=\"{}\" y=\"{}\" width=\"36\" height=\"16\" rx=\"4\" fill=\"{accent}\" fill-opacity=\"0.14\"/>",
+            "<rect x=\"{}\" y=\"{}\" width=\"36\" height=\"16\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.14\"/>",
             x + 10,
-            y + 9
+            y + 9,
+            p.accent
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"9.5\" font-weight=\"700\" fill=\"{accent}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"9.5\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 15,
             y + 20,
+            p.accent,
             escape(badge)
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{text_color}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 54,
             y + 21,
+            p.text,
             escape(&truncate_chars(id, 18))
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{muted}\">{}</text></g>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"{}\">{}</text></g>",
             x + 10,
             y + 42,
+            p.muted,
             escape(&truncate_chars(subtitle, 28))
         );
     }
 
     svg.push_str("</svg>");
     svg
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_edge(
-    svg: &mut String,
-    sx: usize,
-    sy: usize,
-    tx: usize,
-    ty: usize,
-    box_w: usize,
-    box_h: usize,
-    accent: &str,
-    marker_id: &str,
-) {
-    let (x1, y1, x2, y2, cx1, cy1, cx2, cy2) = if sx < tx {
-        let x1 = sx + box_w;
-        let y1 = sy + box_h / 2;
-        let x2 = tx;
-        let y2 = ty + box_h / 2;
-        let mid = (x1 + x2) / 2;
-        (x1, y1, x2, y2, mid, y1, mid, y2)
-    } else if sx > tx {
-        let x1 = sx;
-        let y1 = sy + box_h / 2;
-        let x2 = tx + box_w;
-        let y2 = ty + box_h / 2;
-        let mid = (x1 + x2) / 2;
-        (x1, y1, x2, y2, mid, y1, mid, y2)
-    } else {
-        let x1 = sx + box_w;
-        let y1 = sy + box_h / 2;
-        let x2 = tx + box_w;
-        let y2 = ty + box_h / 2;
-        let ctrl = x1 + 24;
-        (x1, y1, x2, y2, ctrl, y1, ctrl, y2)
-    };
-    let _ = writeln!(
-        svg,
-        "<path d=\"M {x1} {y1} C {cx1} {cy1}, {cx2} {cy2}, {x2} {y2}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.5\" marker-end=\"url(#{marker_id})\"/>"
-    );
 }

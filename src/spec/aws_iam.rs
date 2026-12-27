@@ -12,7 +12,7 @@ use crate::{
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
     findings_summary_count, findings_to_extract, nonempty_attr, push_finding, push_section, repr,
-    value_with_lang,
+    value_str_list as collect_str_list, value_with_lang,
 };
 
 struct ParsedIamPolicy {
@@ -358,18 +358,6 @@ fn parse_iam_policy(
         statement_entries,
         findings,
     })
-}
-
-fn collect_str_list(val: Option<&Value>) -> Vec<String> {
-    match val {
-        Some(Value::String(s)) => vec![s.trim().to_owned()],
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|s| s.trim().to_owned())
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn is_wildcard_principal(val: &Value) -> bool {
