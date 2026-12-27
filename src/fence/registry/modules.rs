@@ -216,6 +216,27 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         ),
     ),
     fence_entry!(
+        canonical: "ebnf",
+        aliases: &[],
+        dispatch: FenceDispatch::PreviewOnly(FenceTarget::Module(FenceModule::Grammars)),
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: Some("EBNF grammar railroad diagram"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "Pure-Rust ISO/IEC 14977 and W3C EBNF grammar railroad SVG diagram.",
+            &[
+                ("rule=", "Select rule name(s) to render"),
+                ("layout=diagram", "Render railroad SVG (default)"),
+                ("layout=source", "Show EBNF source only"),
+                ("source=full", "Include EBNF source disclosure (default)"),
+                ("source=none", "Omit EBNF source disclosure"),
+                ("alt=\"\"", "Accessible alt text"),
+                ("caption=\"\"", "Figure caption"),
+            ]
+        ),
+    ),
+    fence_entry!(
         canonical: "regex",
         aliases: &[],
         dispatch: FenceDispatch::PreviewOnly(FenceTarget::Module(FenceModule::Grammars)),

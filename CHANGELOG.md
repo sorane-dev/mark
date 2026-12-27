@@ -2,6 +2,22 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- **Added (Wave 1 — SDO grammars, PKI/PQC, Digital Identity, SecOps & Cloud IAM fences):**
+  - `ebnf preview`: Pure-Rust ISO/IEC 14977 and W3C EBNF parser and railroad SVG renderer (`rule=`, `layout=diagram|source`, `source=full|none`).
+  - `cddl preview`: Pure-Rust RFC 8610 CDDL schema preview with undefined/unused/duplicate/wildcard audits, themed rule-dependency SVG (`layout=diagram`), and `extract_specs` integration.
+  - `x509 preview` / `pem preview` / `csr preview`: Pure-Rust ASN.1 DER X.509 certificate, PKCS#10 CSR, and PEM block inspection with FIPS 203/204/205 PQC OID recognition, weak-algorithm/SAN audits, and automatic private-key PEM redaction (`mask=false` to reveal).
+  - `sd-jwt preview`, `did preview` / `did-doc preview`, `vc preview` / `verifiable-credential preview`: RFC 9901 SD-JWT SHA-256 disclosure matching and KB-JWT `sd_hash` checks, W3C DID Core 1.0 Document key/service audits (`method=`), and W3C Verifiable Credential 1.1/2.0 validity/proof audits.
+  - `security-txt preview` / `security.txt preview`, `osv preview`, `sigma preview`, `aws-iam preview` / `iam-policy preview`: RFC 9116 `security.txt` (with OpenPGP clearsign detection), OSV Schema advisories with `calculate_cvss` scoring (`ecosystem=`, `package=`), Sigma detection rules with MITRE ATT&CK extraction and condition audits, and AWS IAM / S3 / SCP least-privilege wildcard audits (`effect=`, `action=`).
+- **Added (Wave 2 — CI/CD, VPN/SSH, Observability, API extensions, CBOR/COSE & Accessibility fences):**
+  - `gitlab-ci preview`, `wireguard preview` / `wg preview`, `ssh-config preview`: GitLab CI pipeline preview with secret masking and `layout=diagram` SVG DAG, WireGuard config preview with automatic `PrivateKey`/`PresharedKey` redaction and `layout=diagram` SVG topology, and OpenSSH client config hardening audits (`host=`).
+  - `otel-collector preview`, `prom-rules preview` / `prometheus-rules preview`: OpenTelemetry Collector pipeline audits and `layout=diagram` SVG (`pipeline=`), plus Prometheus alerting/recording rule audits (`group=`, `severity=`).
+  - `openapi-overlay preview`, `openrpc preview`, `cose preview` / `cwt preview`, `vpat` / `acr`: OpenAPI Overlay 1.0 actions, OpenRPC 1.x methods (`method=`), pure-Rust CBOR/COSE/CWT inspection with PQC algorithm awareness, and WCAG 2.1/2.2 / JIS X 8341-3 Accessibility Conformance Reports (`level=`, `status=`).
+- **Added (Wave 3 — `layout=diagram` SVG upgrades & showcase example):**
+  - Added pure-Rust themed `layout=diagram` / `layout=svg` (with dual-theme `<picture>` support) to existing `github-actions preview`, `docker-compose preview`, and `k8s preview` fences.
+  - Added runnable showcase document `examples/identity-security-and-ops.md` and integration test suites `tests/wave1_fences.rs` and `tests/wave2_fences.rs`.
+
 ## [0.15.0] - 2026-12-27
 
 - **Changed & Extracted (Phase A — `sorane-typeset` split & XML cleanup):**

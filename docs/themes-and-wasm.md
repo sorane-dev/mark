@@ -181,9 +181,9 @@ on error. `previewJson(source, format)` uses the core module.
 | `rdf` | Turtle and N-Triples tables, SKOS vocabularies, and SHACL shape tables |
 | `terminals` | ANSI and asciicast terminal snapshots |
 | `references` | BibTeX and CSL-JSON bibliographies |
-| `grammars` | ABNF and regular expression (`regex preview`) railroad diagrams and source |
+| `grammars` | ABNF, EBNF, and regular expression (`regex preview`) railroad diagrams and source |
 | `plantuml` | PlantUML |
-| `specifications` | OpenAPI, AsyncAPI, Arazzo (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSCAL, CSAF, SLSA/in-toto, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables (with FEEL verification), DMN, Rego/OPA, Cedar, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests, CSP headers, DNS zone files, Dockerfiles, systemd units, Nginx configs, robots.txt, XML sitemaps and other specification previews |
+| `specifications` | OpenAPI, OpenAPI Overlay, OpenRPC, AsyncAPI, Arazzo (including themed SVG diagrams), CDDL (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSV, Sigma, OSCAL, CSAF, SLSA/in-toto, X.509/PEM/CSR, SD-JWT, COSE/CWT, DID, Verifiable Credentials, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables (with FEEL verification), DMN, Rego/OPA, Cedar, AWS IAM policies, `form-spec`, `dcat`, `dpia`, `ocds`, `vpat`/`acr`, `bilingual`, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests (including SVG topology), GitHub Actions & GitLab CI (including SVG DAGs), Docker Compose (including SVG service graphs), OpenTelemetry Collector (including SVG pipelines), Prometheus rules, CSP headers, DNS zone files, WireGuard (including SVG topology), SSH configs, Dockerfiles, systemd units, Nginx configs, robots.txt, security.txt, XML sitemaps and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
 
 Deploy the loader and modules from the same build. The split loader is for

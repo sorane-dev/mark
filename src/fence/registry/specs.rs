@@ -323,11 +323,11 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         aliases: &["kubernetes"],
         dispatch: P_SPEC,
         limit: InputLimit::LargeSpec,
-        visual: VisualRule::ModuleDefault,
-        alt: None,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("Kubernetes topology diagram"),
         catalog: None,
         lsp: lsp_doc!(
-            "Multi-document Kubernetes YAML/JSON and `List` manifest preview with Secret masking and security checks.",
+            "Multi-document Kubernetes YAML/JSON and `List` manifest preview with Secret masking, security checks, and SVG topology (`layout=diagram`).",
             &[
                 (
                     "kind=",
@@ -337,6 +337,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
                 ("mask=false", "Reveal Secret and sensitive env values"),
                 ("layout=table", "Render table view (default)"),
                 ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG topology diagram"),
                 ("layout=source", "Show original source only"),
                 ("source=full", "Include collapsible original source"),
                 ("title=\"\"", "Custom title"),
@@ -866,15 +867,16 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         aliases: &[],
         dispatch: P_SPEC,
         limit: InputLimit::Default,
-        visual: VisualRule::ModuleDefault,
-        alt: None,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("GitHub Actions workflow DAG"),
         catalog: None,
         lsp: lsp_doc!(
-            "GitHub Actions workflow jobs, steps, and action SHA-pinning inspection.",
+            "GitHub Actions workflow jobs, steps, SHA-pinning inspection, and job DAG (`layout=diagram`).",
             &[
                 ("job=", "Filter by workflow job ID"),
                 ("layout=tree", "Render collapsible tree view (default)"),
                 ("layout=table", "Render table view"),
+                ("layout=diagram", "Render themed SVG job dependency DAG"),
                 ("source=full", "Include collapsible original source"),
             ]
         ),
@@ -884,16 +886,17 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         aliases: &[],
         dispatch: P_SPEC,
         limit: InputLimit::Default,
-        visual: VisualRule::ModuleDefault,
-        alt: None,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("Docker Compose service graph"),
         catalog: None,
         lsp: lsp_doc!(
-            "Docker Compose services, ports, volumes, and masked environment preview.",
+            "Docker Compose services, ports, volumes, masked environment preview, and service graph (`layout=diagram`).",
             &[
                 ("service=", "Filter by service name"),
                 ("mask=false", "Reveal sensitive environment variables"),
                 ("layout=tree", "Render collapsible tree view (default)"),
                 ("layout=table", "Render table view"),
+                ("layout=diagram", "Render themed SVG service dependency graph"),
                 ("source=full", "Include collapsible original source"),
             ]
         ),
@@ -1115,6 +1118,373 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
                 ("layout=table", "Render summary table view"),
                 ("layout=tree", "Render collapsible tree view"),
                 ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "cddl",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("CDDL schema dependency diagram"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "RFC 8610 CDDL schema rule table, undefined/unused rule audit, and type-dependency SVG diagram.",
+            &[
+                ("rule=", "Filter by comma-separated CDDL rule name list"),
+                ("layout=table", "Render rule summary table (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG rule-dependency diagram"),
+                ("layout=source", "Show original CDDL only"),
+                ("source=full", "Include collapsible original CDDL"),
+                ("title=\"\"", "Custom title"),
+                ("alt=\"\"", "Accessible alt text for SVG diagram"),
+                ("caption=\"\"", "Figure caption for SVG diagram"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "x509",
+        aliases: &["pem", "csr"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Pure-Rust X.509 certificate, PKCS#10 CSR, and PEM block inspection with PQC OID recognition and private key redaction.",
+            &[
+                ("mask=false", "Reveal redacted private key PEM blocks (masked by default)"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original PEM only"),
+                ("source=full", "Include collapsible PEM source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "sd-jwt",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "RFC 9901 SD-JWT compact inspection with SHA-256 selective disclosure digest matching and Key Binding JWT checks.",
+            &[
+                ("redact=", "Comma-separated claims to redact"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original SD-JWT only"),
+                ("source=full", "Include collapsible original SD-JWT"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "did",
+        aliases: &["did-doc"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "W3C DID Core 1.0 Document verification methods, relationships, services, and key-safety audit.",
+            &[
+                ("method=", "Filter verification methods by id or type substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "vc",
+        aliases: &["verifiable-credential"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "W3C Verifiable Credential 1.1 / 2.0 subject, status, proof, and validity audit preview.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "security-txt",
+        aliases: &["security.txt"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "RFC 9116 security.txt field inspection, OpenPGP clearsign detection, and compliance audit.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "osv",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Open Source Vulnerability (OSV) Schema advisory preview with CVSS scoring and affected range audit.",
+            &[
+                ("ecosystem=", "Filter affected entries by ecosystem"),
+                ("package=", "Filter affected entries by package name substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "sigma",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Sigma detection rule preview with MITRE ATT&CK extraction and condition/selection audit.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "aws-iam",
+        aliases: &["iam-policy"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "AWS IAM / S3 / SCP policy statement preview and least-privilege wildcard audit.",
+            &[
+                ("effect=", "Filter statements by Effect (Allow or Deny)"),
+                ("action=", "Filter statements by action substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "gitlab-ci",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("GitLab CI pipeline diagram"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "GitLab CI `.gitlab-ci.yml` stages, jobs, masked variables, image audits, and pipeline DAG (`layout=diagram`).",
+            &[
+                ("stage=", "Filter jobs by stage name"),
+                ("job=", "Filter jobs by name substring"),
+                ("mask=false", "Reveal masked secret variables"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG pipeline stage/needs DAG"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "wireguard",
+        aliases: &["wg"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("WireGuard tunnel topology"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "WireGuard configuration preview with automatic PrivateKey/PresharedKey masking and SVG topology (`layout=diagram`).",
+            &[
+                ("mask=false", "Reveal redacted PrivateKey / PresharedKey values"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG peer topology diagram"),
+                ("layout=source", "Show original config only"),
+                ("source=full", "Include collapsible config source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "ssh-config",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenSSH client config host summary and security hardening audit (`ForwardAgent`, `StrictHostKeyChecking`, legacy crypto).",
+            &[
+                ("host=", "Filter host blocks by pattern substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original ssh_config only"),
+                ("source=full", "Include collapsible original ssh_config"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "otel-collector",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::SpecDiagramLayout,
+        alt: Some("OpenTelemetry Collector pipeline diagram"),
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenTelemetry Collector YAML receivers/processors/exporters preview, OOM/TLS audit, and pipeline SVG (`layout=diagram`).",
+            &[
+                ("pipeline=", "Filter service pipelines by name substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=diagram", "Render themed SVG pipeline diagram"),
+                ("layout=source", "Show original YAML only"),
+                ("source=full", "Include collapsible original YAML"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "prom-rules",
+        aliases: &["prometheus-rules"],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Prometheus alerting and recording rule groups preview and metadata/stability audit.",
+            &[
+                ("group=", "Filter rule groups by name substring"),
+                ("severity=", "Filter alerts by labels.severity"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original YAML only"),
+                ("source=full", "Include collapsible original YAML"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "openapi-overlay",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenAPI Overlay 1.0 JSONPath update/remove actions preview and static audit.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "openrpc",
+        aliases: &[],
+        dispatch: P_SPEC,
+        limit: InputLimit::LargeSpec,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "OpenRPC 1.x JSON-RPC methods, parameters, results, and errors preview and audit.",
+            &[
+                ("method=", "Filter RPC methods by name substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original source only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "cose",
+        aliases: &["cwt"],
+        dispatch: P_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Pure-Rust CBOR/COSE/CWT (RFC 9052 / RFC 8392) static header, PQC algorithm, and claims inspection.",
+            &[
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original hex/base64 only"),
+                ("source=full", "Include collapsible original source"),
+                ("title=\"\"", "Custom title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "vpat",
+        aliases: &["acr"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Accessibility Conformance Report (VPAT / ACR) for WCAG 2.1/2.2 and JIS X 8341-3 with compliance stats and remarks audit.",
+            &[
+                ("level=", "Filter criteria by WCAG level (A, AA, AAA)"),
+                ("status=", "Filter criteria by conformance status substring"),
+                ("layout=table", "Render table view (default)"),
+                ("layout=tree", "Render collapsible tree view"),
+                ("layout=source", "Show original YAML/JSON only"),
                 ("source=full", "Include collapsible original source"),
                 ("title=\"\"", "Custom title"),
             ]

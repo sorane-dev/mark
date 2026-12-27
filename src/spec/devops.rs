@@ -10,7 +10,21 @@ use super::{
     nonempty_attr, push_section, repr, text, value_with_lang,
 };
 
-pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
+pub(super) fn render_github_actions(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Rendered {
+    if let Some(svg) = super::infra_diagrams::render_github_actions_svg(source, attrs, theme)? {
+        return super::infra_diagrams::wrap_diagram_html(
+            source,
+            "github-actions",
+            "yaml",
+            "GitHub Actions workflow",
+            attrs,
+            svg,
+        );
+    }
     let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let job_filter = attribute(attrs, "job");
     let custom_title = nonempty_attr(attrs, "title");
@@ -162,7 +176,21 @@ pub(super) fn render_github_actions(source: &str, attrs: &str) -> Rendered {
         .render(&overview, &sections))
 }
 
-pub(super) fn render_docker_compose(source: &str, attrs: &str) -> Rendered {
+pub(super) fn render_docker_compose(
+    source: &str,
+    attrs: &str,
+    theme: Option<&crate::Theme>,
+) -> Rendered {
+    if let Some(svg) = super::infra_diagrams::render_docker_compose_svg(source, attrs, theme)? {
+        return super::infra_diagrams::wrap_diagram_html(
+            source,
+            "docker-compose",
+            "yaml",
+            "Docker Compose services",
+            attrs,
+            svg,
+        );
+    }
     let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
     let mask = bool_attr(attrs, "mask", true)?;
     let service_filter = attribute(attrs, "service");
