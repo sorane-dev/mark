@@ -11,43 +11,23 @@ use crate::{
     Theme,
     analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction},
     disclosure::{
-        Cell, Entry, Layout, RenderConfig, append_source_disclosure, parse_include_source,
-        render_disclosure_view, render_source_only, source_label_for_lang,
+        Cell, Entry, Layout, RenderConfig, parse_include_source, render_disclosure_view,
+        render_source_only, source_label_for_lang,
     },
-    fence::{DiagramImage, render_image},
     inline::escape,
     util::truncate_chars,
 };
 
 use super::{
-    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute, findings_section,
-    findings_summary_count, findings_to_extract, nonempty_attr, push_finding, push_section, repr,
-    value_with_lang,
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, attribute,
+    diagram_util::{DiagramLayout, SvgPalette, start_svg, wrap_diagram_html},
+    findings_section, findings_summary_count, findings_to_extract, join_or_dash, nonempty_attr,
+    push_finding, push_section, repr, value_with_lang,
 };
 
 // ============================================================================
 // 1. OpenTelemetry Collector (`otel-collector preview`)
 // ============================================================================
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OtelLayout {
-    Table,
-    Tree,
-    Diagram,
-    Source,
-}
-
-impl OtelLayout {
-    fn parse(attrs: &str) -> Result<Self, String> {
-        match attribute(attrs, "layout").as_deref() {
-            None | Some("table") => Ok(Self::Table),
-            Some("tree") => Ok(Self::Tree),
-            Some("diagram" | "svg") => Ok(Self::Diagram),
-            Some("source") => Ok(Self::Source),
-            Some(_) => Err("expected layout=table, tree, diagram, svg, or source".into()),
-        }
-    }
-}
 
 struct OtelPipeline {
     name: String,
@@ -66,7 +46,7 @@ struct ParsedOtelCollector {
 }
 
 pub(super) fn render_otel_collector(source: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
-    let layout = OtelLayout::parse(attrs)?;
+    let layout = DiagramLayout::parse(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let pipeline_filter = attribute(attrs, "pipeline");
     let title = nonempty_attr(attrs, "title")
@@ -96,16 +76,19 @@ pub(super) fn render_otel_collector(source: &str, attrs: &str, theme: Option<&Th
     };
 
     match layout {
-        OtelLayout::Source => Ok(render_source_only(&config)),
-        OtelLayout::Diagram => {
+        DiagramLayout::Source => Ok(render_source_only(&config)),
+        DiagramLayout::Diagram => {
             let svg = render_otel_svg(&filtered, theme)?;
-            let mut html = render_image(source, "otel-collector", attrs, DiagramImage::Svg(svg))?;
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            wrap_diagram_html(
+                source,
+                "otel-collector",
+                source_lang,
+                "OpenTelemetry Collector configuration",
+                attrs,
+                svg,
+            )
         }
-        OtelLayout::Table | OtelLayout::Tree => {
+        DiagramLayout::Table | DiagramLayout::Tree => {
             let mut sections = Vec::new();
             let pipe_entries: Vec<Entry> = filtered
                 .iter()
@@ -158,12 +141,12 @@ pub(super) fn render_otel_collector(source: &str, attrs: &str, theme: Option<&Th
             if !finding_summary.is_empty() {
                 overview.push(("Audits", finding_summary.as_str()));
             }
-            let disc = if layout == OtelLayout::Tree {
-                Layout::Tree
-            } else {
-                Layout::Table
-            };
-            Ok(render_disclosure_view(disc, &config, &overview, &sections))
+            Ok(render_disclosure_view(
+                layout.to_disclosure_layout(),
+                &config,
+                &overview,
+                &sections,
+            ))
         }
     }
 }
@@ -173,7 +156,7 @@ pub(super) fn render_otel_collector_svg(
     attrs: &str,
     theme: Option<&Theme>,
 ) -> Result<Option<String>, String> {
-    if OtelLayout::parse(attrs)? != OtelLayout::Diagram {
+    if DiagramLayout::parse(attrs)? != DiagramLayout::Diagram {
         return Ok(None);
     }
     let (data, _) = value_with_lang(source)?;
@@ -421,16 +404,7 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
     if pipelines.is_empty() {
         return Err("no OpenTelemetry Collector pipelines to diagram".into());
     }
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     let pad = 20usize;
     let col_w = 180usize;
@@ -443,12 +417,12 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
 
     let mut total_h = pad;
     let mut lane_heights = Vec::with_capacity(pipelines.len());
-    for p in pipelines {
-        let rows = p
+    for pipe in pipelines {
+        let rows = pipe
             .receivers
             .len()
-            .max(p.processors.len())
-            .max(p.exporters.len())
+            .max(pipe.processors.len())
+            .max(pipe.exporters.len())
             .max(1);
         let h = pipe_head + rows * node_h + rows.saturating_sub(1) * node_gap + 14;
         lane_heights.push(h);
@@ -457,13 +431,12 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
     let height = total_h.saturating_sub(pipe_gap) + pad;
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-sans-serif,system-ui,sans-serif\">"
-    );
-    let _ = writeln!(
-        svg,
-        "<defs><marker id=\"otel-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"{accent}\"/></marker></defs>"
+    start_svg(
+        &mut svg,
+        width,
+        height,
+        false,
+        Some(("otel-arrow", p.accent)),
     );
 
     let mut cur_y = pad;
@@ -471,13 +444,14 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
     let x_proc = pad + col_w + col_gap;
     let x_exp = pad + (col_w + col_gap) * 2;
 
-    for (p, &lane_h) in pipelines.iter().zip(&lane_heights) {
+    for (pipe, &lane_h) in pipelines.iter().zip(&lane_heights) {
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{accent}\">pipeline: {}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">pipeline: {}</text>",
             pad,
             cur_y + 14,
-            escape(&p.name)
+            p.accent,
+            escape(&pipe.name)
         );
         let body_y = cur_y + pipe_head;
 
@@ -487,13 +461,15 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
                 let y = body_y;
                 let _ = writeln!(
                     svg,
-                    "<rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{node_h}\" rx=\"6\" fill=\"{surface}\" stroke=\"{border}\" stroke-dasharray=\"4 3\"/>"
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{node_h}\" rx=\"6\" fill=\"{}\" stroke=\"{}\" stroke-dasharray=\"4 3\"/>",
+                    p.surface, p.border
                 );
                 let _ = writeln!(
                     svg,
-                    "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{muted}\">(no {label})</text>",
+                    "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{}\">(no {label})</text>",
                     x + 10,
-                    y + 21
+                    y + 21,
+                    p.muted
                 );
                 centers.push((x, y + node_h / 2));
                 return centers;
@@ -502,13 +478,15 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
                 let y = body_y + idx * (node_h + node_gap);
                 let _ = writeln!(
                     svg,
-                    "<rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{node_h}\" rx=\"6\" fill=\"{surface}\" stroke=\"{border}\" stroke-width=\"1.4\"/>"
+                    "<rect x=\"{x}\" y=\"{y}\" width=\"{col_w}\" height=\"{node_h}\" rx=\"6\" fill=\"{}\" stroke=\"{}\" stroke-width=\"1.4\"/>",
+                    p.surface, p.border
                 );
                 let _ = writeln!(
                     svg,
-                    "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"600\" fill=\"{text_color}\">{}</text>",
+                    "<text x=\"{}\" y=\"{}\" font-size=\"11\" font-weight=\"600\" fill=\"{}\">{}</text>",
                     x + 10,
                     y + 21,
+                    p.text,
                     escape(&truncate_chars(item, 22))
                 );
                 centers.push((x, y + node_h / 2));
@@ -516,9 +494,9 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
             centers
         };
 
-        let r_pts = draw_col(x_recv, "receivers", &p.receivers);
-        let p_pts = draw_col(x_proc, "processors", &p.processors);
-        let e_pts = draw_col(x_exp, "exporters", &p.exporters);
+        let r_pts = draw_col(x_recv, "receivers", &pipe.receivers);
+        let p_pts = draw_col(x_proc, "processors", &pipe.processors);
+        let e_pts = draw_col(x_exp, "exporters", &pipe.exporters);
 
         for &(_, ry) in &r_pts {
             if let Some(&(_, py)) = p_pts.first() {
@@ -527,7 +505,8 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
                 let mid = (x1 + x2) / 2;
                 let _ = writeln!(
                     svg,
-                    "<path d=\"M {x1} {ry} C {mid} {ry}, {mid} {py}, {x2} {py}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>"
+                    "<path d=\"M {x1} {ry} C {mid} {ry}, {mid} {py}, {x2} {py}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>",
+                    p.accent
                 );
             }
         }
@@ -538,7 +517,8 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
             let y2 = w[1].1 - node_h / 2;
             let _ = writeln!(
                 svg,
-                "<line x1=\"{cx}\" y1=\"{y1}\" x2=\"{cx}\" y2=\"{y2}\" stroke=\"{accent}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>"
+                "<line x1=\"{cx}\" y1=\"{y1}\" x2=\"{cx}\" y2=\"{y2}\" stroke=\"{}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>",
+                p.accent
             );
         }
         if let Some(&(_, py)) = p_pts.last() {
@@ -548,7 +528,8 @@ fn render_otel_svg(pipelines: &[&OtelPipeline], theme: Option<&Theme>) -> Result
                 let mid = (x1 + x2) / 2;
                 let _ = writeln!(
                     svg,
-                    "<path d=\"M {x1} {py} C {mid} {py}, {mid} {ey}, {x2} {ey}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>"
+                    "<path d=\"M {x1} {py} C {mid} {py}, {mid} {ey}, {x2} {ey}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\" marker-end=\"url(#otel-arrow)\"/>",
+                    p.accent
                 );
             }
         }
@@ -839,12 +820,4 @@ fn str_array(val: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn join_or_dash(items: &[String]) -> String {
-    if items.is_empty() {
-        "—".into()
-    } else {
-        items.join(", ")
-    }
 }

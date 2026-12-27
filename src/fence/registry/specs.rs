@@ -489,13 +489,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "SLSA Provenance, in-toto Statement, VSA, and DSSE Envelope preview.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -999,13 +993,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "OPA Rego policy rule summary, default-deny check, and unconditional allow audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1018,13 +1006,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "AWS Cedar authorization policy scope/condition summary and broad-permit audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1037,13 +1019,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "Administrative application form field schema, PII retention, and attachment specification.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1056,13 +1032,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "W3C DCAT / DCAT-AP open data catalog, dataset metadata, and distribution audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1075,13 +1045,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "Data Protection / Privacy Impact Assessment (DPIA/PIA) data categories, risks, and controls.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1094,13 +1058,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "Open Contracting Data Standard (OCDS) 1.1 release, tender, award, and contract audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1216,13 +1174,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "W3C Verifiable Credential 1.1 / 2.0 subject, status, proof, and validity audit preview.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1235,13 +1187,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "RFC 9116 security.txt field inspection, OpenPGP clearsign detection, and compliance audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1275,13 +1221,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "Sigma detection rule preview with MITRE ATT&CK extraction and condition/selection audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(
@@ -1421,13 +1361,7 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
         catalog: None,
         lsp: lsp_doc!(
             "OpenAPI Overlay 1.0 JSONPath update/remove actions preview and static audit.",
-            &[
-                ("layout=table", "Render table view (default)"),
-                ("layout=tree", "Render collapsible tree view"),
-                ("layout=source", "Show original source only"),
-                ("source=full", "Include collapsible original source"),
-                ("title=\"\"", "Custom title"),
-            ]
+            ATTRS_SPEC_PREVIEW
         ),
     ),
     fence_entry!(

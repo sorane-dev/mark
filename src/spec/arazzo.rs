@@ -16,33 +16,13 @@ use crate::{
 };
 
 use super::{
-    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, array_at, attribute, findings_section,
-    findings_summary_count, is_unsafe_uri_scheme, items, nonempty_attr, push_finding, push_section,
-    repr, str_at, text_entry, value_with_lang,
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, array_at, attribute,
+    diagram_util::DiagramLayout, findings_section, findings_summary_count, is_unsafe_uri_scheme,
+    items, nonempty_attr, push_finding, push_section, repr, str_at, text_entry, value_with_lang,
 };
 
 const MAX_WORKFLOWS: usize = 128;
 const MAX_DIAGRAM_STEPS: usize = 64;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ArazzoLayout {
-    Table,
-    Tree,
-    Diagram,
-    Source,
-}
-
-impl ArazzoLayout {
-    fn parse(attrs: &str) -> Result<Self, String> {
-        match attribute(attrs, "layout").as_deref() {
-            None | Some("table") => Ok(Self::Table),
-            Some("tree") => Ok(Self::Tree),
-            Some("diagram" | "svg") => Ok(Self::Diagram),
-            Some("source") => Ok(Self::Source),
-            Some(_) => Err("expected layout=table, tree, diagram, svg, or source".into()),
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StepTargetKind {
@@ -135,7 +115,7 @@ struct ParsedArazzo {
 }
 
 pub(super) fn render(source: &str, language: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
-    let layout = ArazzoLayout::parse(attrs)?;
+    let layout = DiagramLayout::parse(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let (root, src_lang) = value_with_lang(source)?;
     let workflow_filter = attribute(attrs, "workflow");
@@ -156,7 +136,7 @@ pub(super) fn render(source: &str, language: &str, attrs: &str, theme: Option<&T
     };
 
     match layout {
-        ArazzoLayout::Diagram => {
+        DiagramLayout::Diagram => {
             let svg = render_workflow_svg(&parsed, theme)?;
             let mut html = render_image(source, language, attrs, DiagramImage::Svg(svg))?;
             if include_source {
@@ -164,13 +144,8 @@ pub(super) fn render(source: &str, language: &str, attrs: &str, theme: Option<&T
             }
             Ok(html)
         }
-        ArazzoLayout::Source | ArazzoLayout::Table | ArazzoLayout::Tree => {
-            let disclosure_layout = match layout {
-                ArazzoLayout::Source => Layout::Source,
-                ArazzoLayout::Table => Layout::Table,
-                ArazzoLayout::Tree => Layout::Tree,
-                ArazzoLayout::Diagram => unreachable!(),
-            };
+        DiagramLayout::Source | DiagramLayout::Table | DiagramLayout::Tree => {
+            let disclosure_layout = layout.to_disclosure_layout();
             let wf_count = parsed.workflows.len().to_string();
             let step_count = parsed.total_steps.to_string();
             let src_count = parsed.sources.len().to_string();
@@ -314,7 +289,7 @@ pub(super) fn render_svg_only(
     attrs: &str,
     theme: Option<&Theme>,
 ) -> Result<Option<String>, String> {
-    if ArazzoLayout::parse(attrs)? != ArazzoLayout::Diagram {
+    if DiagramLayout::parse(attrs)? != DiagramLayout::Diagram {
         return Ok(None);
     }
     let (root, _) = value_with_lang(source)?;

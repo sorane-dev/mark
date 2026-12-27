@@ -9,17 +9,18 @@ use crate::{
     Theme,
     analysis::spec_extract::{ExtractedEntity, SpecBlockExtraction},
     disclosure::{
-        Cell, Entry, Layout, RenderConfig, append_source_disclosure, parse_include_source,
-        render_disclosure_view, render_source_only, source_label_for_lang,
+        Cell, Entry, RenderConfig, parse_include_source, render_disclosure_view,
+        render_source_only, source_label_for_lang,
     },
-    fence::{DiagramImage, render_image},
     inline::escape,
     util::truncate_chars,
 };
 
 use super::{
-    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, attribute, findings_section,
-    findings_summary_count, findings_to_extract, nonempty_attr, push_finding, push_section,
+    AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, attribute,
+    diagram_util::{DiagramLayout, SvgPalette, draw_box_edge, start_svg, wrap_diagram_html},
+    findings_section, findings_summary_count, findings_to_extract, join_or_dash, nonempty_attr,
+    push_finding, push_section,
 };
 
 const MAX_DIAGRAM_RULES: usize = 48;
@@ -67,26 +68,6 @@ const CDDL_PRELUDE: &[&str] = &[
     "null",
     "undefined",
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CddlLayout {
-    Table,
-    Tree,
-    Diagram,
-    Source,
-}
-
-impl CddlLayout {
-    fn parse(attrs: &str) -> Result<Self, String> {
-        match attribute(attrs, "layout").as_deref() {
-            None | Some("table") => Ok(Self::Table),
-            Some("tree") => Ok(Self::Tree),
-            Some("diagram" | "svg") => Ok(Self::Diagram),
-            Some("source") => Ok(Self::Source),
-            Some(_) => Err("expected layout=table, tree, diagram, svg, or source".into()),
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AssignOp {
@@ -159,7 +140,7 @@ struct ParsedCddl {
 }
 
 pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
-    let layout = CddlLayout::parse(attrs)?;
+    let layout = DiagramLayout::parse(attrs)?;
     let include_source = parse_include_source(attrs)?;
     let rule_filter = attribute(attrs, "rule");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "CDDL schema".into());
@@ -177,16 +158,12 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
     };
 
     match layout {
-        CddlLayout::Source => Ok(render_source_only(&config)),
-        CddlLayout::Diagram => {
+        DiagramLayout::Source => Ok(render_source_only(&config)),
+        DiagramLayout::Diagram => {
             let svg = render_diagram_svg(&filtered, &parsed.defined, theme)?;
-            let mut html = render_image(source, "cddl", attrs, DiagramImage::Svg(svg))?;
-            if include_source {
-                append_source_disclosure(&mut html, &config);
-            }
-            Ok(html)
+            wrap_diagram_html(source, "cddl", "cddl", "CDDL schema", attrs, svg)
         }
-        CddlLayout::Table | CddlLayout::Tree => {
+        DiagramLayout::Table | DiagramLayout::Tree => {
             let mut sections = Vec::new();
             let rule_entries: Vec<Entry> = filtered
                 .iter()
@@ -196,24 +173,14 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
                     } else {
                         format!("{}<{}>", r.name, r.generics.join(", "))
                     };
-                    let refs = if r.refs.is_empty() {
-                        "—".to_owned()
-                    } else {
-                        r.refs.join(", ")
-                    };
-                    let controls = if r.controls.is_empty() {
-                        "—".to_owned()
-                    } else {
-                        r.controls.join(", ")
-                    };
                     Entry {
                         name,
                         cells: vec![
                             Cell::Text(r.op.symbol().to_owned()),
                             Cell::Text(r.kind.label().to_owned()),
                             Cell::Text(truncate_chars(&collapse_ws(&r.rhs), 140)),
-                            Cell::Text(refs),
-                            Cell::Text(controls),
+                            Cell::Text(join_or_dash(&r.refs)),
+                            Cell::Text(join_or_dash(&r.controls)),
                         ],
                     }
                 })
@@ -239,13 +206,8 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
             if !finding_summary.is_empty() {
                 overview.push(("Audits", finding_summary.as_str()));
             }
-            let disc_layout = if layout == CddlLayout::Tree {
-                Layout::Tree
-            } else {
-                Layout::Table
-            };
             Ok(render_disclosure_view(
-                disc_layout,
+                layout.to_disclosure_layout(),
                 &config,
                 &overview,
                 &sections,
@@ -259,7 +221,7 @@ pub(super) fn render_svg(
     attrs: &str,
     theme: Option<&Theme>,
 ) -> Result<Option<String>, String> {
-    if CddlLayout::parse(attrs)? != CddlLayout::Diagram {
+    if DiagramLayout::parse(attrs)? != DiagramLayout::Diagram {
         return Ok(None);
     }
     let parsed = parse_cddl(source)?;
@@ -762,16 +724,7 @@ fn render_diagram_svg(
         ));
     }
 
-    let text_color = theme.and_then(|t| t.color("text")).unwrap_or("#1f2937");
-    let muted_color = theme.and_then(|t| t.color("muted")).unwrap_or("#6b7280");
-    let accent = theme
-        .and_then(|t| t.color("primary"))
-        .or_else(|| theme.and_then(|t| t.chart_colors().first().map(String::as_str)))
-        .unwrap_or("#2563eb");
-    let surface = theme
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#f8fafc");
-    let border = theme.and_then(|t| t.color("border")).unwrap_or("#cbd5e1");
+    let p = SvgPalette::from_theme(theme);
 
     // Layout rules in a clean 2-column grid with directed Bezier edges between known rules.
     let cols = if rules.len() <= 3 { 1 } else { 2 };
@@ -794,13 +747,12 @@ fn render_diagram_svg(
     }
 
     let mut svg = String::new();
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" style=\"background:transparent;font-family:ui-monospace,SFMono-Regular,Menlo,monospace\">"
-    );
-    let _ = writeln!(
-        svg,
-        "<defs><marker id=\"cddl-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"{accent}\"/></marker></defs>"
+    start_svg(
+        &mut svg,
+        width,
+        height,
+        true,
+        Some(("cddl-arrow", p.accent)),
     );
 
     // Edges first so boxes sit cleanly on top
@@ -815,31 +767,17 @@ fn render_diagram_svg(
             let Some(&(tx, ty)) = positions.get(target.as_str()) else {
                 continue;
             };
-            let (x1, y1, x2, y2, cx1, cy1, cx2, cy2) = if sx < tx {
-                let x1 = sx + box_w;
-                let y1 = sy + box_h / 2;
-                let x2 = tx;
-                let y2 = ty + box_h / 2;
-                let mid = (x1 + x2) / 2;
-                (x1, y1, x2, y2, mid, y1, mid, y2)
-            } else if sx > tx {
-                let x1 = sx;
-                let y1 = sy + box_h / 2;
-                let x2 = tx + box_w;
-                let y2 = ty + box_h / 2;
-                let mid = (x1 + x2) / 2;
-                (x1, y1, x2, y2, mid, y1, mid, y2)
-            } else {
-                let x1 = sx + box_w;
-                let y1 = sy + box_h / 2;
-                let x2 = tx + box_w;
-                let y2 = ty + box_h / 2;
-                let ctrl = x1 + 26;
-                (x1, y1, x2, y2, ctrl, y1, ctrl, y2)
-            };
-            let _ = writeln!(
-                svg,
-                "<path d=\"M {x1} {y1} C {cx1} {cy1}, {cx2} {cy2}, {x2} {y2}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.5\" stroke-opacity=\"0.75\" marker-end=\"url(#cddl-arrow)\"/>"
+            draw_box_edge(
+                &mut svg,
+                sx,
+                sy,
+                tx,
+                ty,
+                box_w,
+                box_h,
+                p.accent,
+                "cddl-arrow",
+                Some("0.75"),
             );
         }
     }
@@ -855,38 +793,43 @@ fn render_diagram_svg(
             .refs
             .iter()
             .any(|r| !defined.contains(r) && !is_prelude(r));
-        let stroke = if has_undef { "#dc2626" } else { border };
+        let stroke = if has_undef { "#dc2626" } else { p.border };
         let summary = truncate_chars(&collapse_ws(&rule.rhs), 32);
         let label = truncate_chars(&rule.name, 22);
         let _ = writeln!(
             svg,
-            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{box_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{surface}\" stroke=\"{stroke}\" stroke-width=\"1.5\"/>"
+            "<g><rect x=\"{x}\" y=\"{y}\" width=\"{box_w}\" height=\"{box_h}\" rx=\"8\" fill=\"{}\" stroke=\"{stroke}\" stroke-width=\"1.5\"/>",
+            p.surface
         );
         let _ = writeln!(
             svg,
-            "<rect x=\"{}\" y=\"{}\" width=\"54\" height=\"18\" rx=\"4\" fill=\"{accent}\" fill-opacity=\"0.14\"/>",
+            "<rect x=\"{}\" y=\"{}\" width=\"54\" height=\"18\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.14\"/>",
             x + 10,
-            y + 10
+            y + 10,
+            p.accent
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"10\" font-weight=\"700\" fill=\"{accent}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"10\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 16,
             y + 23,
+            p.accent,
             escape(badge)
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{text_color}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"700\" fill=\"{}\">{}</text>",
             x + 72,
             y + 23,
+            p.text,
             escape(&label)
         );
         let _ = writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{muted_color}\">{}</text></g>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"10.5\" fill=\"{}\">{}</text></g>",
             x + 12,
             y + 49,
+            p.muted,
             escape(&summary)
         );
     }
