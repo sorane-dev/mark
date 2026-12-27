@@ -4,6 +4,7 @@ mod anchors;
 mod blocks;
 mod callout;
 mod fences;
+mod safe_html;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -34,6 +35,7 @@ pub(crate) use callout::{Callout, callout_title};
 pub(crate) use fences::fence_key;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) use fences::{all_fence_requests, fence_requests};
+pub(crate) use safe_html::is_valid_css_class;
 
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
@@ -339,6 +341,52 @@ impl<'a> Renderer<'a, '_, '_> {
         }
     }
 
+    fn try_standalone_image_figure(
+        &self,
+        tail: &[SpannedEvent<'a>],
+    ) -> Option<(usize, String, bool)> {
+        let (
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }),
+            _,
+        ) = tail.first()?
+        else {
+            return None;
+        };
+        let img_end = tail[1..]
+            .iter()
+            .position(|(ev, _)| *ev == Event::End(TagEnd::Image))
+            .map(|rel| rel + 1)?;
+        let para_end = tail[img_end + 1..]
+            .iter()
+            .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+            .map(|rel| img_end + 1 + rel)?;
+
+        let mut trailing = String::new();
+        for (ev, _) in &tail[img_end + 1..para_end] {
+            match ev {
+                Event::Text(text) => trailing.push_str(text),
+                _ => return None,
+            }
+        }
+        let attrs = safe_html::parse_brace_attrs(&trailing)?;
+
+        let mut alt = String::new();
+        for (ev, _) in &tail[1..img_end] {
+            match ev {
+                Event::Text(text) | Event::Code(text) => alt.push_str(text),
+                Event::SoftBreak | Event::HardBreak => alt.push(' '),
+                _ => {}
+            }
+        }
+        if !safe_url(dest_url, true) {
+            return Some((para_end, format!("<span>{}</span>", escape(&alt)), true));
+        }
+        let markup = safe_html::format_figure_html(dest_url, &alt, title, &attrs);
+        Some((para_end, markup, false))
+    }
+
     fn emit(&mut self, mut events: &[SpannedEvent<'a>]) {
         while let Some(((event, range), tail)) = events.split_first() {
             let current = events;
@@ -392,6 +440,22 @@ impl<'a> Renderer<'a, '_, '_> {
                     self.toc_positions.push((self.output.len(), max_depth));
                     self.output.push(html(String::new()));
                     events = &tail[end + 1..];
+                    continue;
+                }
+                Event::Start(Tag::Paragraph)
+                    if let Some((end_para, fig_html, unsafe_img)) =
+                        self.try_standalone_image_figure(tail) =>
+                {
+                    self.push_source_line_marker(range.start);
+                    if unsafe_img {
+                        self.diagnostic_with_message(
+                            DiagnosticKind::UnsafeUrl,
+                            range.start,
+                            "unsafe URL scheme stripped",
+                        );
+                    }
+                    self.output.push(html(fig_html));
+                    events = &tail[end_para + 1..];
                     continue;
                 }
                 Event::Start(Tag::Paragraph) => {
@@ -572,6 +636,11 @@ impl<'a> Renderer<'a, '_, '_> {
                         }
                     }
                 }
+                Event::Html(raw) | Event::InlineHtml(raw)
+                    if self.options.allow_safe_html && self.images.is_empty() =>
+                {
+                    html(safe_html::sanitize_raw_html(raw))
+                }
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw.clone()),
                 Event::Start(Tag::Heading { level, .. }) => {
                     let resolved = crate::ir::lookup_heading(&self.headings_ir, range.start)
@@ -591,10 +660,15 @@ impl<'a> Renderer<'a, '_, '_> {
                             vec![("data-source-line".into(), Some(line.to_string().into()))]
                         })
                         .unwrap_or_default();
+                    let classes = if self.options.allow_safe_html {
+                        resolved.classes.iter().map(|c| c.clone().into()).collect()
+                    } else {
+                        Vec::new()
+                    };
                     let open = Event::Start(Tag::Heading {
                         level: *level,
                         id: Some(id.into()),
-                        classes: Vec::new(),
+                        classes,
                         attrs,
                     });
                     if let Some(ref label) = resolved.crossref_prefix {
@@ -1078,7 +1152,10 @@ fn sectionize_events<'a>(output: &mut Vec<Event<'a>>) {
 }
 
 fn html_container_delta(raw: &str) -> isize {
-    const TAGS: &[&str] = &["div", "aside", "details", "section", "dl", "figure"];
+    const TAGS: &[&str] = &[
+        "div", "aside", "details", "section", "dl", "figure", "nav", "article", "header", "footer",
+        "main",
+    ];
     let mut delta: isize = 0;
     let bytes = raw.as_bytes();
     let mut i = 0;

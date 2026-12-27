@@ -284,6 +284,9 @@ pub struct RenderOptions {
     /// Wrap top-level headings in nested `<section class="levelN">` elements and add DPUB-ARIA roles (`doc-toc`, `doc-bibliography`) and `.sorane-xref` classes.
     #[serde(default)]
     pub sectionize: bool,
+    /// Allow a strict, XSS-safe subset of raw HTML tags and attributes instead of escaping them as text.
+    #[serde(default)]
+    pub allow_safe_html: bool,
     /// Controls whether visible edition containers are unwrapped (default) or preserved for authoring pipelines.
     #[serde(default)]
     pub edition_containers: EditionContainerMode,

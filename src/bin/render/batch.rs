@@ -477,6 +477,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         if args.sectionize {
             p.sectionize = true;
         }
+        if args.allow_safe_html {
+            p.allow_safe_html = true;
+        }
         if args.target_counter_pages {
             p.target_counter_pages = true;
         }
@@ -642,6 +645,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 }
                 if pcfg.sectionize {
                     chapter_opts.sectionize = true;
+                }
+                if pcfg.allow_safe_html {
+                    chapter_opts.allow_safe_html = true;
                 }
                 let depth = primary_dest.parent().map_or(0, |p| {
                     p.components()

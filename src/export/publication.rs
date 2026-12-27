@@ -46,6 +46,9 @@ pub struct PublicationConfig {
     /// Wrap headings in nested `<section>` elements with DPUB-ARIA roles.
     #[serde(default = "default_true")]
     pub sectionize: bool,
+    /// Allow a strict, XSS-safe subset of raw HTML tags and attributes in chapter Markdown.
+    #[serde(default)]
+    pub allow_safe_html: bool,
     /// Emit `target-counter(attr(href url), page)` rules for TOC and cross-references.
     #[serde(default = "default_true")]
     pub target_counter_pages: bool,
@@ -68,6 +71,7 @@ impl Default for PublicationConfig {
             spread: false,
             inline_footnotes: true,
             sectionize: true,
+            allow_safe_html: false,
             target_counter_pages: true,
         }
     }

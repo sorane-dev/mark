@@ -50,6 +50,7 @@ struct RenderOptionsPatch {
     emit_source_lines: Option<bool>,
     footnotes: Option<crate::FootnoteMode>,
     sectionize: Option<bool>,
+    allow_safe_html: Option<bool>,
     edition_containers: Option<crate::EditionContainerMode>,
 }
 
@@ -115,6 +116,9 @@ impl RenderOptionsPatch {
         }
         if let Some(v) = self.sectionize {
             merged.sectionize = v;
+        }
+        if let Some(v) = self.allow_safe_html {
+            merged.allow_safe_html = v;
         }
         if let Some(v) = self.edition_containers {
             merged.edition_containers = v;
@@ -710,6 +714,7 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
         merged.footnotes = overlay.footnotes;
     }
     merged.sectionize |= overlay.sectionize;
+    merged.allow_safe_html |= overlay.allow_safe_html;
     if overlay.edition_containers != defaults.edition_containers {
         merged.edition_containers = overlay.edition_containers;
     }
