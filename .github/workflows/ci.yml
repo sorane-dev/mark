@@ -366,7 +366,7 @@ jobs:
           name: wasm-split-sizes
           path: ${{ runner.temp }}/wasm-split-sizes
       - name: Check Wasm size budgets
-        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --github-summary --check-budgets
+        run: node scripts/report-wasm-sizes.mjs "$RUNNER_TEMP/wasm-split-sizes" --full "$RUNNER_TEMP/wasm-mono-sizes/full" --compact "$RUNNER_TEMP/wasm-mono-sizes/compact" --max-core-gzip 1350000 --max-module-gzip 5500000 --github-summary --check-budgets
 
   windows-check:
     name: Windows binary compilation check

@@ -483,14 +483,14 @@ The authored Rust tests run offline once their dependencies have been fetched.
 
 ## Releases
 
-Update the version in `Cargo.toml` (and `crates/sorane-typeset/Cargo.toml` when releasing it together) and refresh `Cargo.lock`.
-After CI passes on `main`, push the matching tag, for example `v0.14.0`. The
+Update the version in `Cargo.toml` (and `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`) and refresh `Cargo.lock`.
+After CI passes on `main`, push the matching tag, for example `v0.15.0`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
 run for its commit, then publishes `sorane-mark` using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
-builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp`, and `sorane-typeset` across
+builds cross-platform archives (`sorane-render`, `sorane-preview`, and `sorane-lsp` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
-`@sorane/mark` and `@sorane/typeset` Wasm tarballs, CycloneDX 1.6 SBOMs, and `SHA256SUMS.txt`
+`@sorane/mark` Wasm tarball, CycloneDX 1.6 SBOM, and `SHA256SUMS.txt`
 on GitHub Releases (with opt-in npm Trusted Publishing when `ENABLE_NPM_PUBLISH` is set).
 Run workflows manually from `main` to verify builds without cutting a release tag.
 To rebuild and publish GitHub Release assets for an existing tag, dispatch the
