@@ -306,16 +306,11 @@ pub(crate) fn has_external_css_url(text: &str) -> bool {
     {
         return false;
     }
-    let mut input = cssparser::ParserInput::new(text);
-    let mut parser = cssparser::Parser::new(&mut input);
+    let mut parser = cssparser::Parser::new(text);
     scan_css_tokens(&mut parser, false, 0)
 }
 
-fn scan_css_tokens<'i, 't>(
-    parser: &mut cssparser::Parser<'i, 't>,
-    in_image_set: bool,
-    depth: usize,
-) -> bool {
+fn scan_css_tokens(parser: &mut cssparser::Parser<'_>, in_image_set: bool, depth: usize) -> bool {
     if depth > 32 {
         return true;
     }
@@ -347,7 +342,7 @@ fn scan_css_tokens<'i, 't>(
                                 cssparser::Token::QuotedString(s) if !saw_url => {
                                     saw_url = true;
                                     if !is_allowed_svg_url(s.as_ref(), false) {
-                                        return Ok::<bool, cssparser::ParseError<'i, ()>>(true);
+                                        return Ok::<bool, cssparser::ParseError<()>>(true);
                                     }
                                 }
                                 _ => return Ok(true),
@@ -364,7 +359,7 @@ fn scan_css_tokens<'i, 't>(
                         || name.eq_ignore_ascii_case("-webkit-image-set")
                         || name.eq_ignore_ascii_case("image");
                     let bad = parser.parse_nested_block(|nested| {
-                        Ok::<bool, cssparser::ParseError<'i, ()>>(scan_css_tokens(
+                        Ok::<bool, cssparser::ParseError<()>>(scan_css_tokens(
                             nested,
                             nested_image_set,
                             depth + 1,
@@ -379,7 +374,7 @@ fn scan_css_tokens<'i, 't>(
             | cssparser::Token::SquareBracketBlock
             | cssparser::Token::CurlyBracketBlock => {
                 let bad = parser.parse_nested_block(|nested| {
-                    Ok::<bool, cssparser::ParseError<'i, ()>>(scan_css_tokens(
+                    Ok::<bool, cssparser::ParseError<()>>(scan_css_tokens(
                         nested,
                         in_image_set,
                         depth + 1,

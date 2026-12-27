@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cssparser::{Parser, ParserInput, Token};
+use cssparser::{Parser, Token};
 use serde::Deserialize;
 use sorane_mark::{
     AiMarkdownOptions, BASE_CSS, FootnoteMode, HeadingIds, PublicationConfig, PublicationEntry,
@@ -342,11 +342,7 @@ struct CssAudit {
     bad_tokens: Vec<String>,
 }
 
-fn scan_declaration_or_nested_block(
-    parser: &mut Parser<'_, '_>,
-    in_print: bool,
-    audit: &mut CssAudit,
-) {
+fn scan_declaration_or_nested_block(parser: &mut Parser<'_>, in_print: bool, audit: &mut CssAudit) {
     let mut expecting_prop = true;
     while let Ok(token) = parser.next_including_whitespace_and_comments() {
         match token {
@@ -371,7 +367,7 @@ fn scan_declaration_or_nested_block(
                         Ok(Token::CurlyBracketBlock) => {
                             let res = parser.parse_nested_block(|nested| {
                                 scan_declaration_or_nested_block(nested, in_print, audit);
-                                Ok::<(), cssparser::ParseError<'_, ()>>(())
+                                Ok::<(), cssparser::ParseError<()>>(())
                             });
                             if let Err(e) = res {
                                 audit.bad_tokens.push(format!("NestedBlockError({e:?})"));
@@ -405,7 +401,7 @@ fn scan_declaration_or_nested_block(
             Token::CurlyBracketBlock => {
                 let res = parser.parse_nested_block(|nested| {
                     scan_tokens_for_bad(nested, audit);
-                    Ok::<(), cssparser::ParseError<'_, ()>>(())
+                    Ok::<(), cssparser::ParseError<()>>(())
                 });
                 if let Err(e) = res {
                     audit.bad_tokens.push(format!("BlockError({e:?})"));
@@ -414,7 +410,7 @@ fn scan_declaration_or_nested_block(
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::Function(_) => {
                 let res = parser.parse_nested_block(|nested| {
                     scan_tokens_for_bad(nested, audit);
-                    Ok::<(), cssparser::ParseError<'_, ()>>(())
+                    Ok::<(), cssparser::ParseError<()>>(())
                 });
                 if let Err(e) = res {
                     audit.bad_tokens.push(format!("ValueBlockError({e:?})"));
@@ -425,7 +421,7 @@ fn scan_declaration_or_nested_block(
     }
 }
 
-fn scan_tokens_for_bad(parser: &mut Parser<'_, '_>, audit: &mut CssAudit) {
+fn scan_tokens_for_bad(parser: &mut Parser<'_>, audit: &mut CssAudit) {
     while let Ok(token) = parser.next() {
         match token {
             Token::BadString(s) => audit.bad_tokens.push(format!("BadString({s})")),
@@ -436,7 +432,7 @@ fn scan_tokens_for_bad(parser: &mut Parser<'_, '_>, audit: &mut CssAudit) {
             | Token::Function(_) => {
                 let res = parser.parse_nested_block(|nested| {
                     scan_tokens_for_bad(nested, audit);
-                    Ok::<(), cssparser::ParseError<'_, ()>>(())
+                    Ok::<(), cssparser::ParseError<()>>(())
                 });
                 if let Err(e) = res {
                     audit.bad_tokens.push(format!("TokenBlockError({e:?})"));
@@ -447,7 +443,7 @@ fn scan_tokens_for_bad(parser: &mut Parser<'_, '_>, audit: &mut CssAudit) {
     }
 }
 
-fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssAudit) {
+fn scan_stylesheet(parser: &mut Parser<'_>, in_print: bool, audit: &mut CssAudit) {
     while let Ok(token) = parser.next() {
         match token {
             Token::BadString(s) => audit.bad_tokens.push(format!("BadString({s})")),
@@ -503,7 +499,7 @@ fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssA
                                 } else {
                                     scan_stylesheet(nested, child_in_print, audit);
                                 }
-                                Ok::<(), cssparser::ParseError<'_, ()>>(())
+                                Ok::<(), cssparser::ParseError<()>>(())
                             });
                             if let Err(e) = res {
                                 audit
@@ -519,7 +515,7 @@ fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssA
                         ) => {
                             let res = parser.parse_nested_block(|nested| {
                                 scan_tokens_for_bad(nested, audit);
-                                Ok::<(), cssparser::ParseError<'_, ()>>(())
+                                Ok::<(), cssparser::ParseError<()>>(())
                             });
                             if let Err(e) = res {
                                 audit
@@ -534,7 +530,7 @@ fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssA
             Token::CurlyBracketBlock => {
                 let res = parser.parse_nested_block(|nested| {
                     scan_declaration_or_nested_block(nested, in_print, audit);
-                    Ok::<(), cssparser::ParseError<'_, ()>>(())
+                    Ok::<(), cssparser::ParseError<()>>(())
                 });
                 if let Err(e) = res {
                     audit.bad_tokens.push(format!("StyleRuleError({e:?})"));
@@ -543,7 +539,7 @@ fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssA
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::Function(_) => {
                 let res = parser.parse_nested_block(|nested| {
                     scan_tokens_for_bad(nested, audit);
-                    Ok::<(), cssparser::ParseError<'_, ()>>(())
+                    Ok::<(), cssparser::ParseError<()>>(())
                 });
                 if let Err(e) = res {
                     audit.bad_tokens.push(format!("SelectorBlockError({e:?})"));
@@ -556,8 +552,7 @@ fn scan_stylesheet(parser: &mut Parser<'_, '_>, in_print: bool, audit: &mut CssA
 
 fn audit_css(css: &str) -> CssAudit {
     let mut audit = CssAudit::default();
-    let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(css);
     scan_stylesheet(&mut parser, false, &mut audit);
     audit
 }

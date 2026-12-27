@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
+    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
 };
 use serde_json::Value;
@@ -36,8 +36,7 @@ impl Tokens {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         match source {
             ThemeTokenSource::Css(_) => {
-                let mut input = ParserInput::new(text);
-                let mut parser = Parser::new(&mut input);
+                let mut parser = Parser::new(text);
                 let mut root = RootProperties(BTreeMap::new());
                 for _ in StyleSheetParser::new(&mut parser, &mut root) {}
                 if root.0.is_empty() {
@@ -164,7 +163,7 @@ impl<'i> QualifiedRuleParser<'i> for RootProperties {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i, '_>) -> Result<(), ParseError<'i, ()>> {
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<(), ParseError<()>> {
         input.expect_colon()?;
         input.expect_ident_matching("root")?;
         input.expect_exhausted()?;
@@ -175,8 +174,8 @@ impl<'i> QualifiedRuleParser<'i> for RootProperties {
         &mut self,
         _: (),
         _: &ParserState,
-        input: &mut Parser<'i, '_>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         self.0
             .extend(RuleBodyParser::new(input, &mut Property).filter_map(Result::ok));
         Ok(())
@@ -198,11 +197,11 @@ impl<'i> DeclarationParser<'i> for Property {
     fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, '_>,
+        input: &mut Parser<'i>,
         _: &ParserState,
-    ) -> Result<Self::Declaration, ParseError<'i, ()>> {
+    ) -> Result<Self::Declaration, ParseError<()>> {
         if !name.starts_with("--") {
-            return Err(input.new_custom_error(()));
+            return Err(ParseError::custom(()));
         }
         let start = input.position();
         while input.next_including_whitespace().is_ok() {}

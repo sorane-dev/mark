@@ -145,7 +145,7 @@ document, while page chrome and webfont delivery belong to the host.
 
 ## Split WebAssembly for previews
 
-With the Rust `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.128
+With the Rust `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.131
 installed, build the loader and its modules from this checkout:
 
 ```sh

@@ -344,12 +344,25 @@ fn check_nesting(source: &str) -> Result<(), String> {
     Ok(())
 }
 
+// `railroad` 0.4 scopes `DEFAULT_CSS` to `.railroad-themed` and bundles opaque
+// theme backgrounds and grid gradients. Emit only the transparent base rules
+// scoped to `svg.railroad` so diagrams stay styled and transparent.
+const RAILROAD_BASE_CSS: &str = "\
+svg.railroad { background: transparent; }
+svg.railroad path { stroke-width: 3px; stroke: black; fill: none; }
+svg.railroad .continuation circle, svg.railroad .continuation-start circle, svg.railroad .continuation-end circle { fill: black; stroke: none; }
+svg.railroad .debug { stroke-width: 1px; stroke: red; }
+svg.railroad text { font: 14px monospace; text-anchor: middle; }
+svg.railroad .nonterminal text { font-weight: bold; }
+svg.railroad text.comment { font: italic 12px monospace; }
+svg.railroad rect, svg.railroad .annotation > path.annotation-marker { stroke-width: 3px; stroke: black; fill: hsl(-290, 70%, 90%); }
+svg.railroad g.labeledbox > rect, svg.railroad .annotation > path.annotation-connector { stroke-width: 1px; stroke: grey; stroke-dasharray: 5px; fill: rgb(90, 90, 150); fill-opacity: .1; }
+svg.railroad .annotation > path.annotation-connector { fill: none; }
+svg.railroad .annotation > path.annotation-direction { stroke-width: 2px; stroke: black; }
+svg.railroad rect.railroad_canvas { stroke-width: 0px; stroke: none; fill: none; }";
+
 pub(super) fn railroad_theme_css(theme: Option<&crate::Theme>) -> String {
-    let mut css = String::from("svg.railroad { background: transparent; }\n");
-    let default_body = railroad::DEFAULT_CSS
-        .split_once('}')
-        .map_or(railroad::DEFAULT_CSS, |(_, rest)| rest.trim_start());
-    css.push_str(default_body);
+    let mut css = String::from(RAILROAD_BASE_CSS);
     if let Some(theme) = theme {
         let text_color = theme.color("text");
         let accent = theme
@@ -377,6 +390,9 @@ pub(super) fn railroad_theme_css(theme: Option<&crate::Theme>) -> String {
         if let Some(text) = text_color {
             write!(css, "\nsvg.railroad text {{ fill: {text}; }}").unwrap();
         }
+        css.push_str(
+            "\nsvg.railroad rect.railroad_canvas { stroke-width: 0px; stroke: none; fill: none; }",
+        );
     }
     css
 }
