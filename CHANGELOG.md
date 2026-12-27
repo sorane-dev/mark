@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.16.0] - 2026-12-27
 
 - **Added (Wave 1 — SDO grammars, PKI/PQC, Digital Identity, SecOps & Cloud IAM fences):**
   - `ebnf preview`: Pure-Rust ISO/IEC 14977 and W3C EBNF parser and railroad SVG renderer (`rule=`, `layout=diagram|source`, `source=full|none`).
@@ -17,6 +17,10 @@ All notable changes to `sorane-mark` are documented in this file. The format is 
 - **Added (Wave 3 — `layout=diagram` SVG upgrades & showcase example):**
   - Added pure-Rust themed `layout=diagram` / `layout=svg` (with dual-theme `<picture>` support) to existing `github-actions preview`, `docker-compose preview`, and `k8s preview` fences.
   - Added runnable showcase document `examples/identity-security-and-ops.md` and integration test suites `tests/wave1_fences.rs` and `tests/wave2_fences.rs`.
+- **Refactored & Hardened:**
+  - Extracted shared diagram/SVG helpers (`src/spec/diagram_util.rs`) and JSON/formatting helpers (`src/spec.rs`), eliminating remaining `.expect()` calls across the new and diagram-upgraded spec modules (#140).
+  - Modularized `src/spec/x509/{mod.rs,der.rs,oids.rs}` and `src/spec/identity/{mod.rs,sd_jwt.rs,did.rs,vc.rs}`, and deduplicated repetitive LSP attribute arrays in `src/fence/registry/{attrs.rs,specs.rs}` (#140).
+  - Updated VS Code and Zed editor extensions to `0.16.0` and added `[package.metadata.docs.rs]` (`all-features = true`).
 
 ## [0.15.0] - 2026-12-27
 

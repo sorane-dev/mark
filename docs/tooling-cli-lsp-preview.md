@@ -484,7 +484,7 @@ The authored Rust tests run offline once their dependencies have been fetched.
 ## Releases
 
 Update the version in `Cargo.toml` (and `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`) and refresh `Cargo.lock`.
-After CI passes on `main`, push the matching tag, for example `v0.15.0`. The
+After CI passes on `main`, push the matching tag, for example `v0.16.0`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
 run for its commit, then publishes `sorane-mark` using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)

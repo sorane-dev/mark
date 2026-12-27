@@ -8,7 +8,7 @@ For `sorane-xml` / `@sorane/xml` and the standalone / strict-CSP 公文書ビュ
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.15.x` (`sorane-mark`) | Yes |
+| Latest `v0.16.x` (`sorane-mark`) | Yes |
 | Older minor releases | Best-effort advisories; upgrade to latest |
 
 ## Reporting a Vulnerability
