@@ -825,3 +825,87 @@ Slide Four
     );
     assert!(h2_spans.iter().all(|s| s.separator.is_none()));
 }
+
+#[test]
+fn standards_lint_honors_rule_overrides_and_edition_selection() {
+    use sorane_mark::{Audience, LintSeverity, RuleLevel};
+    use std::collections::BTreeMap;
+
+    let md = "\
+---
+title: Standards Override Test
+sdo: iso
+---
+
+:::internal-only
+:::requirement{id=REQ-INT}
+The client must send an internal header.
+:::
+:::
+
+```terms
+- term: Session
+  definition: Active Session between peers.
+```
+";
+
+    // External edition must not flag requirements hidden inside :::internal-only.
+    let mut rules = BTreeMap::new();
+    rules.insert("iso10241-circular-term".to_owned(), RuleLevel::Off);
+    let report = lint(
+        md,
+        &RenderOptions {
+            audience: Some(Audience::External),
+            ..RenderOptions::default()
+        },
+        &LintOptions {
+            profile: Some(LintProfile::Standards),
+            rules,
+            ..LintOptions::default()
+        },
+    )
+    .expect("lint with standards overrides");
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|i| i.rule == "iso-directives-verb"),
+        "internal-only requirement should not leak into external standards lint: {:?}",
+        report.issues
+    );
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|i| i.rule == "iso10241-circular-term"),
+        "rule override to Off must suppress standards rule: {:?}",
+        report.issues
+    );
+
+    // Without override, LintProfile::Standards escalates iso10241-circular-term to Error.
+    let default_report = lint(
+        md,
+        &RenderOptions {
+            audience: Some(Audience::Internal),
+            ..RenderOptions::default()
+        },
+        &LintOptions {
+            profile: Some(LintProfile::Standards),
+            ..LintOptions::default()
+        },
+    )
+    .expect("lint internal standards");
+    assert!(
+        default_report
+            .issues
+            .iter()
+            .any(|i| i.rule == "iso-directives-verb"),
+        "internal edition should inspect requirement inside :::internal-only"
+    );
+    let circular = default_report
+        .issues
+        .iter()
+        .find(|i| i.rule == "iso10241-circular-term")
+        .expect("expected iso10241-circular-term issue");
+    assert_eq!(circular.severity, LintSeverity::Error);
+}

@@ -159,9 +159,7 @@ pub(crate) fn normalize_blank_lines(input: &str) -> String {
     out
 }
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 /// Writing direction for standalone HTML and publication exports.
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]

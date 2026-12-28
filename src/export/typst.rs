@@ -15,9 +15,7 @@ use crate::{
     util::has_japanese,
 };
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 /// Options controlling [`export_typst`].
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

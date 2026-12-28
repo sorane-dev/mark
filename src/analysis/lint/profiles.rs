@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::{
-    RenderOptions,
-    analysis::analyze::{AnalysisContext, LinkKind},
-};
+use crate::analysis::analyze::{AnalysisContext, LinkKind};
 
 use super::{
     LintIssue, LintOptions, LintProfile, LintSeverity, effective_optional_severity,
@@ -515,31 +512,31 @@ fn is_valid_madr_status(raw: &str) -> bool {
 
 pub(super) fn check_standards_rules(
     source: &str,
-    options: &RenderOptions,
+    ctx: &AnalysisContext<'_>,
+    ir: Option<&crate::DocumentIr>,
     lint_options: &LintOptions,
     issues: &mut Vec<LintIssue>,
 ) {
     if lint_options.profile != Some(LintProfile::Standards) {
         return;
     }
-    let Ok(report) = crate::export::standards::lint_standards(source, options) else {
+    let Some(ir) = ir else {
         return;
     };
+    let report =
+        crate::export::standards::lint_standards_with_ir(source, ir, &ctx.body, &ctx.line_index);
     for item in report.issues {
-        push_span_issue(
-            issues,
-            &item.rule_id,
-            item.severity,
-            &item.span,
-            item.message,
-        );
+        let Some(severity) = effective_severity(lint_options, &item.rule_id, item.severity) else {
+            continue;
+        };
+        push_span_issue(issues, &item.rule_id, severity, &item.span, item.message);
     }
 }
 
 pub(super) fn check_ui_spec_crossref(
     source: &str,
-    options: &RenderOptions,
     ctx: &AnalysisContext<'_>,
+    ir: Option<&crate::DocumentIr>,
     lint_options: &LintOptions,
     issues: &mut Vec<LintIssue>,
 ) {
@@ -551,10 +548,10 @@ pub(super) fn check_ui_spec_crossref(
     else {
         return;
     };
-    let Ok(check) = crate::export::standards::check_ui_spec_cross_references(source, options)
-    else {
+    let Some(ir) = ir else {
         return;
     };
+    let check = crate::export::standards::check_ui_spec_cross_references_with_ir(ir);
     let span = ctx.line_index.span_of(0, source.len().min(1));
     for missing in check.missing_in_spec {
         push_span_issue(
