@@ -282,7 +282,9 @@ fn resolve_referenced_includes(
             continue;
         }
         watched.push(fs_path.clone());
+        const MAX_PREVIEW_INCLUDE_BYTES: u64 = 4 * 1024 * 1024;
         if fs_path.is_file()
+            && fs::metadata(&fs_path).is_ok_and(|m| m.len() <= MAX_PREVIEW_INCLUDE_BYTES)
             && let Ok(content) = fs::read_to_string(&fs_path)
         {
             for nested in paths::extract_include_paths(&content) {
@@ -365,7 +367,15 @@ impl Snapshot {
         }
         let is_markdown = is_markdown_preview_path(path);
         let mut eff_options = options.clone();
-        let (html, message, available_targets, new_source) = match fs::read_to_string(path) {
+        const MAX_PREVIEW_DOC_BYTES: u64 = 16 * 1024 * 1024;
+        let read_result = match fs::metadata(path) {
+            Ok(meta) if meta.len() > MAX_PREVIEW_DOC_BYTES => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("preview input exceeds {MAX_PREVIEW_DOC_BYTES} byte limit"),
+            )),
+            _ => fs::read_to_string(path),
+        };
+        let (html, message, available_targets, new_source) = match read_result {
             Ok(source) => {
                 if is_markdown
                     && let Some((dir, explicit)) = include_watch

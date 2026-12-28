@@ -173,6 +173,7 @@ pub use fence::{
     render_fence_svg_with_theme, render_fence_with_theme,
 };
 #[cfg(feature = "lsp")]
+#[doc(hidden)]
 pub use fence::{FenceSpec, default_alt_text as default_fence_alt, fence_specs, lookup_fence_spec};
 pub use fence_blocks::{
     ChartSeriesSpec, ChartSpec, FenceBlock, FenceBlockDocument, FenceCellTone, FenceInline,

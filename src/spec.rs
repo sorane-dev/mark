@@ -966,6 +966,49 @@ pub(super) fn str_at<'a>(mut val: &'a Value, path: &[&str]) -> &'a str {
     val.as_str().map(str::trim).unwrap_or("")
 }
 
+pub(super) fn value_field_str<'a>(val: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .find_map(|k| {
+            val.get(*k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+}
+
+pub(super) fn redact_source_secrets<'a>(
+    source: &'a str,
+    secrets: &[String],
+    any_redacted: bool,
+) -> std::borrow::Cow<'a, str> {
+    if !any_redacted && secrets.is_empty() {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut needles: Vec<&str> = secrets
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "<redacted>" && !s.starts_with('$'))
+        .collect();
+    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    needles.dedup();
+    let mut out = source.to_owned();
+    let mut replaced = false;
+    for needle in needles {
+        if out.contains(needle) {
+            out = out.replace(needle, "<redacted>");
+            replaced = true;
+        }
+    }
+    if !replaced && any_redacted {
+        return std::borrow::Cow::Borrowed(
+            "<redacted: sensitive values masked (pass mask=false to inspect raw source)>",
+        );
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 pub(super) fn map_str(map: &serde_json::Map<String, Value>, key: &str) -> String {
     map.get(key)
         .and_then(Value::as_str)

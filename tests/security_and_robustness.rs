@@ -719,3 +719,218 @@ fn xml_nesting_depth_and_gpx_canonicalization_are_enforced() {
         );
     }
 }
+
+#[test]
+fn v1_hardening_bounds_feel_x509_ssh_ebnf_and_frontmatter_vars() {
+    // 1. Deeply nested FEEL `not(not(...))` must not overflow the stack
+    let nested_feel = format!("{}1{}", "not(".repeat(512), ")".repeat(512));
+    let decision_md = format!(
+        "```decision\nname: Deep\nhitPolicy: FIRST\ninputs: [x]\noutputs: [y]\nrules:\n  - when: [\"{nested_feel}\"]\n    then: [\"ok\"]\n```\n"
+    );
+    let _ = render(&decision_md, &RenderOptions::default());
+
+    // 2. Multi-byte UTF-8 inside X.509 ASN.1 UTCTime/GeneralizedTime must not panic
+    // DER: SEQUENCE { UTCTime("あああああ") }
+    let bad_time_bytes = "あああああ".as_bytes(); // 15 bytes (> 12 bytes, non-ASCII)
+    let mut inner = vec![0x17, bad_time_bytes.len() as u8];
+    inner.extend_from_slice(bad_time_bytes);
+    let mut der = vec![0x30, inner.len() as u8];
+    der.extend_from_slice(&inner);
+    let b64 = {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in der.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
+            let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    };
+    let pem = format!("-----BEGIN CERTIFICATE-----\n{b64}\n-----END CERTIFICATE-----\n");
+    let _ = render_fence(&pem, "x509 preview");
+
+    // 3. Fullwidth Unicode whitespace in ssh-config key/value must not panic
+    #[cfg(feature = "spec-core")]
+    {
+        let ssh_src = "Host prod\n  HostName\u{3000}10.0.0.1\n  User\u{3000}deploy\n";
+        let ssh_html = render_fence(ssh_src, "ssh-config preview")
+            .unwrap()
+            .expect("ssh-config with fullwidth space should render cleanly");
+        assert!(ssh_html.contains("10.0.0.1"));
+    }
+
+    // 4. Thousands of consecutive EBNF postfix operators must fail gracefully without stack overflow
+    #[cfg(feature = "grammars")]
+    {
+        let ebnf_bomb = format!("r = \"a\"{};", "*".repeat(5000));
+        let ebnf_res = render_fence(&ebnf_bomb, "ebnf preview").unwrap();
+        assert!(
+            ebnf_res.is_err(),
+            "excessive EBNF postfix nesting should be rejected"
+        );
+    }
+
+    // 5. Front-matter variable expansion exceeding 1 MiB must be rejected in resolve_markdown
+    let big_val = "A".repeat(4096);
+    let repeats = "{{vars.big}}".repeat(300); // > 1.2 MiB
+    let fm_bomb =
+        format!("---\nvars:\n  big: \"{big_val}\"\ntitle: \"{repeats}\"\n---\n\n# Body\n");
+    let resolved = sorane_mark::resolve_markdown(
+        &fm_bomb,
+        &RenderOptions::default(),
+        &sorane_mark::ResolveOptions {
+            include_front_matter: true,
+            expand_front_matter_vars: true,
+            ..sorane_mark::ResolveOptions::default()
+        },
+    );
+    assert!(
+        resolved.is_err(),
+        "front-matter variable expansion > 1 MiB must be rejected"
+    );
+
+    // 6. Custom secret regex patterns > 64 must be rejected by lint
+    let lint_opts = LintOptions {
+        custom_secret_patterns: (0..65).map(|i| format!("SECRET_{i}_[0-9]+")).collect(),
+        ..LintOptions::default()
+    };
+    assert!(
+        lint("# Hello\n", &RenderOptions::default(), &lint_opts).is_err(),
+        "> 64 custom secret patterns must be rejected"
+    );
+}
+
+#[cfg(feature = "spec-core")]
+#[test]
+fn source_full_and_source_layout_redact_secrets_by_default() {
+    let secret = "SuperSecretValue9876543210";
+
+    let cases: &[(&str, String)] = &[
+        (
+            "dotenv preview source=full",
+            format!("API_TOKEN={secret}\n"),
+        ),
+        (
+            "dotenv preview layout=source",
+            format!("API_TOKEN={secret}\n"),
+        ),
+        (
+            "ini preview source=full",
+            format!("[auth]\npassword = {secret}\n"),
+        ),
+        (
+            "properties preview source=full",
+            format!("db.password={secret}\n"),
+        ),
+        (
+            "gitlab-ci preview source=full",
+            format!(
+                "stages: [deploy]\ndeploy_job:\n  stage: deploy\n  variables:\n    API_SECRET: \"{secret}\"\n  script: [\"echo ok\"]\n"
+            ),
+        ),
+        (
+            "gitlab-ci preview layout=diagram source=full",
+            format!(
+                "stages: [deploy]\ndeploy_job:\n  stage: deploy\n  variables:\n    API_SECRET: \"{secret}\"\n  script: [\"echo ok\"]\n"
+            ),
+        ),
+        (
+            "k8s preview source=full",
+            format!(
+                "apiVersion: v1\nkind: Secret\nmetadata:\n  name: app-secret\nstringData:\n  token: \"{secret}\"\n"
+            ),
+        ),
+        (
+            "docker-compose preview source=full",
+            format!(
+                "services:\n  api:\n    image: alpine:3.20\n    environment:\n      DB_PASSWORD: \"{secret}\"\n"
+            ),
+        ),
+        (
+            "dockerfile preview source=full",
+            format!("FROM alpine:3.20\nENV API_KEY={secret}\n"),
+        ),
+        (
+            "systemd preview source=full",
+            format!("[Service]\nExecStart=/usr/bin/app\nEnvironment=API_SECRET={secret}\n"),
+        ),
+        (
+            "har preview source=full",
+            format!(
+                r#"{{"log":{{"entries":[{{"request":{{"method":"GET","url":"https://example.com","headers":[{{"name":"Authorization","value":"Bearer {secret}"}}]}},"response":{{"status":200}}}}]}}}}"#
+            ),
+        ),
+        (
+            "tfplan preview source=full",
+            format!(
+                r#"{{"resource_changes":[{{"address":"aws_secretsmanager_secret_version.x","type":"aws_secretsmanager_secret_version","change":{{"actions":["create"],"after":{{"secret_string":"{secret}"}},"after_sensitive":{{"secret_string":true}}}}}}]}}"#
+            ),
+        ),
+    ];
+
+    for (info, src) in cases {
+        let html = render_fence(src, info)
+            .unwrap()
+            .unwrap_or_else(|e| panic!("failed to render {info}: {e}"));
+        assert!(
+            !html.contains(secret),
+            "secret leaked in `{info}` HTML output:\n{html}"
+        );
+    }
+
+    // Explicit opt-out `mask=false` still allows inspecting raw source
+    let unmasked = render_fence(
+        &format!("API_TOKEN={secret}\n"),
+        "dotenv preview source=full mask=false",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(unmasked.contains(secret));
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_render_rejects_symlink_escape_inside_output_dir() {
+    let dir = make_temp_dir("batch-symlink");
+    let src_dir = dir.0.join("docs");
+    let sub_src = src_dir.join("nested");
+    let out_dir = dir.0.join("out");
+    let outside = dir.0.join("outside");
+    std::fs::create_dir_all(&sub_src).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(sub_src.join("page.md"), "# Hello\n").unwrap();
+    symlink(&outside, out_dir.join("nested")).unwrap();
+
+    let status = Command::new(env!("CARGO_BIN_EXE_sorane-render"))
+        .args([
+            "--no-config",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            src_dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run sorane-render");
+    assert!(
+        !status.status.success(),
+        "batch render must refuse writing through symlinked output subdirectory"
+    );
+    assert!(
+        !outside.join("page.html").exists(),
+        "file must not be written outside out-dir via symlink"
+    );
+}

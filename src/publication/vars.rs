@@ -177,15 +177,15 @@ pub(crate) fn expand_front_matter_text(
     fm: &str,
     metadata: Option<&Metadata>,
     host_vars: &BTreeMap<String, Value>,
-) -> String {
+) -> Result<String, MetadataError> {
     if !fm.contains("{{") {
-        return fm.to_owned();
+        return Ok(fm.to_owned());
     }
     let fm_vars = metadata
         .and_then(|m| m.values.get("vars"))
         .filter(|vars| vars.is_object());
     let Some(vars) = merge_vars(host_vars, fm_vars) else {
-        return fm.to_owned();
+        return Ok(fm.to_owned());
     };
     let is_toml = fm
         .strip_prefix('\u{feff}')
@@ -193,8 +193,9 @@ pub(crate) fn expand_front_matter_text(
         .trim_start()
         .starts_with("+++");
     let mut out = String::with_capacity(fm.len());
+    let mut generated = 0usize;
     let mut in_vars_section = false;
-    for line in fm.split_inclusive('\n') {
+    for (line_idx, line) in fm.split_inclusive('\n').enumerate() {
         let stripped = line.trim_end_matches(['\r', '\n']);
         let trimmed = stripped.trim();
         if is_toml {
@@ -231,11 +232,25 @@ pub(crate) fn expand_front_matter_text(
             let Some(val) = lookup(&vars, &caps[1]) else {
                 continue;
             };
+            generated = generated.saturating_add(val.len());
+            if generated > MAX_EXPANDED_BYTES {
+                return Err(MetadataError {
+                    format: if is_toml {
+                        crate::MetadataFormat::Toml
+                    } else {
+                        crate::MetadataFormat::Yaml
+                    },
+                    message: format!(
+                        "line {}: expanded front matter variables exceed 1 MiB",
+                        line_idx + 1
+                    ),
+                });
+            }
             out.push_str(&line[cursor..whole.start()]);
             out.push_str(&val);
             cursor = whole.end();
         }
         out.push_str(&line[cursor..]);
     }
-    out
+    Ok(out)
 }

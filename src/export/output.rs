@@ -83,7 +83,7 @@ pub fn resolve_markdown(
         .strip_prefix('\u{feff}')
         .unwrap_or(&source[..fm_end]);
     let (metadata, _) = crate::metadata::front_matter(source)?;
-    let expanded = publication::expand_front_matter_text(fm, metadata.as_ref(), &options.vars);
+    let expanded = publication::expand_front_matter_text(fm, metadata.as_ref(), &options.vars)?;
     Ok(join_front_matter(&expanded, body))
 }
 

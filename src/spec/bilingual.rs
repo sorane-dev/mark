@@ -18,19 +18,8 @@ use crate::{
 
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, findings_section, findings_summary_count,
-    findings_to_extract, push_finding, push_section, value_with_lang,
+    findings_to_extract, push_finding, push_section, value_field_str as field_str, value_with_lang,
 };
-
-fn field_str<'a>(val: &'a Value, keys: &[&str]) -> &'a str {
-    keys.iter()
-        .find_map(|k| {
-            val.get(*k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("")
-}
 
 fn field_array<'a>(val: &'a Value, keys: &[&str]) -> &'a [Value] {
     keys.iter()

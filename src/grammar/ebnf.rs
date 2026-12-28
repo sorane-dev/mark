@@ -569,17 +569,30 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self, depth: usize) -> Result<Expr, String> {
         let mut expr = self.parse_primary(depth)?;
+        let mut postfix_depth = depth;
         loop {
             match self.peek() {
                 Some(Token::Star) => {
+                    postfix_depth += 1;
+                    if postfix_depth > MAX_NESTING_DEPTH {
+                        return Err("EBNF expression exceeds maximum nesting depth".to_owned());
+                    }
                     self.pos += 1;
                     expr = Expr::ZeroOrMore(Box::new(expr));
                 }
                 Some(Token::Plus) => {
+                    postfix_depth += 1;
+                    if postfix_depth > MAX_NESTING_DEPTH {
+                        return Err("EBNF expression exceeds maximum nesting depth".to_owned());
+                    }
                     self.pos += 1;
                     expr = Expr::OneOrMore(Box::new(expr));
                 }
                 Some(Token::Quest) => {
+                    postfix_depth += 1;
+                    if postfix_depth > MAX_NESTING_DEPTH {
+                        return Err("EBNF expression exceeds maximum nesting depth".to_owned());
+                    }
                     self.pos += 1;
                     expr = Expr::Optional(Box::new(expr));
                 }

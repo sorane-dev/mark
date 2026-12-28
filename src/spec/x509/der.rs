@@ -464,6 +464,9 @@ fn parse_extensions(
 fn parse_asn1_time(node: DerNode<'_>) -> Result<(String, Option<i64>), String> {
     let raw =
         std::str::from_utf8(node.content).map_err(|_| "invalid UTF-8 in ASN.1 time".to_owned())?;
+    if !raw.is_ascii() {
+        return Ok((raw.to_owned(), None));
+    }
     let (year, rest): (i32, &str) = match node.tag {
         0x17 => {
             // UTCTime: YYMMDDHHMMSSZ

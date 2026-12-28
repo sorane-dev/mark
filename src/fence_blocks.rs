@@ -431,20 +431,7 @@ fn find_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
         let rel = bytes[start + 4..].windows(3).position(|w| w == b"-->")?;
         return Some(start + 4 + rel + 2);
     }
-    let mut i = start + 1;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(i),
-            None => {}
-        }
-        i += 1;
-    }
-    None
+    crate::util::find_html_tag_end(bytes, start)
 }
 
 fn normalize_opening_tag(tag: &str) -> String {

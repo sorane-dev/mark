@@ -589,23 +589,25 @@ pub(super) fn highlight_diff(src: &str, out: &mut String) {
 }
 
 pub(super) fn highlight_markdown(src: &str, out: &mut String) {
-    let mut fence: Option<(u8, usize)> = None;
+    let mut fence = crate::util::MarkdownFenceScanner::default();
     for_each_line(src, |body, cr, nl| {
         let trimmed = body.trim_start();
-        if let Some((fc, width)) = fence {
-            let run = trimmed.bytes().take_while(|&b| b == fc).count();
-            if run >= width && trimmed[run..].trim().is_empty() {
+        match fence.step(body) {
+            crate::util::FenceState::Opened | crate::util::FenceState::Closed => {
                 push_span(out, "hl-kw", body);
-                fence = None;
-            } else {
-                push_span(out, "hl-str", body);
+                out.push_str(cr);
+                out.push_str(nl);
+                return;
             }
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let fc = trimmed.as_bytes()[0];
-            let width = trimmed.bytes().take_while(|&b| b == fc).count();
-            fence = Some((fc, width));
-            push_span(out, "hl-kw", body);
-        } else if trimmed.starts_with('#')
+            crate::util::FenceState::Inside => {
+                push_span(out, "hl-str", body);
+                out.push_str(cr);
+                out.push_str(nl);
+                return;
+            }
+            crate::util::FenceState::Outside => {}
+        }
+        if trimmed.starts_with('#')
             && trimmed.bytes().take_while(|&b| b == b'#').count() <= 6
             && trimmed
                 .as_bytes()

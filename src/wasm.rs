@@ -69,14 +69,28 @@ pub(crate) fn render_document_with_fence_results_json(
 mod bindings {
     use wasm_bindgen::prelude::*;
 
+    fn js_err(error: impl std::fmt::Display) -> JsError {
+        JsError::new(&error.to_string())
+    }
+
+    #[cfg(any(feature = "wasm", feature = "spec-core"))]
+    fn parse_opt_json<T: serde::de::DeserializeOwned + Default>(
+        raw: Option<String>,
+    ) -> Result<T, JsError> {
+        match raw {
+            Some(json) => serde_json::from_str(&json).map_err(js_err),
+            None => Ok(T::default()),
+        }
+    }
+
+    #[cfg(any(feature = "wasm", feature = "spec-core"))]
+    fn to_json<T: serde::Serialize>(value: &T) -> Result<String, JsError> {
+        serde_json::to_string(value).map_err(js_err)
+    }
+
     #[cfg(any(feature = "wasm", feature = "spec-core"))]
     fn options(options_json: Option<String>) -> Result<crate::RenderOptions, JsError> {
-        match options_json {
-            Some(json) => {
-                serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
-            }
-            None => Ok(crate::RenderOptions::default()),
-        }
+        parse_opt_json(options_json)
     }
 
     /// Check a traceability fence against host-supplied source files.
@@ -87,11 +101,10 @@ mod bindings {
         targets_json: &str,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
-        let targets =
-            serde_json::from_str(targets_json).map_err(|error| JsError::new(&error.to_string()))?;
-        let report = crate::check_traceability(source, &targets, &options(options_json)?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+        let targets = serde_json::from_str(targets_json).map_err(js_err)?;
+        let report =
+            crate::check_traceability(source, &targets, &options(options_json)?).map_err(js_err)?;
+        to_json(&report)
     }
 
     /// Extract typed structured specifications from Markdown using the specifications module.
@@ -101,9 +114,8 @@ mod bindings {
         source: &str,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
-        let report = crate::extract_specs(source, &options(options_json)?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+        let report = crate::extract_specs(source, &options(options_json)?).map_err(js_err)?;
+        to_json(&report)
     }
 
     /// Build a cross-document specification dependency graph from `[{path, source}]` JSON.
@@ -118,15 +130,13 @@ mod bindings {
             path: String,
             source: String,
         }
-        let entries: Vec<FileInput> =
-            serde_json::from_str(files_json).map_err(|error| JsError::new(&error.to_string()))?;
+        let entries: Vec<FileInput> = serde_json::from_str(files_json).map_err(js_err)?;
         let pairs: Vec<(&str, &str)> = entries
             .iter()
             .map(|e| (e.path.as_str(), e.source.as_str()))
             .collect();
-        let graph = crate::build_spec_graph(&pairs, &options(options_json)?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&graph).map_err(|error| JsError::new(&error.to_string()))
+        let graph = crate::build_spec_graph(&pairs, &options(options_json)?).map_err(js_err)?;
+        to_json(&graph)
     }
 
     /// Verify decision tables against FEEL static checks and linked test vectors.
@@ -136,9 +146,9 @@ mod bindings {
         source: &str,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
-        let report = crate::verify_decision_tables(source, &options(options_json)?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+        let report =
+            crate::verify_decision_tables(source, &options(options_json)?).map_err(js_err)?;
+        to_json(&report)
     }
 
     /// Compare two Markdown documents semantically and return the JSON diff report.
@@ -149,29 +159,28 @@ mod bindings {
         after: &str,
         options_json: Option<String>,
     ) -> Result<String, JsError> {
-        let report = crate::diff_specs(before, after, &options(options_json)?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+        let report = crate::diff_specs(before, after, &options(options_json)?).map_err(js_err)?;
+        to_json(&report)
     }
 
     /// Export a legal document (e-Gov XML, Akoma Ntoso XML, or YAML/JSON) as `egov` or `akoma-ntoso` XML.
     #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn export_law_xml(source: &str, format: &str) -> Result<String, JsError> {
-        let fmt: crate::LawXmlFormat = format.parse().map_err(|e: String| JsError::new(&e))?;
-        crate::export_law_xml(source, fmt).map_err(|e| JsError::new(&e))
+        let fmt: crate::LawXmlFormat = format.parse().map_err(js_err)?;
+        crate::export_law_xml(source, fmt).map_err(js_err)
     }
 
     /// Diff two legal documents and emit YAML compatible with the `amendment` fence.
     #[cfg(feature = "spec-core")]
     #[wasm_bindgen]
     pub fn diff_laws_to_amendment_yaml(before: &str, after: &str) -> Result<String, JsError> {
-        crate::diff_laws_to_amendment(before, after).map_err(|e| JsError::new(&e))
+        crate::diff_laws_to_amendment(before, after).map_err(js_err)
     }
 
     #[cfg(feature = "wasm")]
     mod document {
-        use super::options;
+        use super::{js_err, options, parse_opt_json, to_json};
         use crate::fence::FenceModule;
         use crate::{PreviewFormat, Theme, ThemeTokenSource, preview, render};
         use wasm_bindgen::prelude::*;
@@ -179,9 +188,8 @@ mod bindings {
         /// Render to the same JSON representation as `sorane-render --json`.
         #[wasm_bindgen]
         pub fn render_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
-            let document = render(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+            let document = render(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&document)
         }
 
         /// Select the body and its source map without running fence renderers.
@@ -190,17 +198,15 @@ mod bindings {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let body = crate::select_body(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&body).map_err(|error| JsError::new(&error.to_string()))
+            let body = crate::select_body(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&body)
         }
 
         /// Analyze document structure without rendering fence payloads.
         #[wasm_bindgen]
         pub fn analyze_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
-            let analysis = crate::analyze(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&analysis).map_err(|error| JsError::new(&error.to_string()))
+            let analysis = crate::analyze(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&analysis)
         }
 
         /// Lint a Markdown document and return the JSON report.
@@ -210,15 +216,10 @@ mod bindings {
             options_json: Option<String>,
             lint_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let lint_options = match lint_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::LintOptions::default(),
-            };
-            let report = crate::lint(source, &options(options_json)?, &lint_options)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&report).map_err(|error| JsError::new(&error.to_string()))
+            let lint_options: crate::LintOptions = parse_opt_json(lint_options_json)?;
+            let report =
+                crate::lint(source, &options(options_json)?, &lint_options).map_err(js_err)?;
+            to_json(&report)
         }
 
         /// Split the selected document edition into structured chunks as JSON.
@@ -228,15 +229,10 @@ mod bindings {
             options_json: Option<String>,
             chunk_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let chunk_options = match chunk_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::ChunkOptions::default(),
-            };
-            let chunks = crate::chunk(source, &options(options_json)?, &chunk_options)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&chunks).map_err(|error| JsError::new(&error.to_string()))
+            let chunk_options: crate::ChunkOptions = parse_opt_json(chunk_options_json)?;
+            let chunks =
+                crate::chunk(source, &options(options_json)?, &chunk_options).map_err(js_err)?;
+            to_json(&chunks)
         }
 
         /// Export edition-filtered, variable-expanded Markdown.
@@ -246,14 +242,9 @@ mod bindings {
             options_json: Option<String>,
             resolve_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let resolve_options = match resolve_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::ResolveOptions::default(),
-            };
+            let resolve_options: crate::ResolveOptions = parse_opt_json(resolve_options_json)?;
             crate::resolve_markdown(source, &options(options_json)?, &resolve_options)
-                .map_err(|error| JsError::new(&error.to_string()))
+                .map_err(js_err)
         }
 
         /// Export AI-ready normalized Markdown, title, description, and token count as JSON.
@@ -263,15 +254,10 @@ mod bindings {
             options_json: Option<String>,
             ai_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let ai_options = match ai_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::AiMarkdownOptions::default(),
-            };
+            let ai_options: crate::AiMarkdownOptions = parse_opt_json(ai_options_json)?;
             let exported = crate::export_ai_markdown(source, &options(options_json)?, &ai_options)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&exported).map_err(|error| JsError::new(&error.to_string()))
+                .map_err(js_err)?;
+            to_json(&exported)
         }
 
         /// Format a `llms.txt` index from JSON-encoded `LlmsEntry` items.
@@ -280,14 +266,9 @@ mod bindings {
             entries_json: &str,
             llms_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let entries: Vec<crate::LlmsEntry> = serde_json::from_str(entries_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            let llms_options = match llms_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::LlmsOptions::default(),
-            };
+            let entries: Vec<crate::LlmsEntry> =
+                serde_json::from_str(entries_json).map_err(js_err)?;
+            let llms_options: crate::LlmsOptions = parse_opt_json(llms_options_json)?;
             Ok(crate::generate_llms_txt(&entries, &llms_options))
         }
 
@@ -298,9 +279,9 @@ mod bindings {
             options_json: Option<String>,
             standalone_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let standalone = parse_standalone_options(standalone_options_json)?;
+            let standalone: crate::StandaloneOptions = parse_opt_json(standalone_options_json)?;
             crate::render_standalone(source, &options(options_json)?, None, &standalone)
-                .map_err(|error| JsError::new(&error.to_string()))
+                .map_err(js_err)
         }
 
         /// Wrap an already rendered JSON document (e.g. from split Wasm) into standalone HTML5.
@@ -344,9 +325,8 @@ mod bindings {
                 source: String,
             }
 
-            let doc: DocView = serde_json::from_str(document_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            let standalone = parse_standalone_options(standalone_options_json)?;
+            let doc: DocView = serde_json::from_str(document_json).map_err(js_err)?;
+            let standalone: crate::StandaloneOptions = parse_opt_json(standalone_options_json)?;
             let metadata = doc.metadata.map(|m| crate::Metadata {
                 format: crate::MetadataFormat::Yaml,
                 values: m.values,
@@ -379,17 +359,6 @@ mod bindings {
             ))
         }
 
-        fn parse_standalone_options(
-            standalone_options_json: Option<String>,
-        ) -> Result<crate::StandaloneOptions, JsError> {
-            match standalone_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))
-                }
-                None => Ok(crate::StandaloneOptions::default()),
-            }
-        }
-
         /// A validated theme shared by stylesheet generation and lazy fence modules.
         #[wasm_bindgen]
         pub struct CompiledTheme(Theme);
@@ -412,7 +381,7 @@ mod bindings {
                 };
                 Theme::from_yaml_with_tokens(yaml, source)
                     .map(Self)
-                    .map_err(|error| JsError::new(&error.to_string()))
+                    .map_err(js_err)
             }
 
             /// Resolved tokens for fence modules, independent of the theme's source format.
@@ -437,9 +406,9 @@ mod bindings {
                 options_json: Option<String>,
             ) -> Result<String, JsError> {
                 let options = options(options_json)?;
-                let document = crate::render_with_theme(source, &options, &self.0)
-                    .map_err(|error| JsError::new(&error.to_string()))?;
-                serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+                let document =
+                    crate::render_with_theme(source, &options, &self.0).map_err(js_err)?;
+                to_json(&document)
             }
 
             /// Render a standalone fence with this compiled theme.
@@ -457,7 +426,7 @@ mod bindings {
                 let document =
                     document_with_fences(source, results_json, options_json, Some(&self.0))?;
                 let result = crate::dual_theme::theme_document(document, &self.0);
-                serde_json::to_string(&result).map_err(|error| JsError::new(&error.to_string()))
+                to_json(&result)
             }
 
             /// Render a complete standalone HTML5 document styled with this compiled theme.
@@ -467,14 +436,14 @@ mod bindings {
                 options_json: Option<String>,
                 standalone_options_json: Option<String>,
             ) -> Result<String, JsError> {
-                let standalone = parse_standalone_options(standalone_options_json)?;
+                let standalone: crate::StandaloneOptions = parse_opt_json(standalone_options_json)?;
                 crate::render_standalone(
                     source,
                     &options(options_json)?,
                     Some(&self.0),
                     &standalone,
                 )
-                .map_err(|error| JsError::new(&error.to_string()))
+                .map_err(js_err)
             }
         }
 
@@ -484,9 +453,9 @@ mod bindings {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let requests = crate::render::fence_requests(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&requests).map_err(|error| JsError::new(&error.to_string()))
+            let requests =
+                crate::render::fence_requests(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&requests)
         }
 
         /// Collect all fenced blocks (module-backed and plain) for custom JS fence hooks.
@@ -496,8 +465,8 @@ mod bindings {
             options_json: Option<String>,
         ) -> Result<String, JsError> {
             let requests = crate::render::all_fence_requests(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&requests).map_err(|error| JsError::new(&error.to_string()))
+                .map_err(js_err)?;
+            to_json(&requests)
         }
 
         /// Compute a deterministic cache key for a fence and optional theme token JSON.
@@ -518,7 +487,7 @@ mod bindings {
             options_json: Option<String>,
         ) -> Result<String, JsError> {
             let document = document_with_fences(source, results_json, options_json, None)?;
-            serde_json::to_string(&document).map_err(|error| JsError::new(&error.to_string()))
+            to_json(&document)
         }
 
         fn document_with_fences(
@@ -534,7 +503,7 @@ mod bindings {
                 &options,
                 theme,
             )
-            .map_err(|error| JsError::new(&error))
+            .map_err(js_err)
         }
 
         /// Identify the lazy-loaded module for a fence, if any.
@@ -555,9 +524,8 @@ mod bindings {
         pub fn preview_json(source: &str, format: &str) -> Result<String, JsError> {
             let format = PreviewFormat::from_name(format)
                 .ok_or_else(|| JsError::new(&format!("unknown format {format}")))?;
-            let preview =
-                preview(source, format).map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&preview).map_err(|error| JsError::new(&error.to_string()))
+            let preview = preview(source, format).map_err(js_err)?;
+            to_json(&preview)
         }
 
         /// Return structured capability metadata for a fence info string, or `undefined` if unknown.
@@ -576,18 +544,15 @@ mod bindings {
         ) -> Result<Option<String>, JsError> {
             let rendered = match theme_yaml {
                 Some(yaml) => {
-                    let theme = Theme::from_yaml(&yaml)
-                        .map_err(|error| JsError::new(&error.to_string()))?;
+                    let theme = Theme::from_yaml(&yaml).map_err(js_err)?;
                     crate::render_fence_blocks_with_theme(source, info, &theme)
                 }
                 None => crate::render_fence_blocks(source, info),
             };
             match rendered {
                 None => Ok(None),
-                Some(Ok(doc)) => serde_json::to_string(&doc)
-                    .map(Some)
-                    .map_err(|error| JsError::new(&error.to_string())),
-                Some(Err(err)) => Err(JsError::new(&err.to_string())),
+                Some(Ok(doc)) => to_json(&doc).map(Some),
+                Some(Err(err)) => Err(js_err(err)),
             }
         }
 
@@ -604,9 +569,9 @@ mod bindings {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let changes = crate::extract_critic_markup(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&changes).map_err(|error| JsError::new(&error.to_string()))
+            let changes =
+                crate::extract_critic_markup(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&changes)
         }
 
         /// Return the block-level source map JSON for the selected document edition.
@@ -615,9 +580,8 @@ mod bindings {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let map = crate::source_map(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&map).map_err(|error| JsError::new(&error.to_string()))
+            let map = crate::source_map(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&map)
         }
 
         /// Export a soraneMark document as a pure-Rust Typst (`.typ`) source string.
@@ -627,14 +591,8 @@ mod bindings {
             options_json: Option<String>,
             typst_options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let typst_options = match typst_options_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => crate::TypstExportOptions::default(),
-            };
-            crate::export_typst(source, &options(options_json)?, &typst_options)
-                .map_err(|error| JsError::new(&error.to_string()))
+            let typst_options: crate::TypstExportOptions = parse_opt_json(typst_options_json)?;
+            crate::export_typst(source, &options(options_json)?, &typst_options).map_err(js_err)
         }
 
         /// Build a W3C / Vivliostyle Web Publication Manifest (`publication.json`) as JSON.
@@ -644,14 +602,13 @@ mod bindings {
             entries_json: &str,
             resources_json: &str,
         ) -> Result<String, JsError> {
-            let config: crate::PublicationConfig = serde_json::from_str(config_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            let entries: Vec<crate::PublicationEntry> = serde_json::from_str(entries_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            let resources: Vec<String> = serde_json::from_str(resources_json)
-                .map_err(|error| JsError::new(&error.to_string()))?;
+            let config: crate::PublicationConfig =
+                serde_json::from_str(config_json).map_err(js_err)?;
+            let entries: Vec<crate::PublicationEntry> =
+                serde_json::from_str(entries_json).map_err(js_err)?;
+            let resources: Vec<String> = serde_json::from_str(resources_json).map_err(js_err)?;
             let manifest = crate::generate_webpub_manifest(&config, &entries, &resources);
-            serde_json::to_string(&manifest).map_err(|error| JsError::new(&error.to_string()))
+            to_json(&manifest)
         }
 
         /// Return the Draft 2020-12 JSON Schema for `config`, `options`, or `lint`.
@@ -660,7 +617,7 @@ mod bindings {
             let schema_target = crate::SchemaTarget::from_name(target)
                 .ok_or_else(|| JsError::new(&format!("unknown schema target {target}")))?;
             let schema = crate::json_schema(schema_target);
-            serde_json::to_string(&schema).map_err(|error| JsError::new(&error.to_string()))
+            to_json(&schema)
         }
 
         /// Split a Markdown slide deck body into lightweight `SlideSpan` byte ranges as JSON.
@@ -669,14 +626,9 @@ mod bindings {
             body: &str,
             heading_divider_json: Option<String>,
         ) -> Result<String, JsError> {
-            let heading_divider: Vec<u8> = match heading_divider_json {
-                Some(json) => {
-                    serde_json::from_str(&json).map_err(|error| JsError::new(&error.to_string()))?
-                }
-                None => Vec::new(),
-            };
+            let heading_divider: Vec<u8> = parse_opt_json(heading_divider_json)?;
             let spans = crate::split_slides(body, &heading_divider);
-            serde_json::to_string(&spans).map_err(|error| JsError::new(&error.to_string()))
+            to_json(&spans)
         }
 
         /// Parse a Marp-compatible Markdown deck into structured `SlideDeckIr` JSON.
@@ -685,9 +637,8 @@ mod bindings {
             source: &str,
             options_json: Option<String>,
         ) -> Result<String, JsError> {
-            let deck = crate::parse_slide_deck(source, &options(options_json)?)
-                .map_err(|error| JsError::new(&error.to_string()))?;
-            serde_json::to_string(&deck).map_err(|error| JsError::new(&error.to_string()))
+            let deck = crate::parse_slide_deck(source, &options(options_json)?).map_err(js_err)?;
+            to_json(&deck)
         }
     }
 
@@ -713,8 +664,7 @@ mod bindings {
         info: &str,
         tokens: &str,
     ) -> Result<Option<String>, JsError> {
-        let theme = crate::Theme::from_chart_tokens_json(tokens)
-            .map_err(|error| JsError::new(&error.to_string()))?;
+        let theme = crate::Theme::from_chart_tokens_json(tokens).map_err(js_err)?;
         fence_html_impl(source, info, Some(&theme))
     }
 
@@ -730,9 +680,7 @@ mod bindings {
             Some(theme) => crate::render_fence_with_theme(source, info, theme),
             None => crate::render_fence(source, info),
         };
-        output
-            .transpose()
-            .map_err(|error| JsError::new(&error.to_string()))
+        output.transpose().map_err(js_err)
     }
 }
 
