@@ -196,7 +196,7 @@ pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use export::publication::{
     PublicationChapter, PublicationConfig, PublicationEntry, RenderedChapter,
     build_shared_publication_css, generate_toc_html, generate_vivliostyle_config,
-    generate_webpub_manifest, render_publication_chapters,
+    generate_webpub_manifest, render_publication_chapters, resolve_publication_documents,
 };
 pub use export::typst::{TypstExportOptions, export_typst};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};

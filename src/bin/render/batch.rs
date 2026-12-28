@@ -13,25 +13,26 @@ use std::{
 
 use serde::Serialize;
 use sorane_mark::{
-    ChunkOptions, DiskFenceCache, DocumentChunks, ExtractedSpecsDocument, FootnoteMode,
+    ChunkOptions, DiskFenceCache, Document, DocumentChunks, ExtractedSpecsDocument, FootnoteMode,
     LintOptions, LintReport, LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache,
     PublicationConfig, PublicationEntry, RenderExtensions, RenderOptions, ResolveOptions,
     StandaloneOptions, build_shared_publication_css, build_spec_graph, chunk, export_typst,
     extract_specs, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
     generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
-    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown, sarif_log,
-    spec_graph_to_mermaid, spec_graph_to_svg, standalone_html_from_document,
+    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown,
+    resolve_publication_documents, sarif_log, spec_graph_to_mermaid, spec_graph_to_svg,
+    standalone_html_from_document,
 };
 
 use super::{
     cli::CliArgs,
     io::{
-        BatchInput, BatchOptions, CliCache, LocalIncludeCache, collect_existing_markdown_targets,
-        collect_inputs, format_fragment_output, with_html_ext, with_suffix, write_batch_file,
-        write_file_atomic_no_symlink,
+        BatchInput, CliCache, LocalIncludeCache, collect_existing_markdown_targets, collect_inputs,
+        format_fragment_output, resolve_fence_src_assets, with_html_ext, with_suffix,
+        write_batch_file, write_file_atomic_no_symlink,
     },
 };
-use crate::cli_support::{CliResult, theme::LoadedTheme};
+use crate::cli_support::{CliResult, paths, theme::LoadedTheme};
 
 #[derive(Serialize)]
 struct BatchLintFile<'a> {
@@ -85,9 +86,21 @@ pub(super) struct BatchConfig<'a> {
 type LlmsExportPair = (LlmsEntry, String);
 type WorkerSlot<T> = Mutex<Option<Result<T, String>>>;
 
+struct PubChapterExport {
+    source: String,
+    options: RenderOptions,
+    doc: Document,
+    primary_dest: PathBuf,
+    chapter_standalone: StandaloneOptions,
+    display_path: String,
+    entry: PublicationEntry,
+    doc_lang: Option<String>,
+}
+
 struct ItemExport {
     llms: Option<LlmsExportPair>,
     pub_entry: Option<(PublicationEntry, Option<String>)>,
+    pub_chapter: Option<PubChapterExport>,
 }
 
 fn rel_path_forward_slashes(rel: &Path) -> String {
@@ -170,7 +183,20 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             }
             file_entries.push((item.display_path.clone(), item.path.clone(), source));
         }
-        let existing_paths = collect_existing_markdown_targets(&file_entries, cfg.options)?;
+        let mut lint_render_opts = cfg.options.clone();
+        for (_, path, src) in &file_entries {
+            if let Some(inc_dir) = cfg.eff_include_dir {
+                resolve_fence_src_assets(src, inc_dir, &mut lint_render_opts.includes)?;
+            }
+            if path.parent().is_some() {
+                resolve_fence_src_assets(
+                    src,
+                    paths::parent_dir_or_dot(path),
+                    &mut lint_render_opts.includes,
+                )?;
+            }
+        }
+        let existing_paths = collect_existing_markdown_targets(&file_entries, &lint_render_opts)?;
         let ws_pairs: Vec<(&str, &str)> = file_entries
             .iter()
             .map(|(path, _, src)| (path.as_str(), src.as_str()))
@@ -178,7 +204,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         let ws_report = lint_workspace_with_known_paths(
             &ws_pairs,
             &existing_paths,
-            cfg.options,
+            &lint_render_opts,
             cfg.lint_options,
         )?;
         if args.lint_sarif {
@@ -229,24 +255,32 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let local_includes = cfg
-        .eff_include_dir
-        .is_none()
-        .then(|| LocalIncludeCache::new(cfg.options));
+    let local_includes = LocalIncludeCache::new(cfg.options, cfg.eff_include_dir);
     let worker_count = cfg.effective_jobs.min(batch_inputs.len()).max(1);
 
     if args.spec_graph_any() {
+        let mut graph_opts = cfg.options.clone();
         let mut loaded = Vec::with_capacity(batch_inputs.len());
         for item in &batch_inputs {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
+            if let Some(inc_dir) = cfg.eff_include_dir {
+                resolve_fence_src_assets(&source, inc_dir, &mut graph_opts.includes)?;
+            }
+            if item.path.parent().is_some() {
+                resolve_fence_src_assets(
+                    &source,
+                    paths::parent_dir_or_dot(&item.path),
+                    &mut graph_opts.includes,
+                )?;
+            }
             loaded.push((item.display_path.as_str(), source));
         }
         let pairs: Vec<(&str, &str)> = loaded
             .iter()
             .map(|(path, source)| (*path, source.as_str()))
             .collect();
-        let graph = build_spec_graph(&pairs, cfg.options)?;
+        let graph = build_spec_graph(&pairs, &graph_opts)?;
         if args.spec_graph_json {
             println!("{}", serde_json::to_string(&graph)?);
         } else if args.spec_graph_mermaid {
@@ -261,12 +295,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         let extract_one = |item: &BatchInput| -> Result<ExtractedSpecsDocument, String> {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            let file_options = match &local_includes {
-                Some(include_cache) => include_cache
-                    .options_for(&item.path, &source)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?,
-                None => BatchOptions::Base(cfg.options),
-            };
+            let file_options = local_includes
+                .options_for(&item.path, &source)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
             extract_specs(&source, file_options.as_ref())
                 .map_err(|err| format!("{}: {err}", item.display_path))
         };
@@ -319,12 +350,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         let chunk_one = |item: &BatchInput| -> Result<DocumentChunks, String> {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            let file_options = match &local_includes {
-                Some(include_cache) => include_cache
-                    .options_for(&item.path, &source)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?,
-                None => BatchOptions::Base(cfg.options),
-            };
+            let file_options = local_includes
+                .options_for(&item.path, &source)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
             let chunk_options =
                 args.chunk_options(cfg.base_chunks, Some(item.display_path.clone()));
             chunk(&source, file_options.as_ref(), &chunk_options)
@@ -391,12 +419,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         let export_one = |item: &BatchInput| -> Result<(LlmsEntry, String), String> {
             let source = fs::read_to_string(&item.path)
                 .map_err(|err| format!("{}: {err}", item.display_path))?;
-            let file_options = match &local_includes {
-                Some(include_cache) => include_cache
-                    .options_for(&item.path, &source)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?,
-                None => BatchOptions::Base(cfg.options),
-            };
+            let file_options = local_includes
+                .options_for(&item.path, &source)
+                .map_err(|err| format!("{}: {err}", item.display_path))?;
             let rel_url = rel_path_forward_slashes(&item.rel_out);
             let (entry, doc) =
                 llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
@@ -591,34 +616,36 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         )),
     });
 
+    let defer_multi_pub = pub_cfg.is_some() && batch_inputs.len() > 1;
+
     let render_one = |item: &BatchInput, dests: &ItemDests| -> Result<ItemExport, String> {
         let source = fs::read_to_string(&item.path)
             .map_err(|err| format!("{}: {err}", item.display_path))?;
-        let file_options = match &local_includes {
-            Some(include_cache) => include_cache
-                .options_for(&item.path, &source)
-                .map_err(|err| format!("{}: {err}", item.display_path))?,
-            None => BatchOptions::Base(cfg.options),
-        };
+        let file_options = local_includes
+            .options_for(&item.path, &source)
+            .map_err(|err| format!("{}: {err}", item.display_path))?;
 
         let mut exported_pair: Option<LlmsExportPair> = None;
         let mut pub_entry: Option<(PublicationEntry, Option<String>)> = None;
+        let mut pub_chapter: Option<PubChapterExport> = None;
         let rel_url = rel_path_forward_slashes(&item.rel_out);
 
         if let Some(ref primary_dest) = dests.primary {
-            let rendered = if args.extract_specs_json {
+            let rendered_opt: Option<String> = if args.extract_specs_json {
                 let specs = extract_specs(&source, file_options.as_ref())
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                serde_json::to_string(&specs).map_err(|err| err.to_string())?
+                Some(serde_json::to_string(&specs).map_err(|err| err.to_string())?)
             } else if args.chunks_json {
                 let chunk_options =
                     args.chunk_options(cfg.base_chunks, Some(item.display_path.clone()));
                 let chunks = chunk(&source, file_options.as_ref(), &chunk_options)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                serde_json::to_string(&chunks).map_err(|err| err.to_string())?
+                Some(serde_json::to_string(&chunks).map_err(|err| err.to_string())?)
             } else if args.typst {
-                export_typst(&source, file_options.as_ref(), &typst_options)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?
+                Some(
+                    export_typst(&source, file_options.as_ref(), &typst_options)
+                        .map_err(|err| format!("{}: {err}", item.display_path))?,
+                )
             } else if args.ai_markdown {
                 let (entry, doc) =
                     llms_entry_from_source(&rel_url, &source, file_options.as_ref(), &llms_options)
@@ -627,15 +654,17 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                 if llms_any {
                     exported_pair = Some((entry, md.clone()));
                 }
-                md
+                Some(md)
             } else if args.resolved_markdown {
                 let resolve_options = ResolveOptions {
                     include_front_matter: args.keep_front_matter,
                     normalize_blank_lines: true,
                     ..ResolveOptions::default()
                 };
-                resolve_markdown(&source, file_options.as_ref(), &resolve_options)
-                    .map_err(|err| format!("{}: {err}", item.display_path))?
+                Some(
+                    resolve_markdown(&source, file_options.as_ref(), &resolve_options)
+                        .map_err(|err| format!("{}: {err}", item.display_path))?,
+                )
             } else if let Some(ref pcfg) = pub_cfg {
                 let mut chapter_opts = file_options.as_ref().clone();
                 if pcfg.inline_footnotes {
@@ -672,7 +701,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     .configure_renderer(&chapter_opts)
                     .render_with_extensions(&source, &mut extensions)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                let doc = &rendered.document;
+                let doc = rendered.document;
                 let title = doc
                     .metadata
                     .as_ref()
@@ -703,26 +732,44 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let html_url = rel_path_forward_slashes(primary_dest);
-                pub_entry = Some((
-                    PublicationEntry {
-                        url: html_url,
-                        title,
-                        rel: None,
-                    },
-                    doc_lang,
-                ));
-                standalone_html_from_document(doc, None, &chapter_standalone)
+                let entry = PublicationEntry {
+                    url: html_url,
+                    title,
+                    rel: None,
+                };
+                if defer_multi_pub {
+                    pub_chapter = Some(PubChapterExport {
+                        source: source.clone(),
+                        options: chapter_opts,
+                        doc,
+                        primary_dest: primary_dest.clone(),
+                        chapter_standalone,
+                        display_path: item.display_path.clone(),
+                        entry,
+                        doc_lang,
+                    });
+                    None
+                } else {
+                    pub_entry = Some((entry, doc_lang));
+                    Some(standalone_html_from_document(
+                        &doc,
+                        None,
+                        &chapter_standalone,
+                    ))
+                }
             } else if args.standalone {
                 let mut cache_ref = &cache;
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
-                cfg.theme
-                    .configure_renderer(file_options.as_ref())
-                    .render_standalone_with_extensions(
-                        &source,
-                        &standalone_options,
-                        &mut extensions,
-                    )
-                    .map_err(|err| format!("{}: {err}", item.display_path))?
+                Some(
+                    cfg.theme
+                        .configure_renderer(file_options.as_ref())
+                        .render_standalone_with_extensions(
+                            &source,
+                            &standalone_options,
+                            &mut extensions,
+                        )
+                        .map_err(|err| format!("{}: {err}", item.display_path))?,
+                )
             } else {
                 let mut cache_ref = &cache;
                 let mut extensions = RenderExtensions::new().with_cache(&mut cache_ref);
@@ -731,10 +778,12 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     .configure_renderer(file_options.as_ref())
                     .render_with_extensions(&source, &mut extensions)
                     .map_err(|err| format!("{}: {err}", item.display_path))?;
-                format_fragment_output(&doc)
+                Some(format_fragment_output(&doc))
             };
-            write_batch_file(out_dir, primary_dest, &rendered)
-                .map_err(|err| format!("{}: {err}", item.display_path))?;
+            if let Some(rendered) = rendered_opt {
+                write_batch_file(out_dir, primary_dest, &rendered)
+                    .map_err(|err| format!("{}: {err}", item.display_path))?;
+            }
         }
 
         if dests.mirror.is_some() || (llms_any && exported_pair.is_none()) {
@@ -753,6 +802,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         Ok(ItemExport {
             llms: exported_pair,
             pub_entry,
+            pub_chapter,
         })
     };
 
@@ -792,6 +842,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
 
     let mut llms_items = Vec::with_capacity(batch_inputs.len());
     let mut pub_entries: Vec<PublicationEntry> = Vec::new();
+    let mut pub_chapters: Vec<PubChapterExport> = Vec::new();
     let mut first_chapter_lang: Option<String> = None;
     for res in export_results {
         let exported = res?;
@@ -802,6 +853,41 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             if first_chapter_lang.is_none() {
                 first_chapter_lang = lang;
             }
+            pub_entries.push(entry);
+        }
+        if let Some(chapter) = exported.pub_chapter {
+            if first_chapter_lang.is_none() {
+                first_chapter_lang.clone_from(&chapter.doc_lang);
+            }
+            pub_chapters.push(chapter);
+        }
+    }
+
+    if !pub_chapters.is_empty() {
+        let mut docs: Vec<Document> = Vec::with_capacity(pub_chapters.len());
+        let mut rest = Vec::with_capacity(pub_chapters.len());
+        for ch in pub_chapters {
+            docs.push(ch.doc);
+            rest.push((
+                ch.source,
+                ch.options,
+                ch.primary_dest,
+                ch.chapter_standalone,
+                ch.display_path,
+                ch.entry,
+            ));
+        }
+        let chapter_specs: Vec<(&str, &str, &RenderOptions)> = rest
+            .iter()
+            .map(|(src, opts, _, _, _, entry)| (entry.url.as_str(), src.as_str(), opts))
+            .collect();
+        resolve_publication_documents(&chapter_specs, &mut docs)?;
+        for ((_, _, primary_dest, chapter_standalone, display_path, entry), doc) in
+            rest.into_iter().zip(docs)
+        {
+            let html = standalone_html_from_document(&doc, None, &chapter_standalone);
+            write_batch_file(out_dir, &primary_dest, &html)
+                .map_err(|err| format!("{display_path}: {err}"))?;
             pub_entries.push(entry);
         }
     }

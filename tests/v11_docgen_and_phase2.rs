@@ -253,3 +253,87 @@ The engine MUST paginate deterministically.
         rendered[1].diagnostics
     );
 }
+
+#[test]
+fn cli_webpub_resolves_multi_chapter_crossrefs_and_external_fence_src() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "sorane-mark-webpub-cli-{}-{unique}",
+        std::process::id()
+    ));
+    let src_dir = root.join("spec");
+    let schemas_dir = src_dir.join("schemas");
+    let out_dir = root.join("dist");
+    std::fs::create_dir_all(&schemas_dir).expect("mkdir schemas");
+
+    std::fs::write(
+        schemas_dir.join("errors.yaml"),
+        "codes:\n  - code: E_CLI_01\n    severity: error\n    message: External CLI schema error\n",
+    )
+    .expect("write errors.yaml");
+
+    #[cfg(feature = "spec-core")]
+    let ch1 = "---\nlang: en\ntitle: Chapter 1\n---\n\n# Overview\n\nSee @fig:arch and [[req:REQ-CLI-1]] and [[err:E_CLI_01]].\n";
+    #[cfg(not(feature = "spec-core"))]
+    let ch1 = "---\nlang: en\ntitle: Chapter 1\n---\n\n# Overview\n\nSee @fig:arch and [[req:REQ-CLI-1]].\n";
+
+    #[cfg(feature = "spec-core")]
+    let ch2 = "---\nlang: en\ntitle: Chapter 2\n---\n\n# Architecture\n\n![Arch](arch.svg)\n\nSystem Architecture {#fig:arch}\n\n:::requirement{id=REQ-CLI-1 level=MUST title=\"CLI Spec\"}\nImplementations MUST validate schemas.\n:::\n\n```error-codes src=\"schemas/errors.yaml\"\n```\n";
+    #[cfg(not(feature = "spec-core"))]
+    let ch2 = "---\nlang: en\ntitle: Chapter 2\n---\n\n# Architecture\n\n![Arch](arch.svg)\n\nSystem Architecture {#fig:arch}\n\n:::requirement{id=REQ-CLI-1 level=MUST title=\"CLI Spec\"}\nImplementations MUST validate schemas.\n:::\n\n```yaml src=\"schemas/errors.yaml\"\n```\n";
+
+    std::fs::write(src_dir.join("ch01.md"), ch1).expect("write ch01");
+    std::fs::write(src_dir.join("ch02.md"), ch2).expect("write ch02");
+
+    let bin = env!("CARGO_BIN_EXE_sorane-render");
+    let output = Command::new(bin)
+        .args([
+            "--no-config",
+            "--webpub",
+            "--out-dir",
+            out_dir.to_str().expect("out_dir"),
+            src_dir.join("ch01.md").to_str().expect("ch01"),
+            src_dir.join("ch02.md").to_str().expect("ch02"),
+        ])
+        .output()
+        .expect("run sorane-render --webpub");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let ch1_html = std::fs::read_to_string(out_dir.join("ch01.html")).expect("read ch01.html");
+    let ch2_html = std::fs::read_to_string(out_dir.join("ch02.html")).expect("read ch02.html");
+
+    assert!(
+        ch1_html.contains("href=\"ch02.html#fig:arch\""),
+        "ch01 missing cross-chapter fig link: {ch1_html}"
+    );
+    assert!(
+        ch1_html.contains("Figure 2.1"),
+        "ch01 missing chapter-prefixed Figure 2.1: {ch1_html}"
+    );
+    assert!(
+        ch1_html.contains("href=\"ch02.html#req-REQ-CLI-1\""),
+        "ch01 missing cross-chapter req link: {ch1_html}"
+    );
+    #[cfg(feature = "spec-core")]
+    assert!(
+        ch1_html.contains("href=\"ch02.html#err-E_CLI_01\""),
+        "ch01 missing cross-chapter err link from src= fence: {ch1_html}"
+    );
+    assert!(
+        ch2_html.contains("<strong>Figure 2.1</strong>:"),
+        "ch02 missing chapter-prefixed caption: {ch2_html}"
+    );
+    assert!(
+        ch2_html.contains("E_CLI_01") && ch2_html.contains("External CLI schema error"),
+        "ch02 missing expanded src= fence content: {ch2_html}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

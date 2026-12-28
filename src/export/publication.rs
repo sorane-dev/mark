@@ -372,17 +372,23 @@ fn chapter_prefixed_label(chapter_num: usize, raw_label: &str) -> String {
     }
 }
 
-/// Render an ordered multi-chapter publication with chapter-prefixed numbering
-/// (`Figure 2.1`, `図 2.1`) and cross-chapter resolution of `@fig:`/`@tbl:`/`@eq:`/`@sec:`/`@lst:`/`@algo:`/`@def:`/`@ex:`
-/// and typed entity references (`[[req:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, etc.).
-pub fn render_publication_chapters(
-    chapters: &[PublicationChapter<'_>],
-    options: &crate::RenderOptions,
-) -> Result<Vec<RenderedChapter>, crate::MetadataError> {
+/// Resolve chapter-prefixed numbering (`Figure 2.1`, `図 2.1`) and cross-chapter
+/// `@fig:`/`@tbl:`/`@eq:`/`@sec:`/`@lst:`/`@algo:`/`@def:`/`@ex:` and `[[prefix:id]]` references
+/// in-place across an already-rendered list of publication chapter [`crate::Document`]s.
+///
+/// `chapters` supplies `(url, markdown_source, render_options)` in reading order and must have the
+/// same length as `docs`. Returns each chapter's map of cross-reference IDs to chapter-prefixed
+/// labels.
+pub fn resolve_publication_documents(
+    chapters: &[(&str, &str, &crate::RenderOptions)],
+    docs: &mut [crate::Document],
+) -> Result<Vec<std::collections::BTreeMap<String, String>>, crate::MetadataError> {
     use std::collections::BTreeMap;
     use std::sync::LazyLock;
 
     use regex::Regex;
+
+    debug_assert_eq!(chapters.len(), docs.len());
 
     static XREF_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"@((?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+)").expect("xref regex")
@@ -413,9 +419,9 @@ pub fn render_publication_chapters(
     let mut chapter_xref_maps: Vec<BTreeMap<String, String>> = Vec::with_capacity(chapters.len());
 
     // Pass 1: collect cross-references and entities across all chapters in reading order.
-    for (idx, chapter) in chapters.iter().enumerate() {
+    for (idx, (url, source, options)) in chapters.iter().enumerate() {
         let chap_num = idx + 1;
-        let ir = crate::parse_document(chapter.source, options)?;
+        let ir = crate::parse_document(source, options)?;
         let mut local_map = BTreeMap::new();
         let mut rewrites = Vec::new();
         for (id, target) in &ir.crossrefs {
@@ -426,15 +432,15 @@ pub fn render_publication_chapters(
                 .entry(id.clone())
                 .or_insert_with(|| GlobalXref {
                     chapter_idx: idx,
-                    url: chapter.url.to_owned(),
+                    url: (*url).to_owned(),
                     label: prefixed,
                 });
         }
         chapter_local_rewrites.push(rewrites);
         chapter_xref_maps.push(local_map);
 
-        let analysis = crate::analyze(chapter.source, options)?;
-        let selected = crate::select_body(chapter.source, options)?;
+        let analysis = crate::analyze(source, options)?;
+        let selected = crate::select_body(source, options)?;
         for (entity, _) in
             crate::analysis::spec_extract::scan_source_entities(&selected.text, &analysis.fences)
         {
@@ -446,22 +452,20 @@ pub fn render_publication_chapters(
                 .entry((prefix.to_owned(), entity.id.clone()))
                 .or_insert_with(|| GlobalEntity {
                     chapter_idx: idx,
-                    url: chapter.url.to_owned(),
+                    url: (*url).to_owned(),
                     anchor,
                     label: entity.label,
                 });
         }
     }
 
-    // Pass 2: render each chapter and resolve local chapter-prefixed labels + cross-chapter links.
-    let mut rendered_chapters = Vec::with_capacity(chapters.len());
-    for (idx, chapter) in chapters.iter().enumerate() {
-        let doc = crate::render(chapter.source, options)?;
-        let mut html = doc.html;
+    // Pass 2: rewrite each chapter's HTML & diagnostics in place.
+    for (idx, doc) in docs.iter_mut().enumerate() {
+        let mut html = std::mem::take(&mut doc.html);
         let mut resolved_cross_tokens: std::collections::HashSet<String> =
             std::collections::HashSet::new();
 
-        // 2a. Upgrade local caption & local xref labels to chapter-prefixed numbering.
+        // 2a. Upgrade local caption, list-of-*, and local xref labels to chapter-prefixed numbering.
         for (id, old_label, new_label) in &chapter_local_rewrites[idx] {
             if old_label == new_label {
                 continue;
@@ -470,6 +474,11 @@ pub fn render_publication_chapters(
             let new_cap = format!("<p id=\"{id}\"><strong>{new_label}</strong>:");
             if html.contains(&old_cap) {
                 html = html.replace(&old_cap, &new_cap);
+            }
+            let old_lof = format!("<a href=\"#{id}\"><strong>{old_label}</strong>");
+            let new_lof = format!("<a href=\"#{id}\"><strong>{new_label}</strong>");
+            if html.contains(&old_lof) {
+                html = html.replace(&old_lof, &new_lof);
             }
             for cls in [" class=\"sorane-xref\"", ""] {
                 let old_a = format!("<a href=\"#{id}\"{cls}>{old_label}</a>");
@@ -574,26 +583,46 @@ pub fn render_publication_chapters(
                 .into_owned();
         }
 
-        let diagnostics = doc
-            .diagnostics
-            .into_iter()
-            .filter(|d| {
-                if d.kind != crate::DiagnosticKind::UnresolvedReference {
-                    return true;
-                }
-                let Some(ref msg) = d.message else {
-                    return true;
-                };
-                !resolved_cross_tokens.iter().any(|tok| msg.contains(tok))
-            })
-            .collect();
+        doc.html = html;
+        doc.diagnostics.retain(|d| {
+            if d.kind != crate::DiagnosticKind::UnresolvedReference {
+                return true;
+            }
+            let Some(ref msg) = d.message else {
+                return true;
+            };
+            !resolved_cross_tokens.iter().any(|tok| msg.contains(tok))
+        });
+    }
 
+    Ok(chapter_xref_maps)
+}
+
+/// Render an ordered multi-chapter publication with chapter-prefixed numbering
+/// (`Figure 2.1`, `図 2.1`) and cross-chapter resolution of `@fig:`/`@tbl:`/`@eq:`/`@sec:`/`@lst:`/`@algo:`/`@def:`/`@ex:`
+/// and typed entity references (`[[req:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, etc.).
+pub fn render_publication_chapters(
+    chapters: &[PublicationChapter<'_>],
+    options: &crate::RenderOptions,
+) -> Result<Vec<RenderedChapter>, crate::MetadataError> {
+    let mut docs = Vec::with_capacity(chapters.len());
+    for chapter in chapters {
+        docs.push(crate::render(chapter.source, options)?);
+    }
+    let chapter_specs: Vec<(&str, &str, &crate::RenderOptions)> = chapters
+        .iter()
+        .map(|c| (c.url, c.source, options))
+        .collect();
+    let mut xref_maps = resolve_publication_documents(&chapter_specs, &mut docs)?;
+
+    let mut rendered_chapters = Vec::with_capacity(chapters.len());
+    for (idx, (chapter, doc)) in chapters.iter().zip(docs).enumerate() {
         rendered_chapters.push(RenderedChapter {
             url: chapter.url.to_owned(),
             chapter_number: idx + 1,
-            html,
-            crossrefs: std::mem::take(&mut chapter_xref_maps[idx]),
-            diagnostics,
+            html: doc.html,
+            crossrefs: std::mem::take(&mut xref_maps[idx]),
+            diagnostics: doc.diagnostics,
         });
     }
 
