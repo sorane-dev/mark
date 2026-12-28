@@ -90,7 +90,7 @@ pub use analysis::analyze::{
 };
 pub use analysis::lint::{
     LintError, LintIssue, LintOptions, LintProfile, LintReport, LintSeverity, LintSummary,
-    RuleLevel, lint, sarif_log,
+    RuleLevel, lint, lint_rules_markdown, sarif_log,
 };
 pub use analysis::lint_fix::{AppliedFix, FixReport, fix_lint};
 #[cfg(feature = "lsp")]
@@ -169,8 +169,8 @@ pub use ext::{
 };
 pub use fence::{
     FenceCapabilities, FenceDocumentMode, FenceError, FenceOutputKind, FenceSvg,
-    fence_capabilities, is_registered_fence_language, render_fence, render_fence_svg,
-    render_fence_svg_with_theme, render_fence_with_theme,
+    fence_capabilities, fence_catalog_markdown, is_registered_fence_language, render_fence,
+    render_fence_svg, render_fence_svg_with_theme, render_fence_with_theme,
 };
 #[cfg(feature = "lsp")]
 #[doc(hidden)]
@@ -194,8 +194,9 @@ pub use visuals::{
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
 pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use export::publication::{
-    PublicationConfig, PublicationEntry, build_shared_publication_css, generate_toc_html,
-    generate_vivliostyle_config, generate_webpub_manifest,
+    PublicationChapter, PublicationConfig, PublicationEntry, RenderedChapter,
+    build_shared_publication_css, generate_toc_html, generate_vivliostyle_config,
+    generate_webpub_manifest, render_publication_chapters,
 };
 pub use export::typst::{TypstExportOptions, export_typst};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};

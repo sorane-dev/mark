@@ -598,6 +598,64 @@ fn all_entries() -> impl Iterator<Item = &'static FenceEntry> {
     REGISTRY_GROUPS.iter().copied().flatten()
 }
 
+/// Render a deterministic Markdown catalog table of every canonical fenced block
+/// registered in `sorane-mark`, including aliases, activation mode, and target module.
+pub fn fence_catalog_markdown() -> String {
+    use std::fmt::Write as _;
+
+    let mut entries: Vec<&'static FenceEntry> = all_entries().collect();
+    entries.sort_by_key(|e| e.canonical);
+    let canonical_count = entries.len();
+    let total_names: usize = entries.iter().map(|e| 1 + e.aliases.len()).sum();
+
+    let mut out = String::new();
+    let _ = writeln!(out, "## Supported Fenced Blocks\n");
+    let _ = writeln!(out, "- Canonical fence entries: **{canonical_count}**");
+    let _ = writeln!(
+        out,
+        "- Total recognized language names (including aliases): **{total_names}**\n"
+    );
+    out.push_str("| Canonical | Aliases | Activation | Module |\n");
+    out.push_str("| --- | --- | --- | --- |\n");
+    for entry in entries {
+        let aliases = if entry.aliases.is_empty() {
+            "—".to_owned()
+        } else {
+            entry
+                .aliases
+                .iter()
+                .map(|a| format!("`{a}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (activation, module) = match entry.dispatch {
+            FenceDispatch::Direct(target) => ("direct", target_label(target)),
+            FenceDispatch::PreviewOnly(target) => ("`preview` required", target_label(target)),
+            FenceDispatch::DiagramOnly(m) => ("`diagram` required", m.name()),
+            FenceDispatch::DirectOrDiagram { default } => {
+                ("direct / `diagram`", target_label(default))
+            }
+            FenceDispatch::DirectOrPreview { default, .. } => {
+                ("direct / `preview`", default.name())
+            }
+            FenceDispatch::PreviewOrDiagram { .. } => ("`preview` / `diagram`", "core / diagrams"),
+        };
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} | `{}` |",
+            entry.canonical, aliases, activation, module
+        );
+    }
+    out
+}
+
+fn target_label(target: FenceTarget) -> &'static str {
+    match target {
+        FenceTarget::Core | FenceTarget::StructuredPreview(_) => "core",
+        FenceTarget::Module(m) => m.name(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
