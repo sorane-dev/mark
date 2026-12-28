@@ -216,10 +216,23 @@ fn run() -> CliResult<ExitCode> {
     }
 
     if args.xml2rfc {
-        let raw = match args.inputs.first().map(OsString::as_os_str) {
-            Some(file) if file != "-" => fs::read_to_string(file)?,
-            _ => std_io::read_to_string(std_io::stdin().lock())?,
+        let single_file = args
+            .inputs
+            .first()
+            .filter(|file| file.as_os_str() != "-")
+            .map(PathBuf::from);
+        let raw = match single_file.as_deref() {
+            Some(file) => fs::read_to_string(file)?,
+            None => std_io::read_to_string(std_io::stdin().lock())?,
         };
+        if source_may_have_includes(&raw) {
+            options = with_local_includes(
+                &options,
+                single_file.as_deref(),
+                &raw,
+                eff_include_dir.as_deref(),
+            )?;
+        }
         let xml = sorane_mark::export_xml2rfc_v3(&raw, &options)?;
         print!("{xml}");
         return Ok(ExitCode::SUCCESS);
@@ -304,12 +317,13 @@ fn run() -> CliResult<ExitCode> {
         Some(file) if file != "-" => fs::read_to_string(file)?,
         _ => std_io::read_to_string(std_io::stdin().lock())?,
     };
-    if args.needs_includes()
-        && eff_include_dir.is_none()
-        && source_may_have_includes(&source)
-        && let Some(path) = single_path.as_deref()
-    {
-        options = with_local_includes(&options, Some(path))?;
+    if args.needs_includes() && source_may_have_includes(&source) {
+        options = with_local_includes(
+            &options,
+            single_path.as_deref(),
+            &source,
+            eff_include_dir.as_deref(),
+        )?;
     }
     if args.select_json {
         println!(

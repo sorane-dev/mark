@@ -14,7 +14,8 @@ use std::{
 
 use pulldown_cmark::{Event, Parser, Tag};
 use sorane_mark::{
-    DiskFenceCache, FenceCache, MemoryFenceCache, RenderOptions, RenderedDocument, select_body,
+    AssetResolver, DiskFenceCache, FenceCache, MemoryFenceCache, RenderOptions, RenderedDocument,
+    is_safe_relative_asset_path, resolve_document_assets, select_body,
 };
 
 use crate::cli_support::{CliResult, paths, project_config};
@@ -372,7 +373,71 @@ pub(super) fn format_fragment_output(rendered: &RenderedDocument) -> String {
 }
 
 pub(super) fn source_may_have_includes(source: &str) -> bool {
-    source.contains(":::") || source.contains("include:")
+    source.contains(":::") || source.contains("include:") || source.contains("src=")
+}
+
+const MAX_CLI_FENCE_SRC_BYTES: usize = 512 * 1024;
+
+struct FsAssetResolver {
+    root: PathBuf,
+    canon_root: PathBuf,
+}
+
+impl AssetResolver for FsAssetResolver {
+    fn read_utf8(&self, rel_path: &str) -> Result<Option<String>, String> {
+        use std::io::Read as _;
+        let Some(safe_rel) = is_safe_relative_asset_path(rel_path) else {
+            return Ok(None);
+        };
+        let candidate = self.root.join(&safe_rel);
+        let Ok(canon) = fs::canonicalize(&candidate) else {
+            return Ok(None);
+        };
+        if !canon.starts_with(&self.canon_root) || !canon.is_file() {
+            return Ok(None);
+        }
+        let file = fs::File::open(&canon)
+            .map_err(|err| format!("failed to open {}: {err}", candidate.display()))?;
+        let mut buf = Vec::new();
+        file.take((MAX_CLI_FENCE_SRC_BYTES as u64).saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|err| format!("failed to read {}: {err}", candidate.display()))?;
+        if buf.len() > MAX_CLI_FENCE_SRC_BYTES {
+            return Err(format!(
+                "external fence asset {} exceeds {MAX_CLI_FENCE_SRC_BYTES} bytes",
+                candidate.display()
+            ));
+        }
+        let text = String::from_utf8(buf).map_err(|err| {
+            format!(
+                "external fence asset {} is not UTF-8: {err}",
+                candidate.display()
+            )
+        })?;
+        Ok(Some(text))
+    }
+}
+
+pub(super) fn resolve_fence_src_assets(
+    source: &str,
+    base_dir: &Path,
+    includes: &mut BTreeMap<String, String>,
+) -> CliResult<()> {
+    if !source.contains("src=") || !base_dir.is_dir() {
+        return Ok(());
+    }
+    let Ok(canon_root) = fs::canonicalize(base_dir) else {
+        return Ok(());
+    };
+    let resolver = FsAssetResolver {
+        root: base_dir.to_path_buf(),
+        canon_root,
+    };
+    let loaded = resolve_document_assets(source, &resolver)?;
+    for (key, val) in loaded.includes {
+        includes.entry(key).or_insert(val);
+    }
+    Ok(())
 }
 
 pub(super) enum BatchOptions<'a> {
@@ -391,13 +456,15 @@ impl AsRef<RenderOptions> for BatchOptions<'_> {
 
 pub(super) struct LocalIncludeCache<'a> {
     base: &'a RenderOptions,
+    include_dir: Option<PathBuf>,
     dirs: Mutex<HashMap<PathBuf, Option<Arc<RenderOptions>>>>,
 }
 
 impl<'a> LocalIncludeCache<'a> {
-    pub(super) fn new(base: &'a RenderOptions) -> Self {
+    pub(super) fn new(base: &'a RenderOptions, include_dir: Option<&Path>) -> Self {
         Self {
             base,
+            include_dir: include_dir.map(Path::to_path_buf),
             dirs: Mutex::new(HashMap::new()),
         }
     }
@@ -410,40 +477,60 @@ impl<'a> LocalIncludeCache<'a> {
         if !source_may_have_includes(source) {
             return Ok(BatchOptions::Base(self.base));
         }
-        if input_path.parent().is_none() {
-            return Ok(BatchOptions::Base(self.base));
-        }
-        let dir = paths::parent_dir_or_dot(input_path).to_path_buf();
-        if let Some(cached) = self
-            .dirs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&dir)
+        let dir = input_path
+            .parent()
+            .map(|_| paths::parent_dir_or_dot(input_path).to_path_buf());
+        let base_opts: BatchOptions<'a> = if self.include_dir.is_none()
+            && let Some(ref dir) = dir
         {
-            return Ok(match cached {
-                Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
-                None => BatchOptions::Base(self.base),
-            });
-        }
-        let mut local = BTreeMap::new();
-        if dir.is_dir() {
-            project_config::load_includes_from_dir(&dir, &dir, &mut local)?;
-        }
-        let next = if local.is_empty() {
-            None
-        } else {
-            let mut merged = self.base.clone();
-            for (key, val) in local {
-                merged.includes.entry(key).or_insert(val);
+            if let Some(cached) = self.dirs.lock().unwrap_or_else(|e| e.into_inner()).get(dir) {
+                match cached {
+                    Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
+                    None => BatchOptions::Base(self.base),
+                }
+            } else {
+                let mut local = BTreeMap::new();
+                if dir.is_dir() {
+                    project_config::load_includes_from_dir(dir, dir, &mut local)?;
+                }
+                let next = if local.is_empty() {
+                    None
+                } else {
+                    let mut merged = self.base.clone();
+                    for (key, val) in local {
+                        merged.includes.entry(key).or_insert(val);
+                    }
+                    Some(Arc::new(merged))
+                };
+                let mut guard = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+                let entry = guard.entry(dir.clone()).or_insert(next);
+                match entry {
+                    Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
+                    None => BatchOptions::Base(self.base),
+                }
             }
-            Some(Arc::new(merged))
+        } else {
+            BatchOptions::Base(self.base)
         };
-        let mut guard = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard.entry(dir).or_insert(next);
-        Ok(match entry {
-            Some(arc) => BatchOptions::Shared(Arc::clone(arc)),
-            None => BatchOptions::Base(self.base),
-        })
+
+        if !source.contains("src=") {
+            return Ok(base_opts);
+        }
+        let mut extra = BTreeMap::new();
+        if let Some(ref inc_dir) = self.include_dir {
+            resolve_fence_src_assets(source, inc_dir, &mut extra)?;
+        }
+        if let Some(ref dir) = dir {
+            resolve_fence_src_assets(source, dir, &mut extra)?;
+        }
+        if extra.is_empty() {
+            return Ok(base_opts);
+        }
+        let mut merged = base_opts.as_ref().clone();
+        for (key, val) in extra {
+            merged.includes.entry(key).or_insert(val);
+        }
+        Ok(BatchOptions::Shared(Arc::new(merged)))
     }
 }
 
@@ -471,14 +558,22 @@ impl FenceCache for CliCache {
 pub(super) fn with_local_includes(
     base: &RenderOptions,
     input_file: Option<&Path>,
+    source: &str,
+    include_dir: Option<&Path>,
 ) -> CliResult<RenderOptions> {
+    let mut cloned = base.clone();
+    if let Some(inc_dir) = include_dir {
+        resolve_fence_src_assets(source, inc_dir, &mut cloned.includes)?;
+    }
     let Some(file) = input_file.filter(|p| p.parent().is_some()) else {
-        return Ok(base.clone());
+        return Ok(cloned);
     };
     let dir = paths::parent_dir_or_dot(file);
-    let mut cloned = base.clone();
     if dir.is_dir() {
-        project_config::load_includes_from_dir(dir, dir, &mut cloned.includes)?;
+        if include_dir.is_none() {
+            project_config::load_includes_from_dir(dir, dir, &mut cloned.includes)?;
+        }
+        resolve_fence_src_assets(source, dir, &mut cloned.includes)?;
     }
     Ok(cloned)
 }
