@@ -221,12 +221,74 @@ pub(super) fn write_file_atomic_no_symlink(dest: &Path, content: &[u8]) -> CliRe
     Ok(())
 }
 
+pub(super) fn ensure_confined_batch_dir(out_dir: &Path, rel_dir: &Path) -> CliResult<()> {
+    if fs::symlink_metadata(out_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(format!(
+            "refusing to write into symlink output directory: {}",
+            out_dir.display()
+        )
+        .into());
+    }
+    fs::create_dir_all(out_dir)?;
+    let canon_root = fs::canonicalize(out_dir)?;
+    let mut cur = out_dir.to_path_buf();
+    for comp in rel_dir.components() {
+        match comp {
+            Component::CurDir => continue,
+            Component::Normal(seg) => cur.push(seg),
+            _ => {
+                return Err(format!(
+                    "invalid batch output relative directory: {}",
+                    rel_dir.display()
+                )
+                .into());
+            }
+        }
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "refusing to traverse symlink directory in output path: {}",
+                        cur.display()
+                    )
+                    .into());
+                }
+                if !meta.is_dir() {
+                    return Err(format!(
+                        "output path component is not a directory: {}",
+                        cur.display()
+                    )
+                    .into());
+                }
+                let canon_cur = fs::canonicalize(&cur)?;
+                if !canon_cur.starts_with(&canon_root) {
+                    return Err(
+                        format!("output directory escapes batch root: {}", cur.display()).into(),
+                    );
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur)?;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> CliResult<()> {
     if rel
         .components()
         .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
         return Err(format!("invalid batch output relative path: {}", rel.display()).into());
+    }
+    if let Some(rel_parent) = rel.parent()
+        && !rel_parent.as_os_str().is_empty()
+    {
+        ensure_confined_batch_dir(out_dir, rel_parent)?;
+    } else {
+        ensure_confined_batch_dir(out_dir, Path::new(""))?;
     }
     let dest = out_dir.join(rel);
     if fs::symlink_metadata(&dest).is_ok_and(|meta| meta.file_type().is_symlink()) {
@@ -236,9 +298,6 @@ pub(super) fn write_batch_file(out_dir: &Path, rel: &Path, content: &str) -> Cli
         && existing == content.as_bytes()
     {
         return Ok(());
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
     }
     write_file_atomic_no_symlink(&dest, content.as_bytes())
 }

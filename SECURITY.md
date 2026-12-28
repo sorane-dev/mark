@@ -8,7 +8,7 @@ For `sorane-xml` / `@sorane/xml` and the standalone / strict-CSP 公文書ビュ
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.16.x` (`sorane-mark`) | Yes |
+| Latest `v1.x` (`sorane-mark`) | Yes |
 | Older minor releases | Best-effort advisories; upgrade to latest |
 
 ## Reporting a Vulnerability
@@ -29,5 +29,7 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 
 ## Security Architecture & Boundaries
 
-- **HTML/SVG sanitization and deterministic rendering**: `sorane-mark` enforces bounded parsing, strict HTML/URL filtering, and deterministic adversarial fuzz/property regression suites (`tests/security_and_robustness.rs`, `tests/fuzz_robustness.rs`, `fuzz/`).
+- **Memory safety**: `#![forbid(unsafe_code)]` is enforced across the library (`src/lib.rs`) and all three CLI binaries (`sorane-render`, `sorane-preview`, `sorane-lsp`).
+- **HTML/SVG sanitization, secret redaction, and bounded parsing**: `sorane-mark` enforces bounded recursion/expansion across Markdown, front-matter variables, FEEL, EBNF, ASN.1 DER, CBOR, XML/SVG, and custom lint regexes, strict HTML/URL allowlisting, automatic secret masking (including `source=full` / `layout=source` disclosures by default), symlink-confined batch output writes, and deterministic adversarial fuzz/property regression suites (`tests/security_and_robustness.rs`, `tests/v1_adversarial_fuzz.rs`, `tests/fuzz_robustness.rs`, `fuzz/`).
+- **Local preview server & LSP**: `sorane-preview` binds exclusively to `127.0.0.1` with a random capability URL token, enforces bounded document/include reads, SSE client caps, `Referrer-Policy: no-referrer`, and JSON `Content-Type` / `Sec-Fetch-Site` CSRF checks on `POST /sync`. `sorane-lsp` enforces bounded workspace traversal depth.
 - **Supply-chain transparency**: Release workflows publish pinned GitHub Actions SHAs, reproducible path-remapped binaries checked for leaked host paths, `SHA256SUMS.txt`, npm provenance attestations, and package-scoped CycloneDX 1.6 SBOMs (`scripts/generate-sbom.mjs`).

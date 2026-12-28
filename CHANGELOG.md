@@ -2,6 +2,18 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-28
+
+- **Security & Hardening:**
+  - Enforced `#![forbid(unsafe_code)]` across all three binary entrypoints (`sorane-render`, `sorane-preview`, `sorane-lsp`) in addition to the library crate root.
+  - **Secret redaction in `source=full` / `layout=source` / `layout=diagram`**: Masked detected literal secrets before rendering raw source disclosures across `dotenv`, `ini`, `properties`, `gitlab-ci` (including per-job `variables` auditing), `k8s`, `docker-compose`, `dockerfile`, `har`, `tfplan`, `systemd`, `jwt`, and `sd-jwt` (`mask=false` retains explicit opt-out).
+  - **Parser, lint & variable-expansion bounds**: Added `MAX_FEEL_DEPTH = 32` to FEEL unary-test parsing/evaluation, fixed UTF-8 slicing panics in X.509 ASN.1 time parsing and OpenSSH `split_ssh_kv`, capped EBNF consecutive postfix operators at `MAX_NESTING_DEPTH` to prevent recursive `Drop` stack overflow, capped `LintOptions::custom_secret_patterns` at `64`, and enforced the `1 MiB` `MAX_EXPANDED_BYTES` cap on front-matter variable expansion (`resolve_markdown`).
+  - **Filesystem, preview & LSP hardening**: Confined `sorane-render` batch output directory creation against intermediate symlink escapes, bounded `load_includes_from_dir` (depth `16`, `2,048` files, `2 MiB`/file, `32 MiB` total) and `WorkspaceIndex::walk_dir` (`MAX_WALK_DEPTH = 32`), capped `sorane-preview` concurrent SSE clients (`32`), added `Referrer-Policy: no-referrer` and JSON `Content-Type` / `Sec-Fetch-Site` CSRF checks on `POST /sync`, bounded preview file reads, sanitized `--title` passed to `sorane-typeset`, and eliminated a stdin pipe deadlock in `run_typesetter`.
+  - Expanded `tests/security_and_robustness.rs` with regression tests covering all v1.0.0 hardening fixes.
+- **Refactored & Release Polish:**
+  - Consolidated 4 duplicated HTML tag-end scanners (`safe_html.rs`, `render.rs`, `fence_blocks.rs`, `dual_theme.rs`) into `util::find_html_tag_end`, reused `util::truncate_within`/`truncate_single_line`, `util::MarkdownFenceScanner`, `publication::for_each_include_ref`, `spec::value_field_str`/`value_str_list`, and `discover_project_config`, and deduplicated `src/wasm.rs` JSON/error binding boilerplate.
+  - Marked LSP-only re-exports (`FenceSpec`, `default_fence_alt`, `fence_specs`, `lookup_fence_spec`) `#[doc(hidden)]`, removed dead helpers (`Server::new`, unused Map-based `field_str`), and aligned VS Code / Zed extensions, `SECURITY.md`, WASM packaging, and docs to `1.0.0`.
+
 ## [1.0.0-rc.2] - 2026-12-27
 
 - **Added (Book Authoring & Direct Typesetting Compatibility):**

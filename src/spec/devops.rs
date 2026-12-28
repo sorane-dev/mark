@@ -181,9 +181,17 @@ pub(super) fn render_docker_compose(
     attrs: &str,
     theme: Option<&crate::Theme>,
 ) -> Rendered {
+    let mask = bool_attr(attrs, "mask", true)?;
     if let Some(svg) = super::infra_diagrams::render_docker_compose_svg(source, attrs, theme)? {
+        let secret_vals = if mask {
+            collect_compose_source_secrets(source)
+        } else {
+            Vec::new()
+        };
+        let display_source =
+            super::redact_source_secrets(source, &secret_vals, !secret_vals.is_empty());
         return super::diagram_util::wrap_diagram_html(
-            source,
+            &display_source,
             "docker-compose",
             "yaml",
             "Docker Compose services",
@@ -192,7 +200,6 @@ pub(super) fn render_docker_compose(
         );
     }
     let spec_layout = SpecLayout::parse(attrs, Layout::Tree, false)?;
-    let mask = bool_attr(attrs, "mask", true)?;
     let service_filter = attribute(attrs, "service");
     let custom_title = nonempty_attr(attrs, "title");
 
@@ -353,9 +360,55 @@ pub(super) fn render_docker_compose(
         ("Masked secrets", masked_str.as_str()),
     ];
 
+    let secret_vals = if mask {
+        collect_compose_root_secrets(services_val)
+    } else {
+        Vec::new()
+    };
+    let display_source = super::redact_source_secrets(
+        source,
+        &secret_vals,
+        masked_secrets > 0 || !secret_vals.is_empty(),
+    );
     Ok(spec_layout
-        .view(&title, source, src_lang, "docker-compose")
+        .view(&title, &display_source, src_lang, "docker-compose")
         .render(&overview, &sections))
+}
+
+fn collect_compose_source_secrets(source: &str) -> Vec<String> {
+    let Ok((root, _)) = value_with_lang(source) else {
+        return Vec::new();
+    };
+    collect_compose_root_secrets(&root["services"])
+}
+
+fn collect_compose_root_secrets(services_val: &Value) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for (_, svc) in entries(services_val) {
+        match &svc["environment"] {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let s = repr(v);
+                    if !s.is_empty() && super::config::mask_secret_if_sensitive(k, &s, true).1 {
+                        secrets.push(s);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    if let Some(entry) = item.as_str()
+                        && let Some((k, v)) = entry.split_once('=')
+                        && !v.is_empty()
+                        && super::config::mask_secret_if_sensitive(k.trim(), v.trim(), true).1
+                    {
+                        secrets.push(v.trim().to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    secrets
 }
 
 fn summarize_triggers(val: Option<&Value>) -> String {

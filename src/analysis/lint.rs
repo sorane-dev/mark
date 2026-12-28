@@ -374,7 +374,18 @@ pub(crate) fn lint_with_context(
     Ok(LintReport { issues, summary })
 }
 
+const MAX_CUSTOM_SECRET_PATTERNS: usize = 64;
+
 pub(crate) fn compile_custom_patterns(patterns: &[String]) -> Result<Vec<Regex>, LintError> {
+    if patterns.len() > MAX_CUSTOM_SECRET_PATTERNS {
+        return Err(LintError::InvalidPattern {
+            pattern: String::new(),
+            message: format!(
+                "too many custom secret patterns ({} > {MAX_CUSTOM_SECRET_PATTERNS})",
+                patterns.len()
+            ),
+        });
+    }
     patterns
         .iter()
         .map(|pattern| {

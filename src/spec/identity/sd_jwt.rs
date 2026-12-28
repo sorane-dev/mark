@@ -51,7 +51,12 @@ pub(in crate::spec) fn render_sd_jwt(source: &str, attrs: &str) -> Rendered {
         .collect();
 
     let parsed = parse_sd_jwt(source)?;
-    let view = spec_layout.view(&title, source, "text", "sd-jwt");
+    let display_source = if redacted.is_empty() {
+        source
+    } else {
+        "<redacted: sensitive claims masked (omit redact=... to inspect raw SD-JWT)>"
+    };
+    let view = spec_layout.view(&title, display_source, "text", "sd-jwt");
     if view.is_source() {
         return Ok(view.render_source());
     }

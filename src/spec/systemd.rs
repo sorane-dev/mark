@@ -276,8 +276,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_summary.as_str()),
     ];
 
+    let display_source = super::redact_source_secrets(source, &[], masked_count > 0);
     Ok(spec_layout
-        .view(&title, source, "systemd", "systemd")
+        .view(&title, &display_source, "systemd", "systemd")
         .render(&overview, &sections))
 }
 

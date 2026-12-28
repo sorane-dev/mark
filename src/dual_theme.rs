@@ -100,17 +100,7 @@ fn merge_dual_picture(light_html: &str, dark_html: &str) -> Option<String> {
 }
 
 fn find_tag_end(html: &str, start: usize) -> Option<usize> {
-    let mut quote: Option<u8> = None;
-    for (offset, byte) in html.as_bytes()[start..].iter().copied().enumerate() {
-        match quote {
-            Some(q) if byte == q => quote = None,
-            Some(_) => {}
-            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
-            None if byte == b'>' => return Some(start + offset + 1),
-            None => {}
-        }
-    }
-    None
+    crate::util::find_html_tag_end(html.as_bytes(), start).map(|end| end + 1)
 }
 
 fn extract_img_src(tag: &str) -> Option<(usize, usize, u8)> {

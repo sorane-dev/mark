@@ -13,9 +13,17 @@ use super::{
 };
 
 pub(super) fn render(source: &str, attrs: &str, theme: Option<&crate::Theme>) -> Rendered {
+    let mask = bool_attr(attrs, "mask", true)?;
     if let Some(svg) = super::infra_diagrams::render_k8s_svg(source, attrs, theme)? {
+        let secret_vals = if mask {
+            collect_k8s_source_secrets(source)
+        } else {
+            Vec::new()
+        };
+        let display_source =
+            super::redact_source_secrets(source, &secret_vals, !secret_vals.is_empty());
         return super::diagram_util::wrap_diagram_html(
-            source,
+            &display_source,
             "k8s",
             "yaml",
             "Kubernetes topology",
@@ -24,7 +32,6 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&crate::Theme>) ->
         );
     }
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
-    let mask = bool_attr(attrs, "mask", true)?;
     let kind_filter = attribute(attrs, "kind");
     let ns_filter = attribute(attrs, "namespace");
     let title = nonempty_attr(attrs, "title").unwrap_or_else(|| "Kubernetes manifests".into());
@@ -174,9 +181,70 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&crate::Theme>) ->
         ("Masked", masked_note.as_str()),
     ];
 
+    let secret_vals = if mask {
+        collect_k8s_manifest_secrets(&manifests)
+    } else {
+        Vec::new()
+    };
+    let display_source = super::redact_source_secrets(
+        source,
+        &secret_vals,
+        masked_count > 0 || !secret_vals.is_empty(),
+    );
     Ok(spec_layout
-        .view(&title, source, src_lang, "k8s")
+        .view(&title, &display_source, src_lang, "k8s")
         .render(&overview, &sections))
+}
+
+fn collect_k8s_source_secrets(source: &str) -> Vec<String> {
+    let Ok((raw_docs, _)) = super::parse_yaml_or_json_docs(source, 256) else {
+        return Vec::new();
+    };
+    let Ok(manifests) = flatten_manifests(raw_docs) else {
+        return Vec::new();
+    };
+    collect_k8s_manifest_secrets(&manifests)
+}
+
+fn collect_k8s_manifest_secrets(manifests: &[Value]) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for doc in manifests {
+        let Some(obj) = doc.as_object() else {
+            continue;
+        };
+        let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
+        if kind.eq_ignore_ascii_case("Secret") {
+            for field in ["data", "stringData"] {
+                if let Some(map) = obj.get(field).and_then(Value::as_object) {
+                    for v in map.values() {
+                        let s = repr(v);
+                        if !s.trim().is_empty() {
+                            secrets.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(pod_spec) = obj
+            .get("spec")
+            .and_then(|s| s.get("template"))
+            .and_then(|t| t.get("spec"))
+            .or_else(|| obj.get("spec"))
+        {
+            for list_key in ["containers", "initContainers", "ephemeralContainers"] {
+                for c in items(&pod_spec[list_key]) {
+                    for env in items(&c["env"]) {
+                        let k = text(&env["name"]);
+                        let v = text(&env["value"]);
+                        if !v.is_empty() && mask_secret_if_sensitive(k, v, true).1 {
+                            secrets.push(v.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    secrets
 }
 
 fn flatten_manifests(docs: Vec<Value>) -> Result<Vec<Value>, String> {

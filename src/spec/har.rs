@@ -45,7 +45,24 @@ pub(super) fn render(source: &str, attrs: &str, allow_exchange: bool) -> Rendere
     };
 
     let title = nonempty_attr(attrs, "title").unwrap_or(default_title);
-    let view = spec_layout.view(&title, source, source_lang, source_lang);
+    let mut secret_vals = Vec::new();
+    let mut any_masked = false;
+    if mask {
+        for ex in &exchanges {
+            if redact_har_url(&ex.url) != ex.url {
+                any_masked = true;
+                secret_vals.push(ex.url.clone());
+            }
+            for (name, value) in ex.req_headers.iter().chain(ex.res_headers.iter()) {
+                if !value.is_empty() && is_sensitive_har_header(name, value) {
+                    any_masked = true;
+                    secret_vals.push(value.clone());
+                }
+            }
+        }
+    }
+    let display_source = super::redact_source_secrets(source, &secret_vals, any_masked);
+    let view = spec_layout.view(&title, &display_source, source_lang, source_lang);
     if view.is_source() {
         return Ok(view.render_source());
     }

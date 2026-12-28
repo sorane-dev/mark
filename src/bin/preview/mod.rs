@@ -329,21 +329,45 @@ pub(crate) fn run() -> CliResult<()> {
             continue;
         }
         if req_path == events_path && method == Method::Get {
+            const MAX_SSE_CLIENTS: usize = 32;
+            static ACTIVE_SSE: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let prev = ACTIVE_SSE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            if prev >= MAX_SSE_CLIENTS {
+                ACTIVE_SSE.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                let _ = req.respond(Response::from_string("").with_status_code(503));
+                continue;
+            }
+            struct SseGuard;
+            impl Drop for SseGuard {
+                fn drop(&mut self) {
+                    ACTIVE_SSE.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                }
+            }
             let reader = SseReader::new(Arc::clone(&hub));
             let headers = vec![
                 Header::from_bytes("Content-Type", "text/event-stream; charset=utf-8").unwrap(),
                 Header::from_bytes("Cache-Control", "no-cache").unwrap(),
                 Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap(),
+                Header::from_bytes("Referrer-Policy", "no-referrer").unwrap(),
                 Header::from_bytes("Content-Security-Policy", policy.as_str()).unwrap(),
             ];
             let res = Response::new(tiny_http::StatusCode(200), headers, reader, None, None);
             std::thread::spawn(move || {
+                let _guard = SseGuard;
                 let _ = req.respond(res);
             });
             continue;
         }
         let mut response = if req_path == sync_path && method == Method::Post {
-            if !parsed.editor_sync {
+            let content_type_ok = header("Content-Type").is_some_and(|v| {
+                v.trim()
+                    .to_ascii_lowercase()
+                    .starts_with("application/json")
+            });
+            let cross_site = header("Sec-Fetch-Site")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("cross-site"));
+            if !parsed.editor_sync || !content_type_ok || cross_site {
                 Response::from_string("").with_status_code(403)
             } else {
                 let mut body = Vec::new();

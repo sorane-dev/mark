@@ -435,16 +435,7 @@ fn collapse_single_line(raw: &str) -> String {
 }
 
 fn truncate_description(raw: &str) -> String {
-    let collapsed = collapse_single_line(raw);
-    if collapsed.chars().count() <= MAX_DESCRIPTION_CHARS {
-        return collapsed;
-    }
-    let mut out = String::new();
-    for ch in collapsed.chars().take(MAX_DESCRIPTION_CHARS) {
-        out.push(ch);
-    }
-    out.push('…');
-    out
+    crate::util::truncate_single_line(raw, MAX_DESCRIPTION_CHARS)
 }
 
 fn extract_first_paragraph_description(body: &str) -> Option<String> {

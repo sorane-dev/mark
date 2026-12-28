@@ -190,21 +190,7 @@ fn escape_text_chunk(out: &mut String, text: &str) {
 }
 
 fn find_tag_end(raw: &str, start: usize) -> Option<usize> {
-    let bytes = raw.as_bytes();
-    let mut i = start + 1;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(i),
-            None => {}
-        }
-        i += 1;
-    }
-    None
+    crate::util::find_html_tag_end(raw.as_bytes(), start)
 }
 
 fn sanitize_single_tag(token: &str) -> Option<String> {

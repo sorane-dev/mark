@@ -232,7 +232,16 @@ fn parse_interval(term: &str) -> Option<UnaryTest> {
     })
 }
 
+const MAX_FEEL_DEPTH: usize = 32;
+
 pub(super) fn parse_unary_test(raw: &str) -> UnaryTest {
+    parse_unary_test_depth(raw, 0)
+}
+
+fn parse_unary_test_depth(raw: &str, depth: usize) -> UnaryTest {
+    if depth >= MAX_FEEL_DEPTH {
+        return UnaryTest::Any;
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "-" || trimmed == "*" {
         return UnaryTest::Any;
@@ -241,7 +250,7 @@ pub(super) fn parse_unary_test(raw: &str) -> UnaryTest {
     if parts.len() > 1 {
         let mut items = Vec::with_capacity(parts.len());
         for part in parts {
-            let parsed = parse_unary_test(part);
+            let parsed = parse_unary_test_depth(part, depth + 1);
             if matches!(parsed, UnaryTest::Any) && part.trim().is_empty() {
                 continue;
             }
@@ -258,7 +267,7 @@ pub(super) fn parse_unary_test(raw: &str) -> UnaryTest {
     }
 
     if let Some(inner) = strip_balanced_not(trimmed) {
-        return UnaryTest::Not(Box::new(parse_unary_test(inner)));
+        return UnaryTest::Not(Box::new(parse_unary_test_depth(inner, depth + 1)));
     }
     if let Some(interval) = parse_interval(trimmed) {
         return interval;
@@ -288,10 +297,19 @@ pub(super) fn parse_unary_test(raw: &str) -> UnaryTest {
 }
 
 pub(super) fn eval_unary_test(test: &UnaryTest, val: &FeelValue) -> bool {
+    eval_unary_test_depth(test, val, 0)
+}
+
+fn eval_unary_test_depth(test: &UnaryTest, val: &FeelValue, depth: usize) -> bool {
+    if depth >= MAX_FEEL_DEPTH {
+        return false;
+    }
     match test {
         UnaryTest::Any => true,
-        UnaryTest::Not(inner) => !eval_unary_test(inner, val),
-        UnaryTest::Or(items) => items.iter().any(|t| eval_unary_test(t, val)),
+        UnaryTest::Not(inner) => !eval_unary_test_depth(inner, val, depth + 1),
+        UnaryTest::Or(items) => items
+            .iter()
+            .any(|t| eval_unary_test_depth(t, val, depth + 1)),
         UnaryTest::Eq(target) => feel_values_equal(target, val),
         UnaryTest::Cmp(op, target) => match (val, target) {
             (FeelValue::Number(v), FeelValue::Number(t)) => match op {

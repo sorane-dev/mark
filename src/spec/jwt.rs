@@ -196,8 +196,13 @@ pub(super) fn render_jwt(source: &str, attrs: &str) -> Rendered {
         ("Lifetime", lifetime.as_str()),
     ];
 
+    let display_source = if !redacted_claims.is_empty() || header_map.contains_key("jwk") {
+        "<redacted: sensitive JWT claims or key material masked>"
+    } else {
+        source
+    };
     Ok(spec_layout
-        .view(&title, source, "jwt", "jwt")
+        .view(&title, display_source, "jwt", "jwt")
         .render(&overview, &sections))
 }
 

@@ -1021,7 +1021,7 @@ fn apply_source_line_markers(html: &mut String) {
         if ws_end + 1 < bytes.len()
             && bytes[ws_end] == b'<'
             && bytes[ws_end + 1].is_ascii_alphabetic()
-            && let Some(tag_close) = find_opening_tag_end(bytes, ws_end)
+            && let Some(tag_close) = crate::util::find_html_tag_end(bytes, ws_end)
             && !src[ws_end..=tag_close].contains("data-source-line=")
         {
             let tag_slice = &src[ws_end..=tag_close];
@@ -1042,23 +1042,6 @@ fn apply_source_line_markers(html: &mut String) {
     }
     out.push_str(&src[cursor..]);
     *html = out;
-}
-
-fn find_opening_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut i = start + 1;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(i),
-            None => {}
-        }
-        i += 1;
-    }
-    None
 }
 
 fn wrap_bibliography_dpub(output: &mut [Event<'_>]) {
@@ -1181,7 +1164,7 @@ fn html_container_delta(raw: &str) -> isize {
         let next_b = bytes.get(name_end).copied();
         let boundary = next_b.is_some_and(|b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
         if boundary && TAGS.contains(&name.as_str()) {
-            let tag_close = find_opening_tag_end(bytes, i).unwrap_or(bytes.len() - 1);
+            let tag_close = crate::util::find_html_tag_end(bytes, i).unwrap_or(bytes.len() - 1);
             let self_closing = !closing && tag_close > i && bytes[tag_close - 1] == b'/';
             if !self_closing {
                 delta += if closing { -1 } else { 1 };

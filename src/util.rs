@@ -68,7 +68,23 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y + i64::from(m <= 2), m as u32, d as u32)
 }
 
-#[cfg(any(feature = "diagrams", feature = "spec-core"))]
+pub(crate) fn find_html_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(i),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for (idx, ch) in text.chars().enumerate() {
@@ -81,7 +97,6 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-#[cfg(feature = "spec-core")]
 pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return if text.is_empty() {
@@ -102,7 +117,6 @@ pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
     text.to_owned()
 }
 
-#[cfg(feature = "spec-core")]
 pub(crate) fn truncate_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {

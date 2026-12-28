@@ -120,11 +120,33 @@ pub(crate) fn load_vars_file(
     Ok(())
 }
 
+const MAX_INCLUDE_DIR_DEPTH: usize = 16;
+const MAX_INCLUDE_DIR_FILES: usize = 2048;
+const MAX_INCLUDE_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_INCLUDE_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+
 pub(crate) fn load_includes_from_dir(
     root: &Path,
     dir: &Path,
     includes: &mut std::collections::BTreeMap<String, String>,
 ) -> CliResult<()> {
+    let mut total_bytes = 0usize;
+    load_includes_from_dir_bounded(root, dir, includes, 0, &mut total_bytes)
+}
+
+fn load_includes_from_dir_bounded(
+    root: &Path,
+    dir: &Path,
+    includes: &mut std::collections::BTreeMap<String, String>,
+    depth: usize,
+    total_bytes: &mut usize,
+) -> CliResult<()> {
+    if depth >= MAX_INCLUDE_DIR_DEPTH
+        || includes.len() >= MAX_INCLUDE_DIR_FILES
+        || *total_bytes >= MAX_INCLUDE_TOTAL_BYTES
+    {
+        return Ok(());
+    }
     let read_dir = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(err) if dir != root => {
@@ -150,6 +172,9 @@ pub(crate) fn load_includes_from_dir(
     }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
+        if includes.len() >= MAX_INCLUDE_DIR_FILES || *total_bytes >= MAX_INCLUDE_TOTAL_BYTES {
+            break;
+        }
         let path = entry.path();
         let file_type = match entry.file_type() {
             Ok(ft) => ft,
@@ -163,9 +188,15 @@ pub(crate) fn load_includes_from_dir(
         };
         if file_type.is_dir() {
             if !is_skipped_dir_name(&entry.file_name()) {
-                load_includes_from_dir(root, &path, includes)?;
+                load_includes_from_dir_bounded(root, &path, includes, depth + 1, total_bytes)?;
             }
         } else if file_type.is_file() && is_markdown_file(&path) {
+            if fs::metadata(&path)
+                .map(|m| m.len() > MAX_INCLUDE_FILE_BYTES)
+                .unwrap_or(true)
+            {
+                continue;
+            }
             let rel = path.strip_prefix(root).unwrap_or(&path);
             let key = normalize_display_path(rel);
             let content = match fs::read_to_string(&path) {
@@ -178,6 +209,12 @@ pub(crate) fn load_includes_from_dir(
                     continue;
                 }
             };
+            if content.len() as u64 > MAX_INCLUDE_FILE_BYTES
+                || total_bytes.saturating_add(content.len()) > MAX_INCLUDE_TOTAL_BYTES
+            {
+                continue;
+            }
+            *total_bytes = total_bytes.saturating_add(content.len());
             includes.entry(key).or_insert(content);
         }
     }
@@ -192,79 +229,23 @@ pub(crate) fn load_project_config(
     if no_config {
         return Ok(None);
     }
-    let config_path = match explicit {
+    match explicit {
         Some(path) => {
             if !path.is_file() {
                 return Err(format!("config file not found: {}", path.display()).into());
             }
-            path.to_path_buf()
+            let text = fs::read_to_string(path)?;
+            let config = ProjectConfig::from_toml(&text)?;
+            let dir = parent_dir_or_dot(path).to_path_buf();
+            Ok(Some(LoadedProjectConfig { config, dir }))
         }
         None => {
-            let Some(found) = find_config_upward(start_dir) else {
+            let Some((config_path, config)) = sorane_mark::discover_project_config(start_dir)?
+            else {
                 return Ok(None);
             };
-            found
-        }
-    };
-    let text = fs::read_to_string(&config_path)?;
-    let config = ProjectConfig::from_toml(&text)?;
-    let dir = parent_dir_or_dot(&config_path).to_path_buf();
-    Ok(Some(LoadedProjectConfig { config, dir }))
-}
-
-fn find_config_upward(start_dir: &Path) -> Option<PathBuf> {
-    let abs_start = if start_dir.is_absolute() {
-        start_dir.to_path_buf()
-    } else {
-        std::env::current_dir().ok()?.join(start_dir)
-    };
-    let mut dir = if abs_start.is_file() {
-        abs_start.parent()?.to_path_buf()
-    } else {
-        abs_start
-    };
-    let raw_temp = std::env::temp_dir();
-    let canon_temp = fs::canonicalize(&raw_temp).ok();
-    let home_dir = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
-    #[cfg(unix)]
-    let expected_uid = {
-        use std::os::unix::fs::MetadataExt as _;
-        fs::metadata(&dir)
-            .ok()
-            .or_else(|| dir.parent().and_then(|p| fs::metadata(p).ok()))
-            .map(|m| m.uid())
-    };
-
-    loop {
-        if dir.parent().is_none() || dir == raw_temp {
-            break;
-        }
-        if let Some(ref ct) = canon_temp
-            && (dir == *ct || fs::canonicalize(&dir).ok().as_deref() == Some(ct.as_path()))
-        {
-            break;
-        }
-        #[cfg(unix)]
-        if let Some(uid) = expected_uid {
-            use std::os::unix::fs::MetadataExt as _;
-            if fs::metadata(&dir).ok().is_some_and(|m| m.uid() != uid) {
-                break;
-            }
-        }
-        for name in ["sorane-mark.toml", ".sorane-mark.toml"] {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        if dir.join(".git").exists() || home_dir.as_deref().is_some_and(|home| dir == home) {
-            break;
-        }
-        if !dir.pop() {
-            break;
+            let dir = parent_dir_or_dot(&config_path).to_path_buf();
+            Ok(Some(LoadedProjectConfig { config, dir }))
         }
     }
-    None
 }

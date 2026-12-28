@@ -460,8 +460,9 @@ pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
         ("Masked", masked_str.as_str()),
     ];
 
+    let display_source = super::redact_source_secrets(source, &[], masked_count > 0);
     Ok(spec_layout
-        .view(&title, source, "dockerfile", language)
+        .view(&title, &display_source, "dockerfile", language)
         .render(&overview, &sections))
 }
 

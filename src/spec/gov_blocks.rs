@@ -11,19 +11,9 @@ use crate::disclosure::{Cell, Entry, Layout, Section};
 use super::{
     AuditFinding, Rendered, Severity, SpecLayout, array_at, attach_entry_ids, findings_section,
     findings_summary_count, findings_to_extract, first_nonempty, is_unsafe_uri_scheme, items,
-    lang_map_text, nonempty_attr, push_finding, push_section, str_at, value_with_lang,
+    lang_map_text, nonempty_attr, push_finding, push_section, str_at, value_field_str as field_str,
+    value_with_lang,
 };
-
-fn field_str<'a>(val: &'a Value, keys: &[&str]) -> &'a str {
-    keys.iter()
-        .find_map(|k| {
-            val.get(*k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("")
-}
 
 fn field_text(val: &Value, keys: &[&str]) -> String {
     for k in keys {

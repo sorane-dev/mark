@@ -145,15 +145,24 @@ fn run_typesetter(mut cmd: Command, html: &str) -> Result<std::process::Output, 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch typesetter: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(html.as_bytes())
-            .map_err(|e| format!("failed writing HTML to sorane-typeset stdin: {e}"))?;
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("failed waiting for sorane-typeset: {e}"))?;
-    Ok(output)
+    let stdin = child.stdin.take();
+    let html_bytes = html.as_bytes();
+    std::thread::scope(|s| {
+        let writer = stdin.map(|mut pipe| s.spawn(move || pipe.write_all(html_bytes)));
+        let output = child.wait_with_output();
+        let write_res = writer.map(|h| {
+            h.join()
+                .map_err(|_| std::io::Error::other("stdin writer thread panicked"))
+                .and_then(|r| r)
+        });
+        let output = output.map_err(|e| format!("failed waiting for sorane-typeset: {e}"))?;
+        if let Some(Err(e)) = write_res
+            && output.status.success()
+        {
+            return Err(format!("failed writing HTML to sorane-typeset stdin: {e}"));
+        }
+        Ok(output)
+    })
 }
 
 pub(super) fn layout_report(
@@ -182,7 +191,10 @@ pub(super) fn export_standalone_html_to_pdf(
     let mut cmd = typeset_command(bin, config, false);
     cmd.args(["-o", "-"]);
     if let Some(t) = title.filter(|s| check.is_none() && !s.trim().is_empty()) {
-        cmd.arg("--title").arg(t);
+        let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+        if !clean.trim().is_empty() {
+            cmd.arg(format!("--title={clean}"));
+        }
     }
 
     if check.is_some() {

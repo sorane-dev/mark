@@ -312,12 +312,13 @@ impl WorkspaceIndex {
             if self.docs.len() >= MAX_WORKSPACE_FILES {
                 break;
             }
-            self.walk_dir(&root, render_options);
+            self.walk_dir(&root, render_options, 0);
         }
     }
 
-    fn walk_dir(&mut self, dir: &Path, render_options: &RenderOptions) {
-        if self.docs.len() >= MAX_WORKSPACE_FILES {
+    fn walk_dir(&mut self, dir: &Path, render_options: &RenderOptions, depth: usize) {
+        const MAX_WALK_DEPTH: usize = 32;
+        if depth >= MAX_WALK_DEPTH || self.docs.len() >= MAX_WORKSPACE_FILES {
             return;
         }
         let Ok(read_dir) = fs::read_dir(dir) else {
@@ -335,7 +336,7 @@ impl WorkspaceIndex {
             let path = entry.path();
             if file_type.is_dir() {
                 if !is_skipped_dir(&entry.file_name()) {
-                    self.walk_dir(&path, render_options);
+                    self.walk_dir(&path, render_options, depth + 1);
                 }
             } else if file_type.is_file() && is_markdown_file(&path) {
                 self.load_disk_file(&path, render_options);

@@ -52,11 +52,6 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    #[allow(dead_code)]
-    pub(crate) fn new(render_options: RenderOptions, lint_options: LintOptions) -> Self {
-        Self::new_with_startup(render_options, lint_options, StartupConfig::default())
-    }
-
     pub(crate) fn new_with_startup(
         render_options: RenderOptions,
         lint_options: LintOptions,

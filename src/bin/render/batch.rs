@@ -574,11 +574,9 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             .into_iter()
             .flatten()
         {
-            let dest = out_dir.join(rel_dest);
-            if let Some(parent) = dest.parent()
-                && created_dirs.insert(parent.to_path_buf())
-            {
-                fs::create_dir_all(parent)?;
+            let rel_parent = rel_dest.parent().unwrap_or_else(|| Path::new(""));
+            if created_dirs.insert(rel_parent.to_path_buf()) {
+                super::io::ensure_confined_batch_dir(out_dir, rel_parent)?;
             }
         }
     }

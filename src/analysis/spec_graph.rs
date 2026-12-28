@@ -538,14 +538,14 @@ pub fn spec_graph_to_svg(graph: &SpecGraph) -> String {
                 _ => ("#f1f5f9", "#475569", ""),
             }
         };
-        let title_line = truncate_chars(&node.key, 26);
+        let title_line = crate::util::truncate_within(&node.key, 26);
         let sub_line = node
             .label
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| truncate_chars(s, 26))
-            .unwrap_or_else(|| truncate_chars(&node.file, 26));
+            .map(|s| crate::util::truncate_within(s, 26))
+            .unwrap_or_else(|| crate::util::truncate_within(&node.file, 26));
         let _ = writeln!(
             svg,
             "  <g><rect x=\"{x}\" y=\"{y}\" width=\"{NODE_W}\" height=\"{NODE_H}\" rx=\"8\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.5\"{dash}/><text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"600\" fill=\"#0f172a\">{}</text><text x=\"{}\" y=\"{}\" font-size=\"11\" fill=\"#475569\">{}</text><title>{} ({})</title></g>",
@@ -571,15 +571,6 @@ fn layer_rank(prefix: &str) -> usize {
         "adr" | "decision" | "rule" | "op" | "wf" | "ctrl" | "screen" => 3,
         _ => 4,
     }
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        return s.to_owned();
-    }
-    let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 fn mermaid_escape(s: &str) -> String {

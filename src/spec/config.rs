@@ -95,6 +95,7 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
     let mut seen = BTreeSet::new();
     let mut duplicates = 0usize;
     let mut masked_count = 0usize;
+    let mut secret_vals = Vec::new();
 
     for (line_idx, raw_line) in source.lines().enumerate() {
         let mut line = raw_line.trim();
@@ -124,12 +125,18 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         if !seen.insert(key.clone()) {
             duplicates += 1;
         }
+        let (shown, masked) = mask_secret_if_sensitive(&key, &value, mask);
+        if masked {
+            secret_vals.push(value);
+            if !raw_val.trim().is_empty() {
+                secret_vals.push(raw_val.trim().to_owned());
+            }
+        }
         if let Some(ref prefix) = prefix_filter
             && !key.starts_with(prefix)
         {
             continue;
         }
-        let (shown, masked) = mask_secret_if_sensitive(&key, &value, mask);
         if masked {
             masked_count += 1;
         }
@@ -158,7 +165,9 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
         String::new()
     };
 
-    let view = spec_layout.view(&title, source, "dotenv", "dotenv");
+    let display_source =
+        super::redact_source_secrets(source, &secret_vals, !secret_vals.is_empty());
+    let view = spec_layout.view(&title, &display_source, "dotenv", "dotenv");
     let overview = [
         ("Variables", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
@@ -178,6 +187,7 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
     let mut section_names = BTreeSet::new();
     let mut rows = Vec::new();
     let mut masked_count = 0usize;
+    let mut secret_vals = Vec::new();
 
     for (line_idx, raw_line) in source.lines().enumerate() {
         let trimmed = raw_line.trim();
@@ -211,17 +221,24 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
         if key.is_empty() {
             return Err(format!("empty INI key on line {}", line_idx + 1));
         }
-        let value = parse_ini_value(trimmed[eq_or_colon + 1..].trim());
+        let raw_val = trimmed[eq_or_colon + 1..].trim();
+        let value = parse_ini_value(raw_val);
 
         if rows.len() >= MAX_SPEC_ROWS {
             return Err("INI preview exceeds 1024 entries".into());
+        }
+        let (shown, masked) = mask_secret_if_sensitive(key, &value, mask);
+        if masked {
+            secret_vals.push(value);
+            if !raw_val.is_empty() {
+                secret_vals.push(raw_val.to_owned());
+            }
         }
         if let Some(ref want) = section_filter
             && !current_section.eq_ignore_ascii_case(want)
         {
             continue;
         }
-        let (shown, masked) = mask_secret_if_sensitive(key, &value, mask);
         if masked {
             masked_count += 1;
         }
@@ -240,7 +257,9 @@ pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
     let sec_str = section_names.len().to_string();
     let masked_str = masked_count.to_string();
 
-    let view = spec_layout.view(&title, source, "ini", "ini");
+    let display_source =
+        super::redact_source_secrets(source, &secret_vals, !secret_vals.is_empty());
+    let view = spec_layout.view(&title, &display_source, "ini", "ini");
     let overview = [
         ("Sections", sec_str.as_str()),
         ("Masked secrets", masked_str.as_str()),
@@ -259,6 +278,7 @@ pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
     let mut rows = Vec::new();
     let mut total = 0usize;
     let mut masked_count = 0usize;
+    let mut secret_vals = Vec::new();
 
     for raw in logical_lines {
         let trimmed = raw.trim_start();
@@ -270,12 +290,15 @@ pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
         if total > MAX_SPEC_ROWS {
             return Err("properties preview exceeds 1024 entries".into());
         }
+        let (shown, masked) = mask_secret_if_sensitive(&key, &val, mask);
+        if masked {
+            secret_vals.push(val);
+        }
         if let Some(ref prefix) = prefix_filter
             && !key.starts_with(prefix)
         {
             continue;
         }
-        let (shown, masked) = mask_secret_if_sensitive(&key, &val, mask);
         if masked {
             masked_count += 1;
         }
@@ -294,7 +317,9 @@ pub(super) fn render_properties(source: &str, attrs: &str) -> Rendered {
     let total_str = total.to_string();
     let masked_str = masked_count.to_string();
 
-    let view = spec_layout.view(&title, source, "properties", "properties");
+    let display_source =
+        super::redact_source_secrets(source, &secret_vals, !secret_vals.is_empty());
+    let view = spec_layout.view(&title, &display_source, "properties", "properties");
     let overview = [
         ("Properties", total_str.as_str()),
         ("Masked secrets", masked_str.as_str()),

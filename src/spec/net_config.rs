@@ -737,8 +737,12 @@ fn parse_ssh_config(source: &str) -> Result<ParsedSshConfig, String> {
 }
 
 fn split_ssh_kv(line: &str) -> Option<(&str, &str)> {
-    let idx = line.find(|c: char| c.is_whitespace() || c == '=')?;
+    let (idx, ch) = line
+        .char_indices()
+        .find(|&(_, c)| c.is_whitespace() || c == '=')?;
     let key = line[..idx].trim();
-    let val = line[idx + 1..].trim_start_matches([' ', '\t', '=']).trim();
+    let val = line[idx + ch.len_utf8()..]
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '=')
+        .trim();
     (!key.is_empty() && !val.is_empty()).then_some((key, val))
 }

@@ -9,7 +9,7 @@ use crate::{disclosure::Layout, util::truncate_single_line};
 use super::{
     AuditFinding, MAX_SPEC_ROWS, Rendered, Severity, SpecLayout, array_at, attribute, entries,
     findings_section, findings_summary_count, first_nonempty, is_unsafe_uri_scheme, items,
-    nonempty_attr, push_finding, push_section, str_at, text_entry, value_with_lang,
+    nonempty_attr, push_finding, push_section, str_at, text_entry, value_str_list, value_with_lang,
 };
 
 struct AgentSkillRow {
@@ -307,8 +307,8 @@ fn parse_agent_card(
             cap_flags.push(label);
         }
     }
-    let in_modes = string_list(&root["defaultInputModes"]);
-    let out_modes = string_list(&root["defaultOutputModes"]);
+    let in_modes = value_str_list(root.get("defaultInputModes"));
+    let out_modes = value_str_list(root.get("defaultOutputModes"));
     let modes = match (in_modes.is_empty(), out_modes.is_empty()) {
         (false, false) => format!(
             "in=[{}], out=[{}]",
@@ -351,9 +351,9 @@ fn parse_agent_card(
             );
         }
         let sdesc = truncate_single_line(str_at(skill, &["description"]), 140);
-        let tags = string_list(&skill["tags"]).join(", ");
-        let s_in = string_list(&skill["inputModes"]);
-        let s_out = string_list(&skill["outputModes"]);
+        let tags = value_str_list(skill.get("tags")).join(", ");
+        let s_in = value_str_list(skill.get("inputModes"));
+        let s_out = value_str_list(skill.get("outputModes"));
         let s_modes = match (s_in.is_empty(), s_out.is_empty()) {
             (false, false) => format!("in=[{}], out=[{}]", s_in.join(", "), s_out.join(", ")),
             (false, true) => format!("in=[{}]", s_in.join(", ")),
@@ -502,15 +502,6 @@ fn parse_agent_card(
         interfaces,
         findings,
     })
-}
-
-fn string_list(val: &Value) -> Vec<String> {
-    items(val)
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 fn is_insecure_remote_http(uri: &str) -> bool {

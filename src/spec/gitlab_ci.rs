@@ -56,6 +56,7 @@ struct ParsedGitLabCi {
     jobs: Vec<CiJob>,
     variables: Vec<(String, String)>,
     findings: Vec<AuditFinding>,
+    redacted_secrets: Vec<String>,
 }
 
 pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Rendered {
@@ -83,10 +84,15 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
         })
         .collect();
 
+    let display_source = super::redact_source_secrets(
+        source,
+        &parsed.redacted_secrets,
+        !parsed.redacted_secrets.is_empty(),
+    );
     let config = RenderConfig {
         prefix: "spec",
         title: &title,
-        source,
+        source: &display_source,
         source_lang,
         source_label: source_label_for_lang("gitlab-ci"),
         include_source,
@@ -97,7 +103,7 @@ pub(super) fn render(source: &str, attrs: &str, theme: Option<&Theme>) -> Render
         DiagramLayout::Diagram => {
             let svg = render_diagram_svg(&parsed.stages, &filtered, theme)?;
             wrap_diagram_html(
-                source,
+                &display_source,
                 "gitlab-ci",
                 source_lang,
                 "GitLab CI pipeline",
@@ -248,6 +254,7 @@ fn parse_gitlab_ci(data: &Value, mask: bool) -> Result<ParsedGitLabCi, String> {
     }
 
     let mut variables = Vec::new();
+    let mut redacted_secrets = Vec::new();
     if let Some(vars) = obj.get("variables").and_then(Value::as_object) {
         for (k, v) in vars {
             let raw_val = match v {
@@ -256,6 +263,7 @@ fn parse_gitlab_ci(data: &Value, mask: bool) -> Result<ParsedGitLabCi, String> {
             };
             let (shown, is_secret) = mask_secret_if_sensitive(k, &raw_val, mask);
             if is_secret && !raw_val.starts_with('$') {
+                redacted_secrets.push(raw_val.clone());
                 push_finding(
                     &mut findings,
                     Severity::High,
@@ -281,6 +289,26 @@ fn parse_gitlab_ci(data: &Value, mask: bool) -> Result<ParsedGitLabCi, String> {
             return Err("GitLab CI exceeds 1024 jobs".into());
         }
         job_names.insert(key.clone());
+        if let Some(job_vars) = job_obj.get("variables").and_then(Value::as_object) {
+            for (vk, vv) in job_vars {
+                let raw_val = match vv {
+                    Value::Object(m) => m.get("value").map(repr).unwrap_or_else(|| repr(vv)),
+                    _ => repr(vv),
+                };
+                let (shown, is_secret) = mask_secret_if_sensitive(vk, &raw_val, mask);
+                if is_secret && !raw_val.starts_with('$') {
+                    redacted_secrets.push(raw_val.clone());
+                    push_finding(
+                        &mut findings,
+                        Severity::High,
+                        "Hardcoded secret variable",
+                        format!("{key}.{vk}"),
+                        format!("Job '{key}' variable '{vk}' appears to contain a literal secret"),
+                    );
+                }
+                variables.push((format!("{key}.{vk}"), shown));
+            }
+        }
         let stage = job_obj
             .get("stage")
             .and_then(Value::as_str)
@@ -370,6 +398,7 @@ fn parse_gitlab_ci(data: &Value, mask: bool) -> Result<ParsedGitLabCi, String> {
         jobs,
         variables,
         findings,
+        redacted_secrets,
     })
 }
 

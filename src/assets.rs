@@ -158,60 +158,13 @@ fn collect_includes_recursive(
     includes: &mut BTreeMap<String, String>,
     total_bytes: &mut usize,
 ) -> Result<(), AssetError> {
-    if depth >= MAX_INCLUDE_DEPTH
-        || (!source.contains(":::")
-            && !source.contains("{{include:")
-            && !source.contains("{{ include:"))
-    {
+    if depth >= MAX_INCLUDE_DEPTH {
         return Ok(());
     }
-    let mut fence = crate::util::MarkdownFenceScanner::default();
-    for line in source.lines() {
-        let stripped = line.trim_end_matches(['\r', '\n']);
-        if matches!(
-            fence.step(stripped),
-            crate::util::FenceState::Inside
-                | crate::util::FenceState::Opened
-                | crate::util::FenceState::Closed
-        ) {
-            continue;
-        }
-        let trimmed = stripped.trim();
-        if let Some(raw_path) = extract_block_include_path(trimmed) {
-            load_include_entry(raw_path, resolver, depth, visited, includes, total_bytes)?;
-        }
-        let mut rest = trimmed;
-        while let Some(pos) = rest.find("{{") {
-            let after = &rest[pos + 2..];
-            let Some(close) = after.find("}}") else {
-                break;
-            };
-            let inside = after[..close].trim();
-            if let Some(raw_path) = inside.strip_prefix("include:") {
-                let path = raw_path.trim();
-                load_include_entry(path, resolver, depth, visited, includes, total_bytes)?;
-            }
-            rest = &after[close + 2..];
-        }
-    }
-    Ok(())
-}
-
-fn extract_block_include_path(trimmed: &str) -> Option<&str> {
-    if !trimmed.starts_with(":::") {
-        return None;
-    }
-    let after = trimmed.trim_start_matches(':').trim_start();
-    let rest = after
-        .strip_prefix("include")
-        .or_else(|| after.strip_prefix("INCLUDE"))?;
-    let path = rest.strip_prefix(char::is_whitespace)?.trim();
-    let path = path
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| path.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-        .unwrap_or(path);
-    (!path.is_empty()).then_some(path)
+    crate::publication::for_each_include_ref(source, |inc| {
+        load_include_entry(inc.path, resolver, depth, visited, includes, total_bytes)?;
+        Ok(true)
+    })
 }
 
 fn load_include_entry(

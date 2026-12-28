@@ -210,8 +210,9 @@ pub(super) fn render(source: &str, attrs: &str) -> Rendered {
         ("Masked", masked_note.as_str()),
     ];
 
+    let display_source = super::redact_source_secrets(source, &[], masked_count > 0);
     Ok(spec_layout
-        .view(&title, source, src_lang, "tfplan")
+        .view(&title, &display_source, src_lang, "tfplan")
         .render(&overview, &sections))
 }
 
