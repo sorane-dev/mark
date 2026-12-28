@@ -1289,7 +1289,7 @@ aside.sorane-sidenote {
   margin-block: 1rem;
 }
 .sorane-index-list {
-  columns: 2 16rem;
+  column-count: 2;
   column-gap: 1.5rem;
   list-style: none;
   padding-inline-start: 0;
