@@ -582,14 +582,43 @@ fn strip_inline_markdown(input: &str) -> String {
         }
     }
 
-    // Replace inline links/images `[text](url)` and `![alt](url)` with `text`/`alt`
+    // Replace inline links/images `[text](url)`, `![alt](url)`, bracketed spans `[term]{.index ...}` /
+    // `[note]{.sidenote}`, and footnote markers `[^id]`.
     let mut link_out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         let is_img = bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[';
+        if bytes[i] == b'['
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'^'
+            && let Some(end_rel) = s[i + 2..].find(']')
+        {
+            let id = &s[i + 2..i + 2 + end_rel];
+            if !id.is_empty() && !id.chars().any(char::is_whitespace) {
+                i = i + 2 + end_rel + 1;
+                continue;
+            }
+        }
         if bytes[i] == b'[' || is_img {
             let label_start = if is_img { i + 2 } else { i + 1 };
+            if !is_img
+                && let Some(label_end_rel) = s[label_start..].find("]{")
+                && let Some(attr_end_rel) = s[label_start + label_end_rel + 2..].find('}')
+            {
+                let label = &s[label_start..label_start + label_end_rel];
+                let attrs = &s[label_start + label_end_rel + 2
+                    ..label_start + label_end_rel + 2 + attr_end_rel];
+                if attrs.contains(".index") {
+                    link_out.push_str(label);
+                    i = label_start + label_end_rel + 2 + attr_end_rel + 1;
+                    continue;
+                }
+                if attrs.contains(".sidenote") {
+                    i = label_start + label_end_rel + 2 + attr_end_rel + 1;
+                    continue;
+                }
+            }
             if let Some(label_end_rel) = s[label_start..].find("](") {
                 let label_end = label_start + label_end_rel;
                 if let Some(url_end_rel) = s[label_end + 2..].find(')') {

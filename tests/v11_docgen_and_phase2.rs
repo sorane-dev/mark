@@ -337,3 +337,172 @@ fn cli_webpub_resolves_multi_chapter_crossrefs_and_external_fence_src() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn dogfooding_src_strip_pub_lists_workspace_lint_and_llms_summary() {
+    use sorane_mark::{LintOptions, LintProfile, LlmsOptions, export_ai_markdown, lint_workspace};
+
+    // 1. json-schema src= strips consumed src= attribute and renders rich schema preview cleanly
+    let mut files = BTreeMap::new();
+    files.insert(
+        "schemas/sample.schema.json".to_owned(),
+        r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"SampleConfig","type":"object","properties":{"mode":{"type":"string"}}}"#.to_owned(),
+    );
+    let resolver = MapResolver(files);
+    let ch1 = r#"---
+lang: en
+title: Chapter 1
+---
+
+# Overview
+
+This introduces [Single Source of Truth]{.index} and [Side note.]{.sidenote} specs.[^n1]
+
+See @fig:pipe and @algo:proc.
+
+:::list-of-figures
+
+:::list-of-requirements
+
+:::list-of-issues
+
+[^n1]: Note one.
+"#;
+    let ch2 = r#"---
+lang: en
+title: Chapter 2
+---
+
+# Core
+
+![Pipeline](pipe.svg)
+
+Core Pipeline {#fig:pipe}
+
+:::requirement{id=REQ-DOG-1 level=MUST title="Confined Embedding"}
+Implementations MUST confine external assets.
+:::
+
+```algorithm
+id: proc
+title: Processing Steps
+steps:
+  - Validate input.
+```
+
+```json-schema src="schemas/sample.schema.json"
+```
+
+:::issue{id=ISS-DOG-1 owner=@team title="Track Phase 3"}
+Open follow-up item.
+:::
+
+Here is [PDF/A-3b]{.index sub="Verification" sort="pdf-a3b"}.
+
+:::index
+"#;
+
+    let assets = resolve_document_assets(ch2, &resolver).expect("resolve assets");
+    let opts = RenderOptions {
+        includes: assets.includes,
+        ..RenderOptions::default()
+    };
+
+    let rendered = render_publication_chapters(
+        &[
+            PublicationChapter {
+                url: "ch01.html",
+                source: ch1,
+            },
+            PublicationChapter {
+                url: "ch02.html",
+                source: ch2,
+            },
+        ],
+        &opts,
+    )
+    .expect("render publication");
+
+    // Publication-wide auto-lists in Chapter 1 include Chapter 2's figure, requirement, and issue
+    assert!(
+        rendered[0].html.contains(
+            "href=\"ch02.html#fig:pipe\"><span class=\"sorane-list-label\">Figure 2.1</span>"
+        ),
+        "ch01 LOF should include ch02 figure: {}",
+        rendered[0].html
+    );
+    assert!(
+        rendered[0]
+            .html
+            .contains("href=\"ch02.html#req-REQ-DOG-1\"><code>REQ-DOG-1</code>"),
+        "ch01 LOR should include ch02 requirement: {}",
+        rendered[0].html
+    );
+    assert!(
+        rendered[0]
+            .html
+            .contains("href=\"ch02.html#issue-ISS-DOG-1\"><code>ISS-DOG-1</code>"),
+        "ch01 LOI should include ch02 issue: {}",
+        rendered[0].html
+    );
+    // Book index in Chapter 2 includes Chapter 1's index term with cross-chapter link and unique ID
+    assert!(
+        rendered[1].html.contains("Single Source of Truth")
+            && rendered[1]
+                .html
+                .contains("href=\"ch01.html#sorane-ch1-idx-1\""),
+        "ch02 index should include ch01 index term: {}",
+        rendered[1].html
+    );
+    // Expanded json-schema src= has zero InvalidFence diagnostics
+    #[cfg(feature = "spec-core")]
+    {
+        assert!(
+            rendered[1].diagnostics.is_empty(),
+            "unexpected ch02 diagnostics: {:?}",
+            rendered[1].diagnostics
+        );
+        assert!(
+            rendered[1].html.contains("SampleConfig") && rendered[1].html.contains("spec-preview"),
+            "json-schema src= should render rich schema preview: {}",
+            rendered[1].html
+        );
+    }
+
+    // 2. Workspace lint suppresses cross-chapter @fig:pipe and @algo:proc false positives
+    let lint_opts = LintOptions {
+        profile: Some(LintProfile::Standards),
+        ..LintOptions::default()
+    };
+    let ws = lint_workspace(&[("ch01.md", ch1), ("ch02.md", ch2)], &opts, &lint_opts)
+        .expect("lint workspace");
+    let ch1_issues = &ws.files[0].report.issues;
+    assert!(
+        !ch1_issues
+            .iter()
+            .any(|i| i.message.contains("unresolved cross-reference @fig:pipe")),
+        "workspace lint should resolve cross-chapter @fig:pipe: {:?}",
+        ch1_issues
+    );
+    #[cfg(feature = "spec-core")]
+    assert!(
+        !ch1_issues
+            .iter()
+            .any(|i| i.message.contains("unresolved cross-reference @algo:proc")),
+        "workspace lint should resolve cross-chapter @algo:proc: {:?}",
+        ch1_issues
+    );
+
+    // 3. llms.txt / AI markdown description strips {.index}, {.sidenote}, and [^n1]
+    let ai = export_ai_markdown(ch1, &opts, &sorane_mark::AiMarkdownOptions::default())
+        .expect("ai markdown");
+    let desc = ai.description.as_deref().unwrap_or("");
+    assert!(desc.contains("Single Source of Truth"), "desc: {desc}");
+    assert!(!desc.contains("{.index"), "desc leaked .index: {desc}");
+    assert!(
+        !desc.contains("{.sidenote"),
+        "desc leaked .sidenote: {desc}"
+    );
+    assert!(!desc.contains("[^n1]"), "desc leaked footnote ref: {desc}");
+    let _ = LlmsOptions::default();
+}

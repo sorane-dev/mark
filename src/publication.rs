@@ -953,7 +953,8 @@ fn expand_fence_src<'a>(
         let fence_str: String = std::iter::repeat_n(marker as char, effective_width).collect();
         let leading_spaces = open_line.len() - open_line.trim_start_matches(' ').len();
         let indent = &open_line[..leading_spaces];
-        let mut replacement = format!("{indent}{fence_str}{info}\n");
+        let rewritten_info = strip_fence_src_attr(info);
+        let mut replacement = format!("{indent}{fence_str}{rewritten_info}\n");
         replacement.push_str(content);
         if !content.ends_with('\n') {
             replacement.push('\n');
@@ -966,6 +967,54 @@ fn expand_fence_src<'a>(
     }
     edits.copy_to(source.len());
     (Cow::Owned(edits.text), edits.spans)
+}
+
+fn strip_fence_src_attr(info: &str) -> String {
+    let trimmed = info.trim_end_matches(['\r', '\n']);
+    let Some(lang_end) = trimmed.find(char::is_whitespace) else {
+        return trimmed.to_owned();
+    };
+    let lang = &trimmed[..lang_end];
+    let attrs = &trimmed[lang_end..];
+    let bytes = attrs.as_bytes();
+    let mut out = String::with_capacity(trimmed.len());
+    out.push_str(lang);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let tok_start = i;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                i += 1;
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+                i += 1;
+            } else if b.is_ascii_whitespace() {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        let token = &attrs[tok_start..i];
+        let is_src = token
+            .split_once('=')
+            .is_some_and(|(k, _)| k.eq_ignore_ascii_case("src"));
+        if !is_src {
+            out.push_str(&attrs[ws_start..i]);
+        }
+    }
+    out
 }
 
 fn expand_includes<'a>(

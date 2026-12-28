@@ -97,6 +97,7 @@ pub fn lint_workspace_with_known_paths(
     }
 
     let mut defined_entities: HashSet<(String, String)> = HashSet::new();
+    let mut defined_crossrefs: HashSet<String> = HashSet::new();
     for &(raw_path, source) in files {
         let mut ctx = analyze_internal(source, render_options)?;
         let report = lint_with_context(
@@ -111,6 +112,9 @@ pub fn lint_workspace_with_known_paths(
             crate::analysis::spec_extract::scan_source_entities(source, &ctx.analysis.fences)
         {
             let prefix = crate::analysis::spec_extract::entity_prefix_for_kind(&entity.kind);
+            if prefix == "algo" {
+                defined_crossrefs.insert(format!("algo:{}", entity.id));
+            }
             defined_entities.insert((prefix.to_owned(), entity.id));
         }
         let include_refs = extract_include_refs(&ctx);
@@ -122,6 +126,7 @@ pub fn lint_workspace_with_known_paths(
         for l in &ctx.analysis.labels {
             if !l.id.is_empty() {
                 ctx.extra_anchors.insert(l.id.clone());
+                defined_crossrefs.insert(l.id.clone());
             }
         }
         let norm_path = normalize_workspace_path(raw_path);
@@ -190,17 +195,23 @@ pub fn lint_workspace_with_known_paths(
             }
         }
     }
-    if !defined_policies.is_empty() {
+    if !defined_policies.is_empty() || !defined_crossrefs.is_empty() {
         for file_idx in 0..indexed.len() {
             let before = reports[file_idx].1.issues.len();
             reports[file_idx].1.issues.retain(|issue| {
-                if issue.rule == "render-diagnostic"
-                    && let Some((_, id)) = issue
+                if issue.rule == "render-diagnostic" {
+                    if let Some((_, id)) = issue
                         .message
                         .rsplit_once("unresolved cross-reference @policy:")
-                    && defined_policies.contains_key(id.trim())
-                {
-                    return false;
+                        && defined_policies.contains_key(id.trim())
+                    {
+                        return false;
+                    }
+                    if let Some((_, id)) = issue.message.rsplit_once("unresolved cross-reference @")
+                        && defined_crossrefs.contains(id.trim())
+                    {
+                        return false;
+                    }
                 }
                 true
             });

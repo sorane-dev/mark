@@ -451,12 +451,14 @@ pub(super) fn render_error_codes(source: &str, attrs: &str) -> Rendered {
         let since = str_val(row.get("since").unwrap_or(&Value::Null));
         let cause = str_val(
             row.get("cause")
+                .or_else(|| row.get("message"))
                 .or_else(|| row.get("description"))
                 .or_else(|| row.get("summary"))
                 .unwrap_or(&Value::Null),
         );
         let remediation = str_val(
             row.get("remediation")
+                .or_else(|| row.get("recovery"))
                 .or_else(|| row.get("action"))
                 .or_else(|| row.get("fix"))
                 .unwrap_or(&Value::Null),
