@@ -81,6 +81,12 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
         "align" => return Some(("align", tail.trim())),
         "page" => return Some(("page", tail.trim())),
         "requirement" => return Some(("requirement", tail.trim())),
+        "informative" | "non-normative" => return Some(("informative", tail.trim())),
+        "normative" => return Some(("normative", tail.trim())),
+        "example" => return Some(("example", tail.trim())),
+        "issue" => return Some(("issue", tail.trim())),
+        "sidenote" => return Some(("sidenote", tail.trim())),
+        "algorithm" => return Some(("algorithm", tail.trim())),
         "finding-summary" | "finding_summary" => return Some(("finding-summary", tail.trim())),
         "ioc" => return Some(("ioc", tail.trim())),
         "timeline" => return Some(("timeline", tail.trim())),
@@ -278,6 +284,35 @@ pub(crate) struct RequirementAttrs {
     pub(crate) owner: Option<String>,
     pub(crate) status: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) since: Option<String>,
+    pub(crate) deprecated: Option<String>,
+    pub(crate) removed: Option<String>,
+    pub(crate) component: Option<String>,
+    pub(crate) profile: Option<String>,
+    pub(crate) verify: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct IssueAttrs {
+    pub(crate) id: String,
+    pub(crate) owner: Option<String>,
+    pub(crate) status: String,
+    pub(crate) title: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExampleAttrs {
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AlgorithmAttrs {
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
+    pub(crate) inputs: Vec<String>,
+    pub(crate) outputs: Vec<String>,
+    pub(crate) invariants: Vec<String>,
 }
 
 fn split_attr_tokens(input: &str) -> Vec<&str> {
@@ -311,6 +346,21 @@ fn split_attr_tokens(input: &str) -> Vec<&str> {
     tokens
 }
 
+fn split_brace_attrs_and_title(arg: &str) -> (&str, &str) {
+    let trimmed = arg.trim();
+    if let Some(inner) = trimmed.strip_prefix('{') {
+        if let Some((inside, after)) = inner.split_once('}') {
+            (inside.trim(), after.trim())
+        } else {
+            (inner.trim(), "")
+        }
+    } else if trimmed.contains('=') {
+        (trimmed, "")
+    } else {
+        ("", trimmed)
+    }
+}
+
 pub(crate) fn normalize_req_level(raw: &str) -> String {
     let norm = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let upper = norm.to_ascii_uppercase();
@@ -323,18 +373,7 @@ pub(crate) fn normalize_req_level(raw: &str) -> String {
 }
 
 pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> RequirementAttrs {
-    let trimmed = arg.trim();
-    let (attr_block, trailing_title) = if let Some(inner) = trimmed.strip_prefix('{') {
-        if let Some((inside, after)) = inner.split_once('}') {
-            (inside.trim(), after.trim())
-        } else {
-            (inner.trim(), "")
-        }
-    } else if trimmed.contains('=') {
-        (trimmed, "")
-    } else {
-        ("", trimmed)
-    };
+    let (attr_block, trailing_title) = split_brace_attrs_and_title(arg);
 
     let mut id = String::new();
     let mut level = String::from("MUST");
@@ -342,6 +381,12 @@ pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> Require
     let mut owner = None;
     let mut status = None;
     let mut title = None;
+    let mut since = None;
+    let mut deprecated = None;
+    let mut removed = None;
+    let mut component = None;
+    let mut profile = None;
+    let mut verify = Vec::new();
 
     for token in split_attr_tokens(attr_block) {
         let Some((raw_key, raw_val)) = token.split_once('=') else {
@@ -363,12 +408,28 @@ pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> Require
             "owner" if !val.is_empty() => owner = Some(val.to_owned()),
             "status" if !val.is_empty() => status = Some(val.to_owned()),
             "title" | "label" if !val.is_empty() => title = Some(val.to_owned()),
+            "since" if !val.is_empty() => since = Some(val.to_owned()),
+            "deprecated" if !val.is_empty() => deprecated = Some(val.to_owned()),
+            "removed" if !val.is_empty() => removed = Some(val.to_owned()),
+            "component" | "crate" if !val.is_empty() => component = Some(val.to_owned()),
+            "profile" if !val.is_empty() => profile = Some(val.to_owned()),
+            "verify" | "test" | "tests" => {
+                for item in val.split(|c: char| c == ',' || c.is_whitespace()) {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        verify.push(t.to_owned());
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     if title.is_none() && !trailing_title.is_empty() {
-        let plain = strip_opt_quotes(trailing_title).trim();
+        let plain = parse_bracket_or_plain_title(trailing_title)
+            .map(strip_opt_quotes)
+            .unwrap_or(trailing_title)
+            .trim();
         if !plain.is_empty() {
             title = Some(plain.to_owned());
         }
@@ -384,7 +445,200 @@ pub(crate) fn parse_requirement_attrs(arg: &str, fallback_seq: usize) -> Require
         owner,
         status,
         title,
+        since,
+        deprecated,
+        removed,
+        component,
+        profile,
+        verify,
     }
+}
+
+pub(crate) fn parse_issue_attrs(arg: &str, fallback_seq: usize) -> IssueAttrs {
+    let (attr_block, trailing_title) = split_brace_attrs_and_title(arg);
+    let mut id = String::new();
+    let mut owner = None;
+    let mut status = String::from("open");
+    let mut title = None;
+
+    for token in split_attr_tokens(attr_block) {
+        let Some((raw_key, raw_val)) = token.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let val = strip_opt_quotes(raw_val.trim()).trim();
+        match key.as_str() {
+            "id" if !val.is_empty() => id = val.to_owned(),
+            "owner" | "assignee" if !val.is_empty() => owner = Some(val.to_owned()),
+            "status" if !val.is_empty() => status = val.to_ascii_lowercase(),
+            "title" | "label" if !val.is_empty() => title = Some(val.to_owned()),
+            _ => {}
+        }
+    }
+    if title.is_none() && !trailing_title.is_empty() {
+        let plain = parse_bracket_or_plain_title(trailing_title)
+            .map(strip_opt_quotes)
+            .unwrap_or(trailing_title)
+            .trim();
+        if !plain.is_empty() {
+            title = Some(plain.to_owned());
+        }
+    }
+    if id.is_empty() {
+        id = format!("ISS-{}", fallback_seq + 1);
+    }
+    IssueAttrs {
+        id,
+        owner,
+        status,
+        title,
+    }
+}
+
+pub(crate) fn parse_example_attrs(arg: &str, fallback_seq: usize) -> ExampleAttrs {
+    let (attr_block, trailing_title) = split_brace_attrs_and_title(arg);
+    let mut id = String::new();
+    let mut title = None;
+    for token in split_attr_tokens(attr_block) {
+        let Some((raw_key, raw_val)) = token.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let val = strip_opt_quotes(raw_val.trim()).trim();
+        match key.as_str() {
+            "id" if !val.is_empty() => id = val.to_owned(),
+            "title" | "label" if !val.is_empty() => title = Some(val.to_owned()),
+            _ => {}
+        }
+    }
+    if title.is_none() && !trailing_title.is_empty() {
+        let plain = parse_bracket_or_plain_title(trailing_title)
+            .map(strip_opt_quotes)
+            .unwrap_or(trailing_title)
+            .trim();
+        if !plain.is_empty() {
+            title = Some(plain.to_owned());
+        }
+    }
+    if id.is_empty() {
+        id = format!("ex-{}", fallback_seq + 1);
+    }
+    ExampleAttrs { id, title }
+}
+
+pub(crate) fn parse_algorithm_attrs(arg: &str, fallback_seq: usize) -> AlgorithmAttrs {
+    let (attr_block, trailing_title) = split_brace_attrs_and_title(arg);
+    let mut id = String::new();
+    let mut title = None;
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut invariants = Vec::new();
+    for token in split_attr_tokens(attr_block) {
+        let Some((raw_key, raw_val)) = token.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let val = strip_opt_quotes(raw_val.trim()).trim();
+        match key.as_str() {
+            "id" if !val.is_empty() => id = val.to_owned(),
+            "title" | "name" | "label" if !val.is_empty() => title = Some(val.to_owned()),
+            "input" | "inputs" => {
+                for item in val.split([',', ';']) {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        inputs.push(t.to_owned());
+                    }
+                }
+            }
+            "output" | "outputs" => {
+                for item in val.split([',', ';']) {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        outputs.push(t.to_owned());
+                    }
+                }
+            }
+            "invariant" | "invariants" => {
+                for item in val.split(';') {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        invariants.push(t.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if title.is_none() && !trailing_title.is_empty() {
+        let plain = parse_bracket_or_plain_title(trailing_title)
+            .map(strip_opt_quotes)
+            .unwrap_or(trailing_title)
+            .trim();
+        if !plain.is_empty() {
+            title = Some(plain.to_owned());
+        }
+    }
+    if id.is_empty() {
+        id = format!("algo-{}", fallback_seq + 1);
+    }
+    AlgorithmAttrs {
+        id,
+        title,
+        inputs,
+        outputs,
+        invariants,
+    }
+}
+
+pub(super) fn parse_index_directive(info: &str) -> Option<Option<String>> {
+    let trimmed = info.trim();
+    let (name, tail) = split_name_tail(trimmed)?;
+    if !name.eq_ignore_ascii_case("index") {
+        return None;
+    }
+    let title = parse_bracket_or_plain_title(tail)
+        .map(strip_opt_quotes)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(title)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutoListKind {
+    Figures,
+    Tables,
+    Requirements,
+    Issues,
+}
+
+impl AutoListKind {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Figures => "figures",
+            Self::Tables => "tables",
+            Self::Requirements => "requirements",
+            Self::Issues => "issues",
+        }
+    }
+}
+
+pub(super) fn parse_auto_list_directive(info: &str) -> Option<(AutoListKind, Option<String>)> {
+    let trimmed = info.trim();
+    let (name, tail) = split_name_tail(trimmed)?;
+    let kind = match name.to_ascii_lowercase().as_str() {
+        "list-of-figures" => AutoListKind::Figures,
+        "list-of-tables" => AutoListKind::Tables,
+        "list-of-requirements" => AutoListKind::Requirements,
+        "list-of-issues" => AutoListKind::Issues,
+        _ => return None,
+    };
+    let title = parse_bracket_or_plain_title(tail)
+        .map(strip_opt_quotes)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some((kind, title))
 }
 
 pub(super) enum PageBreakVariant {

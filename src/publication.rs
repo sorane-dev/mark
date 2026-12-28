@@ -355,7 +355,18 @@ pub(crate) fn container_name(info: &str) -> Option<String> {
         .next()?
         .to_ascii_lowercase();
     match name.as_str() {
-        "" | "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section" => None,
+        ""
+        | "toc"
+        | "bibliography"
+        | "pagebreak"
+        | "columnbreak"
+        | "include"
+        | "section"
+        | "index"
+        | "list-of-figures"
+        | "list-of-tables"
+        | "list-of-requirements"
+        | "list-of-issues" => None,
         _ => Some(name),
     }
 }

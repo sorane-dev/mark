@@ -1424,4 +1424,64 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
             ]
         ),
     ),
+    fence_entry!(
+        canonical: "algorithm",
+        aliases: &[],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Deterministic algorithm / normative procedure specification with inputs, outputs, complexity, errors, and numbered steps.",
+            &[
+                ("title=\"\"", "Custom algorithm title"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "error-codes",
+        aliases: &["diagnostics"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Structured error and diagnostic code registry with `#err-*` anchors for `[[err:...]]` cross-references.",
+            &[
+                ("title=\"\"", "Custom table caption"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "limits",
+        aliases: &["security-budgets"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Bounded resource and DoS security limits specification table (max depth, bytes, iterations, error codes).",
+            &[
+                ("title=\"\"", "Custom table caption"),
+            ]
+        ),
+    ),
+    fence_entry!(
+        canonical: "compat-matrix",
+        aliases: &["feature-matrix"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Target/profile compatibility and feature conformance matrix (Web, PDF, WASM, CLI, etc.).",
+            &[
+                ("title=\"\"", "Custom matrix caption"),
+            ]
+        ),
+    ),
 ];

@@ -152,7 +152,7 @@ pub(crate) fn sanitize_anchor_token(raw: &str) -> String {
 /// Valid typed entity reference prefixes accepted inside `[[prefix:id]]`.
 pub const ENTITY_REF_PREFIXES: &[&str] = &[
     "law", "req", "policy", "ctrl", "op", "wf", "rule", "decision", "adr", "test", "screen",
-    "threat", "model", "dataset", "tool", "skill", "slo", "event", "ref",
+    "threat", "model", "dataset", "tool", "skill", "slo", "event", "ref", "err", "algo", "issue",
 ];
 
 /// Map any extracted entity kind (or short prefix) to its canonical `[[prefix:id]]` prefix.
@@ -176,7 +176,10 @@ pub fn entity_prefix_for_kind(kind: &str) -> &'static str {
         "skill" => "skill",
         "slo" => "slo",
         "event" => "event",
-        "reference" | "ref" => "ref",
+        "error_code" | "error-code" | "err" => "err",
+        "algorithm" | "algo" => "algo",
+        "issue" => "issue",
+        "reference" | "ref" | "limit" => "ref",
         "term" => "term",
         _ => "ref",
     }
@@ -185,10 +188,16 @@ pub fn entity_prefix_for_kind(kind: &str) -> &'static str {
 /// Compute the canonical HTML anchor ID for a typed specification entity or reference prefix.
 pub(crate) fn entity_anchor_id(kind: &str, id: &str) -> String {
     let prefix = entity_prefix_for_kind(kind);
-    let tok = sanitize_anchor_token(id);
+    let raw = if prefix == "algo" {
+        id.strip_prefix("algo:").unwrap_or(id)
+    } else {
+        id
+    };
+    let tok = sanitize_anchor_token(raw);
     match prefix {
         "policy" => crate::analysis::policy::policy_anchor_id(id),
         "test" => format!("tv-{tok}"),
+        "algo" => format!("algo:{tok}"),
         _ => format!("{prefix}-{tok}"),
     }
 }
@@ -210,7 +219,7 @@ pub fn scan_document_entities(fences: &[AnalyzedFence]) -> Vec<(ExtractedEntity,
     out
 }
 
-/// Core-only entity scan across both document fences and `:::requirement` directives.
+/// Core-only entity scan across document fences and spec directives (`:::requirement`, `:::issue`, `:::algorithm`).
 pub fn scan_source_entities(
     source: &str,
     fences: &[AnalyzedFence],
@@ -227,6 +236,35 @@ pub fn scan_source_entities(
                 anchor: Some(anchor),
                 label: req.title,
                 references: req.basis,
+            },
+            span,
+        ));
+    }
+    let (issues, algorithms) = crate::myst::scan_issue_and_algorithm_directives(source);
+    for issue in issues {
+        let anchor = entity_anchor_id("issue", &issue.id);
+        let span = line_index.span_of(issue.start, issue.end);
+        out.push((
+            ExtractedEntity {
+                kind: "issue".into(),
+                id: issue.id,
+                anchor: Some(anchor),
+                label: issue.title,
+                references: Vec::new(),
+            },
+            span,
+        ));
+    }
+    for algo in algorithms {
+        let anchor = entity_anchor_id("algorithm", &algo.id);
+        let span = line_index.span_of(algo.start, algo.end);
+        out.push((
+            ExtractedEntity {
+                kind: "algorithm".into(),
+                id: algo.id,
+                anchor: Some(anchor),
+                label: algo.title,
+                references: Vec::new(),
             },
             span,
         ));
@@ -814,6 +852,74 @@ pub(crate) fn scan_fence_entities_core(
                 }
             }
         }
+        "algorithm" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true)
+                && val.is_object()
+            {
+                let id = str_field(&val, &["id", "title", "name"]);
+                if let Some(id) = id {
+                    let label = str_field(&val, &["title", "name"]).or_else(|| Some(id.clone()));
+                    let references = str_list_field(&val, &["errors", "refs", "references"]);
+                    entities.push(ExtractedEntity {
+                        kind: "algorithm".into(),
+                        anchor: Some(entity_anchor_id("algorithm", &id)),
+                        id,
+                        label,
+                        references,
+                    });
+                }
+            }
+        }
+        "error-codes" | "diagnostics" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let rows: &[Value] = match &val {
+                    Value::Array(arr) => arr.as_slice(),
+                    Value::Object(_) => ["codes", "errors", "diagnostics", "items"]
+                        .into_iter()
+                        .find_map(|k| val.get(k).and_then(Value::as_array).map(Vec::as_slice))
+                        .unwrap_or(&[]),
+                    _ => &[],
+                };
+                for row in rows {
+                    if let Some(code) = str_field(row, &["code", "id"]) {
+                        let label = str_field(row, &["message", "summary", "title", "description"]);
+                        let references = str_list_field(row, &["refs", "references", "req"]);
+                        entities.push(ExtractedEntity {
+                            kind: "error_code".into(),
+                            anchor: Some(entity_anchor_id("error_code", &code)),
+                            id: code,
+                            label,
+                            references,
+                        });
+                    }
+                }
+            }
+        }
+        "limits" | "security-budgets" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let rows: &[Value] = match &val {
+                    Value::Array(arr) => arr.as_slice(),
+                    Value::Object(_) => ["limits", "budgets", "items", "entries"]
+                        .into_iter()
+                        .find_map(|k| val.get(k).and_then(Value::as_array).map(Vec::as_slice))
+                        .unwrap_or(&[]),
+                    _ => &[],
+                };
+                for row in rows {
+                    if let Some(name) = str_field(row, &["name", "id", "limit"]) {
+                        let label = str_field(row, &["default", "value", "max", "description"]);
+                        let references = str_list_field(row, &["error_code", "error", "refs"]);
+                        entities.push(ExtractedEntity {
+                            kind: "limit".into(),
+                            anchor: Some(entity_anchor_id("limit", &name)),
+                            id: name,
+                            label,
+                            references,
+                        });
+                    }
+                }
+            }
+        }
         _ => {}
     }
     entities
@@ -1313,8 +1419,81 @@ pub fn extract_specs(
                 "basis": req.basis,
                 "owner": req.owner,
                 "status": req.status,
+                "since": req.since,
+                "deprecated": req.deprecated,
+                "removed": req.removed,
+                "component": req.component,
+                "profile": req.profile,
+                "verify": req.verify,
                 "title": req.title,
                 "body": req.body,
+            })),
+            error: None,
+        });
+    }
+    let (scanned_issues, scanned_algos) =
+        crate::myst::scan_issue_and_algorithm_directives(&ctx.body.text);
+    for issue in scanned_issues {
+        let start = ctx.body.original(issue.start);
+        let end = ctx.body.original_end(issue.start, issue.end);
+        let span = ctx.line_index.span_of(start, end);
+        let anchor = entity_anchor_id("issue", &issue.id);
+        summary.total_specs += 1;
+        *summary.by_kind.entry("issue".into()).or_insert(0) += 1;
+        summary.parsed_specs += 1;
+        summary.entity_count += 1;
+        specs.push(ExtractedSpec {
+            kind: "issue".into(),
+            language: "issue".into(),
+            title: issue.title.clone(),
+            span,
+            entities: vec![ExtractedEntity {
+                kind: "issue".into(),
+                id: issue.id.clone(),
+                anchor: Some(anchor),
+                label: issue.title.clone(),
+                references: Vec::new(),
+            }],
+            findings: Vec::new(),
+            data: Some(json!({
+                "id": issue.id,
+                "status": issue.status,
+                "owner": issue.owner,
+                "title": issue.title,
+                "body": issue.body,
+            })),
+            error: None,
+        });
+    }
+    for algo in scanned_algos {
+        let start = ctx.body.original(algo.start);
+        let end = ctx.body.original_end(algo.start, algo.end);
+        let span = ctx.line_index.span_of(start, end);
+        let anchor = entity_anchor_id("algorithm", &algo.id);
+        summary.total_specs += 1;
+        *summary.by_kind.entry("algorithm".into()).or_insert(0) += 1;
+        summary.parsed_specs += 1;
+        summary.entity_count += 1;
+        specs.push(ExtractedSpec {
+            kind: "algorithm".into(),
+            language: "algorithm".into(),
+            title: algo.title.clone(),
+            span,
+            entities: vec![ExtractedEntity {
+                kind: "algorithm".into(),
+                id: algo.id.clone(),
+                anchor: Some(anchor),
+                label: algo.title.clone(),
+                references: Vec::new(),
+            }],
+            findings: Vec::new(),
+            data: Some(json!({
+                "id": algo.id,
+                "title": algo.title,
+                "inputs": algo.inputs,
+                "outputs": algo.outputs,
+                "invariants": algo.invariants,
+                "body": algo.body,
             })),
             error: None,
         });

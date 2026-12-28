@@ -68,6 +68,7 @@ mod sigma;
 mod sitemap;
 mod slsa;
 mod spdx;
+mod spec_blocks;
 mod stix;
 mod systemd;
 mod table_schema;

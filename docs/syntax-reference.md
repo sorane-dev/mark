@@ -50,9 +50,10 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | Keyboard keys | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | Renders escaped `[Ctrl]+[S]` labels safely |
 | Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML |
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
-| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:` |
-| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
-| Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement` and spec fences |
+| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:` |
+| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@lst:code`, `@algo:id`, `@def:term`, `@ex:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
+| Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement`, `:::issue`, `:::algorithm`, and spec fences |
+| Index term & sidenote | `[term]{.index sub="..." sort="..."}`, `[note]{.sidenote}`, `[^sn-1]`, `[^norm-1]`, `[^ed-1]` | Inline index markers for `:::index`, print margin sidenotes (`float: sidenote`), and named footnote streams (`data-footnote-stream`) |
 | Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
 | Citations | `[@knuth1984, p. 99; @guide]`, `{{cite:Tanaka:1041#12–15}}` | Resolves from inline `bib`/`bibtex`/`csl-json` or host `bibliographies` |
 | Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
@@ -70,7 +71,9 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::only doc,slides` / `:::exclude rag` / `:::slide-only` / `:::summary-only` / `:::rag-only` … `:::` | Conditional target filtering controlled by `RenderOptions.targets` or front matter `targets:` |
 | `:::include snippets/common.md` | Expands Markdown snippet (stripping front matter) before parsing |
 | `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` unless `preserve_speaker_notes` is set |
-| `:::requirement{id=REQ-01 level=MUST basis=law:art-1}` … `:::` | Normative requirement card with deterministic anchor, graph edges, and `normative-ambiguity` linting |
+| `:::requirement{id=REQ-01 level=MUST basis=law:art-1 since=1.0 component=core profile=web}` … `:::` | Normative requirement card with lifecycle/profile metadata, deterministic anchor, graph edges, and `normative-ambiguity` linting |
+| `:::informative` / `:::non-normative` / `:::normative` / `:::example` / `:::issue` / `:::algorithm` / `:::sidenote` … `:::` | Technical specification blocks (`informative-normative-keyword` and `open-spec-issue` linted in `standards` profile) |
+| `:::index [Title]`, `:::list-of-figures`, `:::list-of-tables`, `:::list-of-requirements`, `:::list-of-issues` | Auto-generated back-of-book index and figure/table/requirement/issue catalogs |
 | `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
 | `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
 | `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |

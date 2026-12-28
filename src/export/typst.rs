@@ -665,6 +665,14 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                             Span::Term(raw, _) | Span::EntityRef(raw, _) | Span::Wiki(raw, _) => {
                                 self.out.push_str(&escape_typst_text(raw));
                             }
+                            Span::IndexTerm(text, _) => {
+                                self.out.push_str(&escape_typst_text(text));
+                            }
+                            Span::Sidenote(text) => {
+                                self.out.push_str("#footnote[");
+                                self.out.push_str(&escape_typst_text(text));
+                                self.out.push(']');
+                            }
                         }
                     }
                     i += consumed.max(1);

@@ -676,7 +676,7 @@ pub fn build_paged_media_css(
         }
     }
     css.push_str("  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }\n");
-    css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .sorane-algorithm, .sorane-issue, .sorane-example, .sorane-informative, .sorane-normative, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
     css.push_str("  thead { display: table-header-group; }\n");
     css.push_str(
         "  .sorane-page-landscape table { break-inside: auto; page-break-inside: auto; }\n",
@@ -692,8 +692,10 @@ pub fn build_paged_media_css(
             "  ::footnote-marker { content: counter(footnote) \". \"; font-size: 85%; }\n",
         );
     }
+    css.push_str("  .sorane-sidenote { float: sidenote; font-size: 82%; line-height: 1.4; color: #475569; }\n");
     if standalone.target_counter_pages {
-        css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after { content: leader('.') target-counter(attr(href url), page); }\n");
+        css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader('.') target-counter(attr(href url), page); }\n");
+        css.push_str("  .sorane-index a.sorane-index-ref::after { content: target-counter(attr(href url), page); }\n");
         let xref_fmt = if lang.to_ascii_lowercase().starts_with("ja") {
             "\"（p.\" target-counter(attr(href url), page) \"）\""
         } else {

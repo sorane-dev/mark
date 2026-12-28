@@ -137,6 +137,9 @@ fn is_breaking_on_removal_entity(entity_kind: &str) -> bool {
             | "workflow"
             | "segment"
             | "reference"
+            | "error_code"
+            | "limit"
+            | "algorithm"
     )
 }
 
@@ -144,6 +147,10 @@ fn is_normative_or_contract_spec(spec_kind: &str) -> bool {
     matches!(
         spec_kind,
         "requirement"
+            | "algorithm"
+            | "error-codes"
+            | "limits"
+            | "compat-matrix"
             | "law"
             | "egov-law"
             | "law-provision"

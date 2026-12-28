@@ -8,7 +8,7 @@ use super::{
     dns, dockerfile, feed, gitlab_ci, gov_blocks, graphql, har, identity, incident, infra_diagrams,
     json_ld, json_patch, jwt, k8s, law, mcp_tools, metrics, net_config, nginx, observability,
     openapi, openslo, oscal, osv, policy_code, robots, sarif, security_txt, sigma, sitemap, slsa,
-    spdx, stix, systemd, table_schema, tfplan, traceability, vex, vpat, x509,
+    spdx, spec_blocks, stix, systemd, table_schema, tfplan, traceability, vex, vpat, x509,
 };
 
 type RenderFn = fn(&str, &str, &str, Option<&crate::Theme>) -> Rendered;
@@ -757,6 +757,42 @@ pub(super) const SPEC_HANDLERS: &[SpecHandler] = &[
         render_svg: None,
         summarize: None,
         extract: ExtractMode::Custom(|s, _| vpat::extract(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "algorithm",
+        aliases: &[],
+        render: |s, _, a, _| spec_blocks::render_algorithm(s, a),
+        render_svg: None,
+        summarize: Some(spec_blocks::summarize_algorithm_plain_text),
+        extract: ExtractMode::Custom(|s, _| spec_blocks::extract_algorithm(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "error-codes",
+        aliases: &["diagnostics"],
+        render: |s, _, a, _| spec_blocks::render_error_codes(s, a),
+        render_svg: None,
+        summarize: Some(spec_blocks::summarize_error_codes_plain_text),
+        extract: ExtractMode::Custom(|s, _| spec_blocks::extract_error_codes(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "limits",
+        aliases: &["security-budgets"],
+        render: |s, _, a, _| spec_blocks::render_limits(s, a),
+        render_svg: None,
+        summarize: Some(spec_blocks::summarize_limits_plain_text),
+        extract: ExtractMode::Custom(|s, _| spec_blocks::extract_limits(s)),
+        guard: None,
+    },
+    SpecHandler {
+        canonical: "compat-matrix",
+        aliases: &["feature-matrix"],
+        render: |s, _, a, _| spec_blocks::render_compat_matrix(s, a),
+        render_svg: None,
+        summarize: Some(spec_blocks::summarize_compat_matrix_plain_text),
+        extract: ExtractMode::Custom(|s, _| spec_blocks::extract_compat_matrix(s)),
         guard: None,
     },
 ];

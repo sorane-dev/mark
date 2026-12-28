@@ -1519,6 +1519,12 @@ impl BuildCtx<'_, '_, '_, '_> {
                     is_embed,
                 }
             }
+            Span::IndexTerm(text, _) => DocumentInline::Text {
+                text: text.to_owned(),
+            },
+            Span::Sidenote(text) => DocumentInline::Text {
+                text: text.to_owned(),
+            },
         }
     }
 }

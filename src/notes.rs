@@ -18,6 +18,38 @@ fn is_endnote_label(label: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty())
 }
 
+fn is_sidenote_label(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    lower
+        .strip_prefix("sn-")
+        .is_some_and(|rest| !rest.is_empty())
+}
+
+fn footnote_stream_for_label(label: &str) -> Option<String> {
+    let lower = label.to_ascii_lowercase();
+    if lower.strip_prefix("norm-").is_some_and(|r| !r.is_empty()) {
+        return Some("normative".to_owned());
+    }
+    if lower.strip_prefix("note-").is_some_and(|r| !r.is_empty()) {
+        return Some("note".to_owned());
+    }
+    if lower.strip_prefix("ed-").is_some_and(|r| !r.is_empty()) {
+        return Some("editorial".to_owned());
+    }
+    if let Some(rest) = lower.strip_prefix("stream-")
+        && let Some((name, suffix)) = rest.split_once('-')
+        && !name.is_empty()
+        && name.len() <= 24
+        && !suffix.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Some(name.to_owned());
+    }
+    None
+}
+
 #[derive(Default)]
 struct Note {
     number: usize,
@@ -25,6 +57,8 @@ struct Note {
     ref_count: usize,
     defined: bool,
     endnote: bool,
+    sidenote: bool,
+    stream: Option<String>,
 }
 
 pub(crate) struct Footnotes {
@@ -44,6 +78,12 @@ impl Footnotes {
         ) -> &'a mut Note {
             let key = label.to_lowercase();
             let endnote = is_endnote_label(&key);
+            let sidenote = !endnote && is_sidenote_label(&key);
+            let stream = if endnote || sidenote {
+                None
+            } else {
+                footnote_stream_for_label(&key)
+            };
             map.entry(key).or_insert_with(|| {
                 let number = if endnote {
                     *en_count += 1;
@@ -55,6 +95,8 @@ impl Footnotes {
                 Note {
                     number,
                     endnote,
+                    sidenote,
+                    stream,
                     ..Note::default()
                 }
             })
@@ -135,12 +177,9 @@ impl Footnotes {
             .get_mut(&label.to_lowercase())
             .expect("indexed reference");
         note.emitted += 1;
-        let Note {
-            number,
-            emitted,
-            endnote,
-            ..
-        } = *note;
+        let number = note.number;
+        let emitted = note.emitted;
+        let endnote = note.endnote;
         if endnote {
             return html(format!(
                 "<sup class=\"endnote-reference\"><a href=\"#{ENDNOTE_PREFIX}{number}\" id=\"{ENDNOTE_REF_PREFIX}{number}-{emitted}\" role=\"doc-noteref\">{number}</a></sup>"
@@ -158,6 +197,8 @@ impl Footnotes {
         let key = label.to_lowercase();
         let note = self.list.get_mut(&key).expect("indexed definition");
         let endnote = note.endnote;
+        let sidenote = note.sidenote;
+        let stream = note.stream.clone();
         if note.defined {
             let number = note.number;
             self.definitions.push((None, endnote));
@@ -191,9 +232,14 @@ impl Footnotes {
         if self.paged_inline {
             return (html(format!("<!--sorane-fndef-start:{number}-->")), false);
         }
+        let extra_class = if sidenote { " sorane-sidenote-def" } else { "" };
+        let stream_attr = stream
+            .as_deref()
+            .map(|s| format!(" data-footnote-stream=\"{s}\""))
+            .unwrap_or_default();
         (
             html(format!(
-                "<div class=\"footnote-definition\" id=\"{NOTE_PREFIX}{number}\" role=\"doc-footnote\"><sup class=\"footnote-definition-label\">{number}</sup>"
+                "<div class=\"footnote-definition{extra_class}\" id=\"{NOTE_PREFIX}{number}\" role=\"doc-footnote\"{stream_attr}><sup class=\"footnote-definition-label\">{number}</sup>"
             )),
             false,
         )
@@ -316,6 +362,12 @@ impl Footnotes {
         }
 
         // Pass 2: substitute inline footnote references.
+        let note_meta: HashMap<usize, (bool, Option<&str>)> = self
+            .list
+            .values()
+            .filter(|n| !n.endnote)
+            .map(|n| (n.number, (n.sidenote, n.stream.as_deref())))
+            .collect();
         for ev in &mut kept {
             if let Event::Html(raw) | Event::InlineHtml(raw) = ev
                 && let Some(rest) = raw
@@ -332,13 +384,23 @@ impl Footnotes {
                     continue;
                 };
                 if let Some(body) = def_html.get(&number) {
+                    let (is_sidenote, stream) =
+                        note_meta.get(&number).copied().unwrap_or((false, None));
+                    let class = if is_sidenote {
+                        "sorane-sidenote"
+                    } else {
+                        "footnote"
+                    };
+                    let stream_attr = stream
+                        .map(|s| format!(" data-footnote-stream=\"{s}\""))
+                        .unwrap_or_default();
                     if emitted == 1 {
                         *ev = html(format!(
-                            "<span class=\"footnote\" id=\"{NOTE_PREFIX}{number}\" role=\"doc-footnote\">{body}</span>"
+                            "<span class=\"{class}\" id=\"{NOTE_PREFIX}{number}\" role=\"doc-footnote\"{stream_attr}>{body}</span>"
                         ));
                     } else {
                         *ev = html(format!(
-                            "<span class=\"footnote\" role=\"doc-footnote\">{body}</span>"
+                            "<span class=\"{class}\" role=\"doc-footnote\"{stream_attr}>{body}</span>"
                         ));
                     }
                 } else {
