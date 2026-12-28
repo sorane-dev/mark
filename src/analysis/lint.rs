@@ -503,3 +503,97 @@ pub(crate) fn push_span_issue(
         message,
     });
 }
+
+/// Render a deterministic Markdown matrix of all built-in and preset-profile lint rules
+/// and their default severities across `default`, `gov-accessible`, `agent-skill`, `madr`, and `standards`.
+pub fn lint_rules_markdown() -> String {
+    use std::fmt::Write as _;
+
+    const RULES: &[(&str, Option<LintSeverity>)] = &[
+        ("invalid-typesetting", Some(LintSeverity::Error)),
+        ("heading-level-skip", Some(LintSeverity::Warning)),
+        ("duplicate-heading", Some(LintSeverity::Warning)),
+        ("broken-fragment-link", Some(LintSeverity::Error)),
+        ("unused-footnote", Some(LintSeverity::Warning)),
+        ("render-diagnostic", Some(LintSeverity::Warning)),
+        ("missing-image-alt", Some(LintSeverity::Warning)),
+        ("missing-diagram-alt", Some(LintSeverity::Warning)),
+        ("empty-link-text", Some(LintSeverity::Error)),
+        ("generic-link-text", Some(LintSeverity::Info)),
+        ("empty-table-header", Some(LintSeverity::Warning)),
+        ("draft-marker", Some(LintSeverity::Warning)),
+        ("potential-secret", Some(LintSeverity::Error)),
+        ("duplicate-policy-id", Some(LintSeverity::Error)),
+        ("unresolved-policy-ref", Some(LintSeverity::Error)),
+        ("unresolved-include", Some(LintSeverity::Warning)),
+        ("unresolved-variable", None),
+        ("unresolved-clause-ref", None),
+        ("ui-spec-crossref", Some(LintSeverity::Warning)),
+        ("missing-h1", None),
+        ("multiple-h1", None),
+        ("missing-document-lang", None),
+        ("bare-url-link", None),
+        ("unlabeled-code-block", None),
+        ("redundant-image-alt", None),
+        ("non-descriptive-heading", None),
+        ("missing-table-caption", None),
+        ("normative-ambiguity", None),
+        ("skill-missing-front-matter", None),
+        ("skill-missing-name", None),
+        ("skill-missing-description", None),
+        ("skill-excessive-length", None),
+        ("skill-missing-heading", None),
+        ("madr-missing-h1", None),
+        ("madr-missing-status", None),
+        ("madr-invalid-status", None),
+        ("madr-missing-context", None),
+        ("madr-missing-decision", None),
+        ("madr-missing-consequences", None),
+        ("rfc2119-boilerplate", None),
+        ("rfc8174-lowercase", None),
+        ("iso-directives-verb", None),
+        ("iso10241-missing-definition", None),
+        ("iso10241-circular-term", None),
+        ("abnf-undefined-rule", None),
+        ("cddl-undefined-rule", None),
+        ("informative-normative-keyword", None),
+        ("open-spec-issue", None),
+    ];
+
+    let fmt_sev = |sev: Option<LintSeverity>| -> &'static str {
+        match sev {
+            Some(LintSeverity::Error) => "`error`",
+            Some(LintSeverity::Warning) => "`warning`",
+            Some(LintSeverity::Info) => "`info`",
+            None => "off",
+        }
+    };
+
+    let mut out = String::new();
+    let _ = writeln!(out, "## Lint Rules and Profile Severities\n");
+    let _ = writeln!(out, "- Registered lint rules: **{}**\n", RULES.len());
+    out.push_str(
+        "| Rule ID | Default | `gov-accessible` | `agent-skill` | `madr` | `standards` |\n",
+    );
+    out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+    for &(rule, default_sev) in RULES {
+        let gov = profile_rule_severity(Some(LintProfile::GovAccessible), rule).or(default_sev);
+        let skill = profile_rule_severity(Some(LintProfile::AgentSkill), rule).or(default_sev);
+        let madr = profile_rule_severity(Some(LintProfile::Madr), rule).or(default_sev);
+        let std_sev = if rule == "rfc8174-lowercase" {
+            Some(LintSeverity::Info)
+        } else {
+            profile_rule_severity(Some(LintProfile::Standards), rule).or(default_sev)
+        };
+        let _ = writeln!(
+            out,
+            "| `{rule}` | {} | {} | {} | {} | {} |",
+            fmt_sev(default_sev),
+            fmt_sev(gov),
+            fmt_sev(skill),
+            fmt_sev(madr),
+            fmt_sev(std_sev),
+        );
+    }
+    out
+}

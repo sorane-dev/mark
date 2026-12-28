@@ -164,7 +164,27 @@ fn collect_includes_recursive(
     crate::publication::for_each_include_ref(source, |inc| {
         load_include_entry(inc.path, resolver, depth, visited, includes, total_bytes)?;
         Ok(true)
-    })
+    })?;
+    if source.contains("src=") {
+        for raw_path in crate::publication::scan_fence_src_paths(source) {
+            let Some(rel) = is_safe_relative_asset_path(&raw_path) else {
+                continue;
+            };
+            if includes.contains_key(&rel) {
+                continue;
+            }
+            let Some(content) = resolver.read_utf8(&rel).map_err(AssetError::new)? else {
+                continue;
+            };
+            *total_bytes = total_bytes.saturating_add(content.len());
+            if *total_bytes > MAX_TOTAL_ASSET_BYTES {
+                return Err(AssetError::new("resolved assets exceed 4 MiB limit"));
+            }
+            includes.insert(raw_path.trim().to_owned(), content.clone());
+            includes.entry(rel).or_insert(content);
+        }
+    }
+    Ok(())
 }
 
 fn load_include_entry(

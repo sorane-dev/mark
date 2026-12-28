@@ -796,21 +796,230 @@ pub(crate) fn for_each_include_ref<'a, E>(
     Ok(())
 }
 
+const MAX_FENCE_SRC_BYTES: usize = 512 * 1024;
+
+fn parse_fence_open_line(line: &str) -> Option<(u8, usize, &str)> {
+    let stripped = line.trim_start_matches(' ');
+    let indent = line.len() - stripped.len();
+    if indent > 3 {
+        return None;
+    }
+    let marker = *stripped.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let width = stripped.bytes().take_while(|&b| b == marker).count();
+    if width < 3 {
+        return None;
+    }
+    let info = stripped[width..].trim_end_matches(['\r', '\n']).trim();
+    if marker == b'`' && info.contains('`') {
+        return None;
+    }
+    Some((marker, width, info))
+}
+
+fn is_fence_close_line(line: &str, marker: u8, min_width: usize) -> bool {
+    let stripped = line.trim_start_matches(' ');
+    if line.len() - stripped.len() > 3 {
+        return false;
+    }
+    let width = stripped.bytes().take_while(|&b| b == marker).count();
+    width >= min_width && stripped[width..].trim().is_empty()
+}
+
+fn fence_src_attr(info: &str) -> Option<String> {
+    let lang = info
+        .split(|c: char| c.is_whitespace() || c == '{')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // PlantUML explicitly rejects external src= attributes for security parity.
+    if matches!(lang.as_str(), "plantuml" | "puml") {
+        return None;
+    }
+    let attrs = info.get(lang.len()..).unwrap_or("");
+    let src = crate::fence::attribute(attrs, "src")?;
+    let trimmed = src.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    crate::assets::is_safe_relative_asset_path(trimmed)
+}
+
+pub(crate) fn scan_fence_src_paths(source: &str) -> Vec<String> {
+    if !source.contains("src=") {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    let mut lines = source.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let Some((marker, width, info)) = parse_fence_open_line(line) else {
+            continue;
+        };
+        let src_opt = fence_src_attr(info);
+        let mut body_non_empty = false;
+        let mut closed = false;
+        for inner in lines.by_ref() {
+            if is_fence_close_line(inner, marker, width) {
+                closed = true;
+                break;
+            }
+            if !inner.trim().is_empty() {
+                body_non_empty = true;
+            }
+        }
+        if closed
+            && !body_non_empty
+            && let Some(src) = src_opt
+        {
+            paths.push(src);
+        }
+    }
+    paths
+}
+
+fn expand_fence_src<'a>(
+    source: &'a str,
+    options: &RenderOptions,
+    edition_start: usize,
+) -> (Cow<'a, str>, Vec<SourceSpan>) {
+    if options.includes.is_empty() || !source.contains("src=") {
+        return (Cow::Borrowed(source), Vec::new());
+    }
+    let mut edits = Edits {
+        source,
+        start: edition_start,
+        ..Edits::default()
+    };
+    let mut total_bytes = 0usize;
+    let mut cursor = 0usize;
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let open_line = lines[idx];
+        let open_start = cursor;
+        cursor += open_line.len();
+        idx += 1;
+        let Some((marker, width, info)) = parse_fence_open_line(open_line) else {
+            continue;
+        };
+        let src_opt = fence_src_attr(info);
+        let mut body_non_empty = false;
+        let mut close_end = None;
+        while idx < lines.len() {
+            let inner = lines[idx];
+            cursor += inner.len();
+            idx += 1;
+            if is_fence_close_line(inner, marker, width) {
+                close_end = Some(cursor);
+                break;
+            }
+            if !inner.trim().is_empty() {
+                body_non_empty = true;
+            }
+        }
+        let Some(end) = close_end else {
+            continue;
+        };
+        if body_non_empty {
+            continue;
+        }
+        let Some(src_path) = src_opt else {
+            continue;
+        };
+        let Some((_, content)) = lookup_include(&options.includes, &src_path) else {
+            continue;
+        };
+        if content.len() > MAX_FENCE_SRC_BYTES {
+            continue;
+        }
+        total_bytes = total_bytes.saturating_add(content.len());
+        if total_bytes > MAX_INCLUDE_BYTES {
+            break;
+        }
+        // Widen fence delimiter if embedded content contains equal/longer runs of the marker char.
+        let mut max_run = 0usize;
+        let mut cur_run = 0usize;
+        for &b in content.as_bytes() {
+            if b == marker {
+                cur_run += 1;
+                max_run = max_run.max(cur_run);
+            } else {
+                cur_run = 0;
+            }
+        }
+        let effective_width = width.max(max_run + 1);
+        let fence_str: String = std::iter::repeat_n(marker as char, effective_width).collect();
+        let leading_spaces = open_line.len() - open_line.trim_start_matches(' ').len();
+        let indent = &open_line[..leading_spaces];
+        let mut replacement = format!("{indent}{fence_str}{info}\n");
+        replacement.push_str(content);
+        if !content.ends_with('\n') {
+            replacement.push('\n');
+        }
+        replacement.push_str(&format!("{indent}{fence_str}\n"));
+        edits.replace(open_start..end, &replacement);
+    }
+    if edits.cursor == 0 {
+        return (Cow::Borrowed(source), Vec::new());
+    }
+    edits.copy_to(source.len());
+    (Cow::Owned(edits.text), edits.spans)
+}
+
 fn expand_includes<'a>(
     source: &'a str,
     options: &RenderOptions,
     edition: &Edition<'_>,
     edition_start: usize,
 ) -> Result<ExpandedIncludes<'a>, MetadataError> {
-    if options.includes.is_empty() || (!source.contains(":::") && !source.contains("include:")) {
+    if options.includes.is_empty() {
         return Ok(ExpandedIncludes {
             text: Cow::Borrowed(source),
             spans: Vec::new(),
             protected: Vec::new(),
         });
     }
+    let has_inc = source.contains(":::") || source.contains("include:");
     let mut state = IncludeState::default();
-    expand_includes_segment(source, options, edition, edition_start, &mut state)
+    let expanded = if has_inc {
+        expand_includes_segment(source, options, edition, edition_start, &mut state)?
+    } else {
+        ExpandedIncludes {
+            text: Cow::Borrowed(source),
+            spans: Vec::new(),
+            protected: Vec::new(),
+        }
+    };
+    if !expanded.text.contains("src=") {
+        return Ok(expanded);
+    }
+    match expanded.text {
+        Cow::Borrowed(text) => {
+            let (out, spans) = expand_fence_src(text, options, edition_start);
+            Ok(ExpandedIncludes {
+                text: out,
+                spans,
+                protected: expanded.protected,
+            })
+        }
+        Cow::Owned(text) => {
+            let (out, spans) = expand_fence_src(&text, options, 0);
+            match out {
+                Cow::Borrowed(_) => Ok(ExpandedIncludes {
+                    text: Cow::Owned(text),
+                    spans: expanded.spans,
+                    protected: expanded.protected,
+                }),
+                Cow::Owned(final_text) => Ok(ExpandedIncludes {
+                    text: Cow::Owned(final_text),
+                    spans: critic::compose(&expanded.spans, spans),
+                    protected: expanded.protected,
+                }),
+            }
+        }
+    }
 }
 
 fn expand_includes_segment<'a>(

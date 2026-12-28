@@ -331,3 +331,271 @@ pub fn build_shared_publication_css(
     }
     css
 }
+
+/// A single ordered chapter input for [`render_publication_chapters`].
+#[derive(Debug, Clone)]
+pub struct PublicationChapter<'a> {
+    /// Relative output URL/path for this chapter (e.g. `"ch01.html"`).
+    pub url: &'a str,
+    /// Markdown source text of this chapter.
+    pub source: &'a str,
+}
+
+/// Rendered chapter output produced by [`render_publication_chapters`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RenderedChapter {
+    /// Relative output URL/path of this chapter.
+    pub url: String,
+    /// 1-based chapter index in reading order.
+    pub chapter_number: usize,
+    /// Rendered HTML with chapter-prefixed labels and cross-chapter links resolved.
+    pub html: String,
+    /// Map of cross-reference IDs (`fig:...`, `tbl:...`, `algo:...`, etc.) defined in this chapter
+    /// to their chapter-prefixed display label (`Figure 2.1`, `図 2.1`, etc.).
+    pub crossrefs: std::collections::BTreeMap<String, String>,
+    /// Remaining diagnostics after cross-chapter resolution.
+    pub diagnostics: Vec<crate::Diagnostic>,
+}
+
+fn chapter_prefixed_label(chapter_num: usize, raw_label: &str) -> String {
+    // Turn "Figure 1" -> "Figure 2.1", "図 1" -> "図 2.1", "Eq. (1)" -> "Eq. (2.1)", "第1節" -> "第2.1節".
+    if let Some(pos) = raw_label.find(|c: char| c.is_ascii_digit()) {
+        let mut out = String::with_capacity(raw_label.len() + 4);
+        out.push_str(&raw_label[..pos]);
+        out.push_str(&chapter_num.to_string());
+        out.push('.');
+        out.push_str(&raw_label[pos..]);
+        out
+    } else {
+        raw_label.to_owned()
+    }
+}
+
+/// Render an ordered multi-chapter publication with chapter-prefixed numbering
+/// (`Figure 2.1`, `図 2.1`) and cross-chapter resolution of `@fig:`/`@tbl:`/`@eq:`/`@sec:`/`@lst:`/`@algo:`/`@def:`/`@ex:`
+/// and typed entity references (`[[req:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, etc.).
+pub fn render_publication_chapters(
+    chapters: &[PublicationChapter<'_>],
+    options: &crate::RenderOptions,
+) -> Result<Vec<RenderedChapter>, crate::MetadataError> {
+    use std::collections::BTreeMap;
+    use std::sync::LazyLock;
+
+    use regex::Regex;
+
+    static XREF_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"@((?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+)").expect("xref regex")
+    });
+    static UNRESOLVED_ENTITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"<span class="sorane-entity-ref sorane-entity-ref-unresolved" data-sorane-entity="([a-z]+):([^"]+)">([^<]*)</span>"#,
+        )
+        .expect("unresolved entity regex")
+    });
+
+    struct GlobalXref {
+        chapter_idx: usize,
+        url: String,
+        label: String,
+    }
+    struct GlobalEntity {
+        chapter_idx: usize,
+        url: String,
+        anchor: String,
+        label: Option<String>,
+    }
+
+    let mut global_xrefs: BTreeMap<String, GlobalXref> = BTreeMap::new();
+    let mut global_entities: BTreeMap<(String, String), GlobalEntity> = BTreeMap::new();
+    let mut chapter_local_rewrites: Vec<Vec<(String, String, String)>> =
+        Vec::with_capacity(chapters.len());
+    let mut chapter_xref_maps: Vec<BTreeMap<String, String>> = Vec::with_capacity(chapters.len());
+
+    // Pass 1: collect cross-references and entities across all chapters in reading order.
+    for (idx, chapter) in chapters.iter().enumerate() {
+        let chap_num = idx + 1;
+        let ir = crate::parse_document(chapter.source, options)?;
+        let mut local_map = BTreeMap::new();
+        let mut rewrites = Vec::new();
+        for (id, target) in &ir.crossrefs {
+            let prefixed = chapter_prefixed_label(chap_num, &target.label);
+            local_map.insert(id.clone(), prefixed.clone());
+            rewrites.push((id.clone(), target.label.clone(), prefixed.clone()));
+            global_xrefs
+                .entry(id.clone())
+                .or_insert_with(|| GlobalXref {
+                    chapter_idx: idx,
+                    url: chapter.url.to_owned(),
+                    label: prefixed,
+                });
+        }
+        chapter_local_rewrites.push(rewrites);
+        chapter_xref_maps.push(local_map);
+
+        let analysis = crate::analyze(chapter.source, options)?;
+        let selected = crate::select_body(chapter.source, options)?;
+        for (entity, _) in
+            crate::analysis::spec_extract::scan_source_entities(&selected.text, &analysis.fences)
+        {
+            let prefix = crate::analysis::spec_extract::entity_prefix_for_kind(&entity.kind);
+            let anchor = entity.anchor.unwrap_or_else(|| {
+                crate::analysis::spec_extract::entity_anchor_id(&entity.kind, &entity.id)
+            });
+            global_entities
+                .entry((prefix.to_owned(), entity.id.clone()))
+                .or_insert_with(|| GlobalEntity {
+                    chapter_idx: idx,
+                    url: chapter.url.to_owned(),
+                    anchor,
+                    label: entity.label,
+                });
+        }
+    }
+
+    // Pass 2: render each chapter and resolve local chapter-prefixed labels + cross-chapter links.
+    let mut rendered_chapters = Vec::with_capacity(chapters.len());
+    for (idx, chapter) in chapters.iter().enumerate() {
+        let doc = crate::render(chapter.source, options)?;
+        let mut html = doc.html;
+        let mut resolved_cross_tokens: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+
+        // 2a. Upgrade local caption & local xref labels to chapter-prefixed numbering.
+        for (id, old_label, new_label) in &chapter_local_rewrites[idx] {
+            if old_label == new_label {
+                continue;
+            }
+            let old_cap = format!("<p id=\"{id}\"><strong>{old_label}</strong>:");
+            let new_cap = format!("<p id=\"{id}\"><strong>{new_label}</strong>:");
+            if html.contains(&old_cap) {
+                html = html.replace(&old_cap, &new_cap);
+            }
+            for cls in [" class=\"sorane-xref\"", ""] {
+                let old_a = format!("<a href=\"#{id}\"{cls}>{old_label}</a>");
+                let new_a = format!("<a href=\"#{id}\"{cls}>{new_label}</a>");
+                if html.contains(&old_a) {
+                    html = html.replace(&old_a, &new_a);
+                }
+            }
+        }
+
+        // 2b. Resolve cross-chapter @kind:id references outside HTML tags.
+        if html.contains('@') {
+            let mut out = String::with_capacity(html.len());
+            let mut in_tag = false;
+            let mut seg_start = 0usize;
+            for (pos, ch) in html.char_indices() {
+                if ch == '<' && !in_tag {
+                    let text_seg = &html[seg_start..pos];
+                    let replaced =
+                        XREF_TOKEN_RE.replace_all(text_seg, |caps: &regex::Captures<'_>| {
+                            let id = &caps[1];
+                            if let Some(target) = global_xrefs.get(id)
+                                && target.chapter_idx != idx
+                            {
+                                resolved_cross_tokens.insert(format!("@{id}"));
+                                let href = format!("{}#{id}", target.url);
+                                format!(
+                                    "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
+                                    escape(&href),
+                                    escape(&target.label)
+                                )
+                            } else {
+                                caps[0].to_owned()
+                            }
+                        });
+                    out.push_str(&replaced);
+                    seg_start = pos;
+                    in_tag = true;
+                } else if ch == '>' && in_tag {
+                    out.push_str(&html[seg_start..=pos]);
+                    seg_start = pos + 1;
+                    in_tag = false;
+                }
+            }
+            if seg_start < html.len() {
+                let tail = &html[seg_start..];
+                if in_tag {
+                    out.push_str(tail);
+                } else {
+                    let replaced = XREF_TOKEN_RE.replace_all(tail, |caps: &regex::Captures<'_>| {
+                        let id = &caps[1];
+                        if let Some(target) = global_xrefs.get(id)
+                            && target.chapter_idx != idx
+                        {
+                            resolved_cross_tokens.insert(format!("@{id}"));
+                            let href = format!("{}#{id}", target.url);
+                            format!(
+                                "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
+                                escape(&href),
+                                escape(&target.label)
+                            )
+                        } else {
+                            caps[0].to_owned()
+                        }
+                    });
+                    out.push_str(&replaced);
+                }
+            }
+            html = out;
+        }
+
+        // 2c. Resolve cross-chapter [[prefix:id]] entity references.
+        if html.contains("sorane-entity-ref-unresolved") {
+            html = UNRESOLVED_ENTITY_RE
+                .replace_all(&html, |caps: &regex::Captures<'_>| {
+                    let prefix = &caps[1];
+                    let id = &caps[2];
+                    let fallback_display = &caps[3];
+                    let key = (prefix.to_owned(), id.to_owned());
+                    if let Some(target) = global_entities.get(&key)
+                        && target.chapter_idx != idx
+                    {
+                        resolved_cross_tokens.insert(format!("[[{prefix}:{id}]]"));
+                        let href = format!("{}#{}", target.url, target.anchor);
+                        let display = if fallback_display != id {
+                            fallback_display.to_owned()
+                        } else {
+                            target
+                                .label
+                                .as_deref()
+                                .map(escape)
+                                .unwrap_or_else(|| fallback_display.to_owned())
+                        };
+                        format!(
+                            "<a class=\"sorane-entity-ref sorane-entity-ref-{prefix}\" data-sorane-entity=\"{prefix}:{id}\" href=\"{}\">{display}</a>",
+                            escape(&href)
+                        )
+                    } else {
+                        caps[0].to_owned()
+                    }
+                })
+                .into_owned();
+        }
+
+        let diagnostics = doc
+            .diagnostics
+            .into_iter()
+            .filter(|d| {
+                if d.kind != crate::DiagnosticKind::UnresolvedReference {
+                    return true;
+                }
+                let Some(ref msg) = d.message else {
+                    return true;
+                };
+                !resolved_cross_tokens.iter().any(|tok| msg.contains(tok))
+            })
+            .collect();
+
+        rendered_chapters.push(RenderedChapter {
+            url: chapter.url.to_owned(),
+            chapter_number: idx + 1,
+            html,
+            crossrefs: std::mem::take(&mut chapter_xref_maps[idx]),
+            diagnostics,
+        });
+    }
+
+    Ok(rendered_chapters)
+}

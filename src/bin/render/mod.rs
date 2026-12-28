@@ -101,6 +101,14 @@ fn run() -> CliResult<ExitCode> {
         println!("{}", serde_json::to_string_pretty(&schema)?);
         return Ok(ExitCode::SUCCESS);
     }
+    if args.fences_markdown {
+        print!("{}", sorane_mark::fence_catalog_markdown());
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.lint_rules_markdown {
+        print!("{}", sorane_mark::lint_rules_markdown());
+        return Ok(ExitCode::SUCCESS);
+    }
     args.validate_pre_config()?;
 
     let start_dir = args.start_dir();
@@ -205,6 +213,16 @@ fn run() -> CliResult<ExitCode> {
             let _ = format_name;
             return Err("--export-law-xml requires the specifications feature".into());
         }
+    }
+
+    if args.xml2rfc {
+        let raw = match args.inputs.first().map(OsString::as_os_str) {
+            Some(file) if file != "-" => fs::read_to_string(file)?,
+            _ => std_io::read_to_string(std_io::stdin().lock())?,
+        };
+        let xml = sorane_mark::export_xml2rfc_v3(&raw, &options)?;
+        print!("{xml}");
+        return Ok(ExitCode::SUCCESS);
     }
 
     let chunks_any = args.chunks_any();
