@@ -71,7 +71,44 @@ pub(crate) struct ScannedRequirement {
     pub(crate) owner: Option<String>,
     pub(crate) status: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) since: Option<String>,
+    pub(crate) deprecated: Option<String>,
+    pub(crate) removed: Option<String>,
+    pub(crate) component: Option<String>,
+    pub(crate) profile: Option<String>,
+    pub(crate) verify: Vec<String>,
     pub(crate) body: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedIssue {
+    pub(crate) id: String,
+    pub(crate) owner: Option<String>,
+    pub(crate) status: String,
+    pub(crate) title: Option<String>,
+    pub(crate) body: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedAlgorithm {
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
+    pub(crate) inputs: Vec<String>,
+    pub(crate) outputs: Vec<String>,
+    pub(crate) invariants: Vec<String>,
+    pub(crate) body: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedExample {
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
     pub(crate) start: usize,
     pub(crate) end: usize,
 }
@@ -82,6 +119,9 @@ pub(crate) struct Normalized<'a> {
     generated_fences: HashSet<usize>,
     layout_markers: HashMap<usize, LayoutMarker>,
     pub(crate) requirements: Vec<ScannedRequirement>,
+    pub(crate) issues: Vec<ScannedIssue>,
+    pub(crate) algorithms: Vec<ScannedAlgorithm>,
+    pub(crate) examples: Vec<ScannedExample>,
 }
 
 impl Normalized<'_> {
@@ -172,6 +212,149 @@ pub(crate) fn scan_requirement_directives(source: &str) -> Vec<ScannedRequiremen
                 owner: attrs.owner,
                 status: attrs.status,
                 title: attrs.title,
+                since: attrs.since,
+                deprecated: attrs.deprecated,
+                removed: attrs.removed,
+                component: attrs.component,
+                profile: attrs.profile,
+                verify: attrs.verify,
+                body,
+                start: line.offset,
+                end: end_offset,
+            });
+            slice = &rest[end_idx + 1..];
+            continue;
+        }
+        slice = rest;
+    }
+    out
+}
+
+pub(crate) fn scan_issue_and_algorithm_directives(
+    source: &str,
+) -> (Vec<ScannedIssue>, Vec<ScannedAlgorithm>) {
+    if !source.contains(":::") {
+        return (Vec::new(), Vec::new());
+    }
+    let code = if source.contains(['`', '~']) {
+        code_ranges(source)
+    } else {
+        Vec::new()
+    };
+    let mut offset = 0usize;
+    let lines: Vec<Line<'_>> = source
+        .split_inclusive('\n')
+        .map(|text| {
+            let at = offset + text.len() - text.trim_start_matches(' ').len();
+            let line = Line {
+                offset,
+                text,
+                in_code: literal(&code, at),
+            };
+            offset += text.len();
+            line
+        })
+        .collect();
+
+    let mut issues = Vec::new();
+    let mut algorithms = Vec::new();
+    let mut slice = lines.as_slice();
+    while let Some((line, rest)) = slice.split_first() {
+        let Some(open) = line.marker() else {
+            slice = rest;
+            continue;
+        };
+        if open.marker == b':'
+            && let Some((kind, arg)) = parse::directive(&open)
+            && matches!(kind, "issue" | "algorithm")
+            && let Some(end_idx) = parse::closing(rest, &open)
+        {
+            let mut body = String::new();
+            for b_line in &rest[..end_idx] {
+                body.push_str(b_line.text);
+            }
+            let end_offset = rest[end_idx].offset + rest[end_idx].text.len();
+            if kind == "issue" {
+                let attrs = parse::parse_issue_attrs(arg, issues.len());
+                issues.push(ScannedIssue {
+                    id: attrs.id,
+                    owner: attrs.owner,
+                    status: attrs.status,
+                    title: attrs.title,
+                    body,
+                    start: line.offset,
+                    end: end_offset,
+                });
+            } else {
+                let attrs = parse::parse_algorithm_attrs(arg, algorithms.len());
+                algorithms.push(ScannedAlgorithm {
+                    id: attrs.id,
+                    title: attrs.title,
+                    inputs: attrs.inputs,
+                    outputs: attrs.outputs,
+                    invariants: attrs.invariants,
+                    body,
+                    start: line.offset,
+                    end: end_offset,
+                });
+            }
+            slice = &rest[end_idx + 1..];
+            continue;
+        }
+        slice = rest;
+    }
+    (issues, algorithms)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedInformative {
+    pub(crate) body: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+pub(crate) fn scan_informative_directives(source: &str) -> Vec<ScannedInformative> {
+    if !source.contains(":::") {
+        return Vec::new();
+    }
+    let code = if source.contains(['`', '~']) {
+        code_ranges(source)
+    } else {
+        Vec::new()
+    };
+    let mut offset = 0usize;
+    let lines: Vec<Line<'_>> = source
+        .split_inclusive('\n')
+        .map(|text| {
+            let at = offset + text.len() - text.trim_start_matches(' ').len();
+            let line = Line {
+                offset,
+                text,
+                in_code: literal(&code, at),
+            };
+            offset += text.len();
+            line
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    let mut slice = lines.as_slice();
+    while let Some((line, rest)) = slice.split_first() {
+        let Some(open) = line.marker() else {
+            slice = rest;
+            continue;
+        };
+        if open.marker == b':'
+            && let Some((kind, _)) = parse::directive(&open)
+            && matches!(kind, "informative" | "non-normative")
+            && let Some(end_idx) = parse::closing(rest, &open)
+        {
+            let mut body = String::new();
+            for b_line in &rest[..end_idx] {
+                body.push_str(b_line.text);
+            }
+            let end_offset = rest[end_idx].offset + rest[end_idx].text.len();
+            out.push(ScannedInformative {
                 body,
                 start: line.offset,
                 end: end_offset,
@@ -193,6 +376,9 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             generated_fences: HashSet::new(),
             layout_markers: HashMap::new(),
             requirements: Vec::new(),
+            issues: Vec::new(),
+            algorithms: Vec::new(),
+            examples: Vec::new(),
         };
     }
     // In a list, the opening code fence can follow a bullet while the
@@ -234,6 +420,9 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             generated_fences: output.generated_fences,
             layout_markers: output.layout_markers,
             requirements: output.requirements,
+            issues: output.issues,
+            algorithms: output.algorithms,
+            examples: output.examples,
         }
     } else {
         Normalized {
@@ -242,6 +431,9 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             generated_fences: HashSet::new(),
             layout_markers: HashMap::new(),
             requirements: Vec::new(),
+            issues: Vec::new(),
+            algorithms: Vec::new(),
+            examples: Vec::new(),
         }
     }
 }

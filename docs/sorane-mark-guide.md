@@ -1,6 +1,6 @@
 ---
 title: soraneMark 記法完全ガイド
-description: CommonMark/GFM 基盤から日本語組版、エディション制御、全143種（別名込み197種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
+description: CommonMark/GFM 基盤から日本語組版、エディション制御、全168種（別名込み237種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
 lang: ja
 section: Guides
 ---
@@ -270,7 +270,7 @@ soraneMark はドキュメント内の既存コードサンプルを不用意に
 
 ## 7. フェンスブロック完全カタログ
 
-soraneMark がレジストリに登録する全 143 種の正規フェンスエントリ（別名込み 197 言語名およびサブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
+soraneMark がレジストリに登録する全 168 種の正規フェンスエントリ（別名込み 237 言語名およびサブビュー）を 7 つのドメインカテゴリに分けて網羅します。各ブロック名の後ろの `(要 preview)` または `(diagram 指定可)` で起動ポリシーを区別しています。
 
 ### 7.1 図表・チャート・アーキテクチャ・トレース
 
@@ -325,7 +325,7 @@ series:
 - **PKI・証明書・デジタル ID・CBOR (`x509` / 別名 `pem` / `csr` `(要 preview)` ・ `sd-jwt` `(要 preview)` ・ `cose` / 別名 `cwt` `(要 preview)` ・ `did` / 別名 `did-doc` `(要 preview)` ・ `vc` / 別名 `verifiable-credential` `(要 preview)`)**: 純粋 Rust ASN.1 DER 解析による X.509 証明書・PKCS#10 CSR 検査（ML-DSA/ML-KEM/SLH-DSA PQC OID 認識、弱アルゴリズム・SAN 欠落監査、秘密鍵 PEM 自動赤字マスク `mask=false`）、RFC 9901 SD-JWT の SHA-256 選択的開示ダイジェスト突合・Key Binding JWT 検査、純粋 Rust CBOR デコーダによる COSE/CWT（RFC 9052 / RFC 8392・PQC アルゴリズム対応）検査、W3C DID Document の検証鍵・サービス監査（`method=`）、W3C Verifiable Credentials 1.1/2.0 の有効期間・失効・署名監査を提供します。
 - **Web トークン・セキュリティポリシー (`jwt` `(要 preview)` ・ `jwks` `(要 preview)` ・ `csp` `(要 preview)` ・ `security-txt` / 別名 `security.txt` `(要 preview)`)**: コンパクト JWT（署名検証なし、UTC 時刻変換、`alg=none`/期限切れ警告、秘密情報自動赤字マスク `redact=`）、JWKS（秘密鍵パラメータ `d`/`p`/`q`/`k` 自動マスク）、Content Security Policy（`Report-Only`、`unsafe-inline`、欠落ディレクティブ監査 `directive=`）、および RFC 9116 `security.txt`（OpenPGP クリア署名認識・必須 `Contact`/`Expires`・HTTPS 監査）を提供します。
 - **ポリシーコード（アクセス制御 DSL / クラウド IAM）**: `rego`（別名 `opa`、`(要 preview)`、OPA Rego `package`・`default`・ルール抽出・`default allow := false` 欠落と無条件 `allow := true` 監査）、`cedar` `(要 preview)`（AWS Cedar `permit`/`forbid` スコープ・`when`/`unless`・無制限 `permit` と重複 `@id` 監査）、`aws-iam`（別名 `iam-policy`、`(要 preview)`、AWS IAM / S3 / SCP ポリシーのステートメント表・最小権限ワイルドカード監査 `effect=`, `action=`）。
-- **要求仕様コンテナ (`:::requirement`)**: `:::requirement{id=REQ-01 level=MUST basis=law:APPI-24}` で規範要求を構造化し、型付きリンク（`[[req:REQ-01]]`）や仕様依存グラフ・あいまい表現診断 (`normative-ambiguity`) と連携します。
+- **要求仕様コンテナ (`:::requirement`) と技術仕様ブロック**: `:::requirement{id=REQ-01 level=MUST basis=law:APPI-24 since=1.0 component=core profile=web}` のほか、`:::informative` / `:::normative` / `:::example` / `:::issue` / `:::algorithm` / `:::sidenote` / `:::index` / `:::list-of-{figures,tables,requirements,issues}` ディレクティブと、`algorithm`・`error-codes`（別名 `diagnostics`）・`limits`（別名 `security-budgets`）・`compat-matrix`（別名 `feature-matrix`）フェンスを提供し、型付きリンク（`[[req:...]]`・`[[err:...]]`・`[[algo:...]]`・`[[issue:...]]`）や `standards` プロファイルの各種診断と連携します。
 
 ### 7.5 API・ワークフロー・イベント・信頼性・AI エージェント
 
@@ -493,6 +493,6 @@ preserve_speaker_notes = true
 | `sorane-preview` HTTP サーバ | `sorane-preview --theme auto --highlight --watch --editor-sync --workspace DIR FILE.md` | ライブリロード、SSE（`GET /events`）とエディタ同期（`POST /sync`）、Audience/Target 切替、`Accept: text/markdown` 応答、`sorane-typeset` 経由の PDF 出力 |
 | `sorane-typeset` CLI / WASM | `sorane-typeset --auto-fonts --highlight --page-size A4 -o page.pdf page.md` | Pure Rust 決定論的 PDF 組版（縦書き JLREQ・2D MathML・WebPub・PDF/A-2b・PDF/UA-1） |
 | `sorane-xml` | `sorane-xml verify signed.xml --trust-anchor ca.der` / `viewer.html` | XML 静的セキュリティ監査 (`audit`)、CDR 無害化再構築 (`disarm_*`)、Pure Rust XSLT 1.0 帳票描画、XMLDSig/XAdES/RFC 3161/PDF 署名検証、オフライン公文書ビューア（WebMCP 連携） |
-| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 197 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、Semantic Tokens、CodeLens、`source.fixAll`、`workspace/executeCommand`、カスタムリクエスト、`didChangeWatchedFiles` |
+| `sorane-lsp` LSP 3.17 | `sorane-lsp --lint-profile gov-accessible` | 234 種フェンス補完・ホバー、`@policy:` / `[[prefix:id]]` / `:::requirement` / 変数定義ジャンプとリネーム、Semantic Tokens、CodeLens、`source.fixAll`、`workspace/executeCommand`、カスタムリクエスト、`didChangeWatchedFiles` |
 | エディタ拡張 (`editors/`) | `editors/zed`（＋`.zed/tasks.json`）、`editors/vscode` | Zed / VS Code 向け構文ハイライト・JSON Schema 検証・LSP 連携・同期プレビュー |
 | WebAssembly (`@sorane/mark`) | `renderJson`, `export_ai_markdown_json`, `extract_specs_json`, `build_spec_graph_json`, `verify_decision_tables_json`, `diff_specs_json`, `export_law_xml`, `diff_laws_to_amendment_yaml`, `lintJson`, `<sorane-mark>` | コア＋遅延モジュール分割ロード、ブラウザ Shadow DOM レンダリング |

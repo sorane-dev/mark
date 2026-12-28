@@ -47,12 +47,14 @@ pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
-        r"(?P<crossref>@(?:(?:fig|tbl|eq|sec):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
+        r"(?P<crossref>@(?:(?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
-        r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
+        r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
+        r"|\[(?P<index_text>[^\[\]\r\n]+)\]\{\.index(?P<index_attrs>(?:[ \t]+[^\}\r\n]+)?)\}",
+        r"|\[(?P<sidenote_text>[^\[\]\r\n]+)\]\{\.sidenote\}",
         r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em)\}",
         r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
@@ -141,6 +143,10 @@ impl TextRun {
                     Span::Ruby(base, reading)
                 } else if let Some(value) = get("dots") {
                     Span::Japanese("sorane-emphasis", value)
+                } else if let Some(value) = get("index_text") {
+                    Span::IndexTerm(value, get("index_attrs").unwrap_or(""))
+                } else if let Some(value) = get("sidenote_text") {
+                    Span::Sidenote(value)
                 } else if let Some(value) = get("japanese") {
                     let class = match get("style") {
                         Some("tcy") => "sorane-tcy",
@@ -200,6 +206,98 @@ pub(crate) enum Span<'a> {
     Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
+    IndexTerm(&'a str, &'a str),
+    Sidenote(&'a str),
+}
+
+pub(crate) fn parse_index_term_attrs(
+    text: &str,
+    raw_attrs: &str,
+) -> (String, Option<String>, Option<String>) {
+    let mut term = text.trim().to_owned();
+    let mut sub: Option<String> = None;
+    let mut sort: Option<String> = None;
+
+    let bytes = raw_attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b.is_ascii_whitespace() {
+                break;
+            }
+            i += 1;
+        }
+        let token = &raw_attrs[start..i];
+        if let Some((raw_k, raw_v)) = token.split_once('=') {
+            let key = raw_k.trim().to_ascii_lowercase();
+            let val = raw_v
+                .trim()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| {
+                    raw_v
+                        .trim()
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                })
+                .unwrap_or(raw_v.trim())
+                .trim();
+            if val.is_empty() {
+                continue;
+            }
+            match key.as_str() {
+                "term" | "index" | "key" => term = val.to_owned(),
+                "sub" | "subentry" => sub = Some(val.to_owned()),
+                "sort" | "yomi" | "reading" => sort = Some(val.to_owned()),
+                _ => {}
+            }
+        }
+    }
+    (term, sub, sort)
+}
+
+pub(crate) fn render_index_term_html_with_id(
+    text: &str,
+    term: &str,
+    sub: Option<&str>,
+    sort: Option<&str>,
+    id: Option<&str>,
+) -> String {
+    let mut out = String::from("<span class=\"sorane-index-term\"");
+    if let Some(id) = id {
+        out.push_str(&format!(" id=\"{}\"", escape(id)));
+    }
+    out.push_str(&format!(" data-index=\"{}\"", escape(term)));
+    if let Some(s) = sub {
+        out.push_str(&format!(" data-index-sub=\"{}\"", escape(s)));
+    }
+    if let Some(s) = sort {
+        out.push_str(&format!(" data-index-sort=\"{}\"", escape(s)));
+    }
+    out.push('>');
+    escape_into(&mut out, text);
+    out.push_str("</span>");
+    out
+}
+
+fn render_index_term_html(text: &str, raw_attrs: &str) -> String {
+    let (term, sub, sort) = parse_index_term_attrs(text, raw_attrs);
+    render_index_term_html_with_id(text, &term, sub.as_deref(), sort.as_deref(), None)
 }
 
 impl<'a> Span<'a> {
@@ -213,7 +311,9 @@ impl<'a> Span<'a> {
             | Self::Wiki(text, _)
             | Self::Ruby(text, _)
             | Self::Styled(_, text)
-            | Self::Japanese(_, text) => text,
+            | Self::Japanese(_, text)
+            | Self::IndexTerm(text, _)
+            | Self::Sidenote(text) => text,
         }
     }
 
@@ -233,6 +333,11 @@ impl<'a> Span<'a> {
             Self::Japanese(class, text) => {
                 html(format!("<span class=\"{class}\">{}</span>", escape(text)))
             }
+            Self::IndexTerm(text, attrs) => html(render_index_term_html(text, attrs)),
+            Self::Sidenote(text) => html(format!(
+                "<span class=\"sorane-sidenote\" role=\"doc-footnote\">{}</span>",
+                escape(text)
+            )),
             Self::Styled(tag, text) => html(format!("<{tag}>{}</{tag}>", escape(text))),
         }
     }

@@ -19,8 +19,14 @@ pub(super) struct Output {
     pub(super) layout_markers: HashMap<usize, LayoutMarker>,
     pub(super) tab_group_seq: usize,
     pub(super) req_seq: usize,
+    pub(super) issue_seq: usize,
+    pub(super) algo_seq: usize,
+    pub(super) example_seq: usize,
     pub(super) section_seq: usize,
     pub(super) requirements: Vec<super::ScannedRequirement>,
+    pub(super) issues: Vec<super::ScannedIssue>,
+    pub(super) algorithms: Vec<super::ScannedAlgorithm>,
+    pub(super) examples: Vec<super::ScannedExample>,
     pub(super) findings: Vec<crate::analysis::security::FindingSummaryRow>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
@@ -179,6 +185,55 @@ impl Output {
                         None,
                     );
                 }
+                lines = rest;
+                continue;
+            }
+            if open.marker == b':'
+                && let Some(title_opt) = parse_index_directive(open.info)
+            {
+                self.changed = true;
+                let title_encoded = title_opt
+                    .as_deref()
+                    .map(|t| escape(&t.replace("-->", "")))
+                    .unwrap_or_default();
+                let placeholder = format!("<!--sorane-auto-list:index:{title_encoded}-->\n");
+                let plain = Some(match title_opt {
+                    Some(t) => format!("[Index] {t}"),
+                    None => "[Index]".to_owned(),
+                });
+                self.push_layout_marker(
+                    prefix,
+                    line.offset,
+                    placeholder,
+                    LayoutStructure::LeafHtml,
+                    plain,
+                );
+                lines = rest;
+                continue;
+            }
+            if open.marker == b':'
+                && let Some((list_kind, title_opt)) = parse_auto_list_directive(open.info)
+            {
+                self.changed = true;
+                let title_encoded = title_opt
+                    .as_deref()
+                    .map(|t| escape(&t.replace("-->", "")))
+                    .unwrap_or_default();
+                let placeholder = format!(
+                    "<!--sorane-auto-list:{}:{title_encoded}-->\n",
+                    list_kind.key()
+                );
+                let plain = Some(match title_opt {
+                    Some(t) => format!("[List of {}] {t}", list_kind.key()),
+                    None => format!("[List of {}]", list_kind.key()),
+                });
+                self.push_layout_marker(
+                    prefix,
+                    line.offset,
+                    placeholder,
+                    LayoutStructure::LeafHtml,
+                    plain,
+                );
                 lines = rest;
                 continue;
             }
@@ -768,6 +823,38 @@ impl Output {
                                 escape(&basis_csv)
                             ));
                         }
+                        if let Some(ref since) = attrs.since {
+                            open_html
+                                .push_str(&format!(" data-sorane-req-since=\"{}\"", escape(since)));
+                        }
+                        if let Some(ref dep) = attrs.deprecated {
+                            open_html.push_str(&format!(
+                                " data-sorane-req-deprecated=\"{}\"",
+                                escape(dep)
+                            ));
+                        }
+                        if let Some(ref rem) = attrs.removed {
+                            open_html
+                                .push_str(&format!(" data-sorane-req-removed=\"{}\"", escape(rem)));
+                        }
+                        if let Some(ref comp) = attrs.component {
+                            open_html.push_str(&format!(
+                                " data-sorane-req-component=\"{}\"",
+                                escape(comp)
+                            ));
+                        }
+                        if let Some(ref prof) = attrs.profile {
+                            open_html.push_str(&format!(
+                                " data-sorane-req-profile=\"{}\"",
+                                escape(prof)
+                            ));
+                        }
+                        if !attrs.verify.is_empty() {
+                            open_html.push_str(&format!(
+                                " data-sorane-req-verify=\"{}\"",
+                                escape(&attrs.verify.join(", "))
+                            ));
+                        }
                         open_html.push_str(">\n<header class=\"sorane-req-header\">");
                         open_html.push_str(&format!(
                             "<span class=\"sorane-req-id\">{}</span><span class=\"sorane-req-level\">{}</span>",
@@ -780,10 +867,46 @@ impl Output {
                                 escape(title)
                             ));
                         }
+                        if let Some(ref comp) = attrs.component {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-chip sorane-req-component\">{}</span>",
+                                escape(comp)
+                            ));
+                        }
+                        if let Some(ref prof) = attrs.profile {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-chip sorane-req-profile\">profile: {}</span>",
+                                escape(prof)
+                            ));
+                        }
+                        if let Some(ref since) = attrs.since {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-chip sorane-req-since\">since {}</span>",
+                                escape(since)
+                            ));
+                        }
+                        if let Some(ref dep) = attrs.deprecated {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-chip sorane-req-deprecated\">deprecated {}</span>",
+                                escape(dep)
+                            ));
+                        }
+                        if let Some(ref rem) = attrs.removed {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-chip sorane-req-removed\">removed {}</span>",
+                                escape(rem)
+                            ));
+                        }
                         if !attrs.basis.is_empty() {
                             open_html.push_str(&format!(
                                 "<span class=\"sorane-req-basis\">basis: {}</span>",
                                 escape(&attrs.basis.join(", "))
+                            ));
+                        }
+                        if !attrs.verify.is_empty() {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-req-verify\">verify: {}</span>",
+                                escape(&attrs.verify.join(", "))
                             ));
                         }
                         if let Some(ref status) = attrs.status {
@@ -813,10 +936,214 @@ impl Output {
                                 escape(&attrs.basis.join(", ")),
                             );
                         }
+                        if let Some(ref comp) = attrs.component {
+                            req_attrs.insert("sorane-req-component".to_owned(), escape(comp));
+                        }
+                        if let Some(ref prof) = attrs.profile {
+                            req_attrs.insert("sorane-req-profile".to_owned(), escape(prof));
+                        }
+                        if let Some(ref since) = attrs.since {
+                            req_attrs.insert("sorane-req-since".to_owned(), escape(since));
+                        }
                         self.requirements.push(super::ScannedRequirement {
                             id: attrs.id,
                             level: attrs.level,
                             basis: attrs.basis,
+                            owner: attrs.owner,
+                            status: attrs.status,
+                            title: attrs.title,
+                            since: attrs.since,
+                            deprecated: attrs.deprecated,
+                            removed: attrs.removed,
+                            component: attrs.component,
+                            profile: attrs.profile,
+                            verify: attrs.verify,
+                            body: body_src,
+                            start: line.offset,
+                            end: end_offset,
+                        });
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open_with("requirement", req_attrs),
+                            Some(plain_label),
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "informative" | "normative" => {
+                        let is_informative = kind == "informative";
+                        let title = parse_bracket_or_plain_title(argument)
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty());
+                        let badge = if is_informative {
+                            "Non-Normative"
+                        } else {
+                            "Normative"
+                        };
+                        let class = if is_informative {
+                            "sorane-informative"
+                        } else {
+                            "sorane-normative"
+                        };
+                        let mut open_html = format!(
+                            "<section class=\"{class}\" data-sorane-normativity=\"{kind}\">\n<header class=\"sorane-normativity-header\"><span class=\"sorane-normativity-badge\">{badge}</span>"
+                        );
+                        if let Some(t) = title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-normativity-title\">{}</span>",
+                                escape(t)
+                            ));
+                        } else if is_informative {
+                            open_html.push_str(
+                                "<span class=\"sorane-normativity-note\">This section is non-normative.</span>",
+                            );
+                        }
+                        open_html.push_str("</header>\n<div class=\"sorane-normativity-body\">\n");
+                        let plain_label = match title {
+                            Some(t) => format!("[{badge}] {t}"),
+                            None => format!("[{badge}]"),
+                        };
+                        let static_kind = if is_informative {
+                            "informative"
+                        } else {
+                            "normative"
+                        };
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open(static_kind),
+                            Some(plain_label),
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "example" => {
+                        let attrs = parse_example_attrs(argument, self.example_seq);
+                        self.example_seq += 1;
+                        let anchor = if attrs.id.starts_with("ex:") {
+                            attrs.id.clone()
+                        } else {
+                            format!(
+                                "ex:{}",
+                                crate::analysis::spec_extract::sanitize_anchor_token(&attrs.id)
+                            )
+                        };
+                        let mut open_html = format!(
+                            "<section class=\"sorane-example\" id=\"{}\" data-sorane-example-id=\"{}\">\n<header class=\"sorane-example-header\"><span class=\"sorane-example-badge\">Example</span><span class=\"sorane-example-id\">{}</span>",
+                            escape(&anchor),
+                            escape(&attrs.id),
+                            escape(&attrs.id),
+                        );
+                        if let Some(ref title) = attrs.title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-example-title\">{}</span>",
+                                escape(title)
+                            ));
+                        }
+                        open_html.push_str("</header>\n<div class=\"sorane-example-body\">\n");
+                        let plain_label = match attrs.title.as_deref() {
+                            Some(t) => format!("[Example {}] {t}", attrs.id),
+                            None => format!("[Example {}]", attrs.id),
+                        };
+                        let end_offset = rest[end].offset + rest[end].text.len();
+                        self.examples.push(super::ScannedExample {
+                            id: attrs.id,
+                            title: attrs.title,
+                            start: line.offset,
+                            end: end_offset,
+                        });
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open("example"),
+                            Some(plain_label),
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "issue" => {
+                        let attrs = parse_issue_attrs(argument, self.issue_seq);
+                        self.issue_seq += 1;
+                        let anchor =
+                            crate::analysis::spec_extract::entity_anchor_id("issue", &attrs.id);
+                        let status_slug: String = attrs
+                            .status
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                            .collect();
+                        let mut open_html = format!(
+                            "<section class=\"sorane-issue sorane-issue-{status_slug}\" id=\"{}\" data-sorane-issue-id=\"{}\" data-sorane-issue-status=\"{}\"",
+                            escape(&anchor),
+                            escape(&attrs.id),
+                            escape(&attrs.status),
+                        );
+                        if let Some(ref owner) = attrs.owner {
+                            open_html.push_str(&format!(
+                                " data-sorane-issue-owner=\"{}\"",
+                                escape(owner)
+                            ));
+                        }
+                        open_html.push_str(">\n<header class=\"sorane-issue-header\">");
+                        open_html.push_str(&format!(
+                            "<span class=\"sorane-issue-id\">{}</span><span class=\"sorane-issue-status\">{}</span>",
+                            escape(&attrs.id),
+                            escape(&attrs.status),
+                        ));
+                        if let Some(ref title) = attrs.title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-issue-title\">{}</span>",
+                                escape(title)
+                            ));
+                        }
+                        if let Some(ref owner) = attrs.owner {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-issue-owner\">owner: {}</span>",
+                                escape(owner)
+                            ));
+                        }
+                        open_html.push_str("</header>\n<div class=\"sorane-issue-body\">\n");
+                        let mut body_src = String::new();
+                        for b_line in body {
+                            body_src.push_str(b_line.text);
+                        }
+                        let plain_label = match attrs.title.as_deref() {
+                            Some(t) => format!("[Issue {} | {}] {t}", attrs.id, attrs.status),
+                            None => format!("[Issue {} | {}]", attrs.id, attrs.status),
+                        };
+                        let end_offset = rest[end].offset + rest[end].text.len();
+                        self.issues.push(super::ScannedIssue {
+                            id: attrs.id,
                             owner: attrs.owner,
                             status: attrs.status,
                             title: attrs.title,
@@ -829,7 +1156,128 @@ impl Output {
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open_with("requirement", req_attrs),
+                            LayoutStructure::open("issue"),
+                            Some(plain_label),
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</div>\n</section>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "sidenote" => {
+                        let title = parse_bracket_or_plain_title(argument)
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty());
+                        let mut open_html = String::from(
+                            "<aside class=\"sorane-sidenote sorane-sidenote-block\" role=\"doc-footnote\">\n",
+                        );
+                        if let Some(t) = title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-sidenote-title\">{}</span> ",
+                                escape(t)
+                            ));
+                        }
+                        let plain_label = title.map(|t| format!("[Sidenote] {t}"));
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open("sidenote"),
+                            plain_label,
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            "</aside>\n".to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
+                        lines = &rest[block_len..];
+                        continue;
+                    }
+                    "algorithm" => {
+                        let attrs = parse_algorithm_attrs(argument, self.algo_seq);
+                        self.algo_seq += 1;
+                        let anchor = if attrs.id.starts_with("algo:") {
+                            attrs.id.clone()
+                        } else {
+                            format!(
+                                "algo:{}",
+                                crate::analysis::spec_extract::sanitize_anchor_token(&attrs.id)
+                            )
+                        };
+                        let mut open_html = format!(
+                            "<section class=\"sorane-algorithm\" id=\"{}\" data-sorane-algo-id=\"{}\">\n<header class=\"sorane-algo-header\"><span class=\"sorane-algo-badge\">Algorithm</span><span class=\"sorane-algo-id\">{}</span>",
+                            escape(&anchor),
+                            escape(&attrs.id),
+                            escape(&attrs.id),
+                        );
+                        if let Some(ref title) = attrs.title {
+                            open_html.push_str(&format!(
+                                "<span class=\"sorane-algo-title\">{}</span>",
+                                escape(title)
+                            ));
+                        }
+                        open_html.push_str("</header>\n");
+                        if !attrs.inputs.is_empty()
+                            || !attrs.outputs.is_empty()
+                            || !attrs.invariants.is_empty()
+                        {
+                            open_html.push_str("<dl class=\"sorane-algo-signature\">");
+                            if !attrs.inputs.is_empty() {
+                                open_html.push_str(&format!(
+                                    "<dt>Inputs</dt><dd>{}</dd>",
+                                    escape(&attrs.inputs.join(", "))
+                                ));
+                            }
+                            if !attrs.outputs.is_empty() {
+                                open_html.push_str(&format!(
+                                    "<dt>Outputs</dt><dd>{}</dd>",
+                                    escape(&attrs.outputs.join(", "))
+                                ));
+                            }
+                            if !attrs.invariants.is_empty() {
+                                open_html.push_str(&format!(
+                                    "<dt>Invariants</dt><dd>{}</dd>",
+                                    escape(&attrs.invariants.join("; "))
+                                ));
+                            }
+                            open_html.push_str("</dl>\n");
+                        }
+                        open_html.push_str("<div class=\"sorane-algo-body\">\n");
+                        let mut body_src = String::new();
+                        for b_line in body {
+                            body_src.push_str(b_line.text);
+                        }
+                        let plain_label = match attrs.title.as_deref() {
+                            Some(t) => format!("[Algorithm {}] {t}", attrs.id),
+                            None => format!("[Algorithm {}]", attrs.id),
+                        };
+                        let end_offset = rest[end].offset + rest[end].text.len();
+                        self.algorithms.push(super::ScannedAlgorithm {
+                            id: attrs.id,
+                            title: attrs.title,
+                            inputs: attrs.inputs,
+                            outputs: attrs.outputs,
+                            invariants: attrs.invariants,
+                            body: body_src,
+                            start: line.offset,
+                            end: end_offset,
+                        });
+                        self.changed = true;
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open("algorithm"),
                             Some(plain_label),
                         );
                         self.lines(body, prefix, depth + 1);

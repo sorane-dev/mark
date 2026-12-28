@@ -296,7 +296,7 @@ pub(crate) fn standalone_html_parts(
     };
 
     let mut meta_tags = format!(
-        "<meta name=\"dcterms.language\" content=\"{}\">\n",
+        "<meta name=\"dcterms.language\" content=\"{}\">\n<meta name=\"generator\" content=\"sorane-mark\">\n",
         escape(lang)
     );
     if let Some(s) = settings {
@@ -324,27 +324,49 @@ pub(crate) fn standalone_html_parts(
         ));
     }
     if let Some(meta) = metadata {
+        let meta_string_or_list = |key: &str| -> Option<String> {
+            match meta.values.get(key)? {
+                serde_json::Value::String(s) => {
+                    let t = s.trim();
+                    (!t.is_empty()).then(|| t.to_owned())
+                }
+                serde_json::Value::Array(arr) => {
+                    let items: Vec<&str> = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                        .collect();
+                    (!items.is_empty()).then(|| items.join(", "))
+                }
+                _ => None,
+            }
+        };
         for (src_key, meta_name) in [
             ("description", "description"),
             ("summary", "description"),
             ("author", "author"),
+            ("authors", "author"),
+            ("editors", "author"),
+            ("keywords", "keywords"),
+            ("tags", "keywords"),
             ("date", "dcterms.issued"),
             ("issued", "dcterms.issued"),
             ("updated", "dcterms.modified"),
             ("modified", "dcterms.modified"),
+            ("doc_id", "document-id"),
+            ("doc_id", "dcterms.identifier"),
+            ("doc_status", "sorane.doc-status"),
+            ("status", "sorane.doc-status"),
+            ("version", "sorane.version"),
+            ("editors", "sorane.editors"),
+            ("supersedes", "sorane.supersedes"),
+            ("errata_url", "sorane.errata-url"),
         ] {
-            if let Some(val) = meta
-                .values
-                .get(src_key)
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(val) = meta_string_or_list(src_key) {
                 let marker = format!("name=\"{meta_name}\"");
                 if !meta_tags.contains(&marker) {
                     meta_tags.push_str(&format!(
                         "<meta name=\"{meta_name}\" content=\"{}\">\n",
-                        escape(val)
+                        escape(&val)
                     ));
                 }
             }
@@ -413,6 +435,22 @@ fn build_title_page_html(
             .map(str::trim)
             .filter(|s| !s.is_empty())
     };
+    let meta_str_or_list = |key: &str| -> Option<String> {
+        match metadata?.values.get(key)? {
+            serde_json::Value::String(s) => {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_owned())
+            }
+            serde_json::Value::Array(arr) => {
+                let items: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .collect();
+                (!items.is_empty()).then(|| items.join(", "))
+            }
+            _ => None,
+        }
+    };
     let effective_title = cover_str("title").unwrap_or(title);
     let mut out = String::from("<section class=\"sorane-titlepage\" role=\"doc-titlepage\">\n");
     if let Some(classif) = classification {
@@ -426,6 +464,24 @@ fn build_title_page_html(
             "<p class=\"sorane-titlepage-badge\">{}</p>\n",
             escape(badge)
         ));
+    }
+    let doc_id = meta_str_or_list("doc_id");
+    let doc_status = meta_str_or_list("doc_status");
+    if doc_id.is_some() || doc_status.is_some() {
+        out.push_str("<p class=\"sorane-titlepage-spec-id\">");
+        if let Some(ref id) = doc_id {
+            out.push_str(&format!("<strong>{}</strong>", escape(id)));
+        }
+        if let Some(ref st) = doc_status {
+            if doc_id.is_some() {
+                out.push_str(" · ");
+            }
+            out.push_str(&format!(
+                "<span class=\"sorane-spec-status\">{}</span>",
+                escape(st)
+            ));
+        }
+        out.push_str("</p>\n");
     }
     out.push_str(&format!("<h1>{}</h1>\n", escape(effective_title)));
     let subtitle = cover_str("subtitle").or_else(|| {
@@ -445,14 +501,15 @@ fn build_title_page_html(
     if let Some(org) = cover_str("organization") {
         meta_lines.push(format!("<p>{}</p>", escape(org)));
     }
-    if let Some(author) = cover_str("author").or_else(|| {
-        metadata
-            .and_then(|m| m.values.get("author"))
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    }) {
-        meta_lines.push(format!("<p>{}</p>", escape(author)));
+    if let Some(author) = cover_str("author")
+        .map(str::to_owned)
+        .or_else(|| meta_str_or_list("author"))
+        .or_else(|| meta_str_or_list("authors"))
+    {
+        meta_lines.push(format!("<p>{}</p>", escape(&author)));
+    }
+    if let Some(editors) = meta_str_or_list("editors") {
+        meta_lines.push(format!("<p>Editors: {}</p>", escape(&editors)));
     }
     if let Some(date) = cover_str("date").or_else(|| {
         metadata.and_then(|m| {
@@ -466,13 +523,20 @@ fn build_title_page_html(
     }) {
         meta_lines.push(format!("<p>{}</p>", escape(date)));
     }
-    if let Some(version) = metadata
-        .and_then(|m| m.values.get("version"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if let Some(version) = meta_str_or_list("version") {
+        meta_lines.push(format!("<p>{}</p>", escape(&version)));
+    }
+    if let Some(supersedes) = meta_str_or_list("supersedes") {
+        meta_lines.push(format!("<p>Supersedes: {}</p>", escape(&supersedes)));
+    }
+    if let Some(errata) = meta_str_or_list("errata_url")
+        && crate::inline::safe_url(&errata, false)
     {
-        meta_lines.push(format!("<p>{}</p>", escape(version)));
+        meta_lines.push(format!(
+            "<p>Errata: <a href=\"{}\">{}</a></p>",
+            escape(&errata),
+            escape(&errata)
+        ));
     }
     if !meta_lines.is_empty() {
         out.push_str("<div class=\"sorane-titlepage-meta\">\n");

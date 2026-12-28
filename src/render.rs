@@ -176,6 +176,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         directive_labels: HashMap::new(),
         local_links: Vec::new(),
         toc_positions: Vec::new(),
+        index_entries: Vec::new(),
         in_table: false,
         table_depth,
         math: None,
@@ -255,6 +256,12 @@ pub(crate) fn document_at_depth<'r, 'f>(
             renderer.output[pos] = html(toc);
         }
     }
+    expand_auto_lists(
+        &mut renderer.output,
+        &renderer.crossrefs,
+        renderer.normalized,
+        &renderer.index_entries,
+    );
     if renderer.notes.is_paged_inline() {
         renderer.notes.apply_inline_paged(&mut renderer.output);
     } else {
@@ -289,6 +296,13 @@ pub(crate) fn document_at_depth<'r, 'f>(
     renderer.document
 }
 
+struct IndexEntry {
+    id: String,
+    term: String,
+    sub: Option<String>,
+    sort: Option<String>,
+}
+
 struct Renderer<'a, 'r, 'f> {
     source: &'a str,
     body: &'a SelectedBody<'a>,
@@ -307,6 +321,7 @@ struct Renderer<'a, 'r, 'f> {
     directive_labels: HashMap<String, Option<String>>,
     local_links: Vec<Pending>,
     toc_positions: Vec<(usize, u8)>,
+    index_entries: Vec<IndexEntry>,
     in_table: bool,
     table_depth: usize,
     math: Option<LatexToMathML>,
@@ -584,6 +599,25 @@ impl<'a> Renderer<'a, '_, '_> {
                                         span.event()
                                     }
                                 }
+                            }
+                            Span::IndexTerm(text, attrs) => {
+                                let (term, sub, sort) =
+                                    crate::inline::parse_index_term_attrs(text, attrs);
+                                let idx = self.index_entries.len() + 1;
+                                let id = format!("sorane-idx-{idx}");
+                                self.index_entries.push(IndexEntry {
+                                    id: id.clone(),
+                                    term: term.clone(),
+                                    sub: sub.clone(),
+                                    sort: sort.clone(),
+                                });
+                                html(crate::inline::render_index_term_html_with_id(
+                                    text,
+                                    &term,
+                                    sub.as_deref(),
+                                    sort.as_deref(),
+                                    Some(&id),
+                                ))
                             }
                             _ => span.event(),
                         };
@@ -1175,4 +1209,250 @@ fn html_container_delta(raw: &str) -> isize {
         i += 1;
     }
     delta
+}
+
+fn expand_auto_lists(
+    events: &mut [Event<'_>],
+    crossrefs: &CrossRefs,
+    normalized: &crate::myst::Normalized<'_>,
+    index_entries: &[IndexEntry],
+) {
+    use std::fmt::Write as _;
+
+    for event in events.iter_mut() {
+        let (Event::Html(raw) | Event::InlineHtml(raw)) = event else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        let Some(inner) = trimmed
+            .strip_prefix("<!--sorane-auto-list:")
+            .and_then(|s| s.strip_suffix("-->"))
+        else {
+            continue;
+        };
+        let (kind, custom_title) = inner.split_once(':').unwrap_or((inner, ""));
+        let custom_title = custom_title.trim();
+        let ja = crossrefs.japanese;
+
+        let replacement = match kind {
+            "figures" | "tables" => {
+                let (prefix, class, role, default_title) = if kind == "figures" {
+                    (
+                        "fig",
+                        "sorane-lof",
+                        "doc-lof",
+                        if ja { "図一覧" } else { "List of Figures" },
+                    )
+                } else {
+                    (
+                        "tbl",
+                        "sorane-lot",
+                        "doc-lot",
+                        if ja { "表一覧" } else { "List of Tables" },
+                    )
+                };
+                let heading = if custom_title.is_empty() {
+                    default_title
+                } else {
+                    custom_title
+                };
+                let mut out = format!(
+                    "<nav class=\"{class}\" role=\"{role}\" aria-label=\"{heading}\">\n<h2 class=\"{class}-title\">{heading}</h2>\n"
+                );
+                let items: Vec<_> = crossrefs.ordered_by_kind(prefix).collect();
+                if items.is_empty() {
+                    let empty = if ja {
+                        "該当項目はありません。"
+                    } else {
+                        "No entries."
+                    };
+                    let _ = writeln!(out, "<p class=\"sorane-auto-list-empty\">{empty}</p>");
+                } else {
+                    out.push_str("<ul>\n");
+                    for (id, label, caption) in items {
+                        let _ = write!(
+                            out,
+                            "<li><a href=\"#{}\"><span class=\"sorane-list-label\">{}</span>",
+                            escape(id),
+                            escape(label)
+                        );
+                        if !caption.is_empty() {
+                            let _ = write!(out, ": {}", escape(caption));
+                        }
+                        out.push_str("</a></li>\n");
+                    }
+                    out.push_str("</ul>\n");
+                }
+                out.push_str("</nav>\n");
+                out
+            }
+            "requirements" => {
+                let heading = if custom_title.is_empty() {
+                    if ja {
+                        "要件一覧"
+                    } else {
+                        "List of Requirements"
+                    }
+                } else {
+                    custom_title
+                };
+                let mut out = format!(
+                    "<section class=\"sorane-lor\" data-sorane-block=\"list-of-requirements\">\n<h2 class=\"sorane-lor-title\">{heading}</h2>\n"
+                );
+                if normalized.requirements.is_empty() {
+                    let empty = if ja {
+                        "要件は定義されていません。"
+                    } else {
+                        "No requirements defined."
+                    };
+                    let _ = writeln!(out, "<p class=\"sorane-auto-list-empty\">{empty}</p>");
+                } else {
+                    out.push_str("<table><thead><tr><th>ID</th><th>Level</th><th>Title</th><th>Status</th><th>Profile</th><th>Since</th></tr></thead><tbody>\n");
+                    for req in &normalized.requirements {
+                        let anchor =
+                            crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id);
+                        let _ = writeln!(
+                            out,
+                            "<tr><td><a href=\"#{}\"><code>{}</code></a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            escape(&anchor),
+                            escape(&req.id),
+                            escape(&req.level),
+                            escape(req.title.as_deref().unwrap_or("")),
+                            escape(req.status.as_deref().unwrap_or("")),
+                            escape(req.profile.as_deref().unwrap_or("")),
+                            escape(req.since.as_deref().unwrap_or("")),
+                        );
+                    }
+                    out.push_str("</tbody></table>\n");
+                }
+                out.push_str("</section>\n");
+                out
+            }
+            "issues" => {
+                let heading = if custom_title.is_empty() {
+                    if ja {
+                        "未解決課題一覧"
+                    } else {
+                        "List of Issues"
+                    }
+                } else {
+                    custom_title
+                };
+                let mut out = format!(
+                    "<section class=\"sorane-loi\" data-sorane-block=\"list-of-issues\">\n<h2 class=\"sorane-loi-title\">{heading}</h2>\n"
+                );
+                if normalized.issues.is_empty() {
+                    let empty = if ja {
+                        "課題はありません。"
+                    } else {
+                        "No issues recorded."
+                    };
+                    let _ = writeln!(out, "<p class=\"sorane-auto-list-empty\">{empty}</p>");
+                } else {
+                    out.push_str("<table><thead><tr><th>ID</th><th>Status</th><th>Owner</th><th>Title</th></tr></thead><tbody>\n");
+                    for issue in &normalized.issues {
+                        let anchor =
+                            crate::analysis::spec_extract::entity_anchor_id("issue", &issue.id);
+                        let _ = writeln!(
+                            out,
+                            "<tr><td><a href=\"#{}\"><code>{}</code></a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            escape(&anchor),
+                            escape(&issue.id),
+                            escape(&issue.status),
+                            escape(issue.owner.as_deref().unwrap_or("")),
+                            escape(issue.title.as_deref().unwrap_or("")),
+                        );
+                    }
+                    out.push_str("</tbody></table>\n");
+                }
+                out.push_str("</section>\n");
+                out
+            }
+            "index" => {
+                let heading = if custom_title.is_empty() {
+                    if ja { "索引" } else { "Index" }
+                } else {
+                    custom_title
+                };
+                let mut out = format!(
+                    "<section class=\"sorane-index\" role=\"doc-index\" data-sorane-block=\"index\">\n<h2 class=\"sorane-index-title\">{heading}</h2>\n"
+                );
+                if index_entries.is_empty() {
+                    let empty = if ja {
+                        "索引語はありません。"
+                    } else {
+                        "No index entries."
+                    };
+                    let _ = writeln!(out, "<p class=\"sorane-auto-list-empty\">{empty}</p>");
+                } else {
+                    // Group by (sort_key_lower, display_term) -> (direct_ids, subentries)
+                    type IndexBucket = (Vec<String>, BTreeMap<String, Vec<String>>);
+                    let mut grouped: BTreeMap<(String, String), IndexBucket> = BTreeMap::new();
+                    for entry in index_entries {
+                        let sort_key = entry.sort.as_deref().unwrap_or(&entry.term).to_lowercase();
+                        let bucket = grouped
+                            .entry((sort_key, entry.term.clone()))
+                            .or_insert_with(|| (Vec::new(), BTreeMap::new()));
+                        if let Some(ref sub) = entry.sub {
+                            bucket
+                                .1
+                                .entry(sub.clone())
+                                .or_default()
+                                .push(entry.id.clone());
+                        } else {
+                            bucket.0.push(entry.id.clone());
+                        }
+                    }
+                    out.push_str("<ul class=\"sorane-index-list\">\n");
+                    for ((_, term), (direct_ids, subs)) in grouped {
+                        let _ = write!(
+                            out,
+                            "<li class=\"sorane-index-entry\"><span class=\"sorane-index-term-label\">{}</span>",
+                            escape(&term)
+                        );
+                        for (i, id) in direct_ids.iter().enumerate() {
+                            if i > 0 {
+                                out.push(',');
+                            }
+                            let _ = write!(
+                                out,
+                                "<a class=\"sorane-index-ref\" href=\"#{}\">[{}]</a>",
+                                escape(id),
+                                i + 1
+                            );
+                        }
+                        if !subs.is_empty() {
+                            out.push_str("\n<ul class=\"sorane-index-sublist\">\n");
+                            for (sub_label, ids) in subs {
+                                let _ = write!(
+                                    out,
+                                    "<li><span class=\"sorane-index-sub-label\">{}</span>",
+                                    escape(&sub_label)
+                                );
+                                for (i, id) in ids.iter().enumerate() {
+                                    if i > 0 {
+                                        out.push(',');
+                                    }
+                                    let _ = write!(
+                                        out,
+                                        "<a class=\"sorane-index-ref\" href=\"#{}\">[{}]</a>",
+                                        escape(id),
+                                        i + 1
+                                    );
+                                }
+                                out.push_str("</li>\n");
+                            }
+                            out.push_str("</ul>\n");
+                        }
+                        out.push_str("</li>\n");
+                    }
+                    out.push_str("</ul>\n");
+                }
+                out.push_str("</section>\n");
+                out
+            }
+            _ => continue,
+        };
+        *event = html(replacement);
+    }
 }

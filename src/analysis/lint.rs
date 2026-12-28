@@ -454,7 +454,9 @@ fn profile_rule_severity(profile: Option<LintProfile>, rule: &str) -> Option<Lin
             "rfc2119-boilerplate"
             | "iso-directives-verb"
             | "ui-spec-crossref"
-            | "normative-ambiguity" => Some(LintSeverity::Warning),
+            | "normative-ambiguity"
+            | "informative-normative-keyword"
+            | "open-spec-issue" => Some(LintSeverity::Warning),
             _ => None,
         },
     }

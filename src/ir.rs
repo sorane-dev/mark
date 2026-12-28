@@ -170,7 +170,13 @@ impl<'a> PreparedDocument<'a> {
         });
         let cited_keys: HashSet<String> = plan.cited.iter().cloned().collect();
         let citations = plan.load(load_citation_fence, &mut diagnostics);
-        let crossrefs = CrossRefs::collect(&mut events, source, metadata);
+        let mut crossrefs = CrossRefs::collect(&mut events, source, metadata);
+        for algo in &normalized_source.normalized.algorithms {
+            crossrefs.register_directive_label("algo", &algo.id, algo.title.as_deref());
+        }
+        for ex in &normalized_source.normalized.examples {
+            crossrefs.register_directive_label("ex", &ex.id, ex.title.as_deref());
+        }
 
         let mut policies = Vec::new();
         let mut policy_titles = BTreeMap::new();
@@ -185,6 +191,11 @@ impl<'a> PreparedDocument<'a> {
             }
         });
         let mut spec_entities = collect_spec_entities(&events);
+        for ((prefix, id), target) in &spec_entities {
+            if prefix == "algo" {
+                crossrefs.register_directive_label("algo", id, target.label.as_deref());
+            }
+        }
         for req in &normalized_source.normalized.requirements {
             let anchor = crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id);
             spec_entities
@@ -192,6 +203,24 @@ impl<'a> PreparedDocument<'a> {
                 .or_insert(SpecEntityTarget {
                     anchor,
                     label: req.title.clone(),
+                });
+        }
+        for issue in &normalized_source.normalized.issues {
+            let anchor = crate::analysis::spec_extract::entity_anchor_id("issue", &issue.id);
+            spec_entities
+                .entry(("issue".to_owned(), issue.id.clone()))
+                .or_insert(SpecEntityTarget {
+                    anchor,
+                    label: issue.title.clone(),
+                });
+        }
+        for algo in &normalized_source.normalized.algorithms {
+            let anchor = crate::analysis::spec_extract::entity_anchor_id("algorithm", &algo.id);
+            spec_entities
+                .entry(("algo".to_owned(), algo.id.clone()))
+                .or_insert(SpecEntityTarget {
+                    anchor,
+                    label: algo.title.clone(),
                 });
         }
 

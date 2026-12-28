@@ -258,6 +258,56 @@ pub(crate) fn lint_standards_with_ir(
         }
     }
 
+    // 2b. Warn when informative / non-normative blocks contain uppercase RFC 2119 keywords
+    for info_block in crate::myst::scan_informative_directives(body_text) {
+        if let Some(m) = RFC_KW_RE.find(&info_block.body) {
+            let start = selected.source_offset(info_block.start).unwrap_or(0);
+            let end = selected
+                .source_offset(info_block.end.saturating_sub(1))
+                .map(|p| (p + 1).min(source.len()))
+                .unwrap_or(start);
+            issues.push(StandardsLintIssue {
+                rule_id: "informative-normative-keyword".to_owned(),
+                severity: LintSeverity::Warning,
+                message: format!(
+                    "non-normative/informative block contains uppercase RFC 2119 keyword `{}`; avoid normative keywords in informative prose",
+                    m.as_str()
+                ),
+                span: line_index.span_of(start, end),
+            });
+        }
+    }
+
+    // 2c. Flag unresolved :::issue blocks in Standards profile
+    let (spec_issues, _) = crate::myst::scan_issue_and_algorithm_directives(body_text);
+    for spec_issue in spec_issues {
+        let status_lower = spec_issue.status.trim().to_ascii_lowercase();
+        if !matches!(
+            status_lower.as_str(),
+            "closed" | "resolved" | "fixed" | "wontfix" | "deferred"
+        ) {
+            let start = selected.source_offset(spec_issue.start).unwrap_or(0);
+            let end = selected
+                .source_offset(spec_issue.end.saturating_sub(1))
+                .map(|p| (p + 1).min(source.len()))
+                .unwrap_or(start);
+            let title_suffix = spec_issue
+                .title
+                .as_deref()
+                .map(|t| format!(" ({t})"))
+                .unwrap_or_default();
+            issues.push(StandardsLintIssue {
+                rule_id: "open-spec-issue".to_owned(),
+                severity: LintSeverity::Warning,
+                message: format!(
+                    "specification issue `{}`{title_suffix} is still `{}`",
+                    spec_issue.id, spec_issue.status
+                ),
+                span: line_index.span_of(start, end),
+            });
+        }
+    }
+
     // 3. Collect terms, ABNF, and CDDL fences across all blocks
     let mut abnf_sources = Vec::new();
     let mut cddl_sources = Vec::new();
