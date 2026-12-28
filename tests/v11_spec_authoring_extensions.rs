@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use sorane_mark::{
-    FootnoteMode, LintOptions, LintProfile, RenderOptions, StandaloneOptions, diff_specs,
-    extract_specs, lint, render, render_standalone,
+    FootnoteMode, LintOptions, LintProfile, RenderOptions, StandaloneOptions, lint, render,
+    render_standalone,
 };
 
 #[test]
@@ -217,8 +217,10 @@ Finalize deprecation timeline.
     );
 }
 
+#[cfg(feature = "specifications")]
 #[test]
 fn b1_b2_b3_b4_spec_fences_extraction_and_breaking_diff() {
+    use sorane_mark::{diff_specs, extract_specs};
     let md_v1 = r#"# Core Protocol
 
 ```algorithm
