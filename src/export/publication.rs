@@ -418,7 +418,51 @@ pub fn resolve_publication_documents(
         Vec::with_capacity(chapters.len());
     let mut chapter_xref_maps: Vec<BTreeMap<String, String>> = Vec::with_capacity(chapters.len());
 
-    // Pass 1: collect cross-references and entities across all chapters in reading order.
+    struct PubListXref {
+        chapter_idx: usize,
+        url: String,
+        id: String,
+        label: String,
+        caption: String,
+    }
+    struct PubReqEntry {
+        chapter_idx: usize,
+        url: String,
+        id: String,
+        level: String,
+        title: Option<String>,
+        status: Option<String>,
+        profile: Option<String>,
+        since: Option<String>,
+    }
+    struct PubIssueEntry {
+        chapter_idx: usize,
+        url: String,
+        id: String,
+        status: String,
+        owner: Option<String>,
+        title: Option<String>,
+    }
+    struct PubIndexEntry {
+        chapter_idx: usize,
+        url: String,
+        id: String,
+        term: String,
+        sub: Option<String>,
+        sort: Option<String>,
+    }
+
+    let mut all_figures: Vec<PubListXref> = Vec::new();
+    let mut all_tables: Vec<PubListXref> = Vec::new();
+    let mut all_requirements: Vec<PubReqEntry> = Vec::new();
+    let mut all_issues: Vec<PubIssueEntry> = Vec::new();
+    let mut all_index_entries: Vec<PubIndexEntry> = Vec::new();
+
+    static INDEX_SPAN_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"<span class="sorane-index-term" id="([^"]+)"([^>]*)>"#).expect("index regex")
+    });
+
+    // Pass 1: collect cross-references, entities, auto-list items, and index terms in reading order.
     for (idx, (url, source, options)) in chapters.iter().enumerate() {
         let chap_num = idx + 1;
         let ir = crate::parse_document(source, options)?;
@@ -428,6 +472,23 @@ pub fn resolve_publication_documents(
             let prefixed = chapter_prefixed_label(chap_num, &target.label);
             local_map.insert(id.clone(), prefixed.clone());
             rewrites.push((id.clone(), target.label.clone(), prefixed.clone()));
+            if target.kind == "fig" {
+                all_figures.push(PubListXref {
+                    chapter_idx: idx,
+                    url: (*url).to_owned(),
+                    id: id.clone(),
+                    label: prefixed.clone(),
+                    caption: target.text.clone().unwrap_or_default(),
+                });
+            } else if target.kind == "tbl" {
+                all_tables.push(PubListXref {
+                    chapter_idx: idx,
+                    url: (*url).to_owned(),
+                    id: id.clone(),
+                    label: prefixed.clone(),
+                    caption: target.text.clone().unwrap_or_default(),
+                });
+            }
             global_xrefs
                 .entry(id.clone())
                 .or_insert_with(|| GlobalXref {
@@ -441,6 +502,29 @@ pub fn resolve_publication_documents(
 
         let analysis = crate::analyze(source, options)?;
         let selected = crate::select_body(source, options)?;
+        for req in crate::myst::scan_requirement_directives(&selected.text) {
+            all_requirements.push(PubReqEntry {
+                chapter_idx: idx,
+                url: (*url).to_owned(),
+                id: req.id,
+                level: req.level,
+                title: req.title,
+                status: req.status,
+                profile: req.profile,
+                since: req.since,
+            });
+        }
+        let (issues, _) = crate::myst::scan_issue_and_algorithm_directives(&selected.text);
+        for issue in issues {
+            all_issues.push(PubIssueEntry {
+                chapter_idx: idx,
+                url: (*url).to_owned(),
+                id: issue.id,
+                status: issue.status,
+                owner: issue.owner,
+                title: issue.title,
+            });
+        }
         for (entity, _) in
             crate::analysis::spec_extract::scan_source_entities(&selected.text, &analysis.fences)
         {
@@ -456,6 +540,31 @@ pub fn resolve_publication_documents(
                     anchor,
                     label: entity.label,
                 });
+        }
+
+        // Disambiguate per-chapter index term IDs (`sorane-idx-N` -> `sorane-chK-idx-N`) so
+        // combined multi-chapter PDFs have globally unique anchor IDs, and record them for :::index.
+        if docs[idx].html.contains("sorane-index-term") {
+            let prefix = format!("sorane-ch{chap_num}-idx-");
+            let updated = docs[idx]
+                .html
+                .replace("id=\"sorane-idx-", &format!("id=\"{prefix}"))
+                .replace("href=\"#sorane-idx-", &format!("href=\"#{prefix}"));
+            docs[idx].html = updated;
+            for caps in INDEX_SPAN_RE.captures_iter(&docs[idx].html) {
+                let id = caps[1].to_owned();
+                let attrs = &caps[2];
+                if let Some(term) = extract_html_attr(attrs, "data-index") {
+                    all_index_entries.push(PubIndexEntry {
+                        chapter_idx: idx,
+                        url: (*url).to_owned(),
+                        id,
+                        term,
+                        sub: extract_html_attr(attrs, "data-index-sub"),
+                        sort: extract_html_attr(attrs, "data-index-sort"),
+                    });
+                }
+            }
         }
     }
 
@@ -583,6 +692,164 @@ pub fn resolve_publication_documents(
                 .into_owned();
         }
 
+        // 2d. Upgrade auto-generated lists and book index to publication-wide cross-chapter scope.
+        let chapter_href = |target_idx: usize, url: &str, anchor: &str| -> String {
+            if target_idx == idx {
+                format!("#{anchor}")
+            } else {
+                format!("{url}#{anchor}")
+            }
+        };
+        if !all_figures.is_empty() && html.contains("class=\"sorane-lof\"") {
+            let mut body = String::from("<ul>\n");
+            for item in &all_figures {
+                let href = chapter_href(item.chapter_idx, &item.url, &item.id);
+                body.push_str(&format!(
+                    "<li><a href=\"{}\"><span class=\"sorane-list-label\">{}</span>",
+                    escape(&href),
+                    escape(&item.label)
+                ));
+                if !item.caption.is_empty() {
+                    body.push_str(&format!(": {}", escape(&item.caption)));
+                }
+                body.push_str("</a></li>\n");
+            }
+            body.push_str("</ul>\n");
+            html = replace_auto_list_body(&html, "<nav class=\"sorane-lof\"", "</nav>", &body);
+        }
+        if !all_tables.is_empty() && html.contains("class=\"sorane-lot\"") {
+            let mut body = String::from("<ul>\n");
+            for item in &all_tables {
+                let href = chapter_href(item.chapter_idx, &item.url, &item.id);
+                body.push_str(&format!(
+                    "<li><a href=\"{}\"><span class=\"sorane-list-label\">{}</span>",
+                    escape(&href),
+                    escape(&item.label)
+                ));
+                if !item.caption.is_empty() {
+                    body.push_str(&format!(": {}", escape(&item.caption)));
+                }
+                body.push_str("</a></li>\n");
+            }
+            body.push_str("</ul>\n");
+            html = replace_auto_list_body(&html, "<nav class=\"sorane-lot\"", "</nav>", &body);
+        }
+        if !all_requirements.is_empty()
+            && html.contains("data-sorane-block=\"list-of-requirements\"")
+        {
+            let mut body = String::from(
+                "<table><thead><tr><th>ID</th><th>Level</th><th>Title</th><th>Status</th><th>Profile</th><th>Since</th></tr></thead><tbody>\n",
+            );
+            for req in &all_requirements {
+                let anchor =
+                    crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id);
+                let href = chapter_href(req.chapter_idx, &req.url, &anchor);
+                body.push_str(&format!(
+                    "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                    escape(&href),
+                    escape(&req.id),
+                    escape(&req.level),
+                    escape(req.title.as_deref().unwrap_or("")),
+                    escape(req.status.as_deref().unwrap_or("")),
+                    escape(req.profile.as_deref().unwrap_or("")),
+                    escape(req.since.as_deref().unwrap_or("")),
+                ));
+            }
+            body.push_str("</tbody></table>\n");
+            html = replace_auto_list_body(
+                &html,
+                "<section class=\"sorane-lor\" data-sorane-block=\"list-of-requirements\">",
+                "</section>",
+                &body,
+            );
+        }
+        if !all_issues.is_empty() && html.contains("data-sorane-block=\"list-of-issues\"") {
+            let mut body = String::from(
+                "<table><thead><tr><th>ID</th><th>Status</th><th>Owner</th><th>Title</th></tr></thead><tbody>\n",
+            );
+            for issue in &all_issues {
+                let anchor = crate::analysis::spec_extract::entity_anchor_id("issue", &issue.id);
+                let href = chapter_href(issue.chapter_idx, &issue.url, &anchor);
+                body.push_str(&format!(
+                    "<tr><td><a href=\"{}\"><code>{}</code></a></td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                    escape(&href),
+                    escape(&issue.id),
+                    escape(&issue.status),
+                    escape(issue.owner.as_deref().unwrap_or("")),
+                    escape(issue.title.as_deref().unwrap_or("")),
+                ));
+            }
+            body.push_str("</tbody></table>\n");
+            html = replace_auto_list_body(
+                &html,
+                "<section class=\"sorane-loi\" data-sorane-block=\"list-of-issues\">",
+                "</section>",
+                &body,
+            );
+        }
+        if !all_index_entries.is_empty() && html.contains("data-sorane-block=\"index\"") {
+            type PubIndexBucket = (Vec<String>, BTreeMap<String, Vec<String>>);
+            let mut grouped: BTreeMap<(String, String), PubIndexBucket> = BTreeMap::new();
+            for entry in &all_index_entries {
+                let sort_key = entry.sort.as_deref().unwrap_or(&entry.term).to_lowercase();
+                let href = chapter_href(entry.chapter_idx, &entry.url, &entry.id);
+                let bucket = grouped
+                    .entry((sort_key, entry.term.clone()))
+                    .or_insert_with(|| (Vec::new(), BTreeMap::new()));
+                if let Some(ref sub) = entry.sub {
+                    bucket.1.entry(sub.clone()).or_default().push(href);
+                } else {
+                    bucket.0.push(href);
+                }
+            }
+            let mut body = String::from("<ul class=\"sorane-index-list\">\n");
+            for ((_, term), (direct_hrefs, subs)) in grouped {
+                body.push_str(&format!(
+                    "<li class=\"sorane-index-entry\"><span class=\"sorane-index-term-label\">{}</span>",
+                    escape(&term)
+                ));
+                for (i, href) in direct_hrefs.iter().enumerate() {
+                    if i > 0 {
+                        body.push(',');
+                    }
+                    body.push_str(&format!(
+                        "<a class=\"sorane-index-ref\" href=\"{}\">[{}]</a>",
+                        escape(href),
+                        i + 1
+                    ));
+                }
+                if !subs.is_empty() {
+                    body.push_str("\n<ul class=\"sorane-index-sublist\">\n");
+                    for (sub_label, hrefs) in subs {
+                        body.push_str(&format!(
+                            "<li><span class=\"sorane-index-sub-label\">{}</span>",
+                            escape(&sub_label)
+                        ));
+                        for (i, href) in hrefs.iter().enumerate() {
+                            if i > 0 {
+                                body.push(',');
+                            }
+                            body.push_str(&format!(
+                                "<a class=\"sorane-index-ref\" href=\"{}\">[{}]</a>",
+                                escape(href),
+                                i + 1
+                            ));
+                        }
+                        body.push_str("</li>\n");
+                    }
+                    body.push_str("</ul>\n");
+                }
+                body.push_str("</li>\n");
+            }
+            body.push_str("</ul>\n");
+            html = replace_auto_list_body(
+                &html,
+                "<section class=\"sorane-index\" role=\"doc-index\" data-sorane-block=\"index\">",
+                "</section>",
+                &body,
+            );
+        }
+
         doc.html = html;
         doc.diagnostics.retain(|d| {
             if d.kind != crate::DiagnosticKind::UnresolvedReference {
@@ -596,6 +863,45 @@ pub fn resolve_publication_documents(
     }
 
     Ok(chapter_xref_maps)
+}
+
+fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = attrs.find(&needle)? + needle.len();
+    let end = attrs[start..].find('"')? + start;
+    Some(
+        attrs[start..end]
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+fn replace_auto_list_body(
+    html: &str,
+    open_marker: &str,
+    close_tag: &str,
+    new_body: &str,
+) -> String {
+    let mut out = String::with_capacity(html.len() + new_body.len());
+    let mut cursor = 0usize;
+    while let Some(rel_start) = html[cursor..].find(open_marker) {
+        let block_start = cursor + rel_start;
+        let Some(h2_end_rel) = html[block_start..].find("</h2>\n") else {
+            break;
+        };
+        let body_start = block_start + h2_end_rel + "</h2>\n".len();
+        let Some(close_rel) = html[body_start..].find(close_tag) else {
+            break;
+        };
+        let body_end = body_start + close_rel;
+        out.push_str(&html[cursor..body_start]);
+        out.push_str(new_body);
+        cursor = body_end;
+    }
+    out.push_str(&html[cursor..]);
+    out
 }
 
 /// Render an ordered multi-chapter publication with chapter-prefixed numbering
