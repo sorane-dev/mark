@@ -26,9 +26,7 @@ const OPTIONAL_STEMS: &[&str] = &[
     "appendix",
 ];
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 fn default_llms_title() -> String {
     "Documentation".to_owned()

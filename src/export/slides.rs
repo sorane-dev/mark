@@ -981,10 +981,12 @@ fn is_known_marp_directive(name: &str) -> bool {
 }
 
 fn extract_background_images(raw: &str, out: &mut Vec<SlideBackgroundImage>) -> String {
-    let re = Regex::new(r"!\[bg(?:\s+([^\]]*))?\]\(([^)\s]+)\)").expect("valid bg regex");
+    static BG_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"!\[bg(?:\s+([^\]]*))?\]\(([^)\s]+)\)").expect("valid bg regex")
+    });
     let mut cleaned = String::with_capacity(raw.len());
     let mut cursor = 0usize;
-    for caps in re.captures_iter(raw) {
+    for caps in BG_RE.captures_iter(raw) {
         let whole = caps.get(0).expect("match");
         cleaned.push_str(&raw[cursor..whole.start()]);
         let opts = caps.get(1).map_or("", |m| m.as_str());

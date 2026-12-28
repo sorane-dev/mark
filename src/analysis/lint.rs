@@ -213,7 +213,7 @@ impl fmt::Display for LintProfile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LintOptions {
-    /// Preset domain lint profile (`gov-accessible`, `agent-skill`, or `madr`).
+    /// Preset domain lint profile (`gov-accessible`, `agent-skill`, `madr`, or `standards`).
     pub profile: Option<LintProfile>,
     /// Override severity (or `"off"`) for specific rule IDs.
     pub rules: BTreeMap<String, RuleLevel>,
@@ -344,8 +344,15 @@ pub(crate) fn lint_with_context(
     check_gov_accessible_rules(source, ctx, lint_options, &mut issues);
     check_agent_skill_rules(source, ctx, lint_options, &mut issues);
     check_madr_rules(source, ctx, lint_options, &mut issues);
-    check_standards_rules(source, render_options, lint_options, &mut issues);
-    check_ui_spec_crossref(source, render_options, ctx, lint_options, &mut issues);
+    let needs_ir =
+        lint_options.profile == Some(LintProfile::Standards) || source.contains("data-spec-id");
+    let shared_ir = if needs_ir {
+        crate::parse_document(source, render_options).ok()
+    } else {
+        None
+    };
+    check_standards_rules(source, ctx, shared_ir.as_ref(), lint_options, &mut issues);
+    check_ui_spec_crossref(source, ctx, shared_ir.as_ref(), lint_options, &mut issues);
     check_normative_ambiguity(ctx, lint_options, &mut issues);
     check_unresolved_variables(ctx, lint_options, &mut issues);
     check_unresolved_clause_refs(ctx, lint_options, &mut issues);

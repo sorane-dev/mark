@@ -5,16 +5,39 @@
 //! `terms`, ABNF / CDDL undefined rules), and RFC 7991 `xml2rfc v3` XML export.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    DocumentBlock, DocumentInline, LintSeverity, MetadataError, RenderOptions, TextSpan,
-    analysis::analyze::LineIndex, inline::escape, metadata::parse_json_or_yaml_value,
-    parse_document,
+    DocumentBlock, DocumentInline, DocumentIr, LintSeverity, MetadataError, RenderOptions,
+    SelectedBody, TextSpan, analysis::analyze::LineIndex, inline::escape,
+    metadata::parse_json_or_yaml_value, parse_document, select_body,
 };
+
+static DATA_SPEC_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"data-spec-id\s*=\s*["']([^"']+)["']"#).expect("valid regex"));
+static RFC_KW_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(MUST NOT|SHALL NOT|SHOULD NOT|NOT RECOMMENDED|REQUIRED|RECOMMENDED|OPTIONAL|MUST|SHALL|SHOULD|MAY)\b",
+    )
+    .expect("valid regex")
+});
+static ISO_BAD_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(must|will|can)\b").expect("valid regex"));
+static RFC_LOWER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(must|shall|should|may)\b").expect("valid regex"));
+static ABNF_DEF_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9-]*)\s*=/?").expect("valid regex"));
+static ABNF_TOK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b([A-Za-z][A-Za-z0-9-]*)\b").expect("valid regex"));
+static CDDL_DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([A-Za-z_@][A-Za-z0-9_@.-]*)\s*(?://|/)?=").expect("valid regex")
+});
+static CDDL_TOK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b([A-Za-z_][A-Za-z0-9_-]*)\b").expect("valid regex"));
 
 /// Cross-reference report comparing `ui-spec`/`screen-spec` declared IDs with
 /// `browser html` `data-spec-id` annotations.
@@ -33,6 +56,10 @@ pub fn check_ui_spec_cross_references(
     options: &RenderOptions,
 ) -> Result<UiSpecCrossCheck, MetadataError> {
     let ir = parse_document(source, options)?;
+    Ok(check_ui_spec_cross_references_with_ir(&ir))
+}
+
+pub(crate) fn check_ui_spec_cross_references_with_ir(ir: &DocumentIr) -> UiSpecCrossCheck {
     let mut declared = BTreeSet::new();
     let mut annotated = BTreeSet::new();
     collect_ui_spec_and_annotations(&ir.blocks, &mut declared, &mut annotated);
@@ -40,12 +67,12 @@ pub fn check_ui_spec_cross_references(
     let missing_in_spec: Vec<String> = annotated.difference(&declared).cloned().collect();
     let unused_in_mockup: Vec<String> = declared.difference(&annotated).cloned().collect();
 
-    Ok(UiSpecCrossCheck {
+    UiSpecCrossCheck {
         declared_ids: declared.into_iter().collect(),
         annotated_ids: annotated.into_iter().collect(),
         missing_in_spec,
         unused_in_mockup,
-    })
+    }
 }
 
 fn collect_ui_spec_and_annotations(
@@ -53,7 +80,6 @@ fn collect_ui_spec_and_annotations(
     declared: &mut BTreeSet<String>,
     annotated: &mut BTreeSet<String>,
 ) {
-    let attr_re = Regex::new(r#"data-spec-id\s*=\s*["']([^"']+)["']"#).expect("valid regex");
     for block in blocks {
         match block {
             DocumentBlock::CodeFence {
@@ -63,7 +89,7 @@ fn collect_ui_spec_and_annotations(
                 if matches!(lang.as_str(), "ui-spec" | "screen-spec") {
                     extract_ui_spec_ids(source, declared);
                 } else if lang == "browser" {
-                    for caps in attr_re.captures_iter(source) {
+                    for caps in DATA_SPEC_ID_RE.captures_iter(source) {
                         let id = caps[1].trim();
                         if !id.is_empty() {
                             annotated.insert(id.to_owned());
@@ -148,8 +174,19 @@ pub fn lint_standards(
     options: &RenderOptions,
 ) -> Result<StandardsLintReport, MetadataError> {
     let ir = parse_document(source, options)?;
+    let selected = select_body(source, options)?;
     let line_index = LineIndex::new(source);
+    Ok(lint_standards_with_ir(source, &ir, &selected, &line_index))
+}
+
+pub(crate) fn lint_standards_with_ir(
+    source: &str,
+    ir: &DocumentIr,
+    selected: &SelectedBody,
+    line_index: &LineIndex<'_>,
+) -> StandardsLintReport {
     let mut issues = Vec::new();
+    let body_text: &str = selected.text.as_ref();
 
     let is_iso = ir.metadata.as_ref().is_some_and(|m| {
         ["standard", "sdo"]
@@ -168,14 +205,10 @@ pub fn lint_standards(
                 .is_some_and(|s| s.eq_ignore_ascii_case("ietf"))
     });
 
-    // 1. RFC 2119 / RFC 8174 keyword & boilerplate check
-    let rfc_kw_re = Regex::new(
-        r"\b(MUST NOT|SHALL NOT|SHOULD NOT|NOT RECOMMENDED|REQUIRED|RECOMMENDED|OPTIONAL|MUST|SHALL|SHOULD|MAY)\b",
-    )
-    .expect("valid regex");
-    let has_rfc_kw = rfc_kw_re.is_match(source);
-    let has_boilerplate = (source.contains("2119") || source.contains("8174"))
-        && (source.contains("NOT RECOMMENDED") || source.contains("as described in BCP 14"));
+    // 1. RFC 2119 / RFC 8174 keyword & boilerplate check (against selected edition body)
+    let has_rfc_kw = RFC_KW_RE.is_match(body_text);
+    let has_boilerplate = (body_text.contains("2119") || body_text.contains("8174"))
+        && (body_text.contains("NOT RECOMMENDED") || body_text.contains("as described in BCP 14"));
     if (has_rfc_kw || has_rfc_meta) && !has_boilerplate && !is_iso {
         issues.push(StandardsLintIssue {
             rule_id: "rfc2119-boilerplate".to_owned(),
@@ -186,12 +219,15 @@ pub fn lint_standards(
     }
 
     // 2. Check requirement directives (RFC 2119 lowercase mixing & ISO Directives Part 2)
-    let iso_bad_re = Regex::new(r"\b(must|will|can)\b").expect("valid regex");
-    let rfc_lower_re = Regex::new(r"\b(must|shall|should|may)\b").expect("valid regex");
-    for req in crate::myst::scan_requirement_directives(source) {
-        let span = line_index.span_of(req.start, req.end);
+    for req in crate::myst::scan_requirement_directives(body_text) {
+        let start = selected.source_offset(req.start).unwrap_or(0);
+        let end = selected
+            .source_offset(req.end.saturating_sub(1))
+            .map(|p| (p + 1).min(source.len()))
+            .unwrap_or(start);
+        let span = line_index.span_of(start, end);
         if is_iso {
-            if let Some(m) = iso_bad_re.find(&req.body) {
+            if let Some(m) = ISO_BAD_RE.find(&req.body) {
                 let word = m.as_str();
                 let suggestion = match word {
                     "must" => "use `shall` for requirements",
@@ -208,7 +244,7 @@ pub fn lint_standards(
                     span: span.clone(),
                 });
             }
-        } else if has_rfc_kw && let Some(m) = rfc_lower_re.find(&req.body) {
+        } else if has_rfc_kw && let Some(m) = RFC_LOWER_RE.find(&req.body) {
             issues.push(StandardsLintIssue {
                 rule_id: "rfc8174-lowercase".to_owned(),
                 severity: LintSeverity::Info,
@@ -241,15 +277,15 @@ pub fn lint_standards(
 
     // 3b. ABNF undefined rules (RFC 5234)
     if !abnf_sources.is_empty() {
-        check_abnf_undefined_rules(&abnf_sources, &line_index, &mut issues);
+        check_abnf_undefined_rules(&abnf_sources, line_index, &mut issues);
     }
 
     // 3c. CDDL undefined rules (RFC 8610)
     if !cddl_sources.is_empty() {
-        check_cddl_undefined_rules(&cddl_sources, &line_index, &mut issues);
+        check_cddl_undefined_rules(&cddl_sources, line_index, &mut issues);
     }
 
-    Ok(StandardsLintReport { issues })
+    StandardsLintReport { issues }
 }
 
 fn has_fence_kind(blocks: &[DocumentBlock], langs: &[&str]) -> bool {
@@ -384,9 +420,6 @@ fn check_abnf_undefined_rules(
         "alpha", "bit", "char", "cr", "crlf", "ctl", "digit", "dquote", "hexdig", "htab", "lf",
         "lwsp", "octet", "sp", "vchar", "wsp",
     ];
-    let def_re = Regex::new(r"^([A-Za-z][A-Za-z0-9-]*)\s*=/?").expect("valid regex");
-    let tok_re = Regex::new(r"\b([A-Za-z][A-Za-z0-9-]*)\b").expect("valid regex");
-
     let mut defined: HashSet<String> = CORE.iter().map(|s| (*s).to_owned()).collect();
     let mut refs: Vec<(String, usize, usize)> = Vec::new();
 
@@ -395,7 +428,7 @@ fn check_abnf_undefined_rules(
         let flush = |rhs: &str, out: &mut Vec<(String, usize, usize)>| {
             // Strip double-quoted strings and prose values <...>.
             let stripped = strip_quoted_and_angle(rhs);
-            for caps in tok_re.captures_iter(&stripped) {
+            for caps in ABNF_TOK_RE.captures_iter(&stripped) {
                 out.push((caps[1].to_ascii_lowercase(), *start, *end));
             }
         };
@@ -405,7 +438,7 @@ fn check_abnf_undefined_rules(
                 continue;
             }
             if !clean.starts_with([' ', '\t'])
-                && let Some(caps) = def_re.captures(clean)
+                && let Some(caps) = ABNF_DEF_RE.captures(clean)
             {
                 if !current_rhs.is_empty() {
                     flush(&current_rhs, &mut refs);
@@ -497,8 +530,6 @@ fn check_cddl_undefined_rules(
         "within",
         "and",
     ];
-    let def_re = Regex::new(r"^([A-Za-z_@][A-Za-z0-9_@.-]*)\s*(?://|/)?=").expect("valid regex");
-    let tok_re = Regex::new(r"\b([A-Za-z_][A-Za-z0-9_-]*)\b").expect("valid regex");
 
     let mut defined: HashSet<String> = PRELUDE.iter().map(|s| (*s).to_owned()).collect();
     let mut refs: Vec<(String, usize, usize)> = Vec::new();
@@ -507,7 +538,7 @@ fn check_cddl_undefined_rules(
         let mut current_rhs = String::new();
         let flush = |rhs: &str, out: &mut Vec<(String, usize, usize)>| {
             let stripped = strip_quoted_and_angle(rhs);
-            for caps in tok_re.captures_iter(&stripped) {
+            for caps in CDDL_TOK_RE.captures_iter(&stripped) {
                 let name = caps[1].to_owned();
                 if name.starts_with("h'") || name.starts_with("b64'") {
                     continue;
@@ -527,7 +558,7 @@ fn check_cddl_undefined_rules(
                 continue;
             }
             if !clean.starts_with([' ', '\t'])
-                && let Some(caps) = def_re.captures(clean)
+                && let Some(caps) = CDDL_DEF_RE.captures(clean)
                 && let Some(m) = caps.get(0)
                 && !clean[m.end()..].starts_with('>')
             {

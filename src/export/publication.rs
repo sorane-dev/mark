@@ -7,9 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{BASE_CSS, StandaloneOptions, WritingMode, build_paged_media_css, inline::escape};
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 /// Configuration for `[publication]` in `sorane-mark.toml` and Vivliostyle / WebPub exports.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

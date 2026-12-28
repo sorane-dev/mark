@@ -3,6 +3,10 @@
 #[cfg(feature = "spec-core")]
 use std::borrow::Cow;
 
+pub(crate) fn default_true() -> bool {
+    true
+}
+
 #[cfg(any(feature = "diagrams", feature = "spec-core"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IsoDateError {
