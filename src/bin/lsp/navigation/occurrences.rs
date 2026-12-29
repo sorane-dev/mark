@@ -322,6 +322,14 @@ pub(super) fn collect_cross_file_anchor_refs(
         return out;
     };
     for link in &analysis.links {
+        if link.kind == LinkKind::CrossRef && link.target == id {
+            let slice = &text[link.span.start..link.span.end];
+            if let Some(pos) = slice.find(id) {
+                let start = link.span.start + pos;
+                out.push((start, start + id.len()));
+            }
+            continue;
+        }
         let (target_doc, frag) = match link.kind {
             LinkKind::Markdown if !link.target.starts_with('#') => {
                 let Some((path_part, frag)) = link.target.split_once('#') else {

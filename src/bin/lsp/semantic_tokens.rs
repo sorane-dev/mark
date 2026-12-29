@@ -52,7 +52,8 @@ static VAR_MACRO: LazyLock<Regex> =
 static CITATION_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[@[A-Za-z0-9_.:-]+[^\]]*\]").expect("citation token"));
 static CROSSREF_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@(?:policy|fig|tbl|eq|sec):[A-Za-z0-9_.:-]+").expect("crossref token")
+    Regex::new(r"@(?:policy|fig|tbl|eq|sec|lst|algo|def|ex):[A-Za-z0-9_.:-]+")
+        .expect("crossref token")
 });
 static ENTITY_OR_WIKI_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[[^\]\r\n]+\]\]").expect("entity/wiki token"));
@@ -61,7 +62,11 @@ static RUBY_BRACE: LazyLock<Regex> =
 static EMPHASIS_DOTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"《《[^》\r\n]+》》").expect("emphasis dots"));
 static JP_SPAN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[[^\[\]\r\n]+\]\{\.(?:tcy|warichu|emphasis|em)\}").expect("jp span")
+    Regex::new(r"\[[^\[\]\r\n]+\]\{\.(?:tcy|warichu|emphasis|em|sidenote|index)(?:\s+[^}\r\n]*)?\}")
+        .expect("jp span")
+});
+static NAMED_FOOTNOTE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\^[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+\]").expect("named footnote token")
 });
 static CRITIC_SPAN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\+\+[^\r\n]*?\+\+\}|\{--[^\r\n]*?--\}|\{~~[^\r\n]*?~~\}|\{>>[^\r\n]*?<<\}|\{==[^\r\n]*?==\}")
@@ -217,7 +222,17 @@ pub(crate) fn semantic_tokens_full(
                 .unwrap_or("");
             let is_single_line = matches!(
                 dir_name.to_ascii_lowercase().as_str(),
-                "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section"
+                "toc"
+                    | "bibliography"
+                    | "pagebreak"
+                    | "columnbreak"
+                    | "include"
+                    | "section"
+                    | "index"
+                    | "list-of-figures"
+                    | "list-of-tables"
+                    | "list-of-requirements"
+                    | "list-of-issues"
             );
             let this_omitted =
                 is_omitted_directive(rest, &edition.targets, edition.audience, render_options);
@@ -384,6 +399,7 @@ fn emit_inline_tokens(
         (&ENTITY_OR_WIKI_TOKEN, TY_TYPE, 0),
         (&CRITIC_SPAN, TY_MACRO, 0),
         (&JP_SPAN, TY_DECORATOR, 0),
+        (&NAMED_FOOTNOTE_TOKEN, TY_DECORATOR, 0),
         (&EMPHASIS_DOTS, TY_DECORATOR, 0),
         (&RUBY_BRACE, TY_DECORATOR, 0),
         (&EXPLICIT_ID, TY_PROPERTY, MOD_DECLARATION),

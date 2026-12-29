@@ -2619,3 +2619,335 @@ fn lsp_incremental_diagnostics_work_beyond_200_workspace_files() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+#[test]
+fn lsp_v11_spec_authoring_cross_chapter_xrefs_and_fence_src_support() {
+    let ws = LspTempWorkspace::new("sorane-lsp-v11");
+    let schema_path = ws.write(
+        "schemas/error-codes.yaml",
+        "codes:\n  - code: E100\n    message: Invalid token\n",
+    );
+    let ch1_text = concat!(
+        "# Chapter 1 {#sec:intro}\n\n",
+        ":::algorithm{id=algo:verify title=\"Verify Token\"}\n",
+        "1. Parse header.\n",
+        ":::\n\n",
+        ":::example{id=ex:hello title=\"Hello\"}\n",
+        "Sample.\n",
+        ":::\n",
+    );
+    let ch2_text = concat!(
+        "# Chapter 2\n\n",
+        "See @algo:verify and @ex:hello and [term]{.index sub=\"spec\"} with [note]{.sidenote}[^note:n1].\n\n",
+        "```error-codes src=\"schemas/error-codes.yaml\"\n",
+        "```\n\n",
+        "```yaml preview src=\"schemas/missing.yaml\"\n",
+        "```\n\n",
+        "```plantuml src=\"schemas/error-codes.yaml\"\n",
+        "```\n\n",
+        "[^note:n1]: Stream footnote.\n",
+    );
+    ws.write("ch1.md", ch1_text);
+    ws.write("ch2.md", ch2_text);
+    let ch1_uri = ws.uri_for("ch1.md");
+    let ch2_uri = ws.uri_for("ch2.md");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn sorane-lsp");
+    let mut writer = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "rootUri": ws.root_uri(),
+                "capabilities": {}
+            }
+        }),
+    );
+    let _init = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": ch2_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": ch2_text
+                }
+            }
+        }),
+    );
+    let diags = read_publish_diagnostics(&mut reader, &ch2_uri);
+    assert!(
+        !diags.iter().any(|d| d["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("unresolved cross-reference @algo:verify")
+                || m.contains("unresolved cross-reference @ex:hello"))),
+        "cross-chapter @xrefs should not produce false-positive diagnostics: {diags:?}"
+    );
+    let src_diags: Vec<&Value> = diags
+        .iter()
+        .filter(|d| d["code"] == "unresolved-fence-src")
+        .collect();
+    assert_eq!(
+        src_diags.len(),
+        2,
+        "expected missing src= and blocked plantuml src= diagnostics, got: {diags:?}"
+    );
+
+    // Cross-chapter @algo:verify go-to-definition jumps to ch1.md
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos(ch2_text, "@algo:verify")
+            }
+        }),
+    );
+    let def_algo = read_msg(&mut reader);
+    assert_eq!(
+        def_algo["result"]["uri"], ch1_uri,
+        "expected cross-chapter @algo:verify definition in ch1.md, got: {def_algo:?}"
+    );
+
+    // Cross-chapter @ex:hello hover shows ch1.md target
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos(ch2_text, "@ex:hello")
+            }
+        }),
+    );
+    let hover_ex = read_msg(&mut reader);
+    assert!(
+        hover_ex["result"]["contents"]["value"]
+            .as_str()
+            .is_some_and(|v| v.contains("ch1.md") && v.contains("ex:hello")),
+        "expected cross-chapter hover for @ex:hello, got: {hover_ex:?}"
+    );
+
+    // Fence src= go-to-definition jumps to schemas/error-codes.yaml
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos(ch2_text, "schemas/error-codes.yaml")
+            }
+        }),
+    );
+    let def_src = read_msg(&mut reader);
+    assert_eq!(
+        def_src["result"]["uri"],
+        path_to_uri(&schema_path.canonicalize().unwrap()),
+        "expected fence src= definition to jump to schema file, got: {def_src:?}"
+    );
+
+    // Document links include valid fence src= target
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "textDocument/documentLink",
+            "params": { "textDocument": { "uri": ch2_uri } }
+        }),
+    );
+    let links = read_msg(&mut reader);
+    let expected_schema_uri = path_to_uri(&schema_path.canonicalize().unwrap());
+    assert!(
+        links["result"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|l| l["target"] == expected_schema_uri)),
+        "expected documentLink for fence src=, got: {links:?}"
+    );
+
+    // Completions: v1.1.0 directives, cross-chapter @xrefs, and fence src= paths
+    let comp_text = concat!(
+        ":::list-of-\n",
+        "Ref @algo:\n",
+        "```error-codes src=\"schemas/\n",
+        "```\n",
+    );
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": ch2_uri, "version": 2 },
+                "contentChanges": [{ "text": comp_text }]
+            }
+        }),
+    );
+    let _diags_v2 = read_publish_diagnostics(&mut reader, &ch2_uri);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos_after(comp_text, ":::list-of-")
+            }
+        }),
+    );
+    let dir_comp = read_msg(&mut reader);
+    let dir_labels: Vec<&str> = dir_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(
+        dir_labels.contains(&"list-of-figures") && dir_labels.contains(&"list-of-issues"),
+        "missing v1.1.0 list-of-* directive completions: {dir_labels:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos_after(comp_text, "Ref @algo:")
+            }
+        }),
+    );
+    let xref_comp = read_msg(&mut reader);
+    let xref_labels: Vec<&str> = xref_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(
+        xref_labels.contains(&"algo:verify") && xref_labels.contains(&"ex:hello"),
+        "missing cross-chapter v1.1.0 @xref completions: {xref_labels:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": ch2_uri },
+                "position": find_pos_after(comp_text, "src=\"schemas/")
+            }
+        }),
+    );
+    let src_comp = read_msg(&mut reader);
+    let src_labels: Vec<&str> = src_comp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert!(
+        src_labels.contains(&"schemas/error-codes.yaml"),
+        "missing fence src= file path completions: {src_labels:?}"
+    );
+
+    // Semantic tokens highlight @algo:verify, [term]{.index ...}, [note]{.sidenote}, and [^note:n1]
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": ch2_uri, "version": 3 },
+                "contentChanges": [{ "text": ch2_text }]
+            }
+        }),
+    );
+    let _diags_v3 = read_publish_diagnostics(&mut reader, &ch2_uri);
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/semanticTokens/full",
+            "params": { "textDocument": { "uri": ch2_uri } }
+        }),
+    );
+    let sem = read_msg(&mut reader);
+    let data = sem["result"]["data"].as_array().unwrap();
+    assert!(
+        data.len() >= 25,
+        "expected semantic tokens for @algo:verify, @ex:hello, .index, .sidenote, and [^note:n1], got {} ints",
+        data.len()
+    );
+
+    // Verify VS Code TextMate grammar covers v1.1.0 crossrefs, index/sidenote, and named footnotes
+    let tm_raw = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("editors/vscode/syntaxes/sorane-mark.tmLanguage.json"),
+    )
+    .expect("read tmLanguage.json");
+    let tm: Value = serde_json::from_str(&tm_raw).expect("valid tmLanguage JSON");
+    let xref_pat = tm["repository"]["crossref"]["match"].as_str().unwrap();
+    for prefix in ["lst", "algo", "def", "ex"] {
+        assert!(
+            xref_pat.contains(prefix),
+            "tmLanguage crossref pattern missing {prefix}: {xref_pat}"
+        );
+    }
+    let jp_pats = tm["repository"]["ruby-and-jp"]["patterns"]
+        .as_array()
+        .unwrap();
+    assert!(
+        jp_pats.iter().any(|p| p["match"]
+            .as_str()
+            .is_some_and(|m| m.contains("sidenote") && m.contains("index"))),
+        "tmLanguage missing sidenote/index inline span pattern"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 10, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}

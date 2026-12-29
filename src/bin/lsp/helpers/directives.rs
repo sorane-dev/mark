@@ -380,6 +380,39 @@ pub(in crate::lsp) fn directive_hover_at(
         "timeline" => {
             "**Security timeline (`:::timeline`)**\n\nRenders `- timestamp: event` bullet entries as a chronological `<ol>` timeline."
         }
+        "normative" => {
+            "**Normative container (`:::normative`)**\n\nMarks a specification section or block as normative (RFC 2119 / ISO/IEC Directives)."
+        }
+        "informative" | "non-normative" => {
+            "**Informative container (`:::informative` / `:::non-normative`)**\n\nMarks explanatory content as non-normative; checked by `informative-normative-keyword` under `--lint-profile standards`."
+        }
+        "example" => {
+            "**Specification example (`:::example`)**\n\nNumbered example container supporting `id=\"ex:...\"` and `title=\"...\"` attributes, referenceable via `@ex:...`."
+        }
+        "issue" => {
+            "**Specification issue (`:::issue`)**\n\nTracks open/resolved specification issues (`id=`, `status=`, `owner=`), aggregated by `:::list-of-issues` and audited by `open-spec-issue`."
+        }
+        "algorithm" => {
+            "**Algorithm container (`:::algorithm`)**\n\nNumbered procedure/algorithm block supporting `id=\"algo:...\"` and `title=\"...\"`, referenceable via `@algo:...`."
+        }
+        "sidenote" => {
+            "**Margin sidenote (`:::sidenote`)**\n\nBlock-level margin sidenote styled for CSS Paged Media (`float: sidenote`) and print output."
+        }
+        "index" => {
+            "**Back-of-book index (`:::index`)**\n\nInserts a generated alphabetical index from `[term]{.index sub=\"...\" sort=\"...\"}` markers across the document or multi-chapter publication."
+        }
+        "list-of-figures" => {
+            "**List of figures (`:::list-of-figures`)**\n\nInserts an auto-generated list of labeled figures across the document or multi-chapter publication."
+        }
+        "list-of-tables" => {
+            "**List of tables (`:::list-of-tables`)**\n\nInserts an auto-generated list of labeled tables across the document or multi-chapter publication."
+        }
+        "list-of-requirements" => {
+            "**List of requirements (`:::list-of-requirements`)**\n\nInserts an auto-generated index of `:::requirement` blocks across the document or multi-chapter publication."
+        }
+        "list-of-issues" => {
+            "**List of issues (`:::list-of-issues`)**\n\nInserts an auto-generated summary of `:::issue` containers across the document or multi-chapter publication."
+        }
         _ => return None,
     };
     Some((doc, abs_start, abs_end))

@@ -973,6 +973,38 @@ pub(crate) fn analyze_internal<'a>(
             span: map_range(&normalized_source, &range, &line_index),
         });
     }
+    for algo in &normalized_source.normalized.algorithms {
+        let id = if algo.id.starts_with("algo:") {
+            algo.id.clone()
+        } else {
+            format!("algo:{}", algo.id)
+        };
+        if !labels.iter().any(|l| l.id == id) {
+            let start = normalized_source.body.original(algo.start);
+            let end = normalized_source.body.original_end(algo.start, algo.end);
+            labels.push(AnalyzedLabel {
+                id,
+                kind: LabelKind::Directive,
+                span: line_index.span_of(start, end),
+            });
+        }
+    }
+    for ex in &normalized_source.normalized.examples {
+        let id = if ex.id.starts_with("ex:") {
+            ex.id.clone()
+        } else {
+            format!("ex:{}", ex.id)
+        };
+        if !labels.iter().any(|l| l.id == id) {
+            let start = normalized_source.body.original(ex.start);
+            let end = normalized_source.body.original_end(ex.start, ex.end);
+            labels.push(AnalyzedLabel {
+                id,
+                kind: LabelKind::Directive,
+                span: line_index.span_of(start, end),
+            });
+        }
+    }
 
     if !doc.policy_titles.is_empty() {
         for link in &mut links {

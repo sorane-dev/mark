@@ -109,6 +109,15 @@ pub(super) fn fence_completions(text: &str, cursor: usize) -> Option<Vec<Value>>
             "Starting line number when line numbers are enabled (e.g. 10)",
         ),
     ];
+    const ASSET_SRC_ATTR: &[(&str, &str)] = &[(
+        "src=\"\"",
+        "Embed an external file relative to this document (Single Source of Truth)",
+    )];
+
+    let allows_src = !matches!(
+        lang_base.to_ascii_lowercase().as_str(),
+        "plantuml" | "puml"
+    );
 
     let mut items = Vec::new();
     let Some(spec) = lookup_fence_spec(lang_base) else {
@@ -116,6 +125,15 @@ pub(super) fn fence_completions(text: &str, cursor: usize) -> Option<Vec<Value>>
             return None;
         }
         push_matching_attrs(&mut items, CODE_FENCE_ATTRS, existing, &trailing_lower, &[]);
+        if allows_src {
+            push_matching_attrs(
+                &mut items,
+                ASSET_SRC_ATTR,
+                existing,
+                &trailing_lower,
+                CODE_FENCE_ATTRS,
+            );
+        }
         return (!items.is_empty()).then_some(items);
     };
 
@@ -141,7 +159,198 @@ pub(super) fn fence_completions(text: &str, cursor: usize) -> Option<Vec<Value>>
         );
     }
 
+    if allows_src {
+        push_matching_attrs(
+            &mut items,
+            ASSET_SRC_ATTR,
+            existing,
+            &trailing_lower,
+            spec.attributes,
+        );
+    }
+
     Some(items)
+}
+
+fn find_src_attr_in_rest(rest: &str) -> Option<(&str, usize, usize)> {
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'}'
+        {
+            i += 1;
+        }
+        let key = &rest[key_start..i];
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            let (val_start, val_end, next_i) = if matches!(bytes[i], b'"' | b'\'') {
+                let quote = bytes[i];
+                let vs = i + 1;
+                let mut j = vs;
+                while j < bytes.len() && bytes[j] != quote {
+                    j += 1;
+                }
+                let next = if j < bytes.len() { j + 1 } else { j };
+                (vs, j, next)
+            } else {
+                let vs = i;
+                let mut j = vs;
+                while j < bytes.len() && !bytes[j].is_ascii_whitespace() && bytes[j] != b'}' {
+                    j += 1;
+                }
+                (vs, j, j)
+            };
+            if key.eq_ignore_ascii_case("src") {
+                return Some((&rest[val_start..val_end], val_start, val_end));
+            }
+            i = next_i;
+        } else {
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn fence_src_completion_context(text: &str, cursor: usize) -> Option<&str> {
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
+    if is_inside_open_fence(text, line_start) {
+        return None;
+    }
+    let prefix = &text[line_start..cursor];
+    let (_offset, after_marker) = parse_fence_opener(prefix)?;
+    let trimmed = after_marker.trim_start();
+    let (lang, rest) = split_first_word(trimmed)?;
+    let lang_base = lang.split('{').next().unwrap_or(lang);
+    if matches!(lang_base.to_ascii_lowercase().as_str(), "plantuml" | "puml") {
+        return None;
+    }
+    let rest_bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < rest_bytes.len() {
+        while i < rest_bytes.len() && rest_bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key_start = i;
+        while i < rest_bytes.len()
+            && !rest_bytes[i].is_ascii_whitespace()
+            && rest_bytes[i] != b'='
+        {
+            i += 1;
+        }
+        let key = &rest[key_start..i];
+        if i < rest_bytes.len() && rest_bytes[i] == b'=' {
+            i += 1;
+            if i >= rest_bytes.len() {
+                return key.eq_ignore_ascii_case("src").then_some("");
+            }
+            if matches!(rest_bytes[i], b'"' | b'\'') {
+                let quote = rest_bytes[i];
+                let vs = i + 1;
+                if let Some(rel_close) = rest[vs..].find(quote as char) {
+                    i = vs + rel_close + 1;
+                } else {
+                    return key.eq_ignore_ascii_case("src").then_some(&rest[vs..]);
+                }
+            } else {
+                let vs = i;
+                while i < rest_bytes.len() && !rest_bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i == rest_bytes.len() && key.eq_ignore_ascii_case("src") {
+                    return Some(&rest[vs..]);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn fence_src_target_at(text: &str, cursor: usize) -> Option<(String, usize, usize)> {
+    let cursor = cursor.min(text.len());
+    let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
+    if is_inside_open_fence(text, line_start) {
+        return None;
+    }
+    let raw_end = text[cursor..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |pos| cursor + pos);
+    let line = &text[line_start..raw_end];
+    let (info_rel_start, after_marker) = parse_fence_opener(line)?;
+    let trimmed = after_marker.trim_start();
+    let ws = after_marker.len() - trimmed.len();
+    let (lang, rest) = split_first_word(trimmed)?;
+    let rest_offset = info_rel_start + ws + lang.len();
+    let (val, vs, ve) = find_src_attr_in_rest(rest)?;
+    if val.trim().is_empty() {
+        return None;
+    }
+    let abs_start = line_start + rest_offset + vs;
+    let abs_end = line_start + rest_offset + ve;
+    if cursor >= abs_start.saturating_sub(5) && cursor <= abs_end + 1 {
+        Some((val.trim().to_owned(), abs_start, abs_end))
+    } else {
+        None
+    }
+}
+
+pub(super) fn collect_fence_src_spans(text: &str) -> Vec<(String, String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut open: Option<(u8, usize)> = None;
+    let mut offset = 0usize;
+    for raw_line in text.split_inclusive('\n') {
+        let line_start = offset;
+        offset += raw_line.len();
+        let line = raw_line
+            .strip_suffix('\n')
+            .unwrap_or(raw_line)
+            .strip_suffix('\r')
+            .unwrap_or_else(|| raw_line.strip_suffix('\n').unwrap_or(raw_line));
+        let trimmed = line.trim_start();
+        if let Some((fc, width)) = open {
+            let run = trimmed.bytes().take_while(|&b| b == fc).count();
+            if run >= width && trimmed[run..].trim().is_empty() {
+                open = None;
+            }
+            continue;
+        }
+        if let Some((info_rel_start, after_marker)) = parse_fence_opener(line) {
+            let fc = trimmed.as_bytes()[0];
+            let width = trimmed.bytes().take_while(|&b| b == fc).count();
+            open = Some((fc, width));
+            let after_ws = after_marker.trim_start();
+            let ws = after_marker.len() - after_ws.len();
+            if let Some((lang, rest)) = split_first_word(after_ws)
+                && let Some((val, vs, ve)) = find_src_attr_in_rest(rest)
+                && !val.trim().is_empty()
+            {
+                let rest_offset = info_rel_start + ws + lang.len();
+                let lang_base = lang.split('{').next().unwrap_or(lang);
+                out.push((
+                    lang_base.to_ascii_lowercase(),
+                    val.trim().to_owned(),
+                    line_start + rest_offset + vs,
+                    line_start + rest_offset + ve,
+                ));
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn fence_hover(text: &str, cursor: usize, index: &Utf16Index<'_>) -> Option<Value> {

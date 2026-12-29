@@ -15,8 +15,10 @@ use sorane_mark::{
 use super::{
     super::{
         actions,
+        fences::collect_fence_src_spans,
+        helpers::find_workspace_crossref_target,
         utf16::Utf16Index,
-        workspace::{WorkspaceDoc, WorkspaceIndex, target_has_fragment},
+        workspace::{WorkspaceDoc, WorkspaceIndex, target_has_fragment, uri_to_path},
     },
     Server,
 };
@@ -50,6 +52,15 @@ impl Server {
                     && self.workspace.has_policy(rest.trim())
                 {
                     return false;
+                }
+                if issue.rule == "render-diagnostic"
+                    && let Some((_, rest)) =
+                        issue.message.rsplit_once("unresolved cross-reference @")
+                {
+                    let target = rest.trim().trim_end_matches('.');
+                    if find_workspace_crossref_target(&self.workspace, target).is_some() {
+                        return false;
+                    }
                 }
                 if issue.rule == "render-diagnostic"
                     && issue.message.contains("unresolved entity reference [[")
@@ -355,6 +366,48 @@ impl Server {
             }
 
             if added {
+                report.issues.sort_by(|a, b| {
+                    a.start
+                        .cmp(&b.start)
+                        .then_with(|| a.end.cmp(&b.end))
+                        .then_with(|| a.rule.cmp(&b.rule))
+                        .then_with(|| a.message.cmp(&b.message))
+                });
+            }
+        }
+        if let Ok(ref mut report) = lint_result
+            && (uri_to_path(uri).is_some() || cached.is_some())
+            && let Some(severity) = effective_rule_severity(
+                &self.lint_options,
+                "unresolved-include",
+                LintSeverity::Warning,
+            )
+        {
+            let mut src_added = false;
+            for (lang, src_path, s, e) in collect_fence_src_spans(text) {
+                let err_msg = if matches!(lang.as_str(), "plantuml" | "puml") {
+                    Some("external src= is disabled on plantuml fences for security".to_owned())
+                } else {
+                    self.workspace
+                        .resolve_fence_src(uri, &src_path)
+                        .err()
+                        .map(|reason| format!("fence src={src_path:?}: {reason}"))
+                };
+                if let Some(message) = err_msg {
+                    let span_pos = index.span_to_range(s, e);
+                    report.issues.push(LintIssue {
+                        rule: "unresolved-fence-src".to_owned(),
+                        severity,
+                        start: s,
+                        end: e,
+                        line: span_pos.start.line as usize + 1,
+                        column: span_pos.start.character as usize + 1,
+                        message,
+                    });
+                    src_added = true;
+                }
+            }
+            if src_added {
                 report.issues.sort_by(|a, b| {
                     a.start
                         .cmp(&b.start)

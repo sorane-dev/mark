@@ -13,7 +13,7 @@ use sorane_mark::{
 
 use super::{
     super::{
-        fences::fence_completions,
+        fences::{fence_completions, fence_src_completion_context},
         helpers::*,
         utf16::{Position, Utf16Index},
         workspace::{WorkspaceDoc, doc_title, relative_path_between, uri_to_path},
@@ -30,6 +30,20 @@ impl Server {
         let cursor = index.position_to_byte(position);
         let line_start = text[..cursor].rfind(['\r', '\n']).map_or(0, |pos| pos + 1);
         let prefix = &text[line_start..cursor];
+        if let Some(partial) = fence_src_completion_context(text, cursor) {
+            return self
+                .workspace
+                .list_fence_src_candidates(uri, partial)
+                .into_iter()
+                .map(|rel| {
+                    json!({
+                        "label": rel,
+                        "kind": 17,
+                        "detail": "fence src= asset"
+                    })
+                })
+                .collect();
+        }
         if let Some(items) = fence_completions(text, cursor) {
             return items;
         }
@@ -195,6 +209,42 @@ impl Server {
                 ("finding-summary", "Structured security finding summary box"),
                 ("ioc", "Indicators of Compromise table (key: value lines)"),
                 ("timeline", "Chronological timeline list (- time: event)"),
+                (
+                    "normative",
+                    "Normative specification section container (RFC 2119 / ISO)",
+                ),
+                (
+                    "informative",
+                    "Informative / non-normative section container",
+                ),
+                (
+                    "non-normative",
+                    "Alias for :::informative non-normative container",
+                ),
+                (
+                    "example",
+                    "Numbered specification example container (id=, title=)",
+                ),
+                (
+                    "issue",
+                    "Tracked specification issue container (id=, status=, owner=)",
+                ),
+                (
+                    "algorithm",
+                    "Numbered algorithm procedure container (id=, title=)",
+                ),
+                ("sidenote", "Margin sidenote container for print/paged media"),
+                ("index", "Insert generated publication-wide back-of-book index"),
+                ("list-of-figures", "Insert generated list of figures"),
+                ("list-of-tables", "Insert generated list of tables"),
+                (
+                    "list-of-requirements",
+                    "Insert generated list of normative requirements",
+                ),
+                (
+                    "list-of-issues",
+                    "Insert generated list of tracked specification issues",
+                ),
             ];
             return DIRECTIVES
                 .iter()
@@ -433,18 +483,31 @@ impl Server {
 
         if is_crossref_context(prefix) {
             let mut items = Vec::new();
+            let mut seen_labels = HashSet::new();
             if let Some(analysis) = analysis {
                 for label in &analysis.labels {
-                    if label.id.starts_with("fig:")
-                        || label.id.starts_with("tbl:")
-                        || label.id.starts_with("eq:")
-                        || label.id.starts_with("sec:")
-                    {
+                    if is_crossref_label_id(&label.id) && seen_labels.insert(label.id.clone()) {
                         items.push(json!({
                             "label": label.id,
                             "kind": 18,
                             "detail": format!("line {}", label.span.line)
                         }));
+                    }
+                }
+            }
+            for doc in self.workspace.docs() {
+                if doc.uri == uri {
+                    continue;
+                }
+                if let Some(doc_analysis) = &doc.analysis {
+                    for label in &doc_analysis.labels {
+                        if is_crossref_label_id(&label.id) && seen_labels.insert(label.id.clone()) {
+                            items.push(json!({
+                                "label": label.id,
+                                "kind": 18,
+                                "detail": format!("{} (line {})", doc.rel_path, label.span.line)
+                            }));
+                        }
                     }
                 }
             }

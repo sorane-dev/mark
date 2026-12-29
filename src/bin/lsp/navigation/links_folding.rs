@@ -7,9 +7,10 @@ use sorane_mark::{LinkKind, RenderOptions, analyze};
 
 use super::{
     super::{
+        fences::collect_fence_src_spans,
         helpers::{collect_include_spans, front_matter_end, parse_code_fence_opener},
         utf16::Utf16Index,
-        workspace::{WorkspaceDoc, WorkspaceIndex},
+        workspace::{WorkspaceDoc, WorkspaceIndex, path_to_uri},
     },
     scan::cached_doc_for,
 };
@@ -81,6 +82,20 @@ pub(in super::super) fn document_links(
                 }
                 _ => {}
             }
+        }
+    }
+
+    for (lang, src_path, start, end) in collect_fence_src_spans(text) {
+        if matches!(lang.as_str(), "plantuml" | "puml") {
+            continue;
+        }
+        if let Ok(target_path) = workspace.resolve_fence_src(uri, &src_path)
+            && seen.insert((start, end))
+        {
+            links.push(json!({
+                "range": index.span_to_range(start, end),
+                "target": path_to_uri(&target_path)
+            }));
         }
     }
 
@@ -179,7 +194,17 @@ fn is_single_line_directive(info: &str) -> bool {
     let first = info.split_whitespace().next().unwrap_or("");
     matches!(
         first.to_ascii_lowercase().as_str(),
-        "toc" | "bibliography" | "pagebreak" | "columnbreak" | "include" | "section"
+        "toc"
+            | "bibliography"
+            | "pagebreak"
+            | "columnbreak"
+            | "include"
+            | "section"
+            | "index"
+            | "list-of-figures"
+            | "list-of-tables"
+            | "list-of-requirements"
+            | "list-of-issues"
     )
 }
 

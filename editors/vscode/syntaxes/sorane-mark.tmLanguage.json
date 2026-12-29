@@ -59,13 +59,14 @@
     },
     "crossref": {
       "name": "entity.name.namespace.crossref.sorane",
-      "match": "@(?:policy|fig|tbl|eq|sec):[A-Za-z0-9_.:-]+"
+      "match": "@(?:policy|fig|tbl|eq|sec|lst|algo|def|ex):[A-Za-z0-9_.:-]+"
     },
     "ruby-and-jp": {
       "patterns": [
         { "name": "meta.annotation.ruby.sorane", "match": "\\{[^{}|\\r\\n]+\\|[^{}|\\r\\n]+\\}" },
         { "name": "meta.annotation.emphasis.sorane", "match": "《《[^》\\r\\n]+》》" },
-        { "name": "meta.annotation.jp-span.sorane", "match": "\\[[^\\[\\]\\r\\n]+\\]\\{\\.(?:tcy|em)\\}" }
+        { "name": "meta.annotation.jp-span.sorane", "match": "\\[[^\\[\\]\\r\\n]+\\]\\{\\.(?:tcy|warichu|emphasis|em|sidenote|index)(?:\\s+[^}\\r\\n]*)?\\}" },
+        { "name": "entity.name.tag.footnote.sorane", "match": "\\[\\^[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+\\]" }
       ]
     },
     "explicit-id": {
