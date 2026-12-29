@@ -271,7 +271,11 @@ impl WorkspaceIndex {
         Ok(canon)
     }
 
-    pub(crate) fn list_fence_src_candidates(&self, current_uri: &str, partial: &str) -> Vec<String> {
+    pub(crate) fn list_fence_src_candidates(
+        &self,
+        current_uri: &str,
+        partial: &str,
+    ) -> Vec<String> {
         let current_path = self
             .docs
             .get(current_uri)

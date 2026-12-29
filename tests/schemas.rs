@@ -95,10 +95,10 @@ fn lint_schema_covers_standards_profile_and_all_documented_rules() {
     }
 
     let project_schema = json_schema(SchemaTarget::ProjectConfig);
-    let project_rule_props = project_schema["properties"]["lint"]["properties"]["rules"]
-        ["properties"]
-        .as_object()
-        .expect("project lint rules properties");
+    let project_rule_props =
+        project_schema["properties"]["lint"]["properties"]["rules"]["properties"]
+            .as_object()
+            .expect("project lint rules properties");
     assert_eq!(project_rule_props.len(), rule_props.len());
 }
 

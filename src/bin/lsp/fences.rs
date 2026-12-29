@@ -114,10 +114,7 @@ pub(super) fn fence_completions(text: &str, cursor: usize) -> Option<Vec<Value>>
         "Embed an external file relative to this document (Single Source of Truth)",
     )];
 
-    let allows_src = !matches!(
-        lang_base.to_ascii_lowercase().as_str(),
-        "plantuml" | "puml"
-    );
+    let allows_src = !matches!(lang_base.to_ascii_lowercase().as_str(), "plantuml" | "puml");
 
     let mut items = Vec::new();
     let Some(spec) = lookup_fence_spec(lang_base) else {
@@ -247,9 +244,7 @@ pub(super) fn fence_src_completion_context(text: &str, cursor: usize) -> Option<
             i += 1;
         }
         let key_start = i;
-        while i < rest_bytes.len()
-            && !rest_bytes[i].is_ascii_whitespace()
-            && rest_bytes[i] != b'='
+        while i < rest_bytes.len() && !rest_bytes[i].is_ascii_whitespace() && rest_bytes[i] != b'='
         {
             i += 1;
         }

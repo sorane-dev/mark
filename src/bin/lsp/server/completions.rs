@@ -233,8 +233,14 @@ impl Server {
                     "algorithm",
                     "Numbered algorithm procedure container (id=, title=)",
                 ),
-                ("sidenote", "Margin sidenote container for print/paged media"),
-                ("index", "Insert generated publication-wide back-of-book index"),
+                (
+                    "sidenote",
+                    "Margin sidenote container for print/paged media",
+                ),
+                (
+                    "index",
+                    "Insert generated publication-wide back-of-book index",
+                ),
                 ("list-of-figures", "Insert generated list of figures"),
                 ("list-of-tables", "Insert generated list of tables"),
                 (
