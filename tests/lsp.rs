@@ -2997,8 +2997,10 @@ The implementation must enforce UTF-8 encoding.
     let iso_uri = path_to_uri(&iso_path);
 
     // 1. Verify library fix_lint fixes rfc2119-boilerplate under LintProfile::Standards
-    let mut std_lint = sorane_mark::LintOptions::default();
-    std_lint.profile = Some(sorane_mark::LintProfile::Standards);
+    let std_lint = sorane_mark::LintOptions {
+        profile: Some(sorane_mark::LintProfile::Standards),
+        ..Default::default()
+    };
     let fixed = sorane_mark::fix_lint(rfc_src, &sorane_mark::RenderOptions::default(), &std_lint)
         .expect("fix_lint standards");
     assert!(

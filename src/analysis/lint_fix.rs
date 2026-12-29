@@ -242,18 +242,16 @@ pub fn fix_lint(
                     });
                 }
             }
-            "rfc2119-boilerplate" => {
-                if !edits.iter().any(|e| e.rule == "rfc2119-boilerplate") {
-                    let (start, end, replacement) = rfc2119_boilerplate_edit(source, analysis);
-                    edits.push(TextEdit {
-                        start,
-                        end,
-                        replacement,
-                        rule: "rfc2119-boilerplate",
-                        line: issue.line,
-                        description: "inserted BCP 14 (RFC 2119 / RFC 8174) boilerplate".into(),
-                    });
-                }
+            "rfc2119-boilerplate" if !edits.iter().any(|e| e.rule == "rfc2119-boilerplate") => {
+                let (start, end, replacement) = rfc2119_boilerplate_edit(source, analysis);
+                edits.push(TextEdit {
+                    start,
+                    end,
+                    replacement,
+                    rule: "rfc2119-boilerplate",
+                    line: issue.line,
+                    description: "inserted BCP 14 (RFC 2119 / RFC 8174) boilerplate".into(),
+                });
             }
             _ => {}
         }

@@ -211,10 +211,11 @@ pub(crate) fn format_markdown(source: &str, opts: FormatOptions) -> String {
     }
 
     let mut result = out.join(eol);
-    if opts.insert_final_newline || had_trailing_newline {
-        if !result.is_empty() && !result.ends_with(eol) {
-            result.push_str(eol);
-        }
+    if (opts.insert_final_newline || had_trailing_newline)
+        && !result.is_empty()
+        && !result.ends_with(eol)
+    {
+        result.push_str(eol);
     }
     result
 }
@@ -471,13 +472,14 @@ fn split_table_row(line: &str) -> Option<Vec<String>> {
     let mut chars = inner.chars().peekable();
     let mut in_code = false;
     while let Some(ch) = chars.next() {
-        if ch == '\\' && !in_code {
-            if let Some(&next) = chars.peek() {
-                cur.push(ch);
-                cur.push(next);
-                chars.next();
-                continue;
-            }
+        if ch == '\\'
+            && !in_code
+            && let Some(&next) = chars.peek()
+        {
+            cur.push(ch);
+            cur.push(next);
+            chars.next();
+            continue;
         }
         if ch == '`' {
             in_code = !in_code;

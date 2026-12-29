@@ -1493,11 +1493,9 @@ fn sanitize_typst_label(raw: &str) -> Option<String> {
         if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.') {
             out.push(ch);
             last_dash = false;
-        } else if matches!(ch, '-' | ':') {
-            if !out.is_empty() && !last_dash {
-                out.push('-');
-                last_dash = true;
-            }
+        } else if matches!(ch, '-' | ':') && !out.is_empty() && !last_dash {
+            out.push('-');
+            last_dash = true;
         }
     }
     let trimmed = out.trim_matches(['-', '.']);

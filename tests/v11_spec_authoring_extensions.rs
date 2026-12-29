@@ -325,8 +325,10 @@ The parser MUST reject invalid UTF-8.
 :::
 ```
 "#;
-    let mut std_lint = LintOptions::default();
-    std_lint.profile = Some(LintProfile::Standards);
+    let std_lint = LintOptions {
+        profile: Some(LintProfile::Standards),
+        ..Default::default()
+    };
     let guide_report = lint(guide_md, &RenderOptions::default(), &std_lint).expect("lint guide");
     assert!(
         !guide_report
