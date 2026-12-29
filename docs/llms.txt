@@ -14,4 +14,5 @@
 
 ## Guides
 
+- [soraneMark 改善ロードマップ（v1.2 – v1.x）](roadmap-v1.2.md): v1.1.0 以降の sorane-mark において、周辺ツール（JSON Schema・LSP・sorane-preview・エディタ拡張）の追従、sorane-typeset / sorane-xml 連携の PDF/A-3 仕様書パイプライン、DX 強化、および中長期の保守性改善を段階的に進める実施計画。
 - [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全169種（別名込み239種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。
