@@ -10,6 +10,9 @@ export class SoraneMarkElement extends HTMLElement {
   themeYaml: string | null;
   themeTokens: { format: "css" | "dtcg"; source: string } | null;
   highlight: boolean | null;
+  allowSafeHtml: boolean | null;
+  sectionize: boolean | null;
+  footnotes: "endnotes" | "inline-paged" | string | null;
   targets: string | string[] | null;
   preserveSpeakerNotes: boolean | null;
   extensions: RenderExtensions | null;

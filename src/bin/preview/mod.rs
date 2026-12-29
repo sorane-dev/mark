@@ -291,6 +291,8 @@ pub(crate) fn run() -> CliResult<()> {
         typeset_bin: parsed.typeset_bin.clone(),
         page_size: parsed.pdf_page_size.clone(),
         writing_mode: parsed.pdf_writing_mode.clone(),
+        standard: parsed.pdf_standard.clone(),
+        attachments: parsed.pdf_attachments.clone(),
         fonts: parsed.pdf_fonts.clone(),
     };
     let nonce = secret()?;

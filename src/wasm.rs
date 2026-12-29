@@ -611,7 +611,28 @@ mod bindings {
             to_json(&manifest)
         }
 
-        /// Return the Draft 2020-12 JSON Schema for `config`, `options`, or `lint`.
+        /// Export a soraneMark document as RFC 7991 xml2rfc v3 XML.
+        #[wasm_bindgen]
+        pub fn export_xml2rfc_v3(
+            source: &str,
+            options_json: Option<String>,
+        ) -> Result<String, JsError> {
+            crate::export_xml2rfc_v3(source, &options(options_json)?).map_err(js_err)
+        }
+
+        /// Return the Markdown catalog table of all registered built-in fence languages.
+        #[wasm_bindgen]
+        pub fn fence_catalog_markdown() -> String {
+            crate::fence_catalog_markdown()
+        }
+
+        /// Return the Markdown catalog table of all documented lint rules.
+        #[wasm_bindgen]
+        pub fn lint_rules_markdown() -> String {
+            crate::lint_rules_markdown()
+        }
+
+        /// Return the Draft 2020-12 JSON Schema for `config`, `options`, `lint`, or `spec-suite`.
         #[wasm_bindgen]
         pub fn json_schema_json(target: &str) -> Result<String, JsError> {
             let schema_target = crate::SchemaTarget::from_name(target)

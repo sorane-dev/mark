@@ -114,9 +114,11 @@ document, while page chrome and webfont delivery belong to the host.
     configuration-scoped key or `None` to bypass caching when state is opaque
     (used by `XmlFenceRenderer` and `@sorane/xml`; see the
     [Japanese Official XML and XSLT 1.0 Guide](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)).
-- **Core Wasm AI, chunking, and lint exports**: the core Wasm module exposes
+- **Core Wasm AI, chunking, export, catalog, and lint exports**: the core Wasm module exposes
   `export_ai_markdown_json`, `generate_llms_txt`, `chunks_json` / `chunksJson`,
-  `resolve_markdown` / `resolveMarkdown`, and `lint_json` / `lintJson`
+  `resolve_markdown` / `resolveMarkdown`, `export_typst` / `exportTypst`,
+  `export_xml2rfc_v3` / `exportXml2rfcV3`, `fence_catalog_markdown` / `fenceCatalogMarkdown`,
+  `lint_rules_markdown` / `lintRulesMarkdown`, and `lint_json` / `lintJson`
   (accepting `LintProfile` names via `"profile"`). Standalone HTML rendering enables
   Schema.org JSON-LD auto-embedding (`StandaloneOptions.embed_json_ld`, disabled via
   `--no-json-ld`), Dublin Core metadata (`dcterms.language`, `dcterms.issued`,
@@ -139,7 +141,8 @@ document, while page chrome and webfont delivery belong to the host.
   theming, supporting `value`, `audience`, `manual-profile`, `heading-ids`,
   `critic-markup`, `targets`, `preserve-speaker-notes`,
   `theme="auto|light|dark"` (automatically tracking `matchMedia` preference changes),
-  `theme-yaml`, `highlight` attributes (and `targets` / `preserveSpeakerNotes` JS properties),
+  `theme-yaml`, `highlight`, `allow-safe-html`, `sectionize`, and `footnotes` attributes
+  (and `targets`, `preserveSpeakerNotes`, `allowSafeHtml`, `sectionize`, `footnotes` JS properties),
   and `<script type="text/markdown">` children.
 
 

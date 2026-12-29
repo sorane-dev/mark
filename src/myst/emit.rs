@@ -929,7 +929,14 @@ impl Output {
                         let end_offset = rest[end].offset + rest[end].text.len();
                         let mut req_attrs = BTreeMap::new();
                         req_attrs.insert("sorane-req-id".to_owned(), escape(&attrs.id));
+                        req_attrs.insert("sorane-req-anchor".to_owned(), anchor);
                         req_attrs.insert("sorane-req-level".to_owned(), escape(&attrs.level));
+                        if let Some(ref title) = attrs.title {
+                            req_attrs.insert("sorane-req-title".to_owned(), title.clone());
+                        }
+                        if let Some(ref status) = attrs.status {
+                            req_attrs.insert("sorane-req-status".to_owned(), status.clone());
+                        }
                         if !attrs.basis.is_empty() {
                             req_attrs.insert(
                                 "sorane-req-basis".to_owned(),
@@ -944,6 +951,18 @@ impl Output {
                         }
                         if let Some(ref since) = attrs.since {
                             req_attrs.insert("sorane-req-since".to_owned(), escape(since));
+                        }
+                        if let Some(ref dep) = attrs.deprecated {
+                            req_attrs.insert("sorane-req-deprecated".to_owned(), escape(dep));
+                        }
+                        if let Some(ref rem) = attrs.removed {
+                            req_attrs.insert("sorane-req-removed".to_owned(), escape(rem));
+                        }
+                        if !attrs.verify.is_empty() {
+                            req_attrs.insert(
+                                "sorane-req-verify".to_owned(),
+                                escape(&attrs.verify.join(", ")),
+                            );
                         }
                         self.requirements.push(super::ScannedRequirement {
                             id: attrs.id,
@@ -1019,12 +1038,17 @@ impl Output {
                         } else {
                             "normative"
                         };
+                        let mut norm_attrs = BTreeMap::new();
+                        norm_attrs.insert("normativity".to_owned(), static_kind.to_owned());
+                        if let Some(t) = title {
+                            norm_attrs.insert("title".to_owned(), t.to_owned());
+                        }
                         self.changed = true;
                         self.push_layout_marker(
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open(static_kind),
+                            LayoutStructure::open_with(static_kind, norm_attrs),
                             Some(plain_label),
                         );
                         self.lines(body, prefix, depth + 1);
@@ -1066,6 +1090,12 @@ impl Output {
                             Some(t) => format!("[Example {}] {t}", attrs.id),
                             None => format!("[Example {}]", attrs.id),
                         };
+                        let mut ex_attrs = BTreeMap::new();
+                        ex_attrs.insert("id".to_owned(), attrs.id.clone());
+                        ex_attrs.insert("anchor".to_owned(), anchor);
+                        if let Some(ref title) = attrs.title {
+                            ex_attrs.insert("title".to_owned(), title.clone());
+                        }
                         let end_offset = rest[end].offset + rest[end].text.len();
                         self.examples.push(super::ScannedExample {
                             id: attrs.id,
@@ -1078,7 +1108,7 @@ impl Output {
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open("example"),
+                            LayoutStructure::open_with("example", ex_attrs),
                             Some(plain_label),
                         );
                         self.lines(body, prefix, depth + 1);
@@ -1141,6 +1171,16 @@ impl Output {
                             Some(t) => format!("[Issue {} | {}] {t}", attrs.id, attrs.status),
                             None => format!("[Issue {} | {}]", attrs.id, attrs.status),
                         };
+                        let mut issue_attrs = BTreeMap::new();
+                        issue_attrs.insert("id".to_owned(), attrs.id.clone());
+                        issue_attrs.insert("anchor".to_owned(), anchor);
+                        issue_attrs.insert("status".to_owned(), attrs.status.clone());
+                        if let Some(ref owner) = attrs.owner {
+                            issue_attrs.insert("owner".to_owned(), owner.clone());
+                        }
+                        if let Some(ref title) = attrs.title {
+                            issue_attrs.insert("title".to_owned(), title.clone());
+                        }
                         let end_offset = rest[end].offset + rest[end].text.len();
                         self.issues.push(super::ScannedIssue {
                             id: attrs.id,
@@ -1156,7 +1196,7 @@ impl Output {
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open("issue"),
+                            LayoutStructure::open_with("issue", issue_attrs),
                             Some(plain_label),
                         );
                         self.lines(body, prefix, depth + 1);
@@ -1184,12 +1224,16 @@ impl Output {
                             ));
                         }
                         let plain_label = title.map(|t| format!("[Sidenote] {t}"));
+                        let mut sn_attrs = BTreeMap::new();
+                        if let Some(t) = title {
+                            sn_attrs.insert("title".to_owned(), t.to_owned());
+                        }
                         self.changed = true;
                         self.push_layout_marker(
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open("sidenote"),
+                            LayoutStructure::open_with("sidenote", sn_attrs),
                             plain_label,
                         );
                         self.lines(body, prefix, depth + 1);
@@ -1261,6 +1305,21 @@ impl Output {
                             Some(t) => format!("[Algorithm {}] {t}", attrs.id),
                             None => format!("[Algorithm {}]", attrs.id),
                         };
+                        let mut algo_attrs = BTreeMap::new();
+                        algo_attrs.insert("id".to_owned(), attrs.id.clone());
+                        algo_attrs.insert("anchor".to_owned(), anchor);
+                        if let Some(ref title) = attrs.title {
+                            algo_attrs.insert("title".to_owned(), title.clone());
+                        }
+                        if !attrs.inputs.is_empty() {
+                            algo_attrs.insert("inputs".to_owned(), attrs.inputs.join(", "));
+                        }
+                        if !attrs.outputs.is_empty() {
+                            algo_attrs.insert("outputs".to_owned(), attrs.outputs.join(", "));
+                        }
+                        if !attrs.invariants.is_empty() {
+                            algo_attrs.insert("invariants".to_owned(), attrs.invariants.join("; "));
+                        }
                         let end_offset = rest[end].offset + rest[end].text.len();
                         self.algorithms.push(super::ScannedAlgorithm {
                             id: attrs.id,
@@ -1277,7 +1336,7 @@ impl Output {
                             prefix,
                             line.offset,
                             open_html,
-                            LayoutStructure::open("algorithm"),
+                            LayoutStructure::open_with("algorithm", algo_attrs),
                             Some(plain_label),
                         );
                         self.lines(body, prefix, depth + 1);

@@ -584,7 +584,7 @@ fn spec_suite_manifest_object_schema() -> Value {
             },
             "pdf_standard": {
                 "type": ["string", "null"],
-                "enum": ["pdf-a2b", "pdf-a3b", "pdf-a3b-ua1", "pdf-a4", "pdf-ua1", "pdf-x4", null],
+                "enum": ["default", "pdf-a2b", "pdf-a3b", "pdf-a3b-ua1", "pdf-a2b-ua1", "pdf-a4", "pdf-ua1", "pdf-x4", null],
                 "description": "Target PDF standard passed to sorane-typeset (defaults to pdf-a3b-ua1)."
             },
             "shared_vars": {

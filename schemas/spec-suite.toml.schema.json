@@ -145,9 +145,11 @@
             "null"
           ],
           "enum": [
+            "default",
             "pdf-a2b",
             "pdf-a3b",
             "pdf-a3b-ua1",
+            "pdf-a2b-ua1",
             "pdf-a4",
             "pdf-ua1",
             "pdf-x4",

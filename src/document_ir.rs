@@ -226,6 +226,19 @@ pub enum DocumentInline {
     CriticHighlight {
         children: Vec<DocumentInline>,
     },
+    /// Inline index term (`[term]{.index sub="..." sort="..."}`).
+    IndexTerm {
+        text: String,
+        term: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sort: Option<String>,
+    },
+    /// Inline sidenote (`[note]{.sidenote}`).
+    Sidenote {
+        text: String,
+    },
     SoftBreak,
     HardBreak,
     RawHtml {
@@ -338,6 +351,14 @@ pub enum DocumentBlock {
         span: ByteRange,
     },
     Bibliography {
+        span: ByteRange,
+    },
+    /// Generated list or index directive (`:::index`, `:::list-of-figures`,
+    /// `:::list-of-tables`, `:::list-of-requirements`, `:::list-of-issues`).
+    AutoList {
+        kind: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         span: ByteRange,
     },
     RawHtml {
@@ -1098,9 +1119,27 @@ impl BuildCtx<'_, '_, '_, '_> {
                 });
             }
             LayoutStructure::LeafHtml => {
-                let block = DocumentBlock::RawHtml {
-                    html: html.to_owned(),
-                    span: to_byte_range(self.normalized, &(start..end)),
+                let span = to_byte_range(self.normalized, &(start..end));
+                let trimmed = html.trim();
+                let block = if let Some(inner) = trimmed
+                    .strip_prefix("<!--sorane-auto-list:")
+                    .and_then(|s| s.strip_suffix("-->"))
+                {
+                    let (kind, raw_title) = inner.split_once(':').unwrap_or((inner, ""));
+                    let title = {
+                        let t = unescape_html_basic(raw_title.trim());
+                        (!t.is_empty()).then_some(t)
+                    };
+                    DocumentBlock::AutoList {
+                        kind: kind.to_owned(),
+                        title,
+                        span,
+                    }
+                } else {
+                    DocumentBlock::RawHtml {
+                        html: html.to_owned(),
+                        span,
+                    }
                 };
                 if let Some(parent) = stack.last_mut() {
                     match parent {
@@ -1519,10 +1558,16 @@ impl BuildCtx<'_, '_, '_, '_> {
                     is_embed,
                 }
             }
-            Span::IndexTerm(text, _) => DocumentInline::Text {
-                text: text.to_owned(),
-            },
-            Span::Sidenote(text) => DocumentInline::Text {
+            Span::IndexTerm(text, attrs) => {
+                let (term, sub, sort) = crate::inline::parse_index_term_attrs(text, attrs);
+                DocumentInline::IndexTerm {
+                    text: text.to_owned(),
+                    term,
+                    sub,
+                    sort,
+                }
+            }
+            Span::Sidenote(text) => DocumentInline::Sidenote {
                 text: text.to_owned(),
             },
         }
@@ -1692,6 +1737,7 @@ fn block_span(block: &DocumentBlock) -> ByteRange {
         | DocumentBlock::ThematicBreak { span }
         | DocumentBlock::Toc { span }
         | DocumentBlock::Bibliography { span }
+        | DocumentBlock::AutoList { span, .. }
         | DocumentBlock::RawHtml { span, .. } => *span,
     }
 }
@@ -1703,7 +1749,9 @@ fn inlines_plain_text(inlines: &[DocumentInline]) -> String {
             DocumentInline::Text { text }
             | DocumentInline::Code { text }
             | DocumentInline::JapaneseStyle { text, .. }
-            | DocumentInline::CriticComment { text } => out.push_str(text),
+            | DocumentInline::CriticComment { text }
+            | DocumentInline::IndexTerm { text, .. }
+            | DocumentInline::Sidenote { text } => out.push_str(text),
             DocumentInline::Math { tex, .. } => out.push_str(tex),
             DocumentInline::Ruby { base, .. } => out.push_str(base),
             DocumentInline::CrossRef { label, raw, .. } => {

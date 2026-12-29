@@ -158,7 +158,25 @@ export async function generateWebpubManifestJson(config, entries, resources) {
   return core.generate_webpub_manifest_json(configJson, entriesJson, resourcesJson);
 }
 
-/** Return the Draft 2020-12 JSON Schema for `config`, `options`, or `lint`. */
+/** Export a soraneMark document as RFC 7991 xml2rfc v3 XML. */
+export async function exportXml2rfcV3(source, optionsJson) {
+  const core = await load("core");
+  return core.export_xml2rfc_v3(source, optionsJson);
+}
+
+/** Return the Markdown catalog table of all registered built-in fence languages. */
+export async function fenceCatalogMarkdown() {
+  const core = await load("core");
+  return core.fence_catalog_markdown();
+}
+
+/** Return the Markdown catalog table of all documented lint rules. */
+export async function lintRulesMarkdown() {
+  const core = await load("core");
+  return core.lint_rules_markdown();
+}
+
+/** Return the Draft 2020-12 JSON Schema for `config`, `options`, `lint`, or `spec-suite`. */
 export async function jsonSchemaJson(target) {
   const core = await load("core");
   return core.json_schema_json(target);

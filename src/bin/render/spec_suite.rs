@@ -11,20 +11,19 @@ use serde::Serialize;
 use sorane_mark::{
     DiskFenceCache, Document, ExtractedSpecsDocument, FootnoteMode, GlossaryTerm, LlmsEntry,
     LlmsOptions, MemoryFenceCache, PublicationEntry, RenderExtensions, RenderOptions,
-    SpecSuiteManifest, StandaloneOptions, build_shared_publication_css, extract_specs,
-    generate_llms_txt, generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
-    is_safe_relative_asset_path, llms_entry_from_source, resolve_publication_documents,
-    standalone_html_from_document,
+    SpecSuiteAttachment, SpecSuiteManifest, StandaloneOptions, build_shared_publication_css,
+    extract_specs, generate_llms_txt, generate_toc_html, generate_vivliostyle_config,
+    generate_webpub_manifest, is_safe_relative_asset_path, llms_entry_from_source,
+    resolve_publication_documents, standalone_html_from_document,
 };
 
 use super::{
     cli::CliArgs,
-    io::{
-        CliCache, ensure_confined_batch_dir, resolve_fence_src_assets, source_may_have_includes,
-        write_batch_file,
-    },
+    io::{CliCache, ensure_confined_batch_dir, source_may_have_includes, write_batch_file},
 };
-use crate::cli_support::{CliResult, paths, project_config, theme::LoadedTheme};
+use crate::cli_support::{
+    CliResult, assets::resolve_fence_src_assets, paths, project_config, theme::LoadedTheme,
+};
 
 #[derive(Serialize)]
 struct SuiteSpecsFile {
@@ -184,6 +183,13 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
     for ch in &flattened {
         let rel = PathBuf::from(&ch.output_url);
         let key = ch.output_url.to_ascii_lowercase();
+        if key == "attachments" || key.starts_with("attachments/") {
+            return Err(format!(
+                "spec-suite chapter output {} collides with reserved attachments/ directory",
+                ch.output_url
+            )
+            .into());
+        }
         if !seen_dests.insert(key) {
             return Err(format!(
                 "multiple spec-suite chapters map to the same output path {}",
@@ -204,6 +210,7 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
         "llms.txt",
         "spec-ir.json",
         "spec-suite.json",
+        "attachments",
     ] {
         if !seen_dests.insert(reserved.to_owned()) {
             return Err(format!(
@@ -214,6 +221,7 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
     }
 
     let mut prepared: Vec<PreparedSuiteChapter> = Vec::with_capacity(flattened.len());
+    let mut discovered_src_assets: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     for ch in flattened {
         let comp_root = manifest_dir.join(&ch.component_root);
         let canon_comp_root = fs::canonicalize(&comp_root).map_err(|err| {
@@ -266,11 +274,27 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
                 }
             }
             if let Some(inc_dir) = cfg.eff_include_dir {
-                resolve_fence_src_assets(&source, inc_dir, &mut chapter_opts.includes)?;
+                for p in resolve_fence_src_assets(&source, inc_dir, &mut chapter_opts.includes)? {
+                    discovered_src_assets.push((ch.component_id.clone(), inc_dir.to_path_buf(), p));
+                }
             }
-            resolve_fence_src_assets(&source, chapter_dir, &mut chapter_opts.includes)?;
-            resolve_fence_src_assets(&source, &canon_comp_root, &mut chapter_opts.includes)?;
-            resolve_fence_src_assets(&source, &canon_manifest_dir, &mut chapter_opts.includes)?;
+            for p in resolve_fence_src_assets(&source, chapter_dir, &mut chapter_opts.includes)? {
+                discovered_src_assets.push((ch.component_id.clone(), canon_comp_root.clone(), p));
+            }
+            for p in
+                resolve_fence_src_assets(&source, &canon_comp_root, &mut chapter_opts.includes)?
+            {
+                discovered_src_assets.push((ch.component_id.clone(), canon_comp_root.clone(), p));
+            }
+            for p in
+                resolve_fence_src_assets(&source, &canon_manifest_dir, &mut chapter_opts.includes)?
+            {
+                discovered_src_assets.push((
+                    ch.component_id.clone(),
+                    canon_manifest_dir.clone(),
+                    p,
+                ));
+            }
         }
 
         let primary_dest = PathBuf::from(&ch.output_url);
@@ -484,7 +508,169 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
     let spec_ir_json = format!("{}\n", serde_json::to_string_pretty(&spec_ir)?);
     write_batch_file(cfg.out_dir, Path::new("spec-ir.json"), &spec_ir_json)?;
 
-    let suite_plan = suite.to_typeset_plan_json();
+    let mut staged_attachments: Vec<SpecSuiteAttachment> = Vec::new();
+    let mut seen_canon_sources: HashSet<PathBuf> = HashSet::new();
+    let mut seen_staged_dests: HashSet<String> = HashSet::new();
+
+    staged_attachments.push(SpecSuiteAttachment::from_bytes(
+        "spec-ir.json",
+        spec_ir_json.as_bytes(),
+        Some("application/json"),
+        Some("Data"),
+        Some("Machine-readable specification IR (sorane-mark/spec-ir/v1)".to_owned()),
+    ));
+    seen_staged_dests.insert("spec-ir.json".to_owned());
+
+    const MAX_SUITE_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
+    let mut stage_file = |canon_src: PathBuf,
+                          dest_rel: String,
+                          explicit_mime: Option<&str>,
+                          explicit_rel: Option<&str>,
+                          desc: Option<String>|
+     -> CliResult<()> {
+        if !seen_canon_sources.insert(canon_src.clone()) {
+            return Ok(());
+        }
+        let dest_key = dest_rel.to_ascii_lowercase();
+        if !seen_staged_dests.insert(dest_key) {
+            return Ok(());
+        }
+        let meta = fs::metadata(&canon_src).map_err(|err| {
+            format!(
+                "failed to stat spec-suite attachment {}: {err}",
+                canon_src.display()
+            )
+        })?;
+        if !meta.is_file() {
+            return Err(format!(
+                "spec-suite attachment {} is not a regular file",
+                canon_src.display()
+            )
+            .into());
+        }
+        if meta.len() > MAX_SUITE_ATTACHMENT_BYTES {
+            return Err(format!(
+                "spec-suite attachment {} exceeds {MAX_SUITE_ATTACHMENT_BYTES} bytes",
+                canon_src.display()
+            )
+            .into());
+        }
+        let bytes = fs::read(&canon_src).map_err(|err| {
+            format!(
+                "failed to read spec-suite attachment {}: {err}",
+                canon_src.display()
+            )
+        })?;
+        let dest_path = PathBuf::from(&dest_rel);
+        let parent = dest_path.parent().unwrap_or_else(|| Path::new(""));
+        ensure_confined_batch_dir(cfg.out_dir, parent)?;
+        fs::write(cfg.out_dir.join(&dest_path), &bytes).map_err(|err| {
+            format!(
+                "failed to write staged attachment {}: {err}",
+                dest_path.display()
+            )
+        })?;
+        staged_attachments.push(SpecSuiteAttachment::from_bytes(
+            dest_rel,
+            &bytes,
+            explicit_mime,
+            explicit_rel,
+            desc,
+        ));
+        Ok(())
+    };
+
+    for raw_spec in &suite.attachments {
+        let mut parts = raw_spec.splitn(3, ':');
+        let raw_path = parts.next().unwrap_or("").trim();
+        let explicit_mime = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        let explicit_desc = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if raw_path.is_empty() || raw_path == "spec-ir.json" {
+            continue;
+        }
+        let Some(safe_rel) = is_safe_relative_asset_path(raw_path) else {
+            return Err(format!(
+                "spec-suite attachment path {raw_path:?} must be a safe relative path"
+            )
+            .into());
+        };
+        let canon = resolve_confined_manifest_file(
+            manifest_dir,
+            &canon_manifest_dir,
+            raw_path,
+            "attachment",
+        )?;
+        let dest_rel = format!("attachments/suite/{safe_rel}");
+        stage_file(canon, dest_rel, explicit_mime, None, explicit_desc)?;
+    }
+
+    for comp in &suite.components {
+        if comp.schemas.is_empty() {
+            continue;
+        }
+        let comp_root_str = comp
+            .root
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(".");
+        let comp_root = manifest_dir.join(comp_root_str);
+        let canon_comp_root = fs::canonicalize(&comp_root).map_err(|err| {
+            format!(
+                "failed to resolve component {:?} root {:?}: {err}",
+                comp.id, comp_root_str
+            )
+        })?;
+        for raw_schema in &comp.schemas {
+            let Some(safe_rel) = is_safe_relative_asset_path(raw_schema) else {
+                return Err(format!(
+                    "component {:?} schema path {raw_schema:?} must be a safe relative path",
+                    comp.id
+                )
+                .into());
+            };
+            let candidate = comp_root.join(&safe_rel);
+            let canon = fs::canonicalize(&candidate).map_err(|err| {
+                format!(
+                    "failed to resolve component {:?} schema {raw_schema:?}: {err}",
+                    comp.id
+                )
+            })?;
+            if !canon.starts_with(&canon_comp_root) || !canon.is_file() {
+                return Err(format!(
+                    "component {:?} schema {raw_schema:?} escapes component root or is not a regular file",
+                    comp.id
+                )
+                .into());
+            }
+            let dest_rel = format!("attachments/{}/{safe_rel}", comp.id);
+            let desc = format!("Component {} schema ({safe_rel})", comp.id);
+            stage_file(canon, dest_rel, None, Some("Source"), Some(desc))?;
+        }
+    }
+
+    for (comp_id, base_root, canon_src) in discovered_src_assets {
+        let rel_part = canon_src
+            .strip_prefix(&base_root)
+            .ok()
+            .or_else(|| canon_src.strip_prefix(&canon_manifest_dir).ok())
+            .and_then(|p| is_safe_relative_asset_path(&p.to_string_lossy()))
+            .unwrap_or_else(|| {
+                canon_src
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "asset".to_owned())
+            });
+        let dest_rel = format!("attachments/{comp_id}/src/{rel_part}");
+        let desc = format!("Embedded fence source ({comp_id}: {rel_part})");
+        stage_file(canon_src, dest_rel, None, Some("Source"), Some(desc))?;
+    }
+
+    let suite_plan = suite.to_typeset_plan_json_with_attachments(&staged_attachments);
     let suite_plan_json = format!("{}\n", serde_json::to_string_pretty(&suite_plan)?);
     write_batch_file(cfg.out_dir, Path::new("spec-suite.json"), &suite_plan_json)?;
 
