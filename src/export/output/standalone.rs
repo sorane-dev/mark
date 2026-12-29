@@ -324,6 +324,21 @@ pub(crate) fn standalone_html_parts(
         ));
     }
     if let Some(meta) = metadata {
+        let ch_meta = crate::export::output::extract_chapter_publication_meta(meta);
+        if let Some(ref matter) = ch_meta.matter {
+            meta_tags.push_str(&format!(
+                "<meta name=\"sorane.matter\" content=\"{}\">\n",
+                escape(matter)
+            ));
+        }
+        if let Some(numbered) = ch_meta.numbered {
+            meta_tags.push_str(&format!(
+                "<meta name=\"sorane.numbered\" content=\"{numbered}\">\n"
+            ));
+        }
+        if let Some(toc) = ch_meta.toc {
+            meta_tags.push_str(&format!("<meta name=\"sorane.toc\" content=\"{toc}\">\n"));
+        }
         let meta_string_or_list = |key: &str| -> Option<String> {
             match meta.values.get(key)? {
                 serde_json::Value::String(s) => {

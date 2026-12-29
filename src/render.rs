@@ -37,6 +37,10 @@ pub(crate) use fences::fence_key;
 pub(crate) use fences::{all_fence_requests, fence_requests};
 pub(crate) use safe_html::is_valid_css_class;
 
+fn is_structural_heading_class(c: &str) -> bool {
+    matches!(c, "no-number" | "no-toc" | "cover" | "appendix")
+}
+
 // Only generated table cells can match this pattern because source HTML is escaped.
 // The align attribute works under the Sites CSP, which disallows inline CSS.
 static TABLE_ALIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
@@ -177,6 +181,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         local_links: Vec::new(),
         toc_positions: Vec::new(),
         index_entries: Vec::new(),
+        toc_excluded_ids: std::collections::HashSet::new(),
         in_table: false,
         table_depth,
         math: None,
@@ -243,7 +248,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
                 .document
                 .headings
                 .iter()
-                .filter(|h| h.level <= max_depth)
+                .filter(|h| h.level <= max_depth && !renderer.toc_excluded_ids.contains(&h.id))
             {
                 toc.push_str(&format!(
                     "<li class=\"toc-level-{}\"><a href=\"#{}\">{}</a></li>",
@@ -322,6 +327,7 @@ struct Renderer<'a, 'r, 'f> {
     local_links: Vec<Pending>,
     toc_positions: Vec<(usize, u8)>,
     index_entries: Vec<IndexEntry>,
+    toc_excluded_ids: std::collections::HashSet<String>,
     in_table: bool,
     table_depth: usize,
     math: Option<LatexToMathML>,
@@ -688,16 +694,32 @@ impl<'a> Renderer<'a, '_, '_> {
                         id: id.clone(),
                         text: resolved.text.clone(),
                     });
-                    let attrs = self
+                    let mut attrs = self
                         .source_line_for(range.start)
                         .map(|line| {
                             vec![("data-source-line".into(), Some(line.to_string().into()))]
                         })
                         .unwrap_or_default();
+                    if resolved.hidden {
+                        attrs.push(("hidden".into(), None));
+                    }
+                    if resolved.hidden
+                        || resolved
+                            .classes
+                            .iter()
+                            .any(|c| matches!(c.as_str(), "no-toc" | "cover"))
+                    {
+                        self.toc_excluded_ids.insert(id.clone());
+                    }
                     let classes = if self.options.allow_safe_html {
                         resolved.classes.iter().map(|c| c.clone().into()).collect()
                     } else {
-                        Vec::new()
+                        resolved
+                            .classes
+                            .iter()
+                            .filter(|c| is_structural_heading_class(c))
+                            .map(|c| c.clone().into())
+                            .collect()
                     };
                     let open = Event::Start(Tag::Heading {
                         level: *level,

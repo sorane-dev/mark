@@ -221,8 +221,13 @@ fn heading_brace_classes_are_preserved() {
     let md = "# 著者プロフィール {.no-number}\n\n## Sub {#sec-id .no-number .accent onclick=bad style=hide}\n";
     let doc_default = render(md, &RenderOptions::default()).expect("default render ok");
     assert!(
-        !doc_default.html.contains("class=\"no-number\""),
+        doc_default.html.contains("class=\"no-number\""),
         "{}",
+        doc_default.html
+    );
+    assert!(
+        !doc_default.html.contains("accent"),
+        "custom non-structural class must stay stripped when allow_safe_html=false: {}",
         doc_default.html
     );
 
