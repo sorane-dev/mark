@@ -47,3 +47,10 @@ your `sorane-mark.toml` header:
 ```
 
 Or generate a local copy via `sorane-render --schema config > sorane-mark.toml.schema.json`.
+
+## Release & Distribution
+
+1. Keep `editors/zed/Cargo.toml` and `editors/zed/extension.toml` synchronized with the root `Cargo.toml` version (verified in CI by `node scripts/check-editor-extensions.mjs`).
+2. Tagging `v<version>` publishes the prebuilt `sorane-mark-<version>-<target>.{tar.gz,zip}` archives that `editors/zed/src/lib.rs` downloads automatically.
+3. For the Zed Extensions Registry (`zed-industries/extensions`), update the `sorane-mark` submodule commit and `extensions.toml` version to the matching release tag.
+
