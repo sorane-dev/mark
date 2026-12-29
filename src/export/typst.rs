@@ -8,10 +8,10 @@ use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Metadata, MetadataError, RenderOptions,
+    FenceBlock, FenceInline, FenceTableCell, Metadata, MetadataError, RenderOptions,
     inline::{Span, SpannedEvent, TextRun},
     ir::{PreparedDocument, PreparedOutcome, PreparedSource},
-    myst::{LayoutMarkerKind, MATH},
+    myst::{FIGURE, LayoutMarkerKind, LayoutStructure, MATH},
     util::has_japanese,
 };
 
@@ -96,6 +96,8 @@ pub fn export_typst(
 
     let (body_events, footnotes) = partition_footnotes(&doc.events);
     let heading_ids = collect_heading_ids(&doc);
+    let index_entries = collect_index_entries(&body_events, normalized.text());
+    let japanese = doc.crossrefs.japanese;
 
     let mut emitter = TypstEmitter {
         source: normalized.text(),
@@ -104,6 +106,8 @@ pub fn export_typst(
         heading_ids,
         heading_cursor: 0,
         active_footnotes: HashSet::new(),
+        index_entries,
+        japanese,
         list_stack: Vec::new(),
         out,
     };
@@ -195,7 +199,11 @@ fn write_preamble(
     out.push_str(
         "#let sorane-ruby(base, rt) = box[#base#super[#text(size: 0.6em)[#rt]]]\n\
          #let sorane-em(body) = strong(body)\n\
-         #let sorane-callout(kind, body) = block(width: 100%, inset: 10pt, stroke: (left: 2pt + luma(120)), fill: luma(245))[#text(weight: \"bold\")[#kind]\\ #body]\n\n",
+         #let sorane-callout(kind, body) = block(width: 100%, inset: 10pt, stroke: (left: 2pt + luma(120)), fill: luma(245))[#text(weight: \"bold\")[#kind]\\ #body]\n\
+         #let sorane-box(badge, title: none, body) = block(width: 100%, inset: 10pt, radius: 3pt, stroke: (left: 2.5pt + luma(100)), fill: luma(248))[#text(weight: \"bold\")[#badge]#if title != none [ — #emph[#title]]\\ #body]\n\
+         #let sorane-sidenote(body) = footnote(body)\n\
+         #let sorane-index(term, sub: none, sort: none, body) = [#body#metadata((kind: \"sorane-index\", term: term, sub: sub, sort: sort)) <sorane-index-entry>]\n\
+         #let sorane-footnote-stream(stream, body) = footnote[#text(weight: \"bold\", size: 0.85em)[[#stream] ]#body]\n\n",
     );
 }
 
@@ -275,6 +283,8 @@ struct TypstEmitter<'a, 'n, 'src> {
     heading_ids: Vec<String>,
     heading_cursor: usize,
     active_footnotes: HashSet<String>,
+    index_entries: Vec<TypstIndexEntry>,
+    japanese: bool,
     list_stack: Vec<ListKind>,
     out: String,
 }
@@ -409,10 +419,11 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
                     let end = find_matching_end(events, i);
-                    let lang = match kind {
-                        CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or(""),
+                    let info = match kind {
+                        CodeBlockKind::Fenced(info) => info.as_ref(),
                         CodeBlockKind::Indented => "",
                     };
+                    let lang = info.split_whitespace().next().unwrap_or("");
                     let mut body = String::new();
                     for (ev, _) in &events[i + 1..end] {
                         if let Event::Text(t) = ev {
@@ -424,6 +435,43 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                         self.out.push_str("$ ");
                         self.out.push_str(body.trim());
                         self.out.push_str(" $\n\n");
+                    } else if lang == FIGURE
+                        && self.normalized.normalized.is_generated_fence(range.start)
+                    {
+                        let opts = crate::myst::Options::read(&body);
+                        let src = opts.src.unwrap_or("");
+                        let caption = opts.body.trim();
+                        if caption.is_empty() {
+                            self.out.push_str(&format!(
+                                "#figure(image(\"{}\"))",
+                                escape_typst_string(src)
+                            ));
+                        } else {
+                            self.out.push_str(&format!(
+                                "#figure(image(\"{}\"), caption: [{}])",
+                                escape_typst_string(src),
+                                escape_typst_text(caption)
+                            ));
+                        }
+                        if let Some(lbl) = opts.label.and_then(sanitize_typst_label) {
+                            self.out.push_str(&format!(" <{lbl}>"));
+                        }
+                        self.out.push_str("\n\n");
+                    } else if !info.is_empty()
+                        && crate::fence_capabilities(info).is_some_and(|cap| {
+                            matches!(
+                                cap.canonical.as_ref(),
+                                "algorithm"
+                                    | "error-codes"
+                                    | "limits"
+                                    | "compat-matrix"
+                                    | "glyph-table"
+                            )
+                        })
+                        && let Some(Ok(doc)) = crate::render_fence_blocks(&body, info)
+                        && !doc.blocks.is_empty()
+                    {
+                        self.emit_fence_blocks(&doc.blocks);
                     } else {
                         let fence = code_fence(&body);
                         self.out.push_str(&fence);
@@ -540,18 +588,27 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 }
                 Event::FootnoteReference(label) => {
                     let key = label.as_ref();
-                    if let Some(def) = self.footnotes.get(key).cloned()
+                    let body = if let Some(def) = self.footnotes.get(key).cloned()
                         && self.active_footnotes.insert(key.to_owned())
                     {
-                        self.out.push_str("#footnote[");
                         let mut sub = self.fork_buffer();
                         sub.emit_slice(&def, true);
-                        self.out.push_str(sub.out.trim());
+                        let rendered = sub.out.trim().to_owned();
+                        drop(sub);
                         self.active_footnotes.remove(key);
-                        self.out.push(']');
+                        rendered
                     } else {
-                        self.out
-                            .push_str(&format!("#footnote[{}]", escape_typst_text(key)));
+                        escape_typst_text(key)
+                    };
+                    if crate::notes::is_sidenote_label(key) {
+                        self.out.push_str(&format!("#sorane-sidenote[{body}]"));
+                    } else if let Some(stream) = crate::notes::footnote_stream_for_label(key) {
+                        self.out.push_str(&format!(
+                            "#sorane-footnote-stream(\"{}\")[{body}]",
+                            escape_typst_string(&stream)
+                        ));
+                    } else {
+                        self.out.push_str(&format!("#footnote[{body}]"));
                     }
                     i += 1;
                 }
@@ -571,28 +628,44 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 Event::Html(html) | Event::InlineHtml(html) => {
                     if html.contains("<!--sorane-layout-->")
                         && let Some(marker) = self.normalized.normalized.layout_marker(range.start)
-                        && let LayoutMarkerKind::Html { html: tag, .. } = &marker.kind
+                        && let LayoutMarkerKind::Html {
+                            html: tag,
+                            structure,
+                        } = &marker.kind
                     {
-                        if tag.contains("sorane-pagebreak-right")
-                            || tag.contains("sorane-section-break-odd-page")
-                        {
-                            self.ensure_blank_line();
-                            self.out.push_str("#pagebreak(to: \"odd\")\n\n");
-                        } else if tag.contains("sorane-pagebreak-left")
-                            || tag.contains("sorane-section-break-even-page")
-                        {
-                            self.ensure_blank_line();
-                            self.out.push_str("#pagebreak(to: \"even\")\n\n");
-                        } else if tag.contains("sorane-pagebreak")
-                            || tag.contains("sorane-section-break-next-page")
-                        {
-                            self.ensure_blank_line();
-                            self.out.push_str("#pagebreak()\n\n");
-                        } else if tag.contains("sorane-columnbreak")
-                            || tag.contains("sorane-section-break-next-column")
-                        {
-                            self.ensure_blank_line();
-                            self.out.push_str("#colbreak()\n\n");
+                        match structure {
+                            LayoutStructure::OpenContainer { kind, attrs } => {
+                                self.emit_break_from_tag(tag);
+                                if let Some(close_idx) =
+                                    self.find_matching_container_close(events, i + 1)
+                                {
+                                    self.emit_container(
+                                        kind,
+                                        attrs,
+                                        marker.plain_label.as_deref(),
+                                        &events[i + 1..close_idx],
+                                    );
+                                    i = close_idx + 1;
+                                    continue;
+                                }
+                            }
+                            LayoutStructure::CloseContainer => {}
+                            LayoutStructure::LeafHtml => {
+                                let trimmed = tag.trim();
+                                if let Some(inner) = trimmed
+                                    .strip_prefix("<!--sorane-auto-list:")
+                                    .and_then(|s| s.strip_suffix("-->"))
+                                {
+                                    let (list_kind, custom_title) =
+                                        inner.split_once(':').unwrap_or((inner, ""));
+                                    self.emit_auto_list(list_kind, custom_title.trim());
+                                } else {
+                                    self.emit_break_from_tag(tag);
+                                }
+                            }
+                            _ => {
+                                self.emit_break_from_tag(tag);
+                            }
                         }
                     }
                     i += 1;
@@ -665,11 +738,24 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                             Span::Term(raw, _) | Span::EntityRef(raw, _) | Span::Wiki(raw, _) => {
                                 self.out.push_str(&escape_typst_text(raw));
                             }
-                            Span::IndexTerm(text, _) => {
-                                self.out.push_str(&escape_typst_text(text));
+                            Span::IndexTerm(text, attrs) => {
+                                let (term, sub, sort) =
+                                    crate::inline::parse_index_term_attrs(text, attrs);
+                                let mut args = vec![format!("\"{}\"", escape_typst_string(&term))];
+                                if let Some(sub) = sub {
+                                    args.push(format!("sub: \"{}\"", escape_typst_string(&sub)));
+                                }
+                                if let Some(sort) = sort {
+                                    args.push(format!("sort: \"{}\"", escape_typst_string(&sort)));
+                                }
+                                self.out.push_str(&format!(
+                                    "#sorane-index({})[{}]",
+                                    args.join(", "),
+                                    escape_typst_text(text)
+                                ));
                             }
                             Span::Sidenote(text) => {
-                                self.out.push_str("#footnote[");
+                                self.out.push_str("#sorane-sidenote[");
                                 self.out.push_str(&escape_typst_text(text));
                                 self.out.push(']');
                             }
@@ -679,6 +765,469 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 }
                 Event::Start(_) | Event::End(_) => {
                     i += 1;
+                }
+            }
+        }
+    }
+
+    fn emit_break_from_tag(&mut self, tag: &str) {
+        if tag.contains("sorane-pagebreak-right") || tag.contains("sorane-section-break-odd-page") {
+            self.ensure_blank_line();
+            self.out.push_str("#pagebreak(to: \"odd\")\n\n");
+        } else if tag.contains("sorane-pagebreak-left")
+            || tag.contains("sorane-section-break-even-page")
+        {
+            self.ensure_blank_line();
+            self.out.push_str("#pagebreak(to: \"even\")\n\n");
+        } else if tag.contains("sorane-pagebreak") || tag.contains("sorane-section-break-next-page")
+        {
+            self.ensure_blank_line();
+            self.out.push_str("#pagebreak()\n\n");
+        } else if tag.contains("sorane-columnbreak")
+            || tag.contains("sorane-section-break-next-column")
+        {
+            self.ensure_blank_line();
+            self.out.push_str("#colbreak()\n\n");
+        }
+    }
+
+    fn find_matching_container_close(
+        &self,
+        events: &[SpannedEvent<'a>],
+        start: usize,
+    ) -> Option<usize> {
+        let mut depth = 1usize;
+        for (idx, (ev, range)) in events.iter().enumerate().skip(start) {
+            if let Event::Html(raw) | Event::InlineHtml(raw) = ev
+                && raw.contains("<!--sorane-layout-->")
+                && let Some(marker) = self.normalized.normalized.layout_marker(range.start)
+                && let LayoutMarkerKind::Html { structure, .. } = &marker.kind
+            {
+                match structure {
+                    LayoutStructure::OpenContainer { .. } => depth += 1,
+                    LayoutStructure::CloseContainer => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(idx);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    fn emit_container(
+        &mut self,
+        kind: &str,
+        attrs: &BTreeMap<String, String>,
+        _plain_label: Option<&str>,
+        inner_events: &[SpannedEvent<'a>],
+    ) {
+        let mut sub = self.fork_buffer();
+        sub.emit_slice(inner_events, false);
+        let next_cursor = sub.heading_cursor;
+        let inner = sub.out.trim().to_owned();
+        drop(sub);
+        self.heading_cursor = next_cursor;
+        let inner = inner.as_str();
+
+        match kind {
+            "normative" => {
+                self.ensure_blank_line();
+                self.write_sorane_box(
+                    "Normative",
+                    attrs.get("title").map(String::as_str),
+                    None,
+                    inner,
+                );
+            }
+            "informative" => {
+                self.ensure_blank_line();
+                let title = attrs.get("title").map(String::as_str);
+                let body = if title.is_none() {
+                    if inner.is_empty() {
+                        "_This section is non-normative._".to_owned()
+                    } else {
+                        format!("_This section is non-normative._\n\n{inner}")
+                    }
+                } else {
+                    inner.to_owned()
+                };
+                self.write_sorane_box("Non-Normative", title, None, &body);
+            }
+            "requirement" => {
+                self.ensure_blank_line();
+                let id = attrs
+                    .get("sorane-req-id")
+                    .map(String::as_str)
+                    .unwrap_or("REQ");
+                let level = attrs
+                    .get("sorane-req-level")
+                    .map(String::as_str)
+                    .unwrap_or("MUST");
+                let badge = format!("Requirement {id} ({level})");
+                let title = attrs.get("sorane-req-title").map(String::as_str);
+                let anchor = attrs.get("sorane-req-anchor").map(String::as_str);
+                let mut meta = Vec::new();
+                for (key, label) in [
+                    ("sorane-req-status", "status"),
+                    ("sorane-req-component", "component"),
+                    ("sorane-req-profile", "profile"),
+                    ("sorane-req-since", "since"),
+                    ("sorane-req-deprecated", "deprecated"),
+                    ("sorane-req-removed", "removed"),
+                    ("sorane-req-basis", "basis"),
+                    ("sorane-req-verify", "verify"),
+                ] {
+                    if let Some(val) = attrs.get(key).filter(|v| !v.is_empty()) {
+                        meta.push(format!("{label}: {}", escape_typst_text(val)));
+                    }
+                }
+                let body = if meta.is_empty() {
+                    inner.to_owned()
+                } else if inner.is_empty() {
+                    format!("_{}_", meta.join(" · "))
+                } else {
+                    format!("_{}_\n\n{inner}", meta.join(" · "))
+                };
+                self.write_sorane_box(&badge, title, anchor, &body);
+            }
+            "example" => {
+                self.ensure_blank_line();
+                let id = attrs.get("id").map(String::as_str).unwrap_or("example");
+                let badge = format!("Example {id}");
+                let title = attrs.get("title").map(String::as_str);
+                let anchor = attrs.get("anchor").map(String::as_str);
+                self.write_sorane_box(&badge, title, anchor, inner);
+            }
+            "issue" => {
+                self.ensure_blank_line();
+                let id = attrs.get("id").map(String::as_str).unwrap_or("ISSUE");
+                let status = attrs.get("status").map(String::as_str).unwrap_or("open");
+                let badge = format!("Issue {id} ({status})");
+                let title = attrs.get("title").map(String::as_str);
+                let anchor = attrs.get("anchor").map(String::as_str);
+                let body = if let Some(owner) = attrs.get("owner").filter(|v| !v.is_empty()) {
+                    let prefix = format!("_Owner: {}_", escape_typst_text(owner));
+                    if inner.is_empty() {
+                        prefix
+                    } else {
+                        format!("{prefix}\n\n{inner}")
+                    }
+                } else {
+                    inner.to_owned()
+                };
+                self.write_sorane_box(&badge, title, anchor, &body);
+            }
+            "algorithm" => {
+                self.ensure_blank_line();
+                let id = attrs.get("id").map(String::as_str).unwrap_or("algorithm");
+                let badge = format!("Algorithm {id}");
+                let title = attrs.get("title").map(String::as_str);
+                let anchor = attrs.get("anchor").map(String::as_str);
+                let mut sig_lines = Vec::new();
+                if let Some(inputs) = attrs.get("inputs").filter(|v| !v.is_empty()) {
+                    sig_lines.push(format!("*Inputs*: {}", escape_typst_text(inputs)));
+                }
+                if let Some(outputs) = attrs.get("outputs").filter(|v| !v.is_empty()) {
+                    sig_lines.push(format!("*Outputs*: {}", escape_typst_text(outputs)));
+                }
+                if let Some(inv) = attrs.get("invariants").filter(|v| !v.is_empty()) {
+                    sig_lines.push(format!("*Invariants*: {}", escape_typst_text(inv)));
+                }
+                let body = if sig_lines.is_empty() {
+                    inner.to_owned()
+                } else if inner.is_empty() {
+                    sig_lines.join(" \\\n")
+                } else {
+                    format!("{}\n\n{inner}", sig_lines.join(" \\\n"))
+                };
+                self.write_sorane_box(&badge, title, anchor, &body);
+            }
+            "sidenote" => {
+                self.ensure_blank_line();
+                let body = if let Some(title) = attrs.get("title").filter(|v| !v.is_empty()) {
+                    if inner.is_empty() {
+                        format!("*{}*", escape_typst_text(title))
+                    } else {
+                        format!("*{}*: {inner}", escape_typst_text(title))
+                    }
+                } else {
+                    inner.to_owned()
+                };
+                self.out.push_str(&format!("#sorane-sidenote[{body}]\n\n"));
+            }
+            _ => {
+                if !inner.is_empty() {
+                    self.ensure_blank_line();
+                    self.out.push_str(inner);
+                    self.out.push_str("\n\n");
+                }
+            }
+        }
+    }
+
+    fn write_sorane_box(
+        &mut self,
+        badge: &str,
+        title: Option<&str>,
+        anchor: Option<&str>,
+        body: &str,
+    ) {
+        self.out
+            .push_str(&format!("#sorane-box(\"{}\"", escape_typst_string(badge)));
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            self.out.push_str(&format!(
+                ", title: \"{}\"",
+                escape_typst_string(title.trim())
+            ));
+        }
+        self.out.push_str(")[\n");
+        self.out.push_str(body);
+        self.out.push_str("\n]");
+        if let Some(anchor) = anchor.and_then(sanitize_typst_label) {
+            self.out.push_str(&format!(" <{anchor}>"));
+        }
+        self.out.push_str("\n\n");
+    }
+
+    fn emit_auto_list(&mut self, kind: &str, custom_title: &str) {
+        self.ensure_blank_line();
+        let ja = self.japanese;
+        let heading = |default_en: &str, default_ja: &str| -> String {
+            let trimmed = unescape_html_basic(custom_title);
+            if trimmed.trim().is_empty() {
+                if ja {
+                    default_ja.to_owned()
+                } else {
+                    default_en.to_owned()
+                }
+            } else {
+                trimmed.trim().to_owned()
+            }
+        };
+        match kind {
+            "figures" => {
+                let title = heading("List of Figures", "図一覧");
+                self.out.push_str(&format!(
+                    "#outline(title: [{}], target: figure.where(kind: image))\n\n",
+                    escape_typst_text(&title)
+                ));
+            }
+            "tables" => {
+                let title = heading("List of Tables", "表一覧");
+                self.out.push_str(&format!(
+                    "#outline(title: [{}], target: figure.where(kind: table))\n\n",
+                    escape_typst_text(&title)
+                ));
+            }
+            "requirements" => {
+                let title = heading("List of Requirements", "要件一覧");
+                self.out
+                    .push_str(&format!("== {}\n\n", escape_typst_text(&title)));
+                let reqs = &self.normalized.normalized.requirements;
+                if reqs.is_empty() {
+                    self.out.push_str(if ja {
+                        "_要件は定義されていません。_\n\n"
+                    } else {
+                        "_No requirements defined._\n\n"
+                    });
+                } else {
+                    self.out.push_str(
+                        "#table(\n  columns: 6,\n  [*ID*], [*Level*], [*Title*], [*Status*], [*Profile*], [*Since*],\n",
+                    );
+                    for req in reqs {
+                        let anchor =
+                            crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id);
+                        let id_cell = if let Some(lbl) = sanitize_typst_label(&anchor) {
+                            format!("#link(<{lbl}>)[`{}`]", req.id)
+                        } else {
+                            format!("`{}`", req.id)
+                        };
+                        self.out.push_str(&format!(
+                            "  [{id_cell}], [{}], [{}], [{}], [{}], [{}],\n",
+                            escape_typst_text(&req.level),
+                            escape_typst_text(req.title.as_deref().unwrap_or("")),
+                            escape_typst_text(req.status.as_deref().unwrap_or("")),
+                            escape_typst_text(req.profile.as_deref().unwrap_or("")),
+                            escape_typst_text(req.since.as_deref().unwrap_or("")),
+                        ));
+                    }
+                    self.out.push_str(")\n\n");
+                }
+            }
+            "issues" => {
+                let title = heading("List of Issues", "未解決課題一覧");
+                self.out
+                    .push_str(&format!("== {}\n\n", escape_typst_text(&title)));
+                let issues = &self.normalized.normalized.issues;
+                if issues.is_empty() {
+                    self.out.push_str(if ja {
+                        "_課題はありません。_\n\n"
+                    } else {
+                        "_No issues recorded._\n\n"
+                    });
+                } else {
+                    self.out.push_str(
+                        "#table(\n  columns: 4,\n  [*ID*], [*Status*], [*Owner*], [*Title*],\n",
+                    );
+                    for issue in issues {
+                        let anchor =
+                            crate::analysis::spec_extract::entity_anchor_id("issue", &issue.id);
+                        let id_cell = if let Some(lbl) = sanitize_typst_label(&anchor) {
+                            format!("#link(<{lbl}>)[`{}`]", issue.id)
+                        } else {
+                            format!("`{}`", issue.id)
+                        };
+                        self.out.push_str(&format!(
+                            "  [{id_cell}], [{}], [{}], [{}],\n",
+                            escape_typst_text(&issue.status),
+                            escape_typst_text(issue.owner.as_deref().unwrap_or("")),
+                            escape_typst_text(issue.title.as_deref().unwrap_or("")),
+                        ));
+                    }
+                    self.out.push_str(")\n\n");
+                }
+            }
+            "index" => {
+                let title = heading("Index", "索引");
+                self.out
+                    .push_str(&format!("== {}\n\n", escape_typst_text(&title)));
+                if self.index_entries.is_empty() {
+                    self.out.push_str(if ja {
+                        "_索引語はありません。_\n\n"
+                    } else {
+                        "_No index entries._\n\n"
+                    });
+                } else {
+                    let mut grouped: BTreeMap<(String, String), BTreeMap<String, usize>> =
+                        BTreeMap::new();
+                    for entry in &self.index_entries {
+                        let sort_key = entry.sort.as_deref().unwrap_or(&entry.term).to_lowercase();
+                        let subs = grouped.entry((sort_key, entry.term.clone())).or_default();
+                        if let Some(ref sub) = entry.sub {
+                            *subs.entry(sub.clone()).or_insert(0) += 1;
+                        }
+                    }
+                    for ((_, term), subs) in grouped {
+                        self.out
+                            .push_str(&format!("- {}\n", escape_typst_text(&term)));
+                        for (sub, _) in subs {
+                            self.out
+                                .push_str(&format!("  - {}\n", escape_typst_text(&sub)));
+                        }
+                    }
+                    self.out.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn emit_fence_blocks(&mut self, blocks: &[FenceBlock]) {
+        for block in blocks {
+            match block {
+                FenceBlock::Heading { level, text } => {
+                    let lvl = (*level as usize).clamp(1, 6);
+                    self.ensure_blank_line();
+                    for _ in 0..lvl {
+                        self.out.push('=');
+                    }
+                    self.out.push(' ');
+                    self.out.push_str(&escape_typst_text(text));
+                    self.out.push_str("\n\n");
+                }
+                FenceBlock::Paragraph { inlines, text } => {
+                    self.ensure_blank_line();
+                    if inlines.is_empty() {
+                        self.out.push_str(&escape_typst_text(text));
+                    } else {
+                        self.out.push_str(&render_fence_inlines_typst(inlines));
+                    }
+                    self.out.push_str("\n\n");
+                }
+                FenceBlock::Table {
+                    caption,
+                    headers,
+                    rows,
+                } => {
+                    self.ensure_blank_line();
+                    let cols = headers
+                        .len()
+                        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+                        .max(1);
+                    let mut tbl = format!("#table(\n  columns: {cols},\n");
+                    if !headers.is_empty() {
+                        for cell in headers {
+                            tbl.push_str(&format!("  [*{}*],\n", render_fence_cell_typst(cell)));
+                        }
+                    }
+                    for row in rows {
+                        for cell in row {
+                            tbl.push_str(&format!("  [{}],\n", render_fence_cell_typst(cell)));
+                        }
+                    }
+                    tbl.push(')');
+                    if let Some(cap) = caption.as_deref().filter(|c| !c.trim().is_empty()) {
+                        self.out.push_str(&format!(
+                            "#figure(\n  {tbl},\n  caption: [{}],\n)\n\n",
+                            escape_typst_text(cap.trim())
+                        ));
+                    } else {
+                        self.out.push_str(&tbl);
+                        self.out.push_str("\n\n");
+                    }
+                }
+                FenceBlock::List { ordered, items } => {
+                    self.ensure_blank_line();
+                    let marker = if *ordered { "+ " } else { "- " };
+                    for item in items {
+                        self.out.push_str(marker);
+                        self.out.push_str(&render_fence_inlines_typst(item));
+                        self.out.push('\n');
+                    }
+                    self.out.push('\n');
+                }
+                FenceBlock::Callout {
+                    kind,
+                    title,
+                    blocks,
+                } => {
+                    self.ensure_blank_line();
+                    let mut sub = self.fork_buffer();
+                    sub.emit_fence_blocks(blocks);
+                    self.write_sorane_box(kind, title.as_deref(), None, sub.out.trim());
+                }
+                FenceBlock::Code { language, text } => {
+                    self.ensure_blank_line();
+                    let fence = code_fence(text);
+                    self.out.push_str(&fence);
+                    if let Some(lang) = language.as_deref().filter(|l| !l.is_empty()) {
+                        self.out.push_str(lang);
+                    }
+                    self.out.push('\n');
+                    self.out.push_str(text);
+                    if !text.ends_with('\n') {
+                        self.out.push('\n');
+                    }
+                    self.out.push_str(&fence);
+                    self.out.push_str("\n\n");
+                }
+                FenceBlock::Svg { alt, caption, .. } => {
+                    if let Some(desc) = caption.as_deref().or(alt.as_deref()) {
+                        self.ensure_blank_line();
+                        self.out
+                            .push_str(&format!("_{}_\n\n", escape_typst_text(desc)));
+                    }
+                }
+                FenceBlock::Chart(spec) => {
+                    if let Some(title) = spec.title.as_deref() {
+                        self.ensure_blank_line();
+                        self.out
+                            .push_str(&format!("_{}_\n\n", escape_typst_text(title)));
+                    }
                 }
             }
         }
@@ -737,10 +1286,137 @@ impl<'a> TypstEmitter<'a, '_, '_> {
             heading_ids: self.heading_ids.clone(),
             heading_cursor: self.heading_cursor,
             active_footnotes: self.active_footnotes.clone(),
+            index_entries: self.index_entries.clone(),
+            japanese: self.japanese,
             list_stack: Vec::new(),
             out: String::new(),
         }
     }
+}
+
+fn render_fence_cell_typst(cell: &FenceTableCell) -> String {
+    if cell.inlines.is_empty() {
+        escape_typst_text(&cell.text)
+    } else {
+        render_fence_inlines_typst(&cell.inlines)
+    }
+}
+
+fn render_fence_inlines_typst(inlines: &[FenceInline]) -> String {
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            FenceInline::Text { text } => out.push_str(&escape_typst_text(text)),
+            FenceInline::Strong { children } => {
+                out.push('*');
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push('*');
+            }
+            FenceInline::Emphasis { children } => {
+                out.push('_');
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push('_');
+            }
+            FenceInline::Underline { children } => {
+                out.push_str("#underline[");
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push(']');
+            }
+            FenceInline::Superscript { children } => {
+                out.push_str("#super[");
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push(']');
+            }
+            FenceInline::Subscript { children } => {
+                out.push_str("#sub[");
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push(']');
+            }
+            FenceInline::Code { text } => {
+                let ticks = inline_code_ticks(text);
+                out.push_str(&ticks);
+                out.push_str(text);
+                out.push_str(&ticks);
+            }
+            FenceInline::Math { tex, display } => {
+                if *display {
+                    out.push_str(&format!("$ {} $", tex.trim()));
+                } else {
+                    out.push_str(&format!("${tex}$"));
+                }
+            }
+            FenceInline::Ruby { base, ruby } => {
+                out.push_str(&format!(
+                    "#sorane-ruby(\"{}\", \"{}\")",
+                    escape_typst_string(base),
+                    escape_typst_string(ruby)
+                ));
+            }
+            FenceInline::Ins { children } => {
+                out.push_str("#underline[");
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push(']');
+            }
+            FenceInline::Del { children } => {
+                out.push_str("#strike[");
+                out.push_str(&render_fence_inlines_typst(children));
+                out.push(']');
+            }
+            FenceInline::Link { href, children } => {
+                let label = render_fence_inlines_typst(children);
+                if let Some(frag) = href.strip_prefix('#')
+                    && let Some(clean) = sanitize_typst_label(frag)
+                {
+                    out.push_str(&format!("#link(<{clean}>)[{label}]"));
+                } else {
+                    out.push_str(&format!(
+                        "#link(\"{}\")[{label}]",
+                        escape_typst_string(href)
+                    ));
+                }
+            }
+            FenceInline::Anchor { children, .. } => {
+                out.push_str(&render_fence_inlines_typst(children));
+            }
+            FenceInline::LineBreak => out.push_str(" \\\n"),
+        }
+    }
+    out
+}
+
+fn unescape_html_basic(raw: &str) -> String {
+    raw.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+#[derive(Clone)]
+struct TypstIndexEntry {
+    term: String,
+    sub: Option<String>,
+    sort: Option<String>,
+}
+
+fn collect_index_entries(events: &[SpannedEvent<'_>], source: &str) -> Vec<TypstIndexEntry> {
+    let mut entries = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        if matches!(&events[i].0, Event::Text(_)) {
+            let (run, consumed) = TextRun::read(&events[i..], source);
+            for span in run.spans() {
+                if let Span::IndexTerm(text, attrs) = span {
+                    let (term, sub, sort) = crate::inline::parse_index_term_attrs(text, attrs);
+                    entries.push(TypstIndexEntry { term, sub, sort });
+                }
+            }
+            i += consumed.max(1);
+        } else {
+            i += 1;
+        }
+    }
+    entries
 }
 
 fn find_matching_end(events: &[SpannedEvent<'_>], start: usize) -> usize {

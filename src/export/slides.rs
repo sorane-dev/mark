@@ -1045,6 +1045,7 @@ fn shift_block_spans(blocks: &mut [DocumentBlock], offset: usize) {
             | DocumentBlock::ThematicBreak { span }
             | DocumentBlock::Toc { span }
             | DocumentBlock::Bibliography { span }
+            | DocumentBlock::AutoList { span, .. }
             | DocumentBlock::RawHtml { span, .. } => shift(span),
             DocumentBlock::Table {
                 headers,

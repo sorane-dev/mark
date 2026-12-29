@@ -18,14 +18,14 @@ fn is_endnote_label(label: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty())
 }
 
-fn is_sidenote_label(label: &str) -> bool {
+pub(crate) fn is_sidenote_label(label: &str) -> bool {
     let lower = label.to_ascii_lowercase();
     lower
         .strip_prefix("sn-")
         .is_some_and(|rest| !rest.is_empty())
 }
 
-fn footnote_stream_for_label(label: &str) -> Option<String> {
+pub(crate) fn footnote_stream_for_label(label: &str) -> Option<String> {
     let lower = label.to_ascii_lowercase();
     if lower.strip_prefix("norm-").is_some_and(|r| !r.is_empty()) {
         return Some("normative".to_owned());

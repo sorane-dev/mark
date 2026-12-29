@@ -475,3 +475,136 @@ fn parse_document_preserves_full_ir_and_matches_render_and_analyze() {
     assert!(ir.crossrefs.contains_key("tbl:spec"));
     assert!(!ir.critic_changes.is_empty());
 }
+
+#[test]
+fn parse_document_v11_spec_authoring_parity() {
+    let md = r#"---
+title: Spec IR v1.1
+---
+
+:::normative [Wire Format]
+See @algo:verify and @ex:hello for [Canonical XML]{.index sub="c14n" sort="canonical-xml"}[inline sidenote]{.sidenote}.
+:::
+
+:::informative
+Non-normative context.
+:::
+
+:::algorithm{id=algo:verify title="Verify" inputs="msg, sig" outputs="bool" invariants="constant-time"}
+1. Check length.
+:::
+
+:::example{id=ex:hello title="Hello"}
+Example body.
+:::
+
+:::issue{id=ISSUE-2 status=open owner=bob title="Clarify"}
+Open question.
+:::
+
+:::sidenote [Side]
+Block sidenote body.
+:::
+
+:::list-of-requirements [Req Index]
+:::index
+"#;
+
+    let ir = parse_document(md, &RenderOptions::default()).expect("parse_document v1.1");
+
+    // Structured containers with full metadata attributes
+    let find_container = |kind: &str| {
+        ir.blocks.iter().find_map(|b| match b {
+            DocumentBlock::Container {
+                kind: k,
+                attrs,
+                blocks,
+                ..
+            } if k == kind => Some((attrs, blocks)),
+            _ => None,
+        })
+    };
+
+    let (norm_attrs, norm_blocks) = find_container("normative").expect("normative container");
+    assert_eq!(
+        norm_attrs.get("normativity").map(String::as_str),
+        Some("normative")
+    );
+    assert_eq!(
+        norm_attrs.get("title").map(String::as_str),
+        Some("Wire Format")
+    );
+
+    // Inline IndexTerm, Sidenote, and v1.1.0 CrossRefs inside normative paragraph
+    let norm_inlines: Vec<&DocumentInline> = norm_blocks
+        .iter()
+        .filter_map(|b| match b {
+            DocumentBlock::Paragraph { inlines, .. } => Some(inlines.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(norm_inlines.iter().any(|i| matches!(
+        i,
+        DocumentInline::IndexTerm {
+            text,
+            term,
+            sub: Some(sub),
+            sort: Some(sort),
+        } if text == "Canonical XML" && term == "Canonical XML" && sub == "c14n" && sort == "canonical-xml"
+    )));
+    assert!(norm_inlines.iter().any(|i| matches!(
+        i,
+        DocumentInline::Sidenote { text } if text == "inline sidenote"
+    )));
+    assert!(norm_inlines.iter().any(|i| matches!(
+        i,
+        DocumentInline::CrossRef { target_id, resolved: true, .. } if target_id == "algo:verify"
+    )));
+    assert!(norm_inlines.iter().any(|i| matches!(
+        i,
+        DocumentInline::CrossRef { target_id, resolved: true, .. } if target_id == "ex:hello"
+    )));
+
+    assert!(find_container("informative").is_some());
+
+    let (algo_attrs, _) = find_container("algorithm").expect("algorithm container");
+    assert_eq!(
+        algo_attrs.get("id").map(String::as_str),
+        Some("algo:verify")
+    );
+    assert_eq!(
+        algo_attrs.get("inputs").map(String::as_str),
+        Some("msg, sig")
+    );
+    assert_eq!(algo_attrs.get("outputs").map(String::as_str), Some("bool"));
+    assert_eq!(
+        algo_attrs.get("invariants").map(String::as_str),
+        Some("constant-time")
+    );
+
+    let (ex_attrs, _) = find_container("example").expect("example container");
+    assert_eq!(ex_attrs.get("id").map(String::as_str), Some("ex:hello"));
+
+    let (issue_attrs, _) = find_container("issue").expect("issue container");
+    assert_eq!(issue_attrs.get("status").map(String::as_str), Some("open"));
+    assert_eq!(issue_attrs.get("owner").map(String::as_str), Some("bob"));
+
+    let (sn_attrs, _) = find_container("sidenote").expect("sidenote container");
+    assert_eq!(sn_attrs.get("title").map(String::as_str), Some("Side"));
+
+    // AutoList blocks
+    assert!(ir.blocks.iter().any(|b| matches!(
+        b,
+        DocumentBlock::AutoList { kind, title: Some(t), .. }
+            if kind == "requirements" && t == "Req Index"
+    )));
+    assert!(ir.blocks.iter().any(|b| matches!(
+        b,
+        DocumentBlock::AutoList { kind, title: None, .. } if kind == "index"
+    )));
+
+    // Crossref table includes algorithm and example
+    assert!(ir.crossrefs.contains_key("algo:verify"));
+    assert!(ir.crossrefs.contains_key("ex:hello"));
+}

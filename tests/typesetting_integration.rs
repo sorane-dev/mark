@@ -455,3 +455,203 @@ fn main() {}
     assert!(!exported.contains("#set text("), "{exported}");
     assert!(exported.contains("= CLI Title"), "{exported}");
 }
+
+#[test]
+fn typst_export_v11_specification_authoring_parity() {
+    let md = r#"---
+title: v1.1 Spec Parity
+lang: en
+---
+
+# Specification {#sec:spec}
+
+:::normative [Core Rules]
+Implementations MUST parse [Canonical XML]{.index sub="serialization" sort="canonical-xml"} strictly.[^norm-1]
+:::
+
+:::informative
+Helpful background[Margin note inline.]{.sidenote} for implementers.[^ed-1]
+:::
+
+:::requirement{id=REQ-001 level=MUST title="Deterministic Output" profile=core since=1.1}
+Output MUST be byte-for-byte deterministic.[^sn-1]
+:::
+
+:::example{id=ex:sample title="Minimal Example"}
+Run `sorane-render --typst spec.md`.
+:::
+
+:::issue{id=ISSUE-7 status=open owner=alice title="Edge Case"}
+Clarify empty payload handling.
+:::
+
+:::algorithm{id=algo:verify title="Verify Envelope" inputs="bytes, key" outputs="ok | err" invariants="constant-time"}
+1. Parse envelope header.
+2. Verify signature.
+:::
+
+:::sidenote [Historical Note]
+Adopted from RFC 9110.
+:::
+
+```error-codes
+codes:
+  - code: E_BAD_INPUT
+    severity: error
+    http_status: 400
+    message: Invalid payload
+```
+
+```limits
+title: Security Budgets
+limits:
+  - name: max_nesting_depth
+    default: "64"
+    configurable: true
+    error_code: E_TOO_DEEP
+    rationale: Prevent stack exhaustion
+```
+
+```compat-matrix
+title: Target Support
+targets: [Web, PDF]
+rows:
+  - feature: PDF/A-3
+    Web: partial
+    PDF: supported
+```
+
+```glyph-table
+title: Glyph Variants
+glyphs:
+  - id: MJ000123
+    char: "高"
+    mj: MJ000123
+    fallback: "高"
+```
+
+:::list-of-figures
+:::list-of-tables
+:::list-of-requirements
+:::list-of-issues
+:::index
+
+[^norm-1]: Normative stream note.
+[^ed-1]: Editorial stream note.
+[^sn-1]: Sidenote stream note.
+"#;
+
+    let typ = export_typst(
+        md,
+        &RenderOptions::default(),
+        &TypstExportOptions::default(),
+    )
+    .expect("export_typst v1.1");
+
+    // Preamble helpers
+    assert!(typ.contains("#let sorane-box("), "{typ}");
+    assert!(typ.contains("#let sorane-sidenote("), "{typ}");
+    assert!(typ.contains("#let sorane-index("), "{typ}");
+    assert!(typ.contains("#let sorane-footnote-stream("), "{typ}");
+
+    // Containers
+    assert!(
+        typ.contains("#sorane-box(\"Normative\", title: \"Core Rules\")["),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#sorane-box(\"Non-Normative\")[\n_This section is non-normative._"),
+        "{typ}"
+    );
+    assert!(
+        typ.contains(
+            "#sorane-box(\"Requirement REQ-001 (MUST)\", title: \"Deterministic Output\")["
+        ),
+        "{typ}"
+    );
+    assert!(typ.contains("profile: core"), "{typ}");
+    assert!(typ.contains("<req-REQ-001>"), "{typ}");
+    assert!(
+        typ.contains("#sorane-box(\"Example ex:sample\", title: \"Minimal Example\")["),
+        "{typ}"
+    );
+    assert!(typ.contains("<ex-sample>"), "{typ}");
+    assert!(
+        typ.contains("#sorane-box(\"Issue ISSUE-7 (open)\", title: \"Edge Case\")["),
+        "{typ}"
+    );
+    assert!(typ.contains("_Owner: alice_"), "{typ}");
+    assert!(
+        typ.contains("#sorane-box(\"Algorithm algo:verify\", title: \"Verify Envelope\")["),
+        "{typ}"
+    );
+    assert!(typ.contains("*Inputs*: bytes, key"), "{typ}");
+    assert!(typ.contains("*Outputs*: ok | err"), "{typ}");
+    assert!(typ.contains("*Invariants*: constant-time"), "{typ}");
+    assert!(typ.contains("<algo-verify>"), "{typ}");
+    assert!(
+        typ.contains("#sorane-sidenote[*Historical Note*: Adopted from RFC 9110.]"),
+        "{typ}"
+    );
+
+    // Inline index term, sidenote, and named footnote streams
+    assert!(
+        typ.contains(
+            "#sorane-index(\"Canonical XML\", sub: \"serialization\", sort: \"canonical-xml\")[Canonical XML]"
+        ),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#sorane-sidenote[Margin note inline.]"),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#sorane-footnote-stream(\"normative\")[Normative stream note.]"),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#sorane-footnote-stream(\"editorial\")[Editorial stream note.]"),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#sorane-sidenote[Sidenote stream note.]"),
+        "{typ}"
+    );
+
+    // Auto-lists & index
+    assert!(
+        typ.contains("#outline(title: [List of Figures], target: figure.where(kind: image))"),
+        "{typ}"
+    );
+    assert!(
+        typ.contains("#outline(title: [List of Tables], target: figure.where(kind: table))"),
+        "{typ}"
+    );
+    assert!(typ.contains("== List of Requirements"), "{typ}");
+    assert!(typ.contains("[#link(<req-REQ-001>)[`REQ-001`]]"), "{typ}");
+    assert!(typ.contains("== List of Issues"), "{typ}");
+    assert!(typ.contains("== Index"), "{typ}");
+    assert!(
+        typ.contains("- Canonical XML\n  - serialization\n"),
+        "{typ}"
+    );
+
+    // v1.1.0 structured spec fences rendered as Typst tables when spec-core is enabled
+    #[cfg(feature = "spec-core")]
+    {
+        assert!(!typ.contains("```error-codes"), "{typ}");
+        assert!(!typ.contains("```limits"), "{typ}");
+        assert!(!typ.contains("```compat-matrix"), "{typ}");
+        assert!(!typ.contains("```glyph-table"), "{typ}");
+        assert!(
+            typ.contains("E\\_BAD\\_INPUT") || typ.contains("`E_BAD_INPUT`"),
+            "{typ}"
+        );
+        assert!(
+            typ.contains("max\\_nesting\\_depth") || typ.contains("`max_nesting_depth`"),
+            "{typ}"
+        );
+        assert!(typ.contains("PDF/A-3"), "{typ}");
+        assert!(typ.contains("MJ000123"), "{typ}");
+    }
+}
