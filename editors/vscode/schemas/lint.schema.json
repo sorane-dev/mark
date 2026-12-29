@@ -14,6 +14,7 @@
         "skill",
         "madr",
         "adr",
+        "standards",
         null
       ],
       "description": "Built-in domain lint profile preset."
@@ -21,6 +22,15 @@
     "rules": {
       "type": "object",
       "properties": {
+        "invalid-typesetting": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
         "heading-level-skip": {
           "type": "string",
           "enum": [
@@ -282,6 +292,15 @@
             "error"
           ]
         },
+        "ui-spec-crossref": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
         "skill-missing-front-matter": {
           "type": "string",
           "enum": [
@@ -373,6 +392,87 @@
           ]
         },
         "madr-missing-consequences": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "rfc2119-boilerplate": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "rfc8174-lowercase": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "iso-directives-verb": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "iso10241-missing-definition": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "iso10241-circular-term": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "abnf-undefined-rule": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "cddl-undefined-rule": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "informative-normative-keyword": {
+          "type": "string",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "open-spec-issue": {
           "type": "string",
           "enum": [
             "off",

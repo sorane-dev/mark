@@ -28,6 +28,11 @@ fn committed_schemas_match_generated_output() {
             "lint",
             "schemas/lint.schema.json",
         ),
+        (
+            SchemaTarget::SpecSuite,
+            "spec-suite",
+            "schemas/spec-suite.toml.schema.json",
+        ),
     ];
 
     for (target, cli_name, rel_path) in cases {
@@ -51,11 +56,84 @@ fn committed_schemas_match_generated_output() {
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
     }
 
-    for rel in ["options.schema.json", "lint.schema.json"] {
+    for rel in [
+        "options.schema.json",
+        "lint.schema.json",
+        "sorane-mark.toml.schema.json",
+        "spec-suite.toml.schema.json",
+    ] {
         let canonical = fs::read_to_string(root.join("schemas").join(rel)).unwrap();
         let bundled = fs::read_to_string(root.join("editors/vscode/schemas").join(rel)).unwrap();
         assert_eq!(bundled, canonical, "editors/vscode/schemas/{rel} is stale");
     }
+}
+
+#[test]
+fn lint_schema_covers_standards_profile_and_all_documented_rules() {
+    let lint_schema = json_schema(SchemaTarget::LintOptions);
+    let profile_enum = lint_schema["properties"]["profile"]["enum"]
+        .as_array()
+        .expect("profile enum");
+    assert!(
+        profile_enum.iter().any(|v| v == "standards"),
+        "lint.schema.json missing \"standards\" profile"
+    );
+
+    let rule_props = lint_schema["properties"]["rules"]["properties"]
+        .as_object()
+        .expect("rules properties");
+    let catalog = sorane_mark::lint_rules_markdown();
+    for line in catalog.lines() {
+        if let Some(rest) = line.strip_prefix("| `")
+            && let Some((rule, _)) = rest.split_once('`')
+        {
+            assert!(
+                rule_props.contains_key(rule),
+                "lint.schema.json missing documented rule {rule:?}"
+            );
+        }
+    }
+
+    let project_schema = json_schema(SchemaTarget::ProjectConfig);
+    let project_rule_props = project_schema["properties"]["lint"]["properties"]["rules"]
+        ["properties"]
+        .as_object()
+        .expect("project lint rules properties");
+    assert_eq!(project_rule_props.len(), rule_props.len());
+}
+
+#[test]
+fn spec_suite_schema_describes_manifest_and_envelopes() {
+    let schema = json_schema(SchemaTarget::SpecSuite);
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert_eq!(
+        schema["$id"],
+        "https://sorane.dev/schemas/spec-suite.toml.schema.json"
+    );
+    let manifest_props = schema["$defs"]["manifest"]["properties"]
+        .as_object()
+        .expect("manifest properties");
+    for key in [
+        "id",
+        "title",
+        "version",
+        "status",
+        "pdf_standard",
+        "shared_vars",
+        "shared_glossary",
+        "attachments",
+        "components",
+    ] {
+        assert!(
+            manifest_props.contains_key(key),
+            "spec-suite schema missing property {key:?}"
+        );
+    }
+    let one_of = schema["oneOf"].as_array().expect("oneOf variants");
+    assert_eq!(one_of.len(), 3);
 }
 
 #[test]

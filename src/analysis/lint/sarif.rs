@@ -136,6 +136,28 @@ fn rule_description(rule: &str) -> &str {
         "missing-table-caption" => {
             "Markdown table should provide an explicit caption or {#tbl:...} label"
         }
+        "ui-spec-crossref" => {
+            "UI element data-spec-id reference does not resolve to a declared specification entity"
+        }
+        "rfc2119-boilerplate" => {
+            "Standards specification using RFC 2119/8174 keywords should include the RFC 2119/8174 boilerplate"
+        }
+        "rfc8174-lowercase" => {
+            "Lowercase RFC 2119 modal verb appears in a normative context (see RFC 8174)"
+        }
+        "iso-directives-verb" => {
+            "ISO/IEC Directives Part 2 recommends avoiding ambiguous modal verbs in normative prose"
+        }
+        "iso10241-missing-definition" => {
+            "Referenced terminology term is missing a definition in the terms section"
+        }
+        "iso10241-circular-term" => "Terminology definitions contain a circular dependency cycle",
+        "abnf-undefined-rule" => "ABNF grammar references an undefined rule name",
+        "cddl-undefined-rule" => "CDDL schema references an undefined rule name",
+        "informative-normative-keyword" => {
+            "Uppercase RFC 2119 normative keyword appears inside an informative or non-normative container"
+        }
+        "open-spec-issue" => "Open specification issue block remains in the document",
         _ => rule,
     }
 }
