@@ -19,12 +19,12 @@ section: Guides
 
 ## 全体スケジュールとフェーズ一覧
 
-| Phase | 対象バージョン目安 | テーマ | 主な成果物 |
+| Phase | 対象バージョン / 状態 | テーマ | 主な成果物 |
 | --- | --- | --- | --- |
-| Phase 1 | `v1.1.x` / `v1.2.0` 前半 | v1.1.0 周辺ツール追従と整合性ギャップ解消 | JSON Schema 同期、`sorane-lsp` / VS Code 追従、`sorane-preview` の `src=` 解決、重複仕様ドキュメント整理 |
-| Phase 2 | `v1.2.0` 後半 | Sorane エコシステム連携と出力パリティ強化 | `mark` → `typeset` → `xml`/`pdf` PDF/A-3 仕様バンドル直結、Typst / `DocumentIr` / WASM の v1.1.0 パリティ |
-| Phase 3 | `v1.3.0` | 執筆体験（DX）と配布自動化 | VS Code / Zed 拡張のリリース自動化、LSP フォーマッタ & `standards` Quick Fix、実文書ドッグフーディング |
-| Phase 4 | `v1.4.0` 以降 | 中長期の保守性とビルド時間最適化 | 内部ワークスペースクレート分割の設計・実施、大規模モジュール分割、ベンチマーク拡充 |
+| Phase 1 | `v1.2.0`（完了 / #153） | v1.1.0 周辺ツール追従と整合性ギャップ解消 | JSON Schema 同期、`sorane-lsp` / VS Code 追従、`sorane-preview` の `src=` 解決、重複仕様ドキュメント整理 |
+| Phase 2 | `v1.2.0`（完了 / #154） | Sorane エコシステム連携と出力パリティ強化 | `mark` → `typeset` → `xml`/`pdf` PDF/A-3 仕様バンドル直結、Typst / `DocumentIr` / WASM の v1.1.0 パリティ |
+| Phase 3 | `v1.2.0`（完了 / #155） | 執筆体験（DX）と配布自動化 | VS Code / Zed 拡張のリリース自動化、LSP フォーマッタ & `standards` Quick Fix、実文書ドッグフーディング |
+| Phase 4 | `v1.2.0`（完了 / #156） | 中長期の保守性とビルド時間最適化 | 内部ワークスペースクレート分割 ADR（Stage A 実施）、大規模 4 モジュール分割、ベンチマーク拡充 |
 
 ---
 

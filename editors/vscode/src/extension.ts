@@ -203,7 +203,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 async function installServerWithProgress(
   context: vscode.ExtensionContext,
 ): Promise<string | null> {
-  const version = String(context.extension.packageJSON?.version ?? "1.1.0");
+  const version = String(context.extension.packageJSON?.version ?? "1.2.0");
   try {
     const binary = await vscode.window.withProgress(
       {
@@ -243,7 +243,7 @@ async function startClient(
 ): Promise<void> {
   const config = vscode.workspace.getConfiguration("soraneMark");
   const configuredPath = config.get<string>("serverPath", "sorane-lsp");
-  const extensionVersion = String(context.extension.packageJSON?.version ?? "1.1.0");
+  const extensionVersion = String(context.extension.packageJSON?.version ?? "1.2.0");
 
   let serverPath = overrideServerPath
     ?? findExistingServerBinary(configuredPath, context.globalStorageUri.fsPath, extensionVersion);
