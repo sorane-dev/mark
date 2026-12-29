@@ -312,7 +312,10 @@ indicators), `documentLink` (clickable includes, relative links, and wiki links)
 policy cards, typed specification entities, includes, publication/layout directives, and fence headers, and
 `textDocument/codeAction` (`quickfix` and `source.fixAll.soraneMark`) edits for lint issues (`heading-level-skip`,
 `duplicate-heading`, `broken-fragment-link`, `unused-footnote`, `missing-image-alt`,
-`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`),
+`missing-diagram-alt`, `empty-link-text`, `draft-marker`, `potential-secret`, `rfc2119-boilerplate`,
+`iso-directives-verb`, `rfc8174-lowercase`), `textDocument/formatting` (safe, idempotent normalization
+of front matter, ATX headings, fence attributes, and Unicode-aligned GFM pipe tables while leaving fenced
+code bodies verbatim),
 `textDocument/semanticTokens/full` (highlighting Sorane directives, variables, ruby/emphasis dots,
 CriticMarkup, cross-references, and dimming omitted edition blocks via the `deprecated` modifier),
 `textDocument/codeLens` (workspace reference counts for policies and typed entities plus FEEL
@@ -322,8 +325,9 @@ Markdown files and dynamically reloading `sorane-mark.toml`, `vars_files`, and `
 `sorane.specGraph`), and custom requests (`sorane/renderPreview`, `sorane/setProfile`,
 `sorane/listProfiles`, `sorane/specGraph`). Ready-to-use editor integrations live under
 [editors/zed/](../editors/zed/README.md) (Zed extension with automatic release binary download)
-and [editors/vscode/](../editors/vscode/README.md) (VS Code extension with live scroll-synced
-Webview preview, status bar profile switcher, and TextMate syntax injection).
+and [editors/vscode/](../editors/vscode/README.md) (VS Code `.vsix` extension with live scroll-synced
+Webview preview, SHA-256-verified `sorane-lsp` download from GitHub Releases, status bar profile
+switcher, and TextMate syntax injection).
 
 
 ## Live browser preview
@@ -486,15 +490,17 @@ The authored Rust tests run offline once their dependencies have been fetched.
 
 ## Releases
 
-Update the version in `Cargo.toml` (and `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`) and refresh `Cargo.lock`.
+Update the version in `Cargo.toml` (and `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`; verified by `node scripts/check-editor-extensions.mjs`) and refresh `Cargo.lock`.
 After CI passes on `main`, push the matching tag, for example `v1.1.0`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
 run for its commit, then publishes `sorane-mark` using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
 builds cross-platform archives (`sorane-render`, `sorane-preview`, and `sorane-lsp` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
-`@sorane/mark` Wasm tarball, CycloneDX 1.6 SBOM, and `SHA256SUMS.txt`
-on GitHub Releases (with opt-in npm Trusted Publishing when `ENABLE_NPM_PUBLISH` is set).
+`@sorane/mark` Wasm tarball, the VS Code extension (`sorane-mark-<version>.vsix`),
+CycloneDX 1.6 SBOM, and `SHA256SUMS.txt` on GitHub Releases (with opt-in npm Trusted
+Publishing when `ENABLE_NPM_PUBLISH` is set, and opt-in Marketplace / Open VSX publishing
+when `ENABLE_VSCODE_PUBLISH` is set).
 Run workflows manually from `main` to verify builds without cutting a release tag.
 To rebuild and publish GitHub Release assets for an existing tag, dispatch the
 release workflow from `main` with `release_tag` set to that tag.

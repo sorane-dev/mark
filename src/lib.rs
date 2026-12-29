@@ -97,7 +97,7 @@ pub use analysis::lint_fix::{AppliedFix, FixReport, fix_lint};
 #[doc(hidden)]
 pub use analysis::lint_fix::{
     diagram_alt_edit, duplicate_heading_id_insert_offset, find_inline_link_fragment_range,
-    heading_level_skip_edit, image_alt_edit,
+    heading_level_skip_edit, image_alt_edit, rfc2119_boilerplate_edit,
 };
 pub use analysis::lint_workspace::{
     WorkspaceLintFile, WorkspaceLintReport, lint_workspace, lint_workspace_with_known_paths,

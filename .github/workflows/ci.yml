@@ -129,19 +129,7 @@ jobs:
           node scripts/test-wasm-package-meta.mjs
           node scripts/test-wasm-size-report.mjs
           node scripts/test-generate-sbom.mjs
-          node -e '
-            const fs = require("node:fs");
-            const pkg = JSON.parse(fs.readFileSync("editors/vscode/package.json", "utf8"));
-            JSON.parse(fs.readFileSync("editors/vscode/syntaxes/sorane-mark.tmLanguage.json", "utf8"));
-            const opts = fs.readFileSync("schemas/options.schema.json", "utf8");
-            const vsOpts = fs.readFileSync("editors/vscode/schemas/options.schema.json", "utf8");
-            const lint = fs.readFileSync("schemas/lint.schema.json", "utf8");
-            const vsLint = fs.readFileSync("editors/vscode/schemas/lint.schema.json", "utf8");
-            if (opts !== vsOpts || lint !== vsLint) throw new Error("VS Code schemas drifted from schemas/");
-            if (!pkg.contributes.configuration.properties["soraneMark.lint.profile"].enum.includes("standards")) {
-              throw new Error("VS Code lint.profile enum missing standards");
-            }
-          '
+          node scripts/check-editor-extensions.mjs
       - name: Run regressions, compact features, and conformance corpora
         run: |
           cargo test --locked --all-features

@@ -242,6 +242,17 @@ pub fn fix_lint(
                     });
                 }
             }
+            "rfc2119-boilerplate" if !edits.iter().any(|e| e.rule == "rfc2119-boilerplate") => {
+                let (start, end, replacement) = rfc2119_boilerplate_edit(source, analysis);
+                edits.push(TextEdit {
+                    start,
+                    end,
+                    replacement,
+                    rule: "rfc2119-boilerplate",
+                    line: issue.line,
+                    description: "inserted BCP 14 (RFC 2119 / RFC 8174) boilerplate".into(),
+                });
+            }
             _ => {}
         }
     }
@@ -505,4 +516,90 @@ pub fn find_inline_link_fragment_range(snippet: &str) -> Option<(usize, usize)> 
     } else {
         None
     }
+}
+
+/// Standard BCP 14 (RFC 2119 / RFC 8174) normative keywords boilerplate section.
+const BCP14_BOILERPLATE: &str = "## Conventions and Terminology\n\n\
+The key words \"MUST\", \"MUST NOT\", \"REQUIRED\", \"SHALL\", \"SHALL NOT\", \
+\"SHOULD\", \"SHOULD NOT\", \"RECOMMENDED\", \"NOT RECOMMENDED\", \"MAY\", and \
+\"OPTIONAL\" in this document are to be interpreted as described in BCP 14 \
+[RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.";
+
+/// Compute the safe insertion edit for adding BCP 14 (RFC 2119 / RFC 8174)
+/// boilerplate after the H1 heading (or after front matter / at byte 0).
+pub fn rfc2119_boilerplate_edit(
+    source: &str,
+    analysis: &crate::DocumentAnalysis,
+) -> (usize, usize, String) {
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let block = if eol == "\r\n" {
+        BCP14_BOILERPLATE.replace('\n', "\r\n")
+    } else {
+        BCP14_BOILERPLATE.to_owned()
+    };
+
+    // Prefer inserting immediately after the first level-1 heading line.
+    if let Some(h1) = analysis.headings.iter().find(|h| h.level == 1) {
+        let mut insert_at = h1.span.end.min(source.len());
+        if let Some(nl) = source[insert_at..].find('\n') {
+            insert_at += nl + 1;
+        } else {
+            return (
+                source.len(),
+                source.len(),
+                format!("{eol}{eol}{block}{eol}"),
+            );
+        }
+        let trailing_blank = source[insert_at..].starts_with("\r\n")
+            || source[insert_at..].starts_with('\n')
+            || insert_at == source.len();
+        let replacement = if trailing_blank {
+            format!("{eol}{block}{eol}")
+        } else {
+            format!("{eol}{block}{eol}{eol}")
+        };
+        return (insert_at, insert_at, replacement);
+    }
+
+    // Otherwise insert after YAML (`---`) or TOML (`+++`) front matter if present.
+    if let Some(after_fm) = front_matter_end_offset(source) {
+        let trailing_blank = source[after_fm..].starts_with("\r\n")
+            || source[after_fm..].starts_with('\n')
+            || after_fm == source.len();
+        let replacement = if trailing_blank {
+            format!("{eol}{block}{eol}")
+        } else {
+            format!("{eol}{block}{eol}{eol}")
+        };
+        return (after_fm, after_fm, replacement);
+    }
+
+    if source.is_empty() {
+        (0, 0, format!("{block}{eol}"))
+    } else {
+        (0, 0, format!("{block}{eol}{eol}"))
+    }
+}
+
+fn front_matter_end_offset(source: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    let mut first_delim: Option<&str> = None;
+    for raw_line in source.split_inclusive('\n') {
+        let trimmed = raw_line.trim_end_matches(['\r', '\n', ' ', '\t']);
+        if first_delim.is_none() {
+            match trimmed {
+                "---" => first_delim = Some("---"),
+                "+++" => first_delim = Some("+++"),
+                _ => return None,
+            }
+        } else if Some(trimmed) == first_delim {
+            return Some(offset + raw_line.len());
+        }
+        offset += raw_line.len();
+    }
+    None
 }

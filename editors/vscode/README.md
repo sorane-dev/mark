@@ -12,14 +12,32 @@ Provides full `sorane-lsp` integration for Markdown files in Visual Studio Code:
 - TextMate syntax injection for Sorane directives, variables, ruby, emphasis dots, CriticMarkup, and cross-references
 - Bundled JSON Schemas for `sorane-options.json` and `sorane-lint.json`
 
-## Build & Run Locally
+## Install from GitHub Releases
+
+Download `sorane-mark-<version>.vsix` from the
+[GitHub Releases](https://github.com/sorane-dev/mark/releases/latest) page and install it:
+
+```sh
+code --install-extension sorane-mark-<version>.vsix
+```
+
+When opening a Markdown document, the extension resolves `sorane-lsp` in this order:
+
+1. Explicit `soraneMark.serverPath` setting
+2. `sorane-lsp` on your `PATH`
+3. Cached binary downloaded via **soraneMark: Download / Update sorane-lsp Binary** (`soraneMark.installServer`), verified against `SHA256SUMS.txt` from GitHub Releases
+
+## Build & Package Locally
 
 ```sh
 cd editors/vscode
 npm install
 npm run compile
+npm run package
 ```
 
 Then open `editors/vscode` in VS Code and press `F5` to launch an Extension
-Development Host. Ensure `sorane-lsp` is on your `PATH`, or configure
-`soraneMark.serverPath` in VS Code settings.
+Development Host, or install the generated `.vsix` file. Ensure `sorane-lsp` is
+on your `PATH`, configure `soraneMark.serverPath`, or run
+`soraneMark: Download / Update sorane-lsp Binary`.
+

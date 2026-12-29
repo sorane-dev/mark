@@ -205,10 +205,13 @@ pub(crate) fn lint_standards_with_ir(
                 .is_some_and(|s| s.eq_ignore_ascii_case("ietf"))
     });
 
-    // 1. RFC 2119 / RFC 8174 keyword & boilerplate check (against selected edition body)
-    let has_rfc_kw = RFC_KW_RE.is_match(body_text);
-    let has_boilerplate = (body_text.contains("2119") || body_text.contains("8174"))
-        && (body_text.contains("NOT RECOMMENDED") || body_text.contains("as described in BCP 14"));
+    // 1. RFC 2119 / RFC 8174 keyword & boilerplate check (prose only; ignore code fences & inline code)
+    let mut prose_text = String::new();
+    collect_prose_text(&ir.blocks, &mut prose_text);
+    let has_rfc_kw = RFC_KW_RE.is_match(&prose_text);
+    let has_boilerplate = (prose_text.contains("2119") || prose_text.contains("8174"))
+        && (prose_text.contains("NOT RECOMMENDED")
+            || prose_text.contains("as described in BCP 14"));
     if (has_rfc_kw || has_rfc_meta) && !has_boilerplate && !is_iso {
         issues.push(StandardsLintIssue {
             rule_id: "rfc2119-boilerplate".to_owned(),
@@ -833,7 +836,7 @@ pub fn export_xml2rfc_v3(source: &str, options: &RenderOptions) -> Result<String
                 }
                 if section_stack.is_empty() {
                     xml.push_str("    <section anchor=\"body\"><name>Body</name>\n");
-                    section_stack.push(1);
+                    section_stack.push(2);
                 }
                 if matches!(
                     lang.as_str(),
@@ -858,7 +861,7 @@ pub fn export_xml2rfc_v3(source: &str, options: &RenderOptions) -> Result<String
             other => {
                 if section_stack.is_empty() {
                     xml.push_str("    <section anchor=\"intro\"><name>Introduction</name>\n");
-                    section_stack.push(1);
+                    section_stack.push(2);
                 }
                 emit_xml2rfc_block(other, &mut xml);
             }
@@ -1030,6 +1033,23 @@ fn emit_xml2rfc_inlines(inlines: &[DocumentInline], xml: &mut String) {
             | DocumentInline::CriticHighlight { children } => {
                 emit_xml2rfc_inlines(children, xml);
             }
+            DocumentInline::IndexTerm {
+                text, term, sub, ..
+            } => {
+                if let Some(sub) = sub.as_deref().filter(|s| !s.is_empty()) {
+                    xml.push_str(&format!(
+                        "<iref item=\"{}\" subitem=\"{}\"/>",
+                        escape(term),
+                        escape(sub)
+                    ));
+                } else {
+                    xml.push_str(&format!("<iref item=\"{}\"/>", escape(term)));
+                }
+                xml.push_str(&escape(text));
+            }
+            DocumentInline::Sidenote { text } => {
+                xml.push_str(&format!(" ({})", escape(text)));
+            }
             _ => {}
         }
     }
@@ -1099,6 +1119,83 @@ fn collect_xml2rfc_refs(
                     .map_or(default_normative, |k| k.eq_ignore_ascii_case("normative"));
                 push_item(item, is_norm, normative, informative);
             }
+        }
+    }
+}
+
+fn collect_prose_text(blocks: &[DocumentBlock], out: &mut String) {
+    for block in blocks {
+        match block {
+            DocumentBlock::Heading { inlines, .. } | DocumentBlock::Paragraph { inlines, .. } => {
+                collect_prose_inlines(inlines, out);
+                out.push('\n');
+            }
+            DocumentBlock::List { items, .. } => {
+                for item in items {
+                    collect_prose_text(&item.blocks, out);
+                }
+            }
+            DocumentBlock::BlockQuote { blocks, .. }
+            | DocumentBlock::Callout { blocks, .. }
+            | DocumentBlock::Container { blocks, .. } => {
+                collect_prose_text(blocks, out);
+            }
+            DocumentBlock::Table { headers, rows, .. } => {
+                for row in headers.iter().chain(rows.iter()) {
+                    for cell in &row.cells {
+                        collect_prose_inlines(&cell.inlines, out);
+                        out.push(' ');
+                    }
+                    out.push('\n');
+                }
+            }
+            DocumentBlock::DefinitionList { items, .. } => {
+                for item in items {
+                    collect_prose_inlines(&item.term, out);
+                    out.push('\n');
+                    for def in &item.definitions {
+                        collect_prose_text(def, out);
+                    }
+                }
+            }
+            DocumentBlock::Figure { caption, .. } => {
+                collect_prose_inlines(caption, out);
+                out.push('\n');
+            }
+            // Deliberately skip CodeFence, MathBlock, RawHtml, AutoList, Toc, Bibliography, ThematicBreak.
+            _ => {}
+        }
+    }
+}
+
+fn collect_prose_inlines(inlines: &[DocumentInline], out: &mut String) {
+    for inline in inlines {
+        match inline {
+            DocumentInline::Text { text }
+            | DocumentInline::JapaneseStyle { text, .. }
+            | DocumentInline::CriticComment { text }
+            | DocumentInline::IndexTerm { text, .. }
+            | DocumentInline::Sidenote { text } => out.push_str(text),
+            DocumentInline::Ruby { base, .. } => out.push_str(base),
+            DocumentInline::TermRef { display, .. }
+            | DocumentInline::EntityRef { display, .. }
+            | DocumentInline::WikiLink { display, .. } => out.push_str(display),
+            DocumentInline::Strong { children }
+            | DocumentInline::Emphasis { children }
+            | DocumentInline::Strikethrough { children }
+            | DocumentInline::Underline { children }
+            | DocumentInline::Highlight { children }
+            | DocumentInline::Superscript { children }
+            | DocumentInline::Subscript { children }
+            | DocumentInline::Link { children, .. }
+            | DocumentInline::CriticIns { children }
+            | DocumentInline::CriticDel { children }
+            | DocumentInline::CriticHighlight { children } => {
+                collect_prose_inlines(children, out);
+            }
+            DocumentInline::SoftBreak | DocumentInline::HardBreak => out.push(' '),
+            // Deliberately skip inline Code, Math, RawHtml, Image, CrossRef, Citation, FootnoteRef.
+            _ => {}
         }
     }
 }

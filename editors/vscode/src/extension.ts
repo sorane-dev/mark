@@ -7,6 +7,12 @@ import {
   ServerOptions,
 } from "vscode-languageclient/node";
 import { SoranePreviewPanel } from "./preview";
+import {
+  RELEASES_URL,
+  downloadServerBinary,
+  findExistingServerBinary,
+  resolvePlatformTarget,
+} from "./server";
 
 let client: LanguageClient | undefined;
 let statusItem: vscode.StatusBarItem | undefined;
@@ -138,6 +144,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
       panel.webview.html = `<!DOCTYPE html><html><body style="margin:0;padding:1rem;background:#fff;">${res.content}</body></html>`;
     }),
+    vscode.commands.registerCommand("soraneMark.installServer", async () => {
+      const installed = await installServerWithProgress(context);
+      if (installed) {
+        await stopClient();
+        await startClient(context, installed);
+      }
+    }),
     vscode.commands.registerCommand("soraneMark.restartServer", async () => {
       await stopClient();
       await startClient(context);
@@ -187,9 +200,74 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 }
 
-async function startClient(context: vscode.ExtensionContext): Promise<void> {
+async function installServerWithProgress(
+  context: vscode.ExtensionContext,
+): Promise<string | null> {
+  const version = String(context.extension.packageJSON?.version ?? "1.1.0");
+  try {
+    const binary = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "soraneMark: Downloading sorane-lsp from GitHub Releases...",
+        cancellable: false,
+      },
+      async () =>
+        downloadServerBinary(
+          context.globalStorageUri.fsPath,
+          version,
+          (line) => outputChannel?.appendLine(line),
+        ),
+    );
+    void vscode.window.showInformationMessage(`soraneMark: installed sorane-lsp at ${binary}`);
+    return binary;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    outputChannel?.appendLine(`Download failed: ${message}`);
+    const choice = await vscode.window.showErrorMessage(
+      `soraneMark: failed to download sorane-lsp (${message}).`,
+      "Open Releases Page",
+      "Configure Path",
+    );
+    if (choice === "Open Releases Page") {
+      await vscode.env.openExternal(vscode.Uri.parse(`${RELEASES_URL}/latest`));
+    } else if (choice === "Configure Path") {
+      await vscode.commands.executeCommand("workbench.action.openSettings", "soraneMark.serverPath");
+    }
+    return null;
+  }
+}
+
+async function startClient(
+  context: vscode.ExtensionContext,
+  overrideServerPath?: string,
+): Promise<void> {
   const config = vscode.workspace.getConfiguration("soraneMark");
-  const serverPath = config.get<string>("serverPath", "sorane-lsp");
+  const configuredPath = config.get<string>("serverPath", "sorane-lsp");
+  const extensionVersion = String(context.extension.packageJSON?.version ?? "1.1.0");
+
+  let serverPath = overrideServerPath
+    ?? findExistingServerBinary(configuredPath, context.globalStorageUri.fsPath, extensionVersion);
+  if (!serverPath) {
+    const canDownload = resolvePlatformTarget() !== null;
+    const actions = canDownload
+      ? ["Download from GitHub Releases", "Open Releases Page", "Configure Path"]
+      : ["Open Releases Page", "Configure Path"];
+    const picked = await vscode.window.showWarningMessage(
+      `soraneMark: could not find "${configuredPath}" on PATH.`,
+      ...actions,
+    );
+    if (picked === "Download from GitHub Releases") {
+      serverPath = await installServerWithProgress(context);
+    } else if (picked === "Open Releases Page") {
+      await vscode.env.openExternal(vscode.Uri.parse(`${RELEASES_URL}/latest`));
+    } else if (picked === "Configure Path") {
+      await vscode.commands.executeCommand("workbench.action.openSettings", "soraneMark.serverPath");
+    }
+    if (!serverPath) {
+      return;
+    }
+  }
+
   const args: string[] = [];
   const configPath = config.get<string>("configPath", "").trim();
   const profile = config.get<string>("profile", "").trim();

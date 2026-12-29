@@ -1488,14 +1488,18 @@ fn plain_text(events: &[SpannedEvent<'_>]) -> String {
 
 fn sanitize_typst_label(raw: &str) -> Option<String> {
     let mut out = String::with_capacity(raw.len());
+    let mut last_dash = false;
     for ch in raw.trim().chars() {
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.') {
             out.push(ch);
-        } else if ch == ':' {
+            last_dash = false;
+        } else if matches!(ch, '-' | ':') && !out.is_empty() && !last_dash {
             out.push('-');
+            last_dash = true;
         }
     }
-    (!out.is_empty()).then_some(out)
+    let trimmed = out.trim_matches(['-', '.']);
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn code_fence(body: &str) -> String {

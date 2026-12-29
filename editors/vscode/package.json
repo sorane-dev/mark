@@ -9,6 +9,19 @@
     "type": "git",
     "url": "https://github.com/sorane-dev/mark"
   },
+  "homepage": "https://github.com/sorane-dev/mark#readme",
+  "bugs": {
+    "url": "https://github.com/sorane-dev/mark/issues"
+  },
+  "keywords": [
+    "markdown",
+    "sorane",
+    "lsp",
+    "preview",
+    "specification",
+    "diagrams",
+    "myst"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -24,7 +37,8 @@
   "main": "./out/extension.js",
   "scripts": {
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "package": "npx --yes @vscode/vsce package"
   },
   "contributes": {
     "commands": [
@@ -53,6 +67,10 @@
       {
         "command": "soraneMark.showSpecGraph",
         "title": "soraneMark: Show Specification Dependency Graph"
+      },
+      {
+        "command": "soraneMark.installServer",
+        "title": "soraneMark: Download / Update sorane-lsp Binary"
       },
       {
         "command": "soraneMark.restartServer",

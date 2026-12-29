@@ -225,6 +225,7 @@ impl Server {
                         "codeActionProvider": {
                             "codeActionKinds": ["quickfix", "source.fixAll", "source.fixAll.soraneMark"]
                         },
+                        "documentFormattingProvider": true,
                         "executeCommandProvider": {
                             "commands": [
                                 "sorane.fixAll",
@@ -579,6 +580,26 @@ impl Server {
                 };
                 let ranges = navigation::folding_ranges(&self.documents, uri);
                 respond(id, json!(ranges))
+            }
+            "textDocument/formatting" => {
+                let Some(uri) = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return invalid_params(id, "missing textDocument.uri");
+                };
+                let options = params.get("options");
+                let edits = self
+                    .documents
+                    .get(uri)
+                    .map(|text| {
+                        let cached = self.workspace.get(uri).filter(|d| d.text == text.as_str());
+                        let index = cached.map(WorkspaceDoc::utf16_index);
+                        super::formatting::format_document_edits(text, options, index.as_ref())
+                    })
+                    .unwrap_or_default();
+                respond(id, json!(edits))
             }
             "textDocument/semanticTokens/full" => {
                 let Some(uri) = params
