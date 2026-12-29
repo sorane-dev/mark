@@ -311,3 +311,71 @@ Refer to @algo:canonical-hash and [[err:E_MARK_001]] and [[algo:canonical-hash]]
         diff
     );
 }
+
+#[test]
+fn phase3_dogfooding_standards_lint_xml2rfc_and_typst_hygiene() {
+    // 1. Standards lint must not false-positive on RFC 2119 keywords inside code blocks or inline code
+    let guide_md = r#"# Guide
+
+Use `MUST` or `SHOULD` inside requirements:
+
+```markdown
+:::requirement{id=REQ-1 level=MUST}
+The parser MUST reject invalid UTF-8.
+:::
+```
+"#;
+    let mut std_lint = LintOptions::default();
+    std_lint.profile = Some(LintProfile::Standards);
+    let guide_report = lint(guide_md, &RenderOptions::default(), &std_lint).expect("lint guide");
+    assert!(
+        !guide_report
+            .issues
+            .iter()
+            .any(|i| i.rule == "rfc2119-boilerplate"),
+        "code examples must not trigger rfc2119-boilerplate: {:?}",
+        guide_report.issues
+    );
+
+    // 2. xml2rfc closes synthetic intro section before first ## heading and emits <iref> / sidenotes
+    let spec_md = r#"---
+title: Policy Spec
+---
+
+# Policy Spec
+
+Intro lead with [Canonical XML]{.index sub="c14n"}[see appendix]{.sidenote}.
+
+## First Section
+
+Body paragraph.
+
+## Second Section
+
+Another paragraph.
+"#;
+    let xml =
+        sorane_mark::export_xml2rfc_v3(spec_md, &RenderOptions::default()).expect("xml2rfc v3");
+    assert!(
+        xml.contains("<iref item=\"Canonical XML\" subitem=\"c14n\"/>Canonical XML"),
+        "{xml}"
+    );
+    assert!(xml.contains(" (see appendix)"), "{xml}");
+    // Synthetic intro section must close before First Section opens
+    let intro_close = xml
+        .find("</section>\n    <section anchor=\"first-section\"")
+        .expect("intro section must close before level-2 section");
+    assert!(intro_close > 0);
+
+    // 3. Typst heading labels strip trailing hyphens on mixed Japanese/English headings
+    let ja_md = "# Pure Rust CSS 組版仕様\n\n### 5 つの設計柱\n\n本文。\n";
+    let typ = sorane_mark::export_typst(
+        ja_md,
+        &RenderOptions::default(),
+        &sorane_mark::TypstExportOptions::default(),
+    )
+    .expect("export_typst");
+    assert!(typ.contains("<pure-rust-css>"), "{typ}");
+    assert!(!typ.contains("<pure-rust-css->"), "{typ}");
+    assert!(!typ.contains("<5->"), "{typ}");
+}
