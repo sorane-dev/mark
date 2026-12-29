@@ -43,6 +43,7 @@ fn parse_args_supports_theme_and_tokens() {
             workspace_dir: None,
             launch: false,
             highlight: true,
+            allow_safe_html: false,
             input: PathBuf::from("doc.md"),
             config_file: None,
             no_config: false,
@@ -83,6 +84,7 @@ fn parse_args_supports_theme_and_tokens() {
             workspace_dir: None,
             launch: true,
             highlight: false,
+            allow_safe_html: false,
             input: PathBuf::from("note.md"),
             config_file: None,
             no_config: false,
@@ -134,6 +136,7 @@ fn parse_args_supports_single_source_flags_and_validation() {
             workspace_dir: None,
             launch: true,
             highlight: false,
+            allow_safe_html: false,
             input: PathBuf::from("guide.md"),
             config_file: None,
             no_config: false,
@@ -179,6 +182,7 @@ fn parse_args_and_sync_confinement_and_overlay() {
             workspace_dir: Some(PathBuf::from("docs")),
             launch: false,
             highlight: false,
+            allow_safe_html: false,
             input: PathBuf::from("docs/index.md"),
             config_file: None,
             no_config: false,
@@ -674,6 +678,77 @@ fn pdf_export_args_query_filename_and_standalone_html() {
     assert!(standalone_html.contains("JIS-B5"));
     assert!(standalone_html.contains("vertical-rl"));
     assert!(standalone_html.contains("<math"));
+}
+
+#[test]
+fn preview_resolves_and_watches_fence_src_assets_and_allow_safe_html() {
+    let parsed = parse_args(os_args(&["--allow-safe-html", "book.md"]), None).unwrap();
+    match parsed {
+        ParsedArgs::Run(cli) => assert!(cli.allow_safe_html),
+        ParsedArgs::Help => panic!("expected Run"),
+    }
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir().join(format!("sorane-preview-src-{unique}"));
+    let _cleanup = CleanupDir(&root);
+    let sub = root.join("doc");
+    let schemas = sub.join("schemas");
+    fs::create_dir_all(&schemas).unwrap();
+    fs::write(root.join("outside.yaml"), "secret: leaked\n").unwrap();
+
+    let asset = schemas.join("codes.yaml");
+    fs::write(
+        &asset,
+        "codes:\n  - code: E100\n    message: Initial error\n",
+    )
+    .unwrap();
+    let md_path = sub.join("spec.md");
+    fs::write(
+        &md_path,
+        concat!(
+            "# Spec\n\n",
+            "```error-codes src=\"schemas/codes.yaml\"\n",
+            "```\n\n",
+            "```yaml preview src=\"../outside.yaml\"\n",
+            "```\n",
+        ),
+    )
+    .unwrap();
+
+    let mut snap = Snapshot::new();
+    let opts = RenderOptions::default();
+    snap.update_with_includes(&md_path, Some((&sub, false)), &opts, &LoadedTheme::None);
+    assert!(
+        snap.json.contains("E100") && snap.json.contains("Initial error"),
+        "expected fence src= content rendered in preview snapshot: {}",
+        snap.json
+    );
+    assert!(
+        !snap.json.contains("leaked"),
+        "path escaping document root must not be loaded: {}",
+        snap.json
+    );
+    let rev1 = snap.revision;
+
+    // Modify the external asset on disk (different length guarantees watch stamp change even within same mtime tick)
+    fs::write(
+        &asset,
+        "codes:\n  - code: E200\n    message: Updated external asset payload\n",
+    )
+    .unwrap();
+    snap.update_with_includes(&md_path, Some((&sub, false)), &opts, &LoadedTheme::None);
+    assert!(
+        snap.revision > rev1,
+        "expected preview revision to bump when referenced src= asset changed"
+    );
+    assert!(
+        snap.json.contains("E200") && snap.json.contains("Updated external asset payload"),
+        "expected updated fence src= content after reload: {}",
+        snap.json
+    );
 }
 
 struct Cleanup<'a>(&'a Path);

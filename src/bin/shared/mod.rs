@@ -4,6 +4,8 @@ pub(crate) type CliError = Box<dyn std::error::Error + Send + Sync>;
 pub(crate) type CliResult<T> = std::result::Result<T, CliError>;
 
 #[allow(dead_code)]
+pub(crate) mod assets;
+#[allow(dead_code)]
 pub(crate) mod options;
 #[allow(dead_code)]
 pub(crate) mod paths;

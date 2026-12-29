@@ -377,11 +377,12 @@ impl Snapshot {
         };
         let (html, message, available_targets, new_source) = match read_result {
             Ok(source) => {
+                let mut watched = Vec::new();
                 if is_markdown
                     && let Some((dir, explicit)) = include_watch
                     && dir.is_dir()
                 {
-                    let (dir_includes, watched) =
+                    let (dir_includes, inc_watched) =
                         resolve_referenced_includes(&source, dir, explicit, &options.includes);
                     if explicit {
                         for (k, v) in dir_includes {
@@ -392,28 +393,49 @@ impl Snapshot {
                             eff_options.includes.entry(k).or_insert(v);
                         }
                     }
-                    self.watched_include_paths = watched;
-                    self.stamp = Some(collect_watch_stamp(path, &self.watched_include_paths));
-                } else {
-                    self.watched_include_paths.clear();
-                    self.stamp = Some(collect_watch_stamp(path, &[]));
+                    watched.extend(inc_watched);
                 }
-                match render_source(&source, path, &eff_options, theme, &mut self.cache) {
-                    Ok((html, message, metadata)) => {
-                        let targets = if is_markdown {
-                            collect_available_targets(&source, &eff_options, metadata.as_ref())
-                        } else {
-                            Vec::new()
-                        };
-                        (Some(html), message, targets, Some(source))
+                let asset_err = if is_markdown {
+                    let asset_dir = paths::parent_dir_or_dot(path);
+                    match crate::cli_support::assets::resolve_fence_src_assets(
+                        &source,
+                        asset_dir,
+                        &mut eff_options.includes,
+                    ) {
+                        Ok(asset_watched) => {
+                            watched.extend(asset_watched);
+                            None
+                        }
+                        Err(err) => Some(err.to_string()),
                     }
-                    Err(e) => {
-                        let targets = if is_markdown {
-                            collect_available_targets(&source, &eff_options, None)
-                        } else {
-                            Vec::new()
-                        };
-                        (None, e.to_string(), targets, Some(source))
+                } else {
+                    None
+                };
+                watched.sort();
+                watched.dedup();
+                self.watched_include_paths = watched;
+                self.stamp = Some(collect_watch_stamp(path, &self.watched_include_paths));
+                if let Some(err_msg) = asset_err {
+                    let targets = collect_available_targets(&source, &eff_options, None);
+                    (None, err_msg, targets, Some(source))
+                } else {
+                    match render_source(&source, path, &eff_options, theme, &mut self.cache) {
+                        Ok((html, message, metadata)) => {
+                            let targets = if is_markdown {
+                                collect_available_targets(&source, &eff_options, metadata.as_ref())
+                            } else {
+                                Vec::new()
+                            };
+                            (Some(html), message, targets, Some(source))
+                        }
+                        Err(e) => {
+                            let targets = if is_markdown {
+                                collect_available_targets(&source, &eff_options, None)
+                            } else {
+                                Vec::new()
+                            };
+                            (None, e.to_string(), targets, Some(source))
+                        }
                     }
                 }
             }
@@ -456,11 +478,12 @@ impl Snapshot {
     ) {
         let is_markdown = is_markdown_preview_path(path);
         let mut eff_options = options.clone();
+        let mut watched = Vec::new();
         if is_markdown
             && let Some((dir, explicit)) = include_watch
             && dir.is_dir()
         {
-            let (dir_includes, watched) =
+            let (dir_includes, inc_watched) =
                 resolve_referenced_includes(source, dir, explicit, &options.includes);
             if explicit {
                 for (k, v) in dir_includes {
@@ -471,12 +494,32 @@ impl Snapshot {
                     eff_options.includes.entry(k).or_insert(v);
                 }
             }
-            self.watched_include_paths = watched;
-        } else {
-            self.watched_include_paths.clear();
+            watched.extend(inc_watched);
         }
+        let asset_err = if is_markdown {
+            let asset_dir = paths::parent_dir_or_dot(path);
+            match crate::cli_support::assets::resolve_fence_src_assets(
+                source,
+                asset_dir,
+                &mut eff_options.includes,
+            ) {
+                Ok(asset_watched) => {
+                    watched.extend(asset_watched);
+                    None
+                }
+                Err(err) => Some(err.to_string()),
+            }
+        } else {
+            None
+        };
+        watched.sort();
+        watched.dedup();
+        self.watched_include_paths = watched;
         self.stamp = None;
-        let (html, message, available_targets) =
+        let (html, message, available_targets) = if let Some(err_msg) = asset_err {
+            let targets = collect_available_targets(source, &eff_options, None);
+            (None, err_msg, targets)
+        } else {
             match render_source(source, path, &eff_options, theme, &mut self.cache) {
                 Ok((html, message, metadata)) => {
                     let targets = if is_markdown {
@@ -494,7 +537,8 @@ impl Snapshot {
                     };
                     (None, e.to_string(), targets)
                 }
-            };
+            }
+        };
         let new_source = Some(source.to_owned());
         let inputs_changed =
             self.cached_source != new_source || self.cached_includes != eff_options.includes;

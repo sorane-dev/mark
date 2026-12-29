@@ -5,7 +5,7 @@ use std::{ffi::OsString, path::PathBuf};
 use crate::cli_support::{CliResult, options};
 
 pub(super) const USAGE: &str =
-    "Usage: sorane-preview [--watch] [--editor-sync] [--workspace DIR] [--no-open] [--highlight] [--config FILE | --no-config] [--profile NAME] [--options FILE]
+    "Usage: sorane-preview [--watch] [--editor-sync] [--workspace DIR] [--no-open] [--highlight] [--allow-safe-html] [--config FILE | --no-config] [--profile NAME] [--options FILE]
                       [--target T] [--vars FILE] [--include-dir DIR]
                       [--cache-dir DIR | --no-cache]
                       [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
@@ -23,6 +23,7 @@ pub(super) struct CliArgs {
     pub(super) workspace_dir: Option<PathBuf>,
     pub(super) launch: bool,
     pub(super) highlight: bool,
+    pub(super) allow_safe_html: bool,
     pub(super) input: PathBuf,
     pub(super) config_file: Option<PathBuf>,
     pub(super) no_config: bool,
@@ -59,6 +60,7 @@ where
     let mut workspace_dir = None;
     let mut launch = true;
     let mut highlight = false;
+    let mut allow_safe_html = false;
     let mut input = None;
     let mut flags = true;
     let mut config_file = None;
@@ -200,6 +202,7 @@ where
             Some("--editor-sync") => editor_sync = true,
             Some("--no-open") => launch = false,
             Some("--highlight") => highlight = true,
+            Some("--allow-safe-html") => allow_safe_html = true,
             Some("-h" | "--help") => return Ok(ParsedArgs::Help),
             Some(s) if s.starts_with('-') => return Err(USAGE.into()),
             _ if input.is_none() => input = Some(PathBuf::from(arg)),
@@ -228,6 +231,7 @@ where
         workspace_dir,
         launch,
         highlight,
+        allow_safe_html,
         input,
         config_file,
         no_config,

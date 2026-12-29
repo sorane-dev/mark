@@ -218,13 +218,16 @@ pub(crate) fn run() -> CliResult<()> {
         .as_ref()
         .map(|path| -> CliResult<RenderOptions> { Ok(serde_json::from_slice(&fs::read(path)?)?) })
         .transpose()?;
-    let options = options::assemble_render_options(
+    let mut options = options::assemble_render_options(
         cli_options,
         loaded_cfg.as_ref(),
         parsed.highlight,
         &parsed.targets,
         &parsed.vars_files,
     )?;
+    if parsed.allow_safe_html {
+        options.allow_safe_html = true;
+    }
     let theme = theme::resolve_loaded_theme(
         parsed.theme_file.as_deref(),
         None,
