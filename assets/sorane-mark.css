@@ -1302,4 +1302,8 @@ aside.sorane-sidenote {
   margin-inline-start: .3rem;
   font-size: .9em;
 }
+.sorane-glyph-sample {
+  font-size: 1.4em;
+  line-height: 1.2;
+}
 

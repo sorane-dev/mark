@@ -153,6 +153,7 @@ pub(crate) fn sanitize_anchor_token(raw: &str) -> String {
 pub const ENTITY_REF_PREFIXES: &[&str] = &[
     "law", "req", "policy", "ctrl", "op", "wf", "rule", "decision", "adr", "test", "screen",
     "threat", "model", "dataset", "tool", "skill", "slo", "event", "ref", "err", "algo", "issue",
+    "glyph",
 ];
 
 /// Map any extracted entity kind (or short prefix) to its canonical `[[prefix:id]]` prefix.
@@ -179,6 +180,7 @@ pub fn entity_prefix_for_kind(kind: &str) -> &'static str {
         "error_code" | "error-code" | "err" => "err",
         "algorithm" | "algo" => "algo",
         "issue" => "issue",
+        "glyph" => "glyph",
         "reference" | "ref" | "limit" => "ref",
         "term" => "term",
         _ => "ref",
@@ -915,6 +917,30 @@ pub(crate) fn scan_fence_entities_core(
                             id: name,
                             label,
                             references,
+                        });
+                    }
+                }
+            }
+        }
+        "glyph-table" | "ivs-map" => {
+            if let Ok((val, _)) = parse_json_or_yaml_value(source, true) {
+                let rows: &[Value] = match &val {
+                    Value::Array(arr) => arr.as_slice(),
+                    Value::Object(_) => ["entries", "glyphs", "rows", "items"]
+                        .into_iter()
+                        .find_map(|k| val.get(k).and_then(Value::as_array).map(Vec::as_slice))
+                        .unwrap_or(&[]),
+                    _ => &[],
+                };
+                for row in rows {
+                    if let Some(id) = str_field(row, &["id", "mj", "gj", "glyph_id", "codepoint"]) {
+                        let label = str_field(row, &["char", "glyph", "codepoint", "notes"]);
+                        entities.push(ExtractedEntity {
+                            kind: "glyph".into(),
+                            anchor: Some(entity_anchor_id("glyph", &id)),
+                            id,
+                            label,
+                            references: Vec::new(),
                         });
                     }
                 }

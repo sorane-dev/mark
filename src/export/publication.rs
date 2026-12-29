@@ -568,8 +568,40 @@ pub fn resolve_publication_documents(
         }
     }
 
+    // Compute a clean relative href from one publication chapter URL to another
+    // (e.g. `comp-a/01.html` -> `comp-b/02.html` yields `../comp-b/02.html`).
+    let relative_chapter_url = |from_url: &str, to_url: &str| -> String {
+        let from_norm = from_url.replace('\\', "/");
+        let to_norm = to_url.replace('\\', "/");
+        let from_dir: Vec<&str> = from_norm
+            .rsplit_once('/')
+            .map(|(dir, _)| {
+                dir.split('/')
+                    .filter(|s| !s.is_empty() && *s != ".")
+                    .collect()
+            })
+            .unwrap_or_default();
+        let to_parts: Vec<&str> = to_norm
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
+        let to_dir_len = to_parts.len().saturating_sub(1);
+        let common = from_dir
+            .iter()
+            .zip(to_parts.iter().take(to_dir_len))
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut out = String::new();
+        for _ in common..from_dir.len() {
+            out.push_str("../");
+        }
+        out.push_str(&to_parts[common..].join("/"));
+        out
+    };
+
     // Pass 2: rewrite each chapter's HTML & diagnostics in place.
     for (idx, doc) in docs.iter_mut().enumerate() {
+        let current_url = chapters[idx].0;
         let mut html = std::mem::take(&mut doc.html);
         let mut resolved_cross_tokens: std::collections::HashSet<String> =
             std::collections::HashSet::new();
@@ -613,7 +645,8 @@ pub fn resolve_publication_documents(
                                 && target.chapter_idx != idx
                             {
                                 resolved_cross_tokens.insert(format!("@{id}"));
-                                let href = format!("{}#{id}", target.url);
+                                let rel = relative_chapter_url(current_url, &target.url);
+                                let href = format!("{rel}#{id}");
                                 format!(
                                     "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
                                     escape(&href),
@@ -643,7 +676,8 @@ pub fn resolve_publication_documents(
                             && target.chapter_idx != idx
                         {
                             resolved_cross_tokens.insert(format!("@{id}"));
-                            let href = format!("{}#{id}", target.url);
+                            let rel = relative_chapter_url(current_url, &target.url);
+                            let href = format!("{rel}#{id}");
                             format!(
                                 "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
                                 escape(&href),
@@ -671,7 +705,8 @@ pub fn resolve_publication_documents(
                         && target.chapter_idx != idx
                     {
                         resolved_cross_tokens.insert(format!("[[{prefix}:{id}]]"));
-                        let href = format!("{}#{}", target.url, target.anchor);
+                        let rel = relative_chapter_url(current_url, &target.url);
+                        let href = format!("{rel}#{}", target.anchor);
                         let display = if fallback_display != id {
                             fallback_display.to_owned()
                         } else {
@@ -697,7 +732,8 @@ pub fn resolve_publication_documents(
             if target_idx == idx {
                 format!("#{anchor}")
             } else {
-                format!("{url}#{anchor}")
+                let rel = relative_chapter_url(current_url, url);
+                format!("{rel}#{anchor}")
             }
         };
         if !all_figures.is_empty() && html.contains("class=\"sorane-lof\"") {

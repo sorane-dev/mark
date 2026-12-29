@@ -140,6 +140,7 @@ fn is_breaking_on_removal_entity(entity_kind: &str) -> bool {
             | "error_code"
             | "limit"
             | "algorithm"
+            | "glyph"
     )
 }
 
@@ -151,6 +152,7 @@ fn is_normative_or_contract_spec(spec_kind: &str) -> bool {
             | "error-codes"
             | "limits"
             | "compat-matrix"
+            | "glyph-table"
             | "law"
             | "egov-law"
             | "law-provision"

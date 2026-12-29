@@ -60,7 +60,7 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 
 | Guide | Covers |
 | --- | --- |
-| [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全168種（別名込み237種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、4 種の Lint プロファイルまで網羅した日本語総合ガイド |
+| [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全169種（別名込み239種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、4 種の Lint プロファイルまで網羅した日本語総合ガイド |
 | [Editions, Publication Markup, and References](docs/editions-and-publication.md) | YAML/TOML metadata, `audience`/`manual_profile`, CriticMarkup, variables, heading IDs, cross-references, citations, MyST/Obsidian/Docusaurus/Zenn syntax, prompts, diff/subtitle previews |
 | [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra/PQC CBOM/JWT previews, Typst, structured data previews |
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |

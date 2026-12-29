@@ -103,6 +103,7 @@ pub(super) struct CliArgs {
     pub(super) fences_markdown: bool,
     pub(super) lint_rules_markdown: bool,
     pub(super) xml2rfc: bool,
+    pub(super) spec_suite: Option<PathBuf>,
     pub(super) inputs: Vec<OsString>,
 }
 
@@ -152,6 +153,7 @@ impl CliArgs {
             .iter()
             .find(|p| *p != "-")
             .map(PathBuf::from)
+            .or_else(|| self.spec_suite.clone())
             .or_else(|| self.out_dir.clone())
             .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     }
@@ -443,20 +445,38 @@ impl CliArgs {
         if self.llms_txt && self.llms_full_txt && self.out_dir.is_none() {
             return Err("--llms-txt and --llms-full-txt together require --out-dir DIR".into());
         }
-        if self.no_print_styles && !self.standalone && !self.vivliostyle {
-            return Err("--no-print-styles requires --standalone or --vivliostyle".into());
-        }
-        if self.no_json_ld && !self.standalone && !self.vivliostyle {
-            return Err("--no-json-ld requires --standalone or --vivliostyle".into());
-        }
-        if self.has_paged_media_flag() && !self.standalone && !self.vivliostyle {
+        if self.no_print_styles
+            && !self.standalone
+            && !self.vivliostyle
+            && self.spec_suite.is_none()
+        {
             return Err(
-                "paged-media flags (--page-size, --page-margin, --writing-mode, --spread, --no-print-link-urls, --target-counter-pages, --no-layout-styles, --no-embed-base-css, --css-layer, --stylesheet, --title-page) require --standalone or --vivliostyle"
+                "--no-print-styles requires --standalone, --vivliostyle, or --spec-suite".into(),
+            );
+        }
+        if self.no_json_ld && !self.standalone && !self.vivliostyle && self.spec_suite.is_none() {
+            return Err(
+                "--no-json-ld requires --standalone, --vivliostyle, or --spec-suite".into(),
+            );
+        }
+        if self.has_paged_media_flag()
+            && !self.standalone
+            && !self.vivliostyle
+            && self.spec_suite.is_none()
+        {
+            return Err(
+                "paged-media flags (--page-size, --page-margin, --writing-mode, --spread, --no-print-link-urls, --target-counter-pages, --no-layout-styles, --no-embed-base-css, --css-layer, --stylesheet, --title-page) require --standalone, --vivliostyle, or --spec-suite"
                     .into(),
             );
         }
         if self.vivliostyle && self.out_dir.is_none() {
             return Err("--vivliostyle / --webpub requires --out-dir DIR".into());
+        }
+        if self.spec_suite.is_some() && self.out_dir.is_none() {
+            return Err("--spec-suite requires --out-dir DIR".into());
+        }
+        if self.spec_suite.is_some() && !self.inputs.is_empty() {
+            return Err("--spec-suite does not accept positional input files".into());
         }
         if (self.typst_paper.is_some() || self.no_preamble) && !self.typst {
             return Err("--typst-paper and --no-preamble require --typst".into());
@@ -474,7 +494,7 @@ impl CliArgs {
                 || self.json)
         {
             return Err(
-                "--out-dir applies to --standalone, --vivliostyle, --typst, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
+                "--out-dir applies to --standalone, --vivliostyle, --spec-suite, --typst, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
                     .into(),
             );
         }
@@ -482,6 +502,7 @@ impl CliArgs {
             return Err("'-' (stdin) cannot be combined with multiple inputs".into());
         }
         if self.out_dir.is_some()
+            && self.spec_suite.is_none()
             && (self.inputs.is_empty() || (self.inputs.len() == 1 && self.inputs[0] == "-"))
         {
             return Err(
@@ -732,6 +753,7 @@ impl CliArgs {
         }
         if self.vivliostyle
             && (self.typst
+                || self.spec_suite.is_some()
                 || linting
                 || chunks_any
                 || self.ai_markdown
@@ -749,7 +771,31 @@ impl CliArgs {
                 || self.export_law_xml.is_some())
         {
             return Err(
-                "--vivliostyle / --webpub cannot be combined with --typst, --lint*, --chunks-*, --ai-markdown, --resolved-markdown, --extract-specs-json, --spec-graph-*, --json, --format, --fences-json, --select-json, --analyze-json, --verify-decisions-json, --diff*, --law-amendment, or --export-law-xml"
+                "--vivliostyle / --webpub cannot be combined with --spec-suite, --typst, --lint*, --chunks-*, --ai-markdown, --resolved-markdown, --extract-specs-json, --spec-graph-*, --json, --format, --fences-json, --select-json, --analyze-json, --verify-decisions-json, --diff*, --law-amendment, or --export-law-xml"
+                    .into(),
+            );
+        }
+        if self.spec_suite.is_some()
+            && (self.typst
+                || self.xml2rfc
+                || linting
+                || chunks_any
+                || self.ai_markdown
+                || self.resolved_markdown
+                || self.extract_specs_json
+                || spec_graph_any
+                || self.json
+                || self.format.is_some()
+                || self.fences_json
+                || self.select_json
+                || self.analyze_json
+                || self.verify_decisions_json
+                || self.diff_any()
+                || self.law_amendment
+                || self.export_law_xml.is_some())
+        {
+            return Err(
+                "--spec-suite cannot be combined with --typst, --xml2rfc, --lint*, --chunks-*, --ai-markdown, --resolved-markdown, --extract-specs-json, --spec-graph-*, --json, --format, --fences-json, --select-json, --analyze-json, --verify-decisions-json, --diff*, --law-amendment, or --export-law-xml"
                     .into(),
             );
         }
@@ -806,7 +852,7 @@ impl CliArgs {
 
 pub(super) fn print_usage() {
     println!(
-        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--typesetting-profile NAME] [--spread] [--no-print-link-urls] [--target-counter-pages] [--no-layout-styles] [--no-embed-base-css] [--css-layer] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--highlight] [--source-lines] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --vivliostyle|--webpub --out-dir DIR [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--typesetting-profile NAME] [--spread] [--no-print-link-urls] [--target-counter-pages] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--config FILE | --no-config] [--profile NAME] [--theme auto|light|dark|FILE] [--jobs N] [FILE|DIR ...]\n       sorane-render --typst [--typst-paper PAPER] [--no-preamble] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --xml2rfc [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --schema config|options|lint\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --diff|--diff-markdown [--fail-on-breaking] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] BEFORE.md AFTER.md\n       sorane-render --law-amendment [--config FILE | --no-config] [--profile NAME] [--options FILE] BEFORE AFTER\n       sorane-render --export-law-xml egov|akoma-ntoso [--config FILE | --no-config] [--profile NAME] [--options FILE] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr|standards] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]\n       sorane-render --fences-markdown\n       sorane-render --lint-rules-markdown"
+        "{USAGE}\n       sorane-render --standalone [--no-print-styles] [--no-json-ld] [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--typesetting-profile NAME] [--spread] [--no-print-link-urls] [--target-counter-pages] [--no-layout-styles] [--no-embed-base-css] [--css-layer] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--highlight] [--source-lines] [--config FILE | --no-config] [--profile NAME] [--cache-dir DIR | --no-cache] [--jobs N] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--md-mirrors] [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --vivliostyle|--webpub --out-dir DIR [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--typesetting-profile NAME] [--spread] [--no-print-link-urls] [--target-counter-pages] [--stylesheet HREF]... [--title-page] [--inline-footnotes] [--sectionize] [--config FILE | --no-config] [--profile NAME] [--theme auto|light|dark|FILE] [--jobs N] [FILE|DIR ...]\n       sorane-render --spec-suite FILE --out-dir DIR [--page-size SIZE] [--page-margin MARGIN] [--writing-mode horizontal|vertical] [--spread] [--theme auto|light|dark|FILE] [--config FILE | --no-config] [--profile NAME] [--vars FILE]...\n       sorane-render --typst [--typst-paper PAPER] [--no-preamble] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --xml2rfc [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --schema config|options|lint\n       sorane-render --select-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --analyze-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --extract-specs-json [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --verify-decisions-json [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|-]\n       sorane-render --diff|--diff-markdown [--fail-on-breaking] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] BEFORE.md AFTER.md\n       sorane-render --law-amendment [--config FILE | --no-config] [--profile NAME] [--options FILE] BEFORE AFTER\n       sorane-render --export-law-xml egov|akoma-ntoso [--config FILE | --no-config] [--profile NAME] [--options FILE] [FILE|-]\n       sorane-render --spec-graph-json|--spec-graph-mermaid|--spec-graph-svg [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --chunks-json|--chunks-jsonl [--max-chunk-chars N] [--chunk-overlap N] [--max-heading-level 1..6] [--attach-footnotes] [--repeat-table-headers] [--expand-fences] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --resolved-markdown [--keep-front-matter] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render --ai-markdown [--keep-front-matter] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--llms-txt] [--llms-full-txt] [--site-title TITLE] [--site-summary TEXT] [--base-url URL] [--no-expand-fences] [--keep-layout-containers] [--jobs N] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [--out-dir DIR] [FILE|DIR|- ...]\n       sorane-render [--lint | --lint-json | --lint-sarif] [--fix] [--lint-config FILE] [--lint-profile gov-accessible|agent-skill|madr|standards] [--deny-warnings] [--config FILE | --no-config] [--profile NAME] [--options FILE] [--target T] [--vars FILE] [--include-dir DIR] [FILE|DIR|- ...]\n       sorane-render --check-traceability TARGETS.json [--options FILE] [FILE|-]\n       sorane-render --fences-json [--theme light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [FILE|-]\n       sorane-render --fences-markdown\n       sorane-render --lint-rules-markdown"
     );
 }
 
@@ -898,6 +944,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut fences_markdown = false;
     let mut lint_rules_markdown = false;
     let mut xml2rfc = false;
+    let mut spec_suite: Option<PathBuf> = None;
     let mut inputs: Vec<OsString> = Vec::new();
     let mut flags = true;
 
@@ -925,6 +972,12 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
                 export_law_xml = Some(val);
             }
             Some("--xml2rfc") => xml2rfc = true,
+            Some("--spec-suite") => {
+                spec_suite = Some(PathBuf::from(
+                    args.next()
+                        .ok_or("--spec-suite requires a TOML manifest file")?,
+                ));
+            }
             Some("--fences-markdown") => fences_markdown = true,
             Some("--lint-rules-markdown") => lint_rules_markdown = true,
             Some("--spec-graph-json") => spec_graph_json = true,
@@ -1300,6 +1353,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         fences_markdown,
         lint_rules_markdown,
         xml2rfc,
+        spec_suite,
         inputs,
     })))
 }
