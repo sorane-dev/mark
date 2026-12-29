@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag to publish from main, e.g. v1.0.0 (leave blank for a build check)
+        description: Existing tag to publish from main, e.g. v1.1.0 (leave blank for a build check)
         type: string
         required: false
       npm_only:
