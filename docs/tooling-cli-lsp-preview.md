@@ -212,7 +212,7 @@ activates a built-in domain preset; explicit `[lint.rules]` entries always overr
   `margin`/`margins`, `writing_mode`) with strict CSS value sanitization.
 - **Host integration APIs (document IR, slides, structured fences, security, xml2rfc, Wasm parity)**:
   Parse whole documents into typed blocks (`parse_document` / `parse_document_with_extensions` → `DocumentIr`), split or parse Marp-compatible slide decks (`split_slides`, `SlideSplitOptions`, `parse_slide_deck` → `SlideDeckIr` with `headingDivider` and `:::handout`), score CVSS / defang IoCs (`calculate_cvss`, `defang_ioc`, `collect_document_findings`), export RFC 7991 `xml2rfc v3` (`export_xml2rfc_v3`), query `fence_capabilities(info)` / `is_registered_fence_language(lang)` (`FenceCapabilities`, `FenceDocumentMode`, `FenceOutputKind`), render built-in or extension fences directly to typed blocks via `render_fence_blocks` / `render_fence_blocks_with_theme` (`FenceBlockDocument`, `FenceBlock`), map top-level blocks back to original UTF-8 coordinates with `source_map`, and auto-detect lint presets via `LintProfile::detect(source, file_path)`.
-  Corresponding `wasm_bindgen` exports (`fence_capabilities_json`, `render_fence_blocks_json`, `detect_lint_profile`, `extract_critic_markup_json`, `source_map_json`, `export_typst`, `generate_webpub_manifest_json`, `json_schema_json`) are available under the `wasm` feature.
+  Corresponding `wasm_bindgen` exports (`fence_capabilities_json`, `render_fence_blocks_json`, `detect_lint_profile`, `extract_critic_markup_json`, `source_map_json`, `export_typst`, `export_xml2rfc_v3`, `fence_catalog_markdown`, `lint_rules_markdown`, `generate_webpub_manifest_json`, `json_schema_json`) are available under the `wasm` feature.
 
 ### Preset domain lint profiles (`LintProfile`)
 
@@ -395,7 +395,10 @@ cargo run --locked --features preview-server --bin sorane-preview -- \
 
 `sorane-preview` resolves `sorane-typeset` from `--typeset-bin PATH`, next to the `sorane-preview`
 executable, or from `PATH`. Optional flags: `--pdf-page-size SIZE`,
-`--pdf-writing-mode horizontal|vertical`, and `--pdf-font-regular`, `--pdf-font-bold`,
+`--pdf-writing-mode horizontal|vertical`,
+`--pdf-standard default|pdf-a2b|pdf-a3b|pdf-a4|pdf-x4|pdf-ua1|pdf-a2b-ua1|pdf-a3b-ua1`,
+repeatable `--pdf-attach PATH[:MIME[:DESC]]` (forwarded to `sorane-typeset --attach` for
+PDF/A-3 embedded attachments), and `--pdf-font-regular`, `--pdf-font-bold`,
 `--pdf-font-italic`, `--pdf-font-bold-italic`, `--pdf-font-mono`, `--pdf-font-cjk` (when omitted,
 `--auto-fonts` is passed to `sorane-typeset`). Query parameters `audience`, `target`, `page_size`,
 and `writing_mode` are also accepted on `export.pdf`.
