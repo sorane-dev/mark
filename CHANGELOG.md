@@ -2,6 +2,20 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-29
+
+- **Added (Specification Authoring & Standards Documentation — Phases 1–3):**
+  - **Extended cross-references & publication-wide auto-lists (`A1`)**: Added `@sec:`, `@lst:`, `@algo:`, `@def:`, and `@ex:` references, `:::list-of-figures`, `:::list-of-tables`, `:::list-of-requirements`, and `:::list-of-issues` containers, and multi-chapter publication resolution (`render_publication_chapters`, `resolve_publication_documents`, and `sorane-render --webpub` / `--vivliostyle`) with chapter-prefixed numbering (`Figure 2.1`), relative cross-chapter links across nested directories, and publication-wide aggregation for `:::list-of-*` and `:::index` (#147, #148, #149, #150, #151).
+  - **Book index, margin sidenotes & named footnote streams (`A2`)**: Added `[term]{.index sub="..." sort="..."}`, `:::index`, `[note]{.sidenote}`, `:::sidenote`, and named footnote streams (`[^note:id]`, `[^src:id]`, `[^warn:id]`, etc.) with print-subset CSS styling (#147).
+  - **Normative/informative demarcation & lifecycle metadata (`A3`)**: Added `:::normative`, `:::informative` (alias `:::non-normative`), `:::example`, and `:::issue` containers, extended `:::requirement` with `since=`, `deprecated=`, `component=`, and `profile=`, added specification front-matter metadata (`spec-id`, `status`, `maturity`, `version`, `editors`, `supersedes`, `previous-version`), and introduced `--lint-profile standards` (`informative-normative-keyword`, `open-spec-issue`, `rfc2119-boilerplate`) (#147).
+  - **Technical specification fences (`B1`–`B4`, `B6`)**: Added `algorithm` (and `:::algorithm`), `error-codes` (alias `diagnostics`, supporting `message`/`recovery` aliases), `limits` (alias `security-budgets`), `compat-matrix` (alias `feature-matrix`), and `glyph-table` (alias `ivs-map`, with Unicode `U+XXXX` derivation, IVS variation selector validation, and `.sorane-glyph-sample` styling) — bringing the registry to 169 canonical fences (239 language names / 236 LSP specs) — alongside typed inline links (`[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, `[[glyph:...]]`), semantic spec extraction, AI Markdown plain-text summaries, and breaking diff detection (#147, #150, #151).
+  - **Single-Source-of-Truth `src=` embedding (`A4`)**: Added `AssetResolver`, `resolve_document_assets`, and root-confined CLI `FsAssetResolver` so fences can embed external YAML/JSON/grammar files via `src="path"` (while continuing to block external `src=` on `plantuml`), stripping expanded `src=` attributes cleanly before rendering (#148, #149, #150).
+  - **Specification Docgen & `xml2rfc` CLI (`D1`, `B5`)**: Added `fence_catalog_markdown()`, `lint_rules_markdown()`, `sorane-render --fences-markdown`, `sorane-render --lint-rules-markdown`, and `sorane-render --xml2rfc` for RFC 7991 v3 export (#148).
+  - **Multi-Repository Specification Suites (`D3`)**: Added SemVer-safe `#[non_exhaustive]` `SpecSuiteManifest` / `SpecSuiteComponent` / `SpecSuiteChapterSpec` (`sorane-mark/spec-suite/v1`) and `sorane-render --spec-suite FILE --out-dir DIR` to assemble cross-repository chapters with shared variables/glossaries, cross-component relative links, `publication.json`, `vivliostyle.config.js`, `toc.html`, `llms.txt`, `spec-ir.json`, and `spec-suite.json` (#151).
+- **Fixed & Refactored:**
+  - Suppressed false-positive workspace lint warnings for cross-chapter `@xref` targets and stripped `[...]{.index}` / `{.sidenote}` / `[^fn]` inline syntax in `llms.txt` summaries (#150).
+  - Updated `Cargo.lock` dependencies and deduplicated standards linting and helper utilities (#146).
+
 ## [1.0.0] - 2026-12-28
 
 - **Security & Hardening:**
