@@ -40,6 +40,9 @@ for (const [jsName, rustName] of [
   ["extractCriticMarkupJson", "extract_critic_markup_json"],
   ["sourceMapJson", "source_map_json"],
   ["exportTypst", "export_typst"],
+  ["exportXml2rfcV3", "export_xml2rfc_v3"],
+  ["fenceCatalogMarkdown", "fence_catalog_markdown"],
+  ["lintRulesMarkdown", "lint_rules_markdown"],
   ["generateWebpubManifestJson", "generate_webpub_manifest_json"],
   ["jsonSchemaJson", "json_schema_json"],
   ["splitSlidesJson", "split_slides_json"],
@@ -91,12 +94,27 @@ assert.ok(
   elementTypes.includes("preserveSpeakerNotes:"),
   "element.d.mts declares preserveSpeakerNotes",
 );
+assert.ok(
+  elementTypes.includes("allowSafeHtml:"),
+  "element.d.mts declares allowSafeHtml",
+);
+assert.ok(
+  elementTypes.includes("sectionize:"),
+  "element.d.mts declares sectionize",
+);
+assert.ok(
+  elementTypes.includes("footnotes:"),
+  "element.d.mts declares footnotes",
+);
 
 const { SoraneMarkElement } = await import(
   pathToFileURL(resolve(root, "wasm/element.mjs")).href
 );
 assert.ok(SoraneMarkElement.observedAttributes.includes("theme"));
 assert.ok(SoraneMarkElement.observedAttributes.includes("highlight"));
+assert.ok(SoraneMarkElement.observedAttributes.includes("allow-safe-html"));
+assert.ok(SoraneMarkElement.observedAttributes.includes("sectionize"));
+assert.ok(SoraneMarkElement.observedAttributes.includes("footnotes"));
 assert.ok(SoraneMarkElement.observedAttributes.includes("targets"));
 assert.ok(SoraneMarkElement.observedAttributes.includes("preserve-speaker-notes"));
 
@@ -186,6 +204,28 @@ try {
     renderCalls,
     beforeTargetsAttr + 4,
     "targets and preserveSpeakerNotes property setters trigger re-render",
+  );
+
+  const beforeV11Attrs = renderCalls;
+  el.setAttr("allow-safe-html", "");
+  el.setAttr("sectionize", "");
+  el.setAttr("footnotes", "inline-paged");
+  assert.equal(
+    renderCalls,
+    beforeV11Attrs + 3,
+    "allow-safe-html, sectionize, and footnotes attribute changes trigger re-render",
+  );
+
+  el.allowSafeHtml = true;
+  el.sectionize = true;
+  el.footnotes = "endnotes";
+  assert.equal(el.allowSafeHtml, true);
+  assert.equal(el.sectionize, true);
+  assert.equal(el.footnotes, "endnotes");
+  assert.equal(
+    renderCalls,
+    beforeV11Attrs + 6,
+    "allowSafeHtml, sectionize, and footnotes property setters trigger re-render",
   );
 
   el.theme = "light";

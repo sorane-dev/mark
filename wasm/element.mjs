@@ -39,6 +39,9 @@ export class SoraneMarkElement extends BaseElement {
       "theme",
       "theme-yaml",
       "highlight",
+      "allow-safe-html",
+      "sectionize",
+      "footnotes",
     ];
   }
 
@@ -48,6 +51,9 @@ export class SoraneMarkElement extends BaseElement {
   #themeYaml = null;
   #themeTokens = null;
   #highlight = null;
+  #allowSafeHtml = null;
+  #sectionize = null;
+  #footnotes = null;
   #targets = null;
   #preserveSpeakerNotes = null;
   #extensions = null;
@@ -124,6 +130,33 @@ export class SoraneMarkElement extends BaseElement {
 
   set highlight(value) {
     this.#highlight = value == null ? null : Boolean(value);
+    this.render().catch(() => {});
+  }
+
+  get allowSafeHtml() {
+    return this.#allowSafeHtml;
+  }
+
+  set allowSafeHtml(value) {
+    this.#allowSafeHtml = value == null ? null : Boolean(value);
+    this.render().catch(() => {});
+  }
+
+  get sectionize() {
+    return this.#sectionize;
+  }
+
+  set sectionize(value) {
+    this.#sectionize = value == null ? null : Boolean(value);
+    this.render().catch(() => {});
+  }
+
+  get footnotes() {
+    return this.#footnotes;
+  }
+
+  set footnotes(value) {
+    this.#footnotes = value == null ? null : String(value);
     this.render().catch(() => {});
   }
 
@@ -213,6 +246,14 @@ export class SoraneMarkElement extends BaseElement {
         }
       }
     }
+    if (!("footnotes" in merged)) {
+      const rawFootnotes = this.#footnotes !== null
+        ? this.#footnotes
+        : (typeof this.getAttribute === "function" ? this.getAttribute("footnotes") : null);
+      if (rawFootnotes !== null && String(rawFootnotes).trim() !== "") {
+        merged.footnotes = String(rawFootnotes).trim();
+      }
+    }
     if (!("targets" in merged)) {
       const rawTargets = this.#targets !== null
         ? this.#targets
@@ -245,6 +286,20 @@ export class SoraneMarkElement extends BaseElement {
         merged.highlight_code = this.#highlight;
       } else if (typeof this.hasAttribute === "function" && this.hasAttribute("highlight")) {
         merged.highlight_code = this.getAttribute("highlight") !== "false";
+      }
+    }
+    if (!("allow_safe_html" in merged)) {
+      if (this.#allowSafeHtml !== null) {
+        merged.allow_safe_html = this.#allowSafeHtml;
+      } else if (typeof this.hasAttribute === "function" && this.hasAttribute("allow-safe-html")) {
+        merged.allow_safe_html = this.getAttribute("allow-safe-html") !== "false";
+      }
+    }
+    if (!("sectionize" in merged)) {
+      if (this.#sectionize !== null) {
+        merged.sectionize = this.#sectionize;
+      } else if (typeof this.hasAttribute === "function" && this.hasAttribute("sectionize")) {
+        merged.sectionize = this.getAttribute("sectionize") !== "false";
       }
     }
     return Object.keys(merged).length ? JSON.stringify(merged) : undefined;

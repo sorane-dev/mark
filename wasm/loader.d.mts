@@ -70,6 +70,9 @@ export function generateWebpubManifestJson(
   entries: string | Array<Record<string, unknown>>,
   resources: string | Array<string>,
 ): Promise<string>;
+export function exportXml2rfcV3(source: string, optionsJson?: string): Promise<string>;
+export function fenceCatalogMarkdown(): Promise<string>;
+export function lintRulesMarkdown(): Promise<string>;
 export function jsonSchemaJson(target: "config" | "options" | "lint" | "spec-suite" | string): Promise<string>;
 export function splitSlidesJson(
   body: string,
