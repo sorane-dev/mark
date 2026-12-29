@@ -1484,4 +1484,19 @@ pub(super) const ENTRIES: &[FenceEntry] = &[
             ]
         ),
     ),
+    fence_entry!(
+        canonical: "glyph-table",
+        aliases: &["ivs-map"],
+        dispatch: D_SPEC,
+        limit: InputLimit::Default,
+        visual: VisualRule::ModuleDefault,
+        alt: None,
+        catalog: None,
+        lsp: lsp_doc!(
+            "Character, Unicode IVS, MJ+/GJ glyph identifier, and fallback mapping specification table with IVS consistency checks.",
+            &[
+                ("title=\"\"", "Custom table caption"),
+            ]
+        ),
+    ),
 ];

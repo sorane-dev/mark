@@ -7,5 +7,6 @@ pub(crate) mod json_ld;
 pub(crate) mod output;
 pub(crate) mod publication;
 pub(crate) mod slides;
+pub(crate) mod spec_suite;
 pub(crate) mod standards;
 pub(crate) mod typst;

@@ -795,6 +795,15 @@ pub(super) const SPEC_HANDLERS: &[SpecHandler] = &[
         extract: ExtractMode::Custom(|s, _| spec_blocks::extract_compat_matrix(s)),
         guard: None,
     },
+    SpecHandler {
+        canonical: "glyph-table",
+        aliases: &["ivs-map"],
+        render: |s, _, a, _| spec_blocks::render_glyph_table(s, a),
+        render_svg: None,
+        summarize: Some(spec_blocks::summarize_glyph_table_plain_text),
+        extract: ExtractMode::Custom(|s, _| spec_blocks::extract_glyph_table(s)),
+        guard: None,
+    },
 ];
 
 pub(super) fn find_handler(lang: &str) -> Option<&'static SpecHandler> {

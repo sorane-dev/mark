@@ -49,7 +49,7 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
         r"(?P<crossref>@(?:(?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
-        r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
+        r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue|glyph):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",

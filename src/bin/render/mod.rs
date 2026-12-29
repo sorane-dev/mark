@@ -3,6 +3,7 @@
 mod batch;
 mod cli;
 mod io;
+mod spec_suite;
 
 use std::{
     env,
@@ -283,6 +284,24 @@ fn run() -> CliResult<ExitCode> {
                 .unwrap_or(1)
         })
         .max(1);
+
+    if let Some(ref suite_path) = args.spec_suite {
+        let out_dir = args
+            .out_dir
+            .as_deref()
+            .ok_or("--spec-suite requires --out-dir DIR")?;
+        return spec_suite::run_spec_suite(&spec_suite::SpecSuiteRunConfig {
+            suite_path,
+            out_dir,
+            args: &args,
+            base_options: &options,
+            base_standalone: &base_standalone,
+            base_llms: &base_llms,
+            theme: &theme,
+            eff_cache_dir: eff_cache_dir.as_deref(),
+            eff_include_dir: eff_include_dir.as_deref(),
+        });
+    }
 
     let is_batch = args.out_dir.is_some()
         || args.inputs.len() > 1

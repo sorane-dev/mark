@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Component, Path, PathBuf},
+    process::ExitCode,
+};
+
+use serde::Serialize;
+use sorane_mark::{
+    DiskFenceCache, Document, ExtractedSpecsDocument, FootnoteMode, GlossaryTerm, LlmsEntry,
+    LlmsOptions, MemoryFenceCache, PublicationEntry, RenderExtensions, RenderOptions,
+    SpecSuiteManifest, StandaloneOptions, build_shared_publication_css, extract_specs,
+    generate_llms_txt, generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
+    is_safe_relative_asset_path, llms_entry_from_source, resolve_publication_documents,
+    standalone_html_from_document,
+};
+
+use super::{
+    cli::CliArgs,
+    io::{
+        CliCache, ensure_confined_batch_dir, resolve_fence_src_assets, source_may_have_includes,
+        write_batch_file,
+    },
+};
+use crate::cli_support::{CliResult, paths, project_config, theme::LoadedTheme};
+
+#[derive(Serialize)]
+struct SuiteSpecsFile {
+    component: String,
+    path: String,
+    #[serde(flatten)]
+    specs: ExtractedSpecsDocument,
+}
+
+#[derive(Serialize)]
+struct SuiteSpecIr {
+    schema_version: &'static str,
+    suite_id: String,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    files: Vec<SuiteSpecsFile>,
+}
+
+struct PreparedSuiteChapter {
+    component_id: String,
+    source: String,
+    options: RenderOptions,
+    doc: Document,
+    primary_dest: PathBuf,
+    chapter_standalone: StandaloneOptions,
+    display_path: String,
+    entry: PublicationEntry,
+    doc_lang: Option<String>,
+    llms_entry: LlmsEntry,
+    specs: ExtractedSpecsDocument,
+}
+
+fn resolve_confined_manifest_file(
+    manifest_dir: &Path,
+    canon_manifest_dir: &Path,
+    rel: &str,
+    label: &str,
+) -> CliResult<PathBuf> {
+    let Some(safe_rel) = is_safe_relative_asset_path(rel) else {
+        return Err(format!("spec-suite {label} path {rel:?} must be a safe relative path").into());
+    };
+    let candidate = manifest_dir.join(&safe_rel);
+    let canon = fs::canonicalize(&candidate)
+        .map_err(|err| format!("failed to resolve spec-suite {label} {rel:?}: {err}"))?;
+    if !canon.starts_with(canon_manifest_dir) || !canon.is_file() {
+        return Err(format!(
+            "spec-suite {label} {rel:?} escapes manifest directory or is not a regular file"
+        )
+        .into());
+    }
+    Ok(canon)
+}
+
+fn load_glossary_file(path: &Path, glossary: &mut BTreeMap<String, GlossaryTerm>) -> CliResult<()> {
+    let mut raw_map = BTreeMap::new();
+    project_config::load_vars_file(path, &mut raw_map)?;
+    for (id, value) in raw_map {
+        let term: GlossaryTerm = serde_json::from_value(value)
+            .map_err(|err| format!("invalid glossary term {id:?} in {}: {err}", path.display()))?;
+        glossary.insert(id, term);
+    }
+    Ok(())
+}
+
+pub(super) struct SpecSuiteRunConfig<'a> {
+    pub(super) suite_path: &'a Path,
+    pub(super) out_dir: &'a Path,
+    pub(super) args: &'a CliArgs,
+    pub(super) base_options: &'a RenderOptions,
+    pub(super) base_standalone: &'a StandaloneOptions,
+    pub(super) base_llms: &'a LlmsOptions,
+    pub(super) theme: &'a LoadedTheme,
+    pub(super) eff_cache_dir: Option<&'a Path>,
+    pub(super) eff_include_dir: Option<&'a Path>,
+}
+
+pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode> {
+    let raw_manifest = fs::read_to_string(cfg.suite_path).map_err(|err| {
+        format!(
+            "failed to read spec-suite manifest {}: {err}",
+            cfg.suite_path.display()
+        )
+    })?;
+    let suite = SpecSuiteManifest::from_toml(&raw_manifest)?;
+
+    let manifest_dir = paths::parent_dir_or_dot(cfg.suite_path);
+    let canon_manifest_dir = fs::canonicalize(manifest_dir).map_err(|err| {
+        format!(
+            "failed to canonicalize spec-suite manifest directory {}: {err}",
+            manifest_dir.display()
+        )
+    })?;
+
+    let mut suite_opts = cfg.base_options.clone();
+    for raw_vars in &suite.shared_vars {
+        let vars_path = resolve_confined_manifest_file(
+            manifest_dir,
+            &canon_manifest_dir,
+            raw_vars,
+            "shared_vars",
+        )?;
+        project_config::load_vars_file(&vars_path, &mut suite_opts.vars).map_err(|err| {
+            format!(
+                "failed to load spec-suite shared_vars {}: {err}",
+                vars_path.display()
+            )
+        })?;
+    }
+    for raw_glossary in &suite.shared_glossary {
+        let glossary_path = resolve_confined_manifest_file(
+            manifest_dir,
+            &canon_manifest_dir,
+            raw_glossary,
+            "shared_glossary",
+        )?;
+        load_glossary_file(&glossary_path, &mut suite_opts.glossary)?;
+    }
+
+    let mut pub_cfg = suite.to_publication_config();
+    if let Some(ref size) = cfg.args.page_size {
+        pub_cfg.size = Some(size.clone());
+    }
+    if let Some(ref margin) = cfg.args.page_margin {
+        pub_cfg.margin = Some(margin.clone());
+    }
+    if let Some(mode) = cfg.args.writing_mode {
+        pub_cfg.writing_mode = mode;
+    }
+    if cfg.args.spread {
+        pub_cfg.spread = true;
+    }
+    if cfg.args.allow_safe_html {
+        pub_cfg.allow_safe_html = true;
+    }
+    if cfg.args.target_counter_pages {
+        pub_cfg.target_counter_pages = true;
+    }
+
+    let flattened = suite.flatten_chapters();
+    let standalone_options = cfg.args.standalone_options(cfg.base_standalone);
+    let mut llms_options = cfg.args.llms_options(cfg.base_llms);
+    if cfg.args.site_title.is_none() {
+        llms_options.title = suite.title.clone();
+    }
+
+    const SUITE_MEMORY_CACHE_MAX_ENTRIES: usize = 2048;
+    let mut cache = match cfg.eff_cache_dir {
+        Some(dir) => CliCache::Disk(DiskFenceCache::open(dir)?),
+        None => CliCache::Memory(MemoryFenceCache::with_max_entries(
+            SUITE_MEMORY_CACHE_MAX_ENTRIES,
+        )),
+    };
+
+    let mut seen_dests = HashSet::new();
+    let mut created_dirs = HashSet::new();
+    for ch in &flattened {
+        let rel = PathBuf::from(&ch.output_url);
+        let key = ch.output_url.to_ascii_lowercase();
+        if !seen_dests.insert(key) {
+            return Err(format!(
+                "multiple spec-suite chapters map to the same output path {}",
+                ch.output_url
+            )
+            .into());
+        }
+        let rel_parent = rel.parent().unwrap_or_else(|| Path::new(""));
+        if created_dirs.insert(rel_parent.to_path_buf()) {
+            ensure_confined_batch_dir(cfg.out_dir, rel_parent)?;
+        }
+    }
+    for reserved in [
+        "sorane-mark.css",
+        "publication.json",
+        "vivliostyle.config.js",
+        "toc.html",
+        "llms.txt",
+        "spec-ir.json",
+        "spec-suite.json",
+    ] {
+        if !seen_dests.insert(reserved.to_owned()) {
+            return Err(format!(
+                "spec-suite chapter output collides with generated file {reserved}"
+            )
+            .into());
+        }
+    }
+
+    let mut prepared: Vec<PreparedSuiteChapter> = Vec::with_capacity(flattened.len());
+    for ch in flattened {
+        let comp_root = manifest_dir.join(&ch.component_root);
+        let canon_comp_root = fs::canonicalize(&comp_root).map_err(|err| {
+            format!(
+                "failed to resolve component {:?} root {:?}: {err}",
+                ch.component_id, ch.component_root
+            )
+        })?;
+        if !canon_comp_root.is_dir() {
+            return Err(format!(
+                "component {:?} root {:?} is not a directory",
+                ch.component_id, ch.component_root
+            )
+            .into());
+        }
+        let chapter_path = comp_root.join(&ch.source_path);
+        let canon_chapter = fs::canonicalize(&chapter_path).map_err(|err| {
+            format!(
+                "failed to resolve component {:?} chapter {:?}: {err}",
+                ch.component_id, ch.source_path
+            )
+        })?;
+        if !canon_chapter.starts_with(&canon_comp_root) || !canon_chapter.is_file() {
+            return Err(format!(
+                "component {:?} chapter {:?} escapes component root or is not a regular file",
+                ch.component_id, ch.source_path
+            )
+            .into());
+        }
+        let source = fs::read_to_string(&canon_chapter)
+            .map_err(|err| format!("{}:{}: {err}", ch.component_id, ch.source_path))?;
+
+        let mut chapter_opts = suite_opts.clone();
+        if pub_cfg.inline_footnotes {
+            chapter_opts.footnotes = FootnoteMode::InlinePaged;
+        }
+        if pub_cfg.sectionize {
+            chapter_opts.sectionize = true;
+        }
+        if pub_cfg.allow_safe_html {
+            chapter_opts.allow_safe_html = true;
+        }
+        let chapter_dir = paths::parent_dir_or_dot(&canon_chapter);
+        if source_may_have_includes(&source) {
+            if cfg.eff_include_dir.is_none() && chapter_dir.is_dir() {
+                let mut local = BTreeMap::new();
+                project_config::load_includes_from_dir(chapter_dir, chapter_dir, &mut local)?;
+                for (k, v) in local {
+                    chapter_opts.includes.entry(k).or_insert(v);
+                }
+            }
+            if let Some(inc_dir) = cfg.eff_include_dir {
+                resolve_fence_src_assets(&source, inc_dir, &mut chapter_opts.includes)?;
+            }
+            resolve_fence_src_assets(&source, chapter_dir, &mut chapter_opts.includes)?;
+            resolve_fence_src_assets(&source, &canon_comp_root, &mut chapter_opts.includes)?;
+            resolve_fence_src_assets(&source, &canon_manifest_dir, &mut chapter_opts.includes)?;
+        }
+
+        let primary_dest = PathBuf::from(&ch.output_url);
+        let depth = primary_dest.parent().map_or(0, |p| {
+            p.components()
+                .filter(|c| matches!(c, Component::Normal(_)))
+                .count()
+        });
+        let rel_css = format!("{}sorane-mark.css", "../".repeat(depth));
+        let mut sheets = Vec::with_capacity(1 + standalone_options.stylesheets.len());
+        sheets.push(rel_css);
+        sheets.extend(standalone_options.stylesheets.iter().cloned());
+        let chapter_standalone = StandaloneOptions {
+            writing_mode: pub_cfg.writing_mode,
+            embed_base_css: false,
+            layout_styles: false,
+            print_styles: false,
+            print_link_urls: false,
+            stylesheets: sheets,
+            ..standalone_options.clone()
+        };
+
+        let display_path = format!("{}/{}", ch.component_id, ch.source_path);
+        let mut extensions = RenderExtensions::new().with_cache(&mut cache);
+        let rendered = cfg
+            .theme
+            .configure_renderer(&chapter_opts)
+            .render_with_extensions(&source, &mut extensions)
+            .map_err(|err| format!("{display_path}: {err}"))?;
+        let doc = rendered.document;
+        let title = doc
+            .metadata
+            .as_ref()
+            .and_then(|m| m.values.get("title"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                doc.headings
+                    .iter()
+                    .find(|h| h.level == 1)
+                    .map(|h| h.text.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| {
+                primary_dest
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Chapter".to_owned())
+            });
+        let doc_lang = doc
+            .metadata
+            .as_ref()
+            .and_then(|m| m.values.get("lang"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let entry = PublicationEntry {
+            url: ch.output_url.clone(),
+            title,
+            rel: None,
+        };
+        let (llms_entry, _) =
+            llms_entry_from_source(&ch.output_url, &source, &chapter_opts, &llms_options)
+                .map_err(|err| format!("{display_path}: {err}"))?;
+        let specs = extract_specs(&source, &chapter_opts)
+            .map_err(|err| format!("{display_path}: {err}"))?;
+
+        prepared.push(PreparedSuiteChapter {
+            component_id: ch.component_id,
+            source,
+            options: chapter_opts,
+            doc,
+            primary_dest,
+            chapter_standalone,
+            display_path,
+            entry,
+            doc_lang,
+            llms_entry,
+            specs,
+        });
+    }
+
+    let first_chapter_lang = prepared.iter().find_map(|c| c.doc_lang.clone());
+    let mut docs: Vec<Document> = Vec::with_capacity(prepared.len());
+    let mut meta = Vec::with_capacity(prepared.len());
+    for ch in prepared {
+        docs.push(ch.doc);
+        meta.push((
+            ch.component_id,
+            ch.source,
+            ch.options,
+            ch.primary_dest,
+            ch.chapter_standalone,
+            ch.display_path,
+            ch.entry,
+            ch.llms_entry,
+            ch.specs,
+        ));
+    }
+
+    if docs.len() > 1 {
+        let chapter_specs: Vec<(&str, &str, &RenderOptions)> = meta
+            .iter()
+            .map(|(_, src, opts, _, _, _, entry, _, _)| (entry.url.as_str(), src.as_str(), opts))
+            .collect();
+        resolve_publication_documents(&chapter_specs, &mut docs)?;
+    }
+
+    let mut pub_entries = Vec::with_capacity(meta.len());
+    let mut llms_entries = Vec::with_capacity(meta.len());
+    let mut spec_files = Vec::with_capacity(meta.len());
+    for (
+        (
+            component_id,
+            _,
+            _,
+            primary_dest,
+            chapter_standalone,
+            display_path,
+            entry,
+            llms_entry,
+            specs,
+        ),
+        doc,
+    ) in meta.into_iter().zip(docs)
+    {
+        let html = standalone_html_from_document(&doc, None, &chapter_standalone);
+        write_batch_file(cfg.out_dir, &primary_dest, &html)
+            .map_err(|err| format!("{display_path}: {err}"))?;
+        spec_files.push(SuiteSpecsFile {
+            component: component_id,
+            path: entry.url.clone(),
+            specs,
+        });
+        pub_entries.push(entry);
+        llms_entries.push(llms_entry);
+    }
+
+    let pub_lang = pub_cfg
+        .lang
+        .clone()
+        .or(first_chapter_lang)
+        .unwrap_or_else(|| "en".to_owned());
+    let shared_standalone = StandaloneOptions {
+        page_size: pub_cfg.size.clone(),
+        page_margin: pub_cfg.margin.clone(),
+        writing_mode: pub_cfg.writing_mode,
+        spread: pub_cfg.spread,
+        print_link_urls: if cfg.args.no_print_link_urls {
+            false
+        } else {
+            cfg.base_standalone.print_link_urls
+        },
+        target_counter_pages: pub_cfg.target_counter_pages || cfg.args.target_counter_pages,
+        paged_footnotes_css: pub_cfg.inline_footnotes,
+        ..standalone_options
+    };
+    let theme_css = cfg.theme.stylesheet_css();
+    let shared_css =
+        build_shared_publication_css(theme_css.as_deref(), &shared_standalone, &pub_lang);
+    write_batch_file(cfg.out_dir, Path::new("sorane-mark.css"), &shared_css)?;
+
+    let mut manifest_entries = pub_entries;
+    if pub_cfg.toc && manifest_entries.len() > 1 {
+        let toc_title = pub_cfg.toc_title.clone().unwrap_or_else(|| {
+            if pub_lang.to_ascii_lowercase().starts_with("ja") {
+                "目次".to_owned()
+            } else {
+                "Contents".to_owned()
+            }
+        });
+        let toc_html = generate_toc_html(
+            &toc_title,
+            &pub_lang,
+            &manifest_entries,
+            &["sorane-mark.css".to_owned()],
+            pub_cfg.writing_mode,
+        );
+        write_batch_file(cfg.out_dir, Path::new("toc.html"), &toc_html)?;
+        manifest_entries.insert(
+            0,
+            PublicationEntry {
+                url: "toc.html".to_owned(),
+                title: toc_title,
+                rel: Some("contents".to_owned()),
+            },
+        );
+    }
+
+    let resources = vec!["sorane-mark.css".to_owned()];
+    let manifest = generate_webpub_manifest(&pub_cfg, &manifest_entries, &resources);
+    let manifest_json = format!("{}\n", serde_json::to_string_pretty(&manifest)?);
+    write_batch_file(cfg.out_dir, Path::new("publication.json"), &manifest_json)?;
+
+    let viv_cfg = generate_vivliostyle_config(&pub_cfg, &manifest_entries, Some("sorane-mark.css"));
+    write_batch_file(cfg.out_dir, Path::new("vivliostyle.config.js"), &viv_cfg)?;
+
+    let llms_txt = generate_llms_txt(&llms_entries, &llms_options);
+    write_batch_file(cfg.out_dir, Path::new("llms.txt"), &llms_txt)?;
+
+    let spec_ir = SuiteSpecIr {
+        schema_version: "sorane-mark/spec-ir/v1",
+        suite_id: suite.id.clone(),
+        title: suite.title.clone(),
+        version: suite.version.clone(),
+        files: spec_files,
+    };
+    let spec_ir_json = format!("{}\n", serde_json::to_string_pretty(&spec_ir)?);
+    write_batch_file(cfg.out_dir, Path::new("spec-ir.json"), &spec_ir_json)?;
+
+    let suite_plan = suite.to_typeset_plan_json();
+    let suite_plan_json = format!("{}\n", serde_json::to_string_pretty(&suite_plan)?);
+    write_batch_file(cfg.out_dir, Path::new("spec-suite.json"), &suite_plan_json)?;
+
+    Ok(ExitCode::SUCCESS)
+}
