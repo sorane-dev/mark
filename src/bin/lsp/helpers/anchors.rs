@@ -7,8 +7,29 @@ use sorane_mark::{DocumentAnalysis, TextSpan};
 
 use super::super::{
     utf16::{Position, Range},
-    workspace::{WorkspaceDoc, doc_title, percent_decode},
+    workspace::{WorkspaceDoc, WorkspaceIndex, doc_title, percent_decode},
 };
+
+pub(in crate::lsp) fn is_crossref_label_id(id: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "fig:", "tbl:", "eq:", "sec:", "lst:", "algo:", "def:", "ex:",
+    ];
+    PREFIXES.iter().any(|p| id.starts_with(p))
+}
+
+pub(in crate::lsp) fn find_workspace_crossref_target<'a>(
+    workspace: &'a WorkspaceIndex,
+    raw_target: &str,
+) -> Option<(&'a WorkspaceDoc, TextSpan)> {
+    for doc in workspace.docs() {
+        if let Some(analysis) = &doc.analysis
+            && let Some(span) = find_anchor_span(analysis, raw_target)
+        {
+            return Some((doc, span));
+        }
+    }
+    None
+}
 
 pub(in crate::lsp) fn find_anchor_span(
     analysis: &DocumentAnalysis,

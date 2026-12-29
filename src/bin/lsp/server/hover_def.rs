@@ -10,10 +10,10 @@ use sorane_mark::{
 
 use super::{
     super::{
-        fences::fence_hover,
+        fences::{fence_hover, fence_src_target_at},
         helpers::*,
         utf16::{Position, Utf16Index},
-        workspace::WorkspaceDoc,
+        workspace::{WorkspaceDoc, path_to_uri},
     },
     Server,
 };
@@ -106,10 +106,19 @@ impl Server {
                             "range": index.span_to_range(span.start, span.end)
                         }));
                     }
-                    let target_span = find_anchor_span(analysis, &link.target)?;
+                    if let Some(target_span) = find_anchor_span(analysis, &link.target) {
+                        return Some(json!({
+                            "uri": uri,
+                            "range": index.span_to_range(target_span.start, target_span.end)
+                        }));
+                    }
+                    let (target_doc, target_span) =
+                        find_workspace_crossref_target(&self.workspace, &link.target)?;
                     return Some(json!({
-                        "uri": uri,
-                        "range": index.span_to_range(target_span.start, target_span.end)
+                        "uri": target_doc.uri,
+                        "range": target_doc
+                            .utf16_index()
+                            .span_to_range(target_span.start, target_span.end)
                     }));
                 }
                 LinkKind::MystRef => {
@@ -184,6 +193,18 @@ impl Server {
             && let Some(target_doc) = self.workspace.resolve_include(uri, &inc_path)
         {
             return Some(doc_target_location(target_doc, None));
+        }
+
+        if let Some((src_path, _, _)) = fence_src_target_at(text, cursor)
+            && let Ok(target_path) = self.workspace.resolve_fence_src(uri, &src_path)
+        {
+            return Some(json!({
+                "uri": path_to_uri(&target_path),
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
         }
 
         if let Some(analysis) = analysis {
@@ -305,8 +326,14 @@ impl Server {
                                 .find(|(item, _)| item.id == policy_id)?;
                             format_policy_hover(&item, None)
                         }
+                    } else if let Some(local) = describe_anchor(analysis, &link.target) {
+                        local
+                    } else if let Some((target_doc, _)) =
+                        find_workspace_crossref_target(&self.workspace, &link.target)
+                    {
+                        describe_workspace_target(target_doc, Some(&link.target))
                     } else {
-                        describe_anchor(analysis, &link.target)?
+                        return None;
                     }
                 }
                 LinkKind::MystRef => describe_anchor(analysis, &link.target)?,
@@ -423,6 +450,36 @@ impl Server {
                     "range": index.span_to_range(start, end)
                 }));
             }
+        }
+
+        if let Some((src_path, start, end)) = fence_src_target_at(text, cursor) {
+            let md = match self.workspace.resolve_fence_src(uri, &src_path) {
+                Ok(target_path) => {
+                    let preview = std::fs::File::open(&target_path)
+                        .ok()
+                        .and_then(|mut file| {
+                            use std::io::Read as _;
+                            let mut buf = Vec::new();
+                            file.by_ref().take(4096).read_to_end(&mut buf).ok()?;
+                            String::from_utf8(buf).ok()
+                        })
+                        .map(|raw| raw.lines().take(5).collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default();
+                    if preview.is_empty() {
+                        format!("**Fence Asset** `{src_path}`")
+                    } else {
+                        format!("**Fence Asset** `{src_path}`\n\n```text\n{preview}\n```")
+                    }
+                }
+                Err(reason) => format!("**Fence Asset** `{src_path}`\n\nWarning: {reason}"),
+            };
+            return Some(json!({
+                "contents": {
+                    "kind": "markdown",
+                    "value": md
+                },
+                "range": index.span_to_range(start, end)
+            }));
         }
 
         if let Some((doc_md, start, end)) = directive_hover_at(text, cursor) {

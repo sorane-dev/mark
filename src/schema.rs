@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! JSON Schema (Draft 2020-12) generation for `sorane-mark.toml`, `options.json`, and `lint.json`.
+//! JSON Schema (Draft 2020-12) generation for `sorane-mark.toml`, `options.json`, `lint.json`, and `spec-suite.toml`.
 
 use serde_json::{Value, json};
 
@@ -14,15 +14,18 @@ pub enum SchemaTarget {
     RenderOptions,
     /// Linter configuration JSON (`LintOptions`).
     LintOptions,
+    /// Multi-repository specification suite manifest (`SpecSuiteManifest`, `spec-suite.toml`).
+    SpecSuite,
 }
 
 impl SchemaTarget {
-    /// Parse a CLI target name (`config`, `options`, or `lint`).
+    /// Parse a CLI target name (`config`, `options`, `lint`, or `spec-suite`).
     pub fn from_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "config" | "project" | "sorane-mark.toml" => Some(Self::ProjectConfig),
             "options" | "render" | "render-options" => Some(Self::RenderOptions),
             "lint" | "lint-options" => Some(Self::LintOptions),
+            "spec-suite" | "spec_suite" | "spec-suite.toml" | "suite" => Some(Self::SpecSuite),
             _ => None,
         }
     }
@@ -62,6 +65,7 @@ pub fn json_schema(target: SchemaTarget) -> Value {
             );
             s
         }
+        SchemaTarget::SpecSuite => spec_suite_schema(),
     }
 }
 
@@ -188,6 +192,7 @@ fn render_options_schema() -> Value {
 
 fn lint_rule_names() -> &'static [&'static str] {
     &[
+        "invalid-typesetting",
         "heading-level-skip",
         "duplicate-heading",
         "broken-fragment-link",
@@ -217,6 +222,7 @@ fn lint_rule_names() -> &'static [&'static str] {
         "circular-include",
         "unresolved-variable",
         "unresolved-clause-ref",
+        "ui-spec-crossref",
         "skill-missing-front-matter",
         "skill-missing-name",
         "skill-missing-description",
@@ -228,6 +234,15 @@ fn lint_rule_names() -> &'static [&'static str] {
         "madr-missing-context",
         "madr-missing-decision",
         "madr-missing-consequences",
+        "rfc2119-boilerplate",
+        "rfc8174-lowercase",
+        "iso-directives-verb",
+        "iso10241-missing-definition",
+        "iso10241-circular-term",
+        "abnf-undefined-rule",
+        "cddl-undefined-rule",
+        "informative-normative-keyword",
+        "open-spec-issue",
     ]
 }
 
@@ -246,7 +261,7 @@ fn lint_options_schema() -> Value {
         "properties": {
             "profile": {
                 "type": ["string", "null"],
-                "enum": ["gov-accessible", "gov", "agent-skill", "skill", "madr", "adr", null],
+                "enum": ["gov-accessible", "gov", "agent-skill", "skill", "madr", "adr", "standards", null],
                 "description": "Built-in domain lint profile preset."
             },
             "rules": {
@@ -468,5 +483,163 @@ fn project_config_schema() -> Value {
                 "description": "Named edition/target profile overrides under [profiles.<name>]."
             }
         }
+    })
+}
+
+fn spec_suite_component_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "chapters"],
+        "properties": {
+            "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Short ASCII identifier for the component (e.g. mark, typeset, xml)."
+            },
+            "title": {
+                "type": ["string", "null"],
+                "description": "Optional human-readable component title."
+            },
+            "root": {
+                "type": ["string", "null"],
+                "description": "Component root directory relative to the suite manifest (defaults to '.')."
+            },
+            "chapters": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 },
+                "description": "Ordered Markdown chapter paths relative to root."
+            },
+            "schemas": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "description": "Optional schema/grammar files relative to root tracked for Single Source of Truth embedding."
+            }
+        }
+    })
+}
+
+fn spec_suite_manifest_object_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "components"],
+        "properties": {
+            "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stable specification suite identifier (e.g. SORANE-STACK-SPEC)."
+            },
+            "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable suite title."
+            },
+            "version": {
+                "type": ["string", "null"],
+                "description": "Optional suite version string (e.g. 1.0.0-draft)."
+            },
+            "status": {
+                "type": ["string", "null"],
+                "description": "Optional standards maturity status (e.g. draft, cr, stable)."
+            },
+            "lang": {
+                "type": ["string", "null"],
+                "description": "BCP 47 language tag (e.g. en, ja)."
+            },
+            "author": {
+                "type": ["string", "null"],
+                "description": "Author or issuing working group."
+            },
+            "size": {
+                "type": ["string", "null"],
+                "description": "CSS @page size (e.g. A4, B5)."
+            },
+            "margin": {
+                "type": ["string", "null"],
+                "description": "CSS @page margin (e.g. 22mm 20mm)."
+            },
+            "writing_mode": {
+                "type": "string",
+                "enum": ["horizontal", "vertical"],
+                "default": "horizontal",
+                "description": "Reading/writing direction (horizontal or vertical)."
+            },
+            "spread": {
+                "type": "boolean",
+                "default": false,
+                "description": "Emit asymmetric :left/:right spread page margin boxes."
+            },
+            "toc": {
+                "type": "boolean",
+                "default": true,
+                "description": "Generate a unified toc.html navigation document."
+            },
+            "toc_title": {
+                "type": ["string", "null"],
+                "description": "Heading label for the generated toc.html."
+            },
+            "pdf_standard": {
+                "type": ["string", "null"],
+                "enum": ["pdf-a2b", "pdf-a3b", "pdf-a3b-ua1", "pdf-a4", "pdf-ua1", "pdf-x4", null],
+                "description": "Target PDF standard passed to sorane-typeset (defaults to pdf-a3b-ua1)."
+            },
+            "shared_vars": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "description": "Shared variable files (.yaml, .json, .toml) relative to the manifest directory."
+            },
+            "shared_glossary": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "description": "Shared glossary YAML/JSON files relative to the manifest directory."
+            },
+            "attachments": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "description": "PDF/A-3 associated-file attachment specifications (PATH[:MIME[:DESC]])."
+            },
+            "components": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "$ref": "#/$defs/component" },
+                "description": "Ordered component repositories contributing chapters to this suite."
+            }
+        }
+    })
+}
+
+fn spec_suite_schema() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sorane.dev/schemas/spec-suite.toml.schema.json",
+        "title": "soraneMark Specification Suite Manifest (spec-suite.toml)",
+        "description": "Multi-repository specification suite manifest passed to sorane-render --spec-suite (either top-level fields or nested under [spec-suite] / [spec_suite]).",
+        "$defs": {
+            "component": spec_suite_component_schema(),
+            "manifest": spec_suite_manifest_object_schema()
+        },
+        "oneOf": [
+            { "$ref": "#/$defs/manifest" },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["spec-suite"],
+                "properties": {
+                    "spec-suite": { "$ref": "#/$defs/manifest" }
+                }
+            },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["spec_suite"],
+                "properties": {
+                    "spec_suite": { "$ref": "#/$defs/manifest" }
+                }
+            }
+        ]
     })
 }

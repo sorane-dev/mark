@@ -4,7 +4,7 @@
 
 ## Reference
 
-- [Pure Rust CSS Paged Media 組版サブセット仕様（Phase 0）](css-typesetting-spec.md): ブラウザ非依存の Pure Rust CSS 組版エンジン向け対応 CSS サブセット、非目標、soraneDocs Markdown タグ互換マトリクス、Phase 0 Conformance 検証契約、および crates/sorane-typeset 実装ステータス（MathML 2D / 縦書き JLREQ / WASM / CLI）。
+- [Pure Rust CSS Paged Media 組版仕様（sorane-typeset へ移行）](css-typesetting-spec.md): Pure Rust CSS Paged Media 組版サブセット仕様は専用リポジトリ sorane-dev/typeset で管理されています。正本ドキュメントと sorane-mark 側の連携ガイドへの案内。
 - [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md): Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
 - [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
 - [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
@@ -14,4 +14,5 @@
 
 ## Guides
 
+- [soraneMark 改善ロードマップ（v1.2 – v1.x）](roadmap-v1.2.md): v1.1.0 以降の sorane-mark において、周辺ツール（JSON Schema・LSP・sorane-preview・エディタ拡張）の追従、sorane-typeset / sorane-xml 連携の PDF/A-3 仕様書パイプライン、DX 強化、および中長期の保守性改善を段階的に進める実施計画。
 - [soraneMark 記法完全ガイド](sorane-mark-guide.md): CommonMark/GFM 基盤から日本語組版、エディション制御、全169種（別名込み239種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、Lint プロファイルまで網羅した soraneMark 記法リファレンス。

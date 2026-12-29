@@ -230,4 +230,111 @@ impl WorkspaceIndex {
         }
         None
     }
+
+    pub(crate) fn resolve_fence_src(
+        &self,
+        current_uri: &str,
+        raw_path: &str,
+    ) -> Result<PathBuf, &'static str> {
+        let Some(safe_rel) = sorane_mark::is_safe_relative_asset_path(raw_path) else {
+            return Err("fence src= path must be a safe relative path without '..'");
+        };
+        let current_path = self
+            .docs
+            .get(current_uri)
+            .and_then(|d| d.path.clone())
+            .or_else(|| uri_to_path(current_uri).map(|p| normalize_lexical(&p)));
+        let base_dir = current_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| self.roots.first().cloned())
+            .ok_or("no workspace or document directory available to resolve src=")?;
+
+        let candidate = base_dir.join(&safe_rel);
+        let canon = std::fs::canonicalize(&candidate).map_err(|_| "referenced file not found")?;
+
+        let allowed_roots: Vec<PathBuf> = if self.roots.is_empty() {
+            std::fs::canonicalize(&base_dir).into_iter().collect()
+        } else {
+            self.roots
+                .iter()
+                .filter_map(|r| std::fs::canonicalize(r).ok())
+                .collect()
+        };
+        if !allowed_roots.iter().any(|root| canon.starts_with(root)) {
+            return Err("fence src= path escapes workspace root");
+        }
+        if !canon.is_file() {
+            return Err("fence src= target is not a regular file");
+        }
+        Ok(canon)
+    }
+
+    pub(crate) fn list_fence_src_candidates(
+        &self,
+        current_uri: &str,
+        partial: &str,
+    ) -> Vec<String> {
+        let current_path = self
+            .docs
+            .get(current_uri)
+            .and_then(|d| d.path.clone())
+            .or_else(|| uri_to_path(current_uri).map(|p| normalize_lexical(&p)));
+        let Some(base_dir) = current_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| self.roots.first().cloned())
+        else {
+            return Vec::new();
+        };
+        let norm_partial = partial.trim().replace('\\', "/");
+        let strip_dot = norm_partial.strip_prefix("./").unwrap_or(&norm_partial);
+        let mut results = Vec::new();
+        let mut stack: Vec<(PathBuf, usize)> = vec![(base_dir.clone(), 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 4 || results.len() >= 256 {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            children.sort();
+            for path in children {
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    if path.file_name().is_some_and(|name| !is_skipped_dir(name)) {
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
+                }
+                if !meta.is_file() || current_path.as_deref() == Some(path.as_path()) {
+                    continue;
+                }
+                if let Ok(rel) = path.strip_prefix(&base_dir) {
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if rel_str.starts_with(strip_dot) {
+                        let label = if norm_partial.starts_with("./") {
+                            format!("./{rel_str}")
+                        } else {
+                            rel_str
+                        };
+                        results.push(label);
+                        if results.len() >= 256 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        results.sort();
+        results
+    }
 }

@@ -188,6 +188,7 @@ fn core_entry_points_and_schema_versions_remain_stable() {
         SchemaTarget::ProjectConfig,
         SchemaTarget::RenderOptions,
         SchemaTarget::LintOptions,
+        SchemaTarget::SpecSuite,
     ] {
         let schema = json_schema(target);
         assert_eq!(

@@ -14,8 +14,7 @@ use std::{
 
 use pulldown_cmark::{Event, Parser, Tag};
 use sorane_mark::{
-    AssetResolver, DiskFenceCache, FenceCache, MemoryFenceCache, RenderOptions, RenderedDocument,
-    is_safe_relative_asset_path, resolve_document_assets, select_body,
+    DiskFenceCache, FenceCache, MemoryFenceCache, RenderOptions, RenderedDocument, select_body,
 };
 
 use crate::cli_support::{CliResult, paths, project_config};
@@ -376,67 +375,12 @@ pub(super) fn source_may_have_includes(source: &str) -> bool {
     source.contains(":::") || source.contains("include:") || source.contains("src=")
 }
 
-const MAX_CLI_FENCE_SRC_BYTES: usize = 512 * 1024;
-
-struct FsAssetResolver {
-    root: PathBuf,
-    canon_root: PathBuf,
-}
-
-impl AssetResolver for FsAssetResolver {
-    fn read_utf8(&self, rel_path: &str) -> Result<Option<String>, String> {
-        use std::io::Read as _;
-        let Some(safe_rel) = is_safe_relative_asset_path(rel_path) else {
-            return Ok(None);
-        };
-        let candidate = self.root.join(&safe_rel);
-        let Ok(canon) = fs::canonicalize(&candidate) else {
-            return Ok(None);
-        };
-        if !canon.starts_with(&self.canon_root) || !canon.is_file() {
-            return Ok(None);
-        }
-        let file = fs::File::open(&canon)
-            .map_err(|err| format!("failed to open {}: {err}", candidate.display()))?;
-        let mut buf = Vec::new();
-        file.take((MAX_CLI_FENCE_SRC_BYTES as u64).saturating_add(1))
-            .read_to_end(&mut buf)
-            .map_err(|err| format!("failed to read {}: {err}", candidate.display()))?;
-        if buf.len() > MAX_CLI_FENCE_SRC_BYTES {
-            return Err(format!(
-                "external fence asset {} exceeds {MAX_CLI_FENCE_SRC_BYTES} bytes",
-                candidate.display()
-            ));
-        }
-        let text = String::from_utf8(buf).map_err(|err| {
-            format!(
-                "external fence asset {} is not UTF-8: {err}",
-                candidate.display()
-            )
-        })?;
-        Ok(Some(text))
-    }
-}
-
 pub(super) fn resolve_fence_src_assets(
     source: &str,
     base_dir: &Path,
     includes: &mut BTreeMap<String, String>,
 ) -> CliResult<()> {
-    if !source.contains("src=") || !base_dir.is_dir() {
-        return Ok(());
-    }
-    let Ok(canon_root) = fs::canonicalize(base_dir) else {
-        return Ok(());
-    };
-    let resolver = FsAssetResolver {
-        root: base_dir.to_path_buf(),
-        canon_root,
-    };
-    let loaded = resolve_document_assets(source, &resolver)?;
-    for (key, val) in loaded.includes {
-        includes.entry(key).or_insert(val);
-    }
+    let _ = crate::cli_support::assets::resolve_fence_src_assets(source, base_dir, includes)?;
     Ok(())
 }
 

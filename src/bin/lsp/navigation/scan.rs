@@ -26,7 +26,8 @@ use super::{
 pub(super) static VAR_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{[ \t]*([^\s{}:]+)[ \t]*\}\}").expect("var token regex"));
 pub(super) static CROSSREF_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@((?:fig|tbl|eq|sec|policy):[A-Za-z0-9_.-]+)").expect("crossref token regex")
+    Regex::new(r"@((?:fig|tbl|eq|sec|lst|algo|def|ex|policy):[A-Za-z0-9_.-]+)")
+        .expect("crossref token regex")
 });
 
 pub(super) enum SymbolTarget {
@@ -235,8 +236,19 @@ pub(super) fn detect_symbol_at(
                 if let Some(pid) = link.target.strip_prefix("policy:") {
                     return Some(SymbolTarget::Policy(pid.to_owned()));
                 }
+                let def_uri = if super::super::helpers::find_anchor_span(analysis, &link.target)
+                    .is_some()
+                {
+                    uri.to_owned()
+                } else if let Some((target_doc, _)) =
+                    super::super::helpers::find_workspace_crossref_target(workspace, &link.target)
+                {
+                    target_doc.uri.clone()
+                } else {
+                    uri.to_owned()
+                };
                 return Some(SymbolTarget::Anchor {
-                    def_uri: uri.to_owned(),
+                    def_uri,
                     id: link.target.clone(),
                 });
             }

@@ -70,7 +70,7 @@ export function generateWebpubManifestJson(
   entries: string | Array<Record<string, unknown>>,
   resources: string | Array<string>,
 ): Promise<string>;
-export function jsonSchemaJson(target: "config" | "options" | "lint" | string): Promise<string>;
+export function jsonSchemaJson(target: "config" | "options" | "lint" | "spec-suite" | string): Promise<string>;
 export function splitSlidesJson(
   body: string,
   headingDivider?: string | Array<number>,
