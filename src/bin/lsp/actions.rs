@@ -165,6 +165,15 @@ fn collect_issue_actions(
         "draft-marker" => fix_draft_marker(uri, text, issue, diag, index, out),
         "potential-secret" => fix_potential_secret(uri, text, issue, diag, index, out),
         "duplicate-heading" => fix_duplicate_heading(uri, text, analysis, issue, diag, index, out),
+        "rfc2119-boilerplate" => {
+            fix_rfc2119_boilerplate(uri, text, analysis, diag, index, out);
+        }
+        "iso-directives-verb" => {
+            fix_iso_directives_verb(uri, text, issue, diag, index, out);
+        }
+        "rfc8174-lowercase" => {
+            fix_rfc8174_lowercase(uri, text, issue, diag, index, out);
+        }
         _ => {}
     }
 }
@@ -566,6 +575,132 @@ fn fix_duplicate_heading(
         edit_range,
         format!(" {{#{}}}", heading.id),
     );
+}
+
+fn fix_rfc2119_boilerplate(
+    uri: &str,
+    text: &str,
+    analysis: Option<&DocumentAnalysis>,
+    diag: &Value,
+    index: &Utf16Index<'_>,
+    out: &mut Vec<Value>,
+) {
+    let owned_analysis;
+    let analysis = match analysis {
+        Some(a) => a,
+        None => {
+            let Ok(a) = analyze(text, &RenderOptions::default()) else {
+                return;
+            };
+            owned_analysis = a;
+            &owned_analysis
+        }
+    };
+    let (start, end, replacement) = sorane_mark::rfc2119_boilerplate_edit(text, analysis);
+    let edit_range = index.span_to_range(start, end);
+    push_action(
+        out,
+        uri,
+        "Insert BCP 14 (RFC 2119 / RFC 8174) boilerplate",
+        true,
+        diag,
+        edit_range,
+        replacement,
+    );
+}
+
+fn fix_iso_directives_verb(
+    uri: &str,
+    text: &str,
+    issue: &LintIssue,
+    diag: &Value,
+    index: &Utf16Index<'_>,
+    out: &mut Vec<Value>,
+) {
+    let Some(word) = extract_backticked_word(&issue.message, "avoid `") else {
+        return;
+    };
+    let replacement = match word {
+        "must" | "will" => "shall",
+        "can" => "may",
+        _ => return,
+    };
+    let Some((start, end)) = find_word_in_directive_body(text, issue.start, issue.end, word) else {
+        return;
+    };
+    let edit_range = index.span_to_range(start, end);
+    push_action(
+        out,
+        uri,
+        format!("Replace `{word}` with `{replacement}` (ISO/IEC Directives Part 2)"),
+        true,
+        diag,
+        edit_range,
+        replacement.to_owned(),
+    );
+}
+
+fn fix_rfc8174_lowercase(
+    uri: &str,
+    text: &str,
+    issue: &LintIssue,
+    diag: &Value,
+    index: &Utf16Index<'_>,
+    out: &mut Vec<Value>,
+) {
+    let Some(word) = extract_backticked_word(&issue.message, "lowercase `") else {
+        return;
+    };
+    let Some((start, end)) = find_word_in_directive_body(text, issue.start, issue.end, word) else {
+        return;
+    };
+    let upper = word.to_ascii_uppercase();
+    let edit_range = index.span_to_range(start, end);
+    push_action(
+        out,
+        uri,
+        format!("Uppercase RFC 8174 keyword `{word}` to `{upper}`"),
+        false,
+        diag,
+        edit_range,
+        upper,
+    );
+}
+
+fn extract_backticked_word<'a>(message: &'a str, prefix: &str) -> Option<&'a str> {
+    let after = message.split_once(prefix)?.1;
+    let word = after.split('`').next()?;
+    (!word.is_empty()).then_some(word)
+}
+
+fn find_word_in_directive_body(
+    text: &str,
+    start: usize,
+    end: usize,
+    word: &str,
+) -> Option<(usize, usize)> {
+    let slice = text.get(start..end.min(text.len()))?;
+    // Skip opening `:::requirement{...}` line if present so we only edit requirement prose.
+    let body_rel_start = if slice.starts_with(":::") {
+        slice.find('\n').map_or(0, |nl| nl + 1)
+    } else {
+        0
+    };
+    let body = &slice[body_rel_start..];
+    let bytes = body.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = body[search_from..].find(word) {
+        let pos = search_from + rel;
+        let end_pos = pos + word.len();
+        let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let after_ok = end_pos == bytes.len() || !bytes[end_pos].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            let abs_start = start + body_rel_start + pos;
+            return Some((abs_start, abs_start + word.len()));
+        }
+        search_from = pos + 1;
+    }
+    None
 }
 
 fn levenshtein_bounded(a: &[char], b: &[char], max_dist: usize) -> Option<usize> {

@@ -3,6 +3,7 @@
 mod actions;
 mod codelens;
 mod fences;
+mod formatting;
 mod helpers;
 mod navigation;
 mod protocol;

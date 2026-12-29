@@ -2951,3 +2951,286 @@ fn lsp_v11_spec_authoring_cross_chapter_xrefs_and_fence_src_support() {
     let status = child.wait().unwrap();
     assert!(status.success(), "sorane-lsp exited with {status}");
 }
+
+#[test]
+fn lsp_document_formatting_and_standards_quick_fixes() {
+    let ws = LspTempWorkspace::new("phase3-format-standards");
+    let rfc_src = "\
+---
+title: Sample Protocol   
+---
+#   Sample Protocol
+Implementations MUST validate inputs.   
+
+:::requirement{id=REQ-1 level=MUST}
+The server must reject oversized frames.
+:::
+
+
+##  Limits  
+| Name | Value |
+| :--- | ---: |
+| depth | 64 |
+| max_bytes | 1048576 |
+
+```mermaid   src=\"flow.mmd\"   alt=\"Flow\"
+graph TD
+  A   -->   B
+```
+";
+    let iso_src = "\
+---
+title: ISO Spec
+sdo: iso
+---
+
+# Scope
+
+:::requirement{id=REQ-ISO-1 level=SHALL}
+The implementation must enforce UTF-8 encoding.
+:::
+";
+    let rfc_path = ws.write("rfc.md", rfc_src);
+    let iso_path = ws.write("iso.md", iso_src);
+    let root_uri = path_to_uri(&ws.dir);
+    let rfc_uri = path_to_uri(&rfc_path);
+    let iso_uri = path_to_uri(&iso_path);
+
+    // 1. Verify library fix_lint fixes rfc2119-boilerplate under LintProfile::Standards
+    let mut std_lint = sorane_mark::LintOptions::default();
+    std_lint.profile = Some(sorane_mark::LintProfile::Standards);
+    let fixed = sorane_mark::fix_lint(rfc_src, &sorane_mark::RenderOptions::default(), &std_lint)
+        .expect("fix_lint standards");
+    assert!(
+        fixed
+            .applied
+            .iter()
+            .any(|f| f.rule == "rfc2119-boilerplate"),
+        "applied: {:?}",
+        fixed.applied
+    );
+    assert!(
+        fixed.source.contains("as described in BCP 14"),
+        "{}",
+        fixed.source
+    );
+    assert!(
+        !fixed
+            .remaining
+            .issues
+            .iter()
+            .any(|i| i.rule == "rfc2119-boilerplate"),
+        "remaining: {:?}",
+        fixed.remaining.issues
+    );
+
+    // 2. Spawn sorane-lsp with --lint-profile standards
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorane-lsp"))
+        .args(["--no-config", "--lint-profile", "standards"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn sorane-lsp");
+    let mut writer = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }),
+    );
+    let init = read_msg(&mut reader);
+    assert_eq!(
+        init["result"]["capabilities"]["documentFormattingProvider"],
+        json!(true)
+    );
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+
+    // Open rfc.md
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": rfc_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": rfc_src
+                }
+            }
+        }),
+    );
+    let _diag1 = read_msg(&mut reader);
+
+    // Request textDocument/formatting
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/formatting",
+            "params": {
+                "textDocument": { "uri": rfc_uri },
+                "options": { "tabSize": 2, "insertSpaces": true }
+            }
+        }),
+    );
+    let fmt_resp = read_msg(&mut reader);
+    let edits = fmt_resp["result"].as_array().expect("formatting edits");
+    assert_eq!(edits.len(), 1, "expected formatting edit: {edits:?}");
+    let formatted = edits[0]["newText"].as_str().unwrap().to_owned();
+    assert!(
+        formatted.starts_with("---\ntitle: Sample Protocol\n---\n\n# Sample Protocol\n\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted
+            .contains("```mermaid alt=\"Flow\" src=\"flow.mmd\"\ngraph TD\n  A   -->   B\n```"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("| Name      | Value   |\n| :-------- | ------: |\n"),
+        "{formatted}"
+    );
+
+    // Apply formatted text and confirm idempotence (second formatting returns [])
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": rfc_uri, "version": 2 },
+                "contentChanges": [{ "text": formatted }]
+            }
+        }),
+    );
+    let _diag2 = read_msg(&mut reader);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/formatting",
+            "params": {
+                "textDocument": { "uri": rfc_uri },
+                "options": { "tabSize": 2, "insertSpaces": true }
+            }
+        }),
+    );
+    let fmt_resp2 = read_msg(&mut reader);
+    assert_eq!(
+        fmt_resp2["result"].as_array().unwrap().len(),
+        0,
+        "formatting must be idempotent"
+    );
+
+    // Request codeAction on rfc.md for BCP 14 boilerplate & rfc8174-lowercase quick fixes
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": rfc_uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 20, "character": 0 }
+                },
+                "context": { "diagnostics": [] }
+            }
+        }),
+    );
+    let actions_resp = read_msg(&mut reader);
+    let titles: Vec<&str> = actions_resp["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["title"].as_str())
+        .collect();
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains("Insert BCP 14 (RFC 2119 / RFC 8174) boilerplate")),
+        "missing BCP 14 quick fix: {titles:?}"
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains("Uppercase RFC 8174 keyword `must` to `MUST`")),
+        "missing RFC 8174 lowercase quick fix: {titles:?}"
+    );
+
+    // Open iso.md and check ISO Directives Part 2 quick fix
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": iso_uri,
+                    "languageId": "markdown",
+                    "version": 1,
+                    "text": iso_src
+                }
+            }
+        }),
+    );
+    let _diag3 = read_msg(&mut reader);
+
+    send_msg(
+        &mut writer,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": iso_uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 20, "character": 0 }
+                },
+                "context": { "diagnostics": [] }
+            }
+        }),
+    );
+    let iso_actions = read_msg(&mut reader);
+    let iso_titles: Vec<&str> = iso_actions["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["title"].as_str())
+        .collect();
+    assert!(
+        iso_titles
+            .iter()
+            .any(|t| t.contains("Replace `must` with `shall` (ISO/IEC Directives Part 2)")),
+        "missing ISO verb quick fix: {iso_titles:?}"
+    );
+
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "id": 6, "method": "shutdown", "params": null }),
+    );
+    let _shutdown = read_msg(&mut reader);
+    send_msg(
+        &mut writer,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    );
+    drop(writer);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sorane-lsp exited with {status}");
+}
