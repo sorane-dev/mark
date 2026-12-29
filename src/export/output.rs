@@ -161,6 +161,61 @@ pub(crate) fn normalize_blank_lines(input: &str) -> String {
 
 use crate::util::default_true;
 
+fn default_heading_number_depth() -> u8 {
+    3
+}
+
+/// Chapter-level publication metadata extracted from front matter (`matter`, `numbered`, `toc`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct ChapterPublicationMeta {
+    /// Book division (`"front"`, `"main"`, `"appendix"`, `"back"`).
+    pub matter: Option<String>,
+    /// Whether headings in this chapter are numbered (`None` = inherit from `matter`).
+    pub numbered: Option<bool>,
+    /// Whether this chapter appears in generated TOCs (`None` = default `true`, except covers/colophons).
+    pub toc: Option<bool>,
+}
+
+fn parse_bool_meta_value(value: &serde_json::Value) -> Option<bool> {
+    if let Some(b) = value.as_bool() {
+        return Some(b);
+    }
+    match value
+        .as_str()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("true" | "yes" | "1") => Some(true),
+        Some("false" | "no" | "0") => Some(false),
+        _ => None,
+    }
+}
+
+/// Extract sanitized chapter-level publication metadata (`matter`, `numbered`, `toc`) from front matter.
+pub fn extract_chapter_publication_meta(metadata: &Metadata) -> ChapterPublicationMeta {
+    let matter = metadata
+        .values
+        .get("matter")
+        .and_then(|v| v.as_str())
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "front" => Some("front".to_owned()),
+            "main" => Some("main".to_owned()),
+            "appendix" => Some("appendix".to_owned()),
+            "back" => Some("back".to_owned()),
+            _ => None,
+        });
+    let numbered = metadata
+        .values
+        .get("numbered")
+        .and_then(parse_bool_meta_value);
+    let toc = metadata.values.get("toc").and_then(parse_bool_meta_value);
+    ChapterPublicationMeta {
+        matter,
+        numbered,
+        toc,
+    }
+}
+
 /// Writing direction for standalone HTML and publication exports.
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -248,6 +303,21 @@ pub struct StandaloneOptions {
     pub cover_page: bool,
     /// Optional design system preset identifier (`design_system`).
     pub design_system: Option<String>,
+    /// Emit automatic CSS Counters heading numbering rules inside `@layer sorane-base`.
+    #[serde(default)]
+    pub heading_numbers: bool,
+    /// Maximum heading level (`0..=6`) numbered when `heading_numbers = true` (default `3`).
+    #[serde(default = "default_heading_number_depth")]
+    pub heading_number_depth: u8,
+    /// Heading numbering preset (`auto`, `chapter-ja`, `chapter-ja-kanji`, `chapter-en`, `decimal`, `decimal-dot`).
+    pub heading_number_style: Option<String>,
+    /// CSS Counter Style name used for chapter (`h1`) numbers.
+    pub chapter_counter_style: Option<String>,
+    /// CSS Counter Style name used for appendix chapter numbers (default `upper-alpha`).
+    pub appendix_counter_style: Option<String>,
+    /// Number `front` matter pages in `lower-roman` and reset `page` to `1` at `main` matter start.
+    #[serde(default)]
+    pub frontmatter_roman_pages: bool,
 }
 
 impl Default for StandaloneOptions {
@@ -285,6 +355,12 @@ impl Default for StandaloneOptions {
             hanging_indent: None,
             cover_page: false,
             design_system: None,
+            heading_numbers: false,
+            heading_number_depth: default_heading_number_depth(),
+            heading_number_style: None,
+            chapter_counter_style: None,
+            appendix_counter_style: None,
+            frontmatter_roman_pages: false,
         }
     }
 }
@@ -377,6 +453,43 @@ impl StandaloneOptions {
             self.typesetting = crate::typesetting::Settings::from_metadata(metadata)
                 .ok()
                 .flatten();
+        }
+        if !self.heading_numbers
+            && let Some(val) = metadata
+                .values
+                .get("heading_numbers")
+                .and_then(parse_bool_meta_value)
+        {
+            self.heading_numbers = val;
+        }
+        if self.heading_number_depth == default_heading_number_depth()
+            && let Some(depth) = metadata
+                .values
+                .get("heading_number_depth")
+                .and_then(|v| v.as_u64())
+                .filter(|&n| n <= 6)
+        {
+            self.heading_number_depth = depth as u8;
+        }
+        if self.heading_number_style.is_none() {
+            self.heading_number_style =
+                extract_string_from_metadata(metadata, &["heading_number_style"]);
+        }
+        if self.chapter_counter_style.is_none() {
+            self.chapter_counter_style =
+                extract_string_from_metadata(metadata, &["chapter_counter_style"]);
+        }
+        if self.appendix_counter_style.is_none() {
+            self.appendix_counter_style =
+                extract_string_from_metadata(metadata, &["appendix_counter_style"]);
+        }
+        if !self.frontmatter_roman_pages
+            && let Some(val) = metadata
+                .values
+                .get("frontmatter_roman_pages")
+                .and_then(parse_bool_meta_value)
+        {
+            self.frontmatter_roman_pages = val;
         }
         self.apply_design_system_defaults();
     }

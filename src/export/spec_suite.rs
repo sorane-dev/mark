@@ -385,6 +385,7 @@ impl SpecSuiteManifest {
             sectionize: true,
             allow_safe_html: false,
             target_counter_pages: true,
+            ..PublicationConfig::default()
         }
     }
 

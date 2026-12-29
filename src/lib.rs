@@ -193,10 +193,14 @@ pub use visuals::{
 
 /// Base CSS stylesheet for standalone HTML documents rendered by soraneMark.
 pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
+pub use export::output::{ChapterPublicationMeta, extract_chapter_publication_meta};
 pub use export::publication::{
-    PublicationChapter, PublicationConfig, PublicationEntry, RenderedChapter,
-    build_shared_publication_css, generate_toc_html, generate_vivliostyle_config,
-    generate_webpub_manifest, render_publication_chapters, resolve_publication_documents,
+    PublicationChapter, PublicationConfig, PublicationEntry, PublicationTocChapter,
+    PublicationTocHeading, RenderedChapter, TOC_ENTRY_PLACEHOLDER, build_shared_publication_css,
+    extract_toc_headings, find_auto_toc_insert_index, generate_publication_toc_html,
+    generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest, is_colophon_chapter,
+    is_cover_chapter, render_publication_chapters, resolve_publication_documents,
+    should_include_chapter_in_toc,
 };
 pub use export::spec_suite::{
     MAX_SPEC_SUITE_CHAPTERS, SPEC_SUITE_SCHEMA_VERSION, SpecSuiteAttachment, SpecSuiteChapterSpec,

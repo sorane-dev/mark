@@ -3,7 +3,7 @@
 use super::StandaloneOptions;
 use super::metadata::tlp_color;
 use super::standalone::STANDALONE_PRINT_CSS;
-use crate::inline::escape;
+use crate::{WritingMode, inline::escape};
 
 /// Strictly validate a CSS `@page` dimension/margin token against CSS injection.
 pub(crate) fn sanitize_css_page_value(raw: &str) -> Option<String> {
@@ -413,7 +413,10 @@ pub fn build_paged_media_css(
         && standalone.page_grid.is_none()
         && standalone.indent_paragraphs.is_none()
         && standalone.hanging_indent.is_none()
-        && !standalone.cover_page;
+        && !standalone.cover_page
+        && !standalone.heading_numbers
+        && !standalone.frontmatter_roman_pages
+        && !(standalone.target_counter_pages && standalone.writing_mode == WritingMode::Vertical);
     if is_default {
         return STANDALONE_PRINT_CSS.to_owned();
     }
@@ -694,7 +697,11 @@ pub fn build_paged_media_css(
     }
     css.push_str("  .sorane-sidenote { float: sidenote; font-size: 82%; line-height: 1.4; color: #475569; }\n");
     if standalone.target_counter_pages {
-        css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader('.') target-counter(attr(href url), page); }\n");
+        if standalone.writing_mode == WritingMode::Vertical {
+            css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader(var(--sorane-toc-leader, '・')) target-counter(attr(href url), page); }\n");
+        } else {
+            css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader('.') target-counter(attr(href url), page); }\n");
+        }
         css.push_str("  .sorane-index a.sorane-index-ref::after { content: target-counter(attr(href url), page); }\n");
         let xref_fmt = if lang.to_ascii_lowercase().starts_with("ja") {
             "\"（p.\" target-counter(attr(href url), page) \"）\""
@@ -710,5 +717,266 @@ pub fn build_paged_media_css(
     css.push_str("  .sorane-tab-panel { display: block; border: 1px solid var(--sorane-rule); border-radius: var(--sorane-radius); margin-block-end: .65rem; }\n");
     css.push_str("  .sorane-tab-print-title { display: block; }\n");
     css.push_str("}\n");
+
+    let needs_base_layer = (standalone.heading_numbers && standalone.heading_number_depth > 0)
+        || standalone.frontmatter_roman_pages
+        || (standalone.target_counter_pages && standalone.writing_mode == WritingMode::Vertical);
+    if needs_base_layer {
+        append_heading_and_matter_css(&mut css, standalone, lang);
+    }
     css
+}
+
+fn sanitize_counter_style_ident(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return None;
+    }
+    let ok = trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    ok.then(|| trimmed.to_owned())
+}
+
+fn resolve_heading_number_preset(standalone: &StandaloneOptions, lang: &str) -> &'static str {
+    if let Some(raw) = standalone.heading_number_style.as_deref() {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "chapter-ja" => return "chapter-ja",
+            "chapter-ja-kanji" => return "chapter-ja-kanji",
+            "chapter-en" => return "chapter-en",
+            "decimal" => return "decimal",
+            "decimal-dot" => return "decimal-dot",
+            "" | "auto" => {}
+            _ => {}
+        }
+    }
+    let is_ja = lang.to_ascii_lowercase().starts_with("ja");
+    if is_ja && standalone.writing_mode == WritingMode::Vertical {
+        return "chapter-ja-kanji";
+    }
+    if is_ja {
+        if let Some(settings) = standalone.typesetting {
+            use crate::typesetting::Profile;
+            if matches!(
+                settings.profile,
+                Profile::JpReport | Profile::JpGovernment | Profile::JpGeneral
+            ) {
+                return "decimal";
+            }
+        }
+        return "chapter-ja";
+    }
+    "chapter-en"
+}
+
+fn counter_expr(counter_name: &str, style: &str) -> String {
+    if style.is_empty() || style == "decimal" {
+        format!("counter({counter_name})")
+    } else {
+        format!("counter({counter_name}, {style})")
+    }
+}
+
+fn append_heading_and_matter_css(css: &mut String, standalone: &StandaloneOptions, lang: &str) {
+    const COUNTERS: [&str; 6] = [
+        "chapter",
+        "section",
+        "subsection",
+        "subsubsection",
+        "paragraph",
+        "subparagraph",
+    ];
+
+    let is_vertical = standalone.writing_mode == WritingMode::Vertical;
+    let default_leader = if is_vertical { "・" } else { "." };
+
+    css.push_str("\n@layer sorane-base {\n");
+    if standalone.heading_numbers && standalone.heading_number_depth > 0 {
+        let preset = resolve_heading_number_preset(standalone, lang);
+        let default_ch_style = if preset == "chapter-ja-kanji" {
+            "japanese-informal"
+        } else {
+            "decimal"
+        };
+        let ch_style = standalone
+            .chapter_counter_style
+            .as_deref()
+            .and_then(sanitize_counter_style_ident)
+            .unwrap_or_else(|| default_ch_style.to_owned());
+        let app_style = standalone
+            .appendix_counter_style
+            .as_deref()
+            .and_then(sanitize_counter_style_ident)
+            .unwrap_or_else(|| "upper-alpha".to_owned());
+        let (ch_prefix, ch_suffix, app_prefix, app_suffix, h_suffix) = match preset {
+            "chapter-ja" | "chapter-ja-kanji" => ("第", "章 ", "付録", " ", " "),
+            "chapter-en" => ("Chapter ", " ", "Appendix ", " ", " "),
+            "decimal-dot" => ("", ". ", "", ". ", ". "),
+            _ => ("", " ", "", " ", " "),
+        };
+
+        css.push_str("  :root {\n");
+        css.push_str(&format!(
+            "    --sorane-chapter-prefix: \"{}\";\n",
+            ch_prefix
+        ));
+        css.push_str(&format!(
+            "    --sorane-chapter-suffix: \"{}\";\n",
+            ch_suffix
+        ));
+        css.push_str(&format!(
+            "    --sorane-appendix-prefix: \"{}\";\n",
+            app_prefix
+        ));
+        css.push_str(&format!(
+            "    --sorane-appendix-suffix: \"{}\";\n",
+            app_suffix
+        ));
+        css.push_str("    --sorane-heading-sep: \".\";\n");
+        css.push_str(&format!("    --sorane-heading-suffix: \"{}\";\n", h_suffix));
+        css.push_str(&format!(
+            "    --sorane-toc-leader: \"{}\";\n",
+            default_leader
+        ));
+        css.push_str("  }\n");
+
+        let depth = standalone.heading_number_depth.clamp(1, 6) as usize;
+        css.push_str("  body { counter-reset: chapter; }\n");
+        css.push_str("  section[data-matter-start=\"appendix\"] { counter-reset: chapter; }\n");
+
+        let build_dotted_chain = |lvl: usize, top_style: &str, suffix_token: &str| -> String {
+            let mut parts = Vec::with_capacity(lvl * 2);
+            parts.push(counter_expr(COUNTERS[0], top_style));
+            for &cname in &COUNTERS[1..lvl] {
+                parts.push("var(--sorane-heading-sep)".to_owned());
+                parts.push(format!("counter({cname})"));
+            }
+            parts.push(suffix_token.to_owned());
+            parts.join(" ")
+        };
+
+        for lvl in 1..=depth {
+            let h_tag = format!("h{lvl}");
+            let cur_counter = COUNTERS[lvl - 1];
+            let reset_part = if lvl < COUNTERS.len() {
+                format!(" counter-reset: {};", COUNTERS[lvl..].join(" "))
+            } else {
+                String::new()
+            };
+            let content_expr = if lvl == 1 {
+                format!(
+                    "var(--sorane-chapter-prefix) {} var(--sorane-chapter-suffix)",
+                    counter_expr(cur_counter, &ch_style)
+                )
+            } else if preset == "chapter-ja-kanji" && lvl == 2 {
+                "counter(section, japanese-informal) \" \"".to_owned()
+            } else if preset == "chapter-ja-kanji" && lvl == 3 {
+                "\"（\" counter(subsection, japanese-informal) \"）\"".to_owned()
+            } else {
+                let suf = if preset == "decimal-dot" {
+                    "var(--sorane-chapter-suffix)"
+                } else {
+                    "var(--sorane-heading-suffix)"
+                };
+                build_dotted_chain(lvl, &ch_style, suf)
+            };
+
+            if lvl == 1 {
+                css.push_str(&format!(
+                    "  h1 {{ counter-increment: chapter;{reset_part} string-set: doc-title {content_expr} content(text); }}\n"
+                ));
+            } else {
+                css.push_str(&format!(
+                    "  {h_tag} {{ counter-increment: {cur_counter};{reset_part} }}\n"
+                ));
+            }
+            css.push_str(&format!(
+                "  {h_tag}::before {{ content: {content_expr}; }}\n"
+            ));
+
+            // Appendix overrides using appendix prefix/suffix/counter-style.
+            let app_content_expr = if lvl == 1 {
+                format!(
+                    "var(--sorane-appendix-prefix) {} var(--sorane-appendix-suffix)",
+                    counter_expr(cur_counter, &app_style)
+                )
+            } else if preset == "chapter-ja-kanji" && lvl == 2 {
+                "counter(section, japanese-informal) \" \"".to_owned()
+            } else if preset == "chapter-ja-kanji" && lvl == 3 {
+                "\"（\" counter(subsection, japanese-informal) \"）\"".to_owned()
+            } else {
+                let suf = if preset == "decimal-dot" {
+                    "var(--sorane-appendix-suffix)"
+                } else {
+                    "var(--sorane-heading-suffix)"
+                };
+                build_dotted_chain(lvl, &app_style, suf)
+            };
+            if lvl == 1 {
+                css.push_str(&format!(
+                    "  section[data-matter=\"appendix\"] h1 {{ string-set: doc-title {app_content_expr} content(text); }}\n"
+                ));
+            }
+            css.push_str(&format!(
+                "  section[data-matter=\"appendix\"] {h_tag}::before {{ content: {app_content_expr}; }}\n"
+            ));
+
+            // Excluded headings: reset increment & suppress ::before.
+            let excl_selectors = [
+                format!("section[data-matter=\"front\"] {h_tag}"),
+                format!("section[data-matter=\"back\"] {h_tag}"),
+                format!("section[data-numbered=\"false\"] {h_tag}"),
+                format!("nav[role=\"doc-toc\"] {h_tag}"),
+                format!("[role=\"doc-cover\"] {h_tag}"),
+                format!("[role=\"doc-colophon\"] {h_tag}"),
+                format!("{h_tag}.no-number"),
+                format!("{h_tag}.cover"),
+                format!("{h_tag}[hidden]"),
+            ];
+            let excl_before: Vec<String> = excl_selectors
+                .iter()
+                .map(|s| format!("{s}::before"))
+                .collect();
+            if lvl == 1 {
+                css.push_str(&format!(
+                    "  {} {{ counter-increment: none; string-set: doc-title content(text); }}\n",
+                    excl_selectors.join(", ")
+                ));
+            } else {
+                css.push_str(&format!(
+                    "  {} {{ counter-increment: none; }}\n",
+                    excl_selectors.join(", ")
+                ));
+            }
+            css.push_str(&format!(
+                "  {} {{ content: none; }}\n",
+                excl_before.join(", ")
+            ));
+        }
+
+        // Mirror rendered heading numbers directly into TOC entries and suppress duplicate <ol> list markers.
+        css.push_str("  nav[role=\"doc-toc\"] ol, nav[role=\"doc-toc\"] ul, .table-of-contents ol, .table-of-contents ul { list-style: none; padding-inline-start: 0; margin: 0; }\n");
+        css.push_str("  nav[role=\"doc-toc\"] ol ol, nav[role=\"doc-toc\"] ul ul, .table-of-contents ol ol, .table-of-contents ul ul { padding-inline-start: 1.5em; }\n");
+        css.push_str("  nav[role=\"doc-toc\"] a::before, .table-of-contents a::before { content: target-text(attr(href url), before); }\n");
+    } else if standalone.target_counter_pages && is_vertical {
+        css.push_str(&format!(
+            "  :root {{ --sorane-toc-leader: \"{}\"; }}\n",
+            default_leader
+        ));
+    }
+
+    if standalone.frontmatter_roman_pages {
+        css.push_str("  @page frontmatter {\n");
+        if standalone.spread {
+            css.push_str("    @bottom-left { content: counter(page, lower-roman); font-size: 9pt; color: #555; }\n");
+            css.push_str("    @bottom-right { content: counter(page, lower-roman); font-size: 9pt; color: #555; }\n");
+            css.push_str("    @bottom-center { content: none; }\n");
+        } else {
+            css.push_str("    @bottom-center { content: counter(page, lower-roman); font-size: 9pt; color: #555; }\n");
+        }
+        css.push_str("  }\n");
+        css.push_str("  section[data-matter=\"front\"] { page: frontmatter; }\n");
+        css.push_str("  section[data-matter-start=\"main\"] { counter-reset: page 1; }\n");
+    }
+    css.push_str("}\n");
 }

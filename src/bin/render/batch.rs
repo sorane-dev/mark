@@ -15,12 +15,14 @@ use serde::Serialize;
 use sorane_mark::{
     ChunkOptions, DiskFenceCache, Document, DocumentChunks, ExtractedSpecsDocument, FootnoteMode,
     LintOptions, LintReport, LintSummary, LlmsEntry, LlmsOptions, MemoryFenceCache,
-    PublicationConfig, PublicationEntry, RenderExtensions, RenderOptions, ResolveOptions,
-    StandaloneOptions, build_shared_publication_css, build_spec_graph, chunk, export_typst,
-    extract_specs, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
-    generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
-    lint_workspace_with_known_paths, llms_entry_from_source, resolve_markdown,
-    resolve_publication_documents, sarif_log, spec_graph_to_mermaid, spec_graph_to_svg,
+    PublicationConfig, PublicationEntry, PublicationTocChapter, RenderExtensions, RenderOptions,
+    ResolveOptions, StandaloneOptions, TOC_ENTRY_PLACEHOLDER, build_shared_publication_css,
+    build_spec_graph, chunk, export_typst, extract_chapter_publication_meta, extract_specs,
+    extract_toc_headings, find_auto_toc_insert_index, fix_lint,
+    generate_llms_full_txt_from_exported, generate_llms_txt, generate_publication_toc_html,
+    generate_vivliostyle_config, generate_webpub_manifest, lint_workspace_with_known_paths,
+    llms_entry_from_source, resolve_markdown, resolve_publication_documents, sarif_log,
+    should_include_chapter_in_toc, spec_graph_to_mermaid, spec_graph_to_svg,
     standalone_html_from_document,
 };
 
@@ -99,7 +101,7 @@ struct PubChapterExport {
 
 struct ItemExport {
     llms: Option<LlmsExportPair>,
-    pub_entry: Option<(PublicationEntry, Option<String>)>,
+    pub_entry: Option<(PublicationEntry, PublicationTocChapter, Option<String>)>,
     pub_chapter: Option<PubChapterExport>,
 }
 
@@ -107,14 +109,24 @@ fn rel_path_forward_slashes(rel: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
 }
 
-fn reorder_by_publication_entries(inputs: &mut Vec<BatchInput>, declared: &[String]) {
+fn reorder_by_publication_entries(
+    inputs: &mut Vec<BatchInput>,
+    declared: &[String],
+) -> Option<usize> {
     if declared.is_empty() || inputs.len() <= 1 {
-        return;
+        return None;
     }
     let mut used = vec![false; inputs.len()];
     let mut ordered = Vec::with_capacity(inputs.len());
+    let mut toc_slot: Option<usize> = None;
     for raw in declared {
         let needle = raw.trim().replace('\\', "/");
+        if needle == TOC_ENTRY_PLACEHOLDER {
+            if toc_slot.is_none() {
+                toc_slot = Some(ordered.len());
+            }
+            continue;
+        }
         let needle = needle.strip_prefix("./").unwrap_or(&needle);
         if needle.is_empty() {
             continue;
@@ -145,6 +157,7 @@ fn reorder_by_publication_entries(inputs: &mut Vec<BatchInput>, declared: &[Stri
             inputs.push(item);
         }
     }
+    toc_slot
 }
 
 pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
@@ -482,6 +495,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         );
     };
 
+    let mut explicit_toc_slot: Option<usize> = None;
     let pub_cfg = if args.vivliostyle {
         let mut p = cfg.base_publication.cloned().unwrap_or_default();
         if let Some(ref size) = args.page_size {
@@ -508,7 +522,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
         if args.target_counter_pages {
             p.target_counter_pages = true;
         }
-        reorder_by_publication_entries(&mut batch_inputs, &p.entries);
+        explicit_toc_slot = reorder_by_publication_entries(&mut batch_inputs, &p.entries);
         Some(p)
     } else {
         None
@@ -626,7 +640,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             .map_err(|err| format!("{}: {err}", item.display_path))?;
 
         let mut exported_pair: Option<LlmsExportPair> = None;
-        let mut pub_entry: Option<(PublicationEntry, Option<String>)> = None;
+        let mut pub_entry: Option<(PublicationEntry, PublicationTocChapter, Option<String>)> = None;
         let mut pub_chapter: Option<PubChapterExport> = None;
         let rel_url = rel_path_forward_slashes(&item.rel_out);
 
@@ -733,8 +747,8 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     .map(str::to_owned);
                 let html_url = rel_path_forward_slashes(primary_dest);
                 let entry = PublicationEntry {
-                    url: html_url,
-                    title,
+                    url: html_url.clone(),
+                    title: title.clone(),
                     rel: None,
                 };
                 if defer_multi_pub {
@@ -750,7 +764,26 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     });
                     None
                 } else {
-                    pub_entry = Some((entry, doc_lang));
+                    let ch_meta = doc
+                        .metadata
+                        .as_ref()
+                        .map(extract_chapter_publication_meta)
+                        .unwrap_or_default();
+                    let include_in_toc =
+                        should_include_chapter_in_toc(&html_url, &doc.html, &ch_meta);
+                    let toc_headings = extract_toc_headings(&doc.html, &doc.headings);
+                    pub_entry = Some((
+                        entry,
+                        PublicationTocChapter {
+                            url: html_url,
+                            title,
+                            rel: None,
+                            matter: ch_meta.matter,
+                            include_in_toc,
+                            headings: toc_headings,
+                        },
+                        doc_lang,
+                    ));
                     Some(standalone_html_from_document(
                         &doc,
                         None,
@@ -843,17 +876,19 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
     let mut llms_items = Vec::with_capacity(batch_inputs.len());
     let mut pub_entries: Vec<PublicationEntry> = Vec::new();
     let mut pub_chapters: Vec<PubChapterExport> = Vec::new();
+    let mut toc_chapters: Vec<PublicationTocChapter> = Vec::new();
     let mut first_chapter_lang: Option<String> = None;
     for res in export_results {
         let exported = res?;
         if let Some(pair) = exported.llms {
             llms_items.push(pair);
         }
-        if let Some((entry, lang)) = exported.pub_entry {
+        if let Some((entry, toc_ch, lang)) = exported.pub_entry {
             if first_chapter_lang.is_none() {
                 first_chapter_lang = lang;
             }
             pub_entries.push(entry);
+            toc_chapters.push(toc_ch);
         }
         if let Some(chapter) = exported.pub_chapter {
             if first_chapter_lang.is_none() {
@@ -888,6 +923,21 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             let html = standalone_html_from_document(&doc, None, &chapter_standalone);
             write_batch_file(out_dir, &primary_dest, &html)
                 .map_err(|err| format!("{display_path}: {err}"))?;
+            let ch_meta = doc
+                .metadata
+                .as_ref()
+                .map(extract_chapter_publication_meta)
+                .unwrap_or_default();
+            let include_in_toc = should_include_chapter_in_toc(&entry.url, &doc.html, &ch_meta);
+            let toc_headings = extract_toc_headings(&doc.html, &doc.headings);
+            toc_chapters.push(PublicationTocChapter {
+                url: entry.url.clone(),
+                title: entry.title.clone(),
+                rel: entry.rel.clone(),
+                matter: ch_meta.matter,
+                include_in_toc,
+                headings: toc_headings,
+            });
             pub_entries.push(entry);
         }
     }
@@ -910,6 +960,12 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             },
             target_counter_pages: pcfg.target_counter_pages || args.target_counter_pages,
             paged_footnotes_css: pcfg.inline_footnotes,
+            heading_numbers: pcfg.heading_numbers,
+            heading_number_depth: pcfg.heading_number_depth,
+            heading_number_style: pcfg.heading_number_style.clone(),
+            chapter_counter_style: pcfg.chapter_counter_style.clone(),
+            appendix_counter_style: pcfg.appendix_counter_style.clone(),
+            frontmatter_roman_pages: pcfg.frontmatter_roman_pages,
             ..standalone_options.clone()
         };
         let theme_css = cfg.theme.stylesheet_css();
@@ -926,16 +982,20 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
                     "Contents".to_owned()
                 }
             });
-            let toc_html = generate_toc_html(
+            let toc_html = generate_publication_toc_html(
                 &toc_title,
                 &pub_lang,
-                &manifest_entries,
+                &toc_chapters,
                 &["sorane-mark.css".to_owned()],
                 pcfg.writing_mode,
+                pcfg.toc_depth,
             );
             write_batch_file(out_dir, Path::new("toc.html"), &toc_html)?;
+            let insert_idx = explicit_toc_slot
+                .unwrap_or_else(|| find_auto_toc_insert_index(&toc_chapters))
+                .min(manifest_entries.len());
             manifest_entries.insert(
-                0,
+                insert_idx,
                 PublicationEntry {
                     url: "toc.html".to_owned(),
                     title: toc_title,

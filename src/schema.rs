@@ -373,6 +373,17 @@ fn publication_config_schema() -> Value {
             },
             "toc": { "type": "boolean", "default": true, "description": "Generate toc.html navigation document for multi-entry publications." },
             "toc_title": { "type": ["string", "null"], "description": "Heading label for generated toc.html." },
+            "toc_depth": { "type": "integer", "minimum": 1, "maximum": 6, "default": 2, "description": "Maximum heading level included in generated toc.html." },
+            "heading_numbers": { "type": "boolean", "default": false, "description": "Emit automatic CSS Counters heading numbering rules." },
+            "heading_number_depth": { "type": "integer", "minimum": 0, "maximum": 6, "default": 3, "description": "Maximum heading level to number when heading_numbers is enabled." },
+            "heading_number_style": {
+                "type": ["string", "null"],
+                "enum": ["auto", "chapter-ja", "chapter-ja-kanji", "chapter-en", "decimal", "decimal-dot", null],
+                "description": "Preset format for automatic heading numbering."
+            },
+            "chapter_counter_style": { "type": ["string", "null"], "description": "CSS Counter Style name for chapter numbers (e.g. decimal, japanese-informal)." },
+            "appendix_counter_style": { "type": ["string", "null"], "description": "CSS Counter Style name for appendix numbers (default upper-alpha)." },
+            "frontmatter_roman_pages": { "type": "boolean", "default": false, "description": "Use lower-roman page numbers in front matter and reset page counter to 1 at main matter." },
             "output": { "type": ["string", "null"], "description": "Output filename written to vivliostyle.config.js (e.g. book.pdf)." },
             "spread": { "type": "boolean", "default": false, "description": "Emit asymmetric :left/:right spread page margin boxes." },
             "inline_footnotes": { "type": "boolean", "default": true, "description": "Render footnotes inline for CSS Paged Media." },

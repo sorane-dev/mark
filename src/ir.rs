@@ -106,6 +106,7 @@ pub(crate) struct ResolvedHeading {
     pub(crate) level: u8,
     pub(crate) id: String,
     pub(crate) classes: Vec<String>,
+    pub(crate) hidden: bool,
     pub(crate) explicit_id: Option<String>,
     pub(crate) has_heading_attr_id: bool,
     pub(crate) crossref_prefix: Option<String>,
@@ -261,7 +262,10 @@ impl<'a> PreparedDocument<'a> {
                     index += 1;
                 }
                 Event::Start(Tag::Heading {
-                    level, id, classes, ..
+                    level,
+                    id,
+                    classes,
+                    attrs,
                 }) => {
                     let end_idx = matching_heading_end(&events, index + 1);
                     let heading_end = events[end_idx].1.end;
@@ -289,11 +293,13 @@ impl<'a> PreparedDocument<'a> {
                         .filter(|c| crate::render::is_valid_css_class(c))
                         .map(|c| c.as_ref().to_owned())
                         .collect();
+                    let hidden = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("hidden"));
                     headings.push(ResolvedHeading {
                         event_start: range.start,
                         level: *level as u8,
                         id: resolved_id,
                         classes: filtered_classes,
+                        hidden,
                         explicit_id: requested.map(str::to_owned),
                         has_heading_attr_id,
                         crossref_prefix,
