@@ -138,7 +138,7 @@ section: Guides
 ### 4.1 内部ワークスペースクレート分割の検討と段階実施
 
 - **狙い**: 現在 `sorane-mark` 単一クレートに約 13 万行が同居しており、依存クレート側のコンパイル時間とインクリメンタルビルド負荷が高くなりやすい。
-- **方針**: 公開クレート `sorane-mark` は SemVer `1.x` 互換の facade として完全維持しつつ、内部を `sorane-mark-core`（パーサ・基本レンダリング・メタデータ・分析）と任意フェンス群クレートへ段階的に切り出す設計（ADR）を策定・評価する。
+- **方針**: 公開クレート `sorane-mark` は SemVer `1.x` 互換の facade として完全維持しつつ、内部を `sorane-mark-core`（パーサ・基本レンダリング・メタデータ・分析）と任意フェンス群クレートへ段階的に切り出す設計（[ADR-001: Internal Workspace Crate Split Evaluation](adr-001-internal-workspace-crate-split.md)）を策定・評価する。
 
 ### 4.2 大規模モジュール分割とベンチマーク拡充
 

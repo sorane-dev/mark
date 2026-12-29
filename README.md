@@ -72,6 +72,7 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [Runnable Examples](examples/README.md) | Ready-to-preview showcase documents (`publication-markup.md`, `diagrams-and-charts.md`, `domain-fences.md`, `v05-machine-readable.md`, `v06-semantic-specs.md`, `identity-security-and-ops.md`, `typesetting-and-editors.md`, `publication-book/`, `preview.md`) |
 | [v1.0 Stability & SemVer Policy](docs/v1-stability-policy.md) | Stable Rust/CLI/Wasm/JSON Schema surfaces, `#[non_exhaustive]` guarantees, opt-in experimental features, and security/robustness invariants |
 | [Roadmap (v1.2 – v1.x)](docs/roadmap-v1.2.md) | Phased improvement plan covering v1.1.0 tooling parity (Schema/LSP/preview), `sorane-typeset`/`sorane-xml` PDF/A-3 pipeline, DX & editor distribution, and maintainability |
+| [ADR-001: Internal Workspace Crate Split](docs/adr-001-internal-workspace-crate-split.md) | Architecture evaluation for staging internal crate extraction while preserving `sorane-mark` SemVer `1.x` facade stability |
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |
 

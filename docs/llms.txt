@@ -2,6 +2,10 @@
 
 > Complete notation guide, specification fence catalog, theming, AI export, and tooling reference for soraneMark.
 
+## Docs
+
+- [ADR-001: Internal Workspace Crate Split Evaluation](adr-001-internal-workspace-crate-split.md): Back to README · v1.2–v1.x Roadmap · v1.0 Stability Policy.
+
 ## Reference
 
 - [Pure Rust CSS Paged Media 組版仕様（sorane-typeset へ移行）](css-typesetting-spec.md): Pure Rust CSS Paged Media 組版サブセット仕様は専用リポジトリ sorane-dev/typeset で管理されています。正本ドキュメントと sorane-mark 側の連携ガイドへの案内。
