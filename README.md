@@ -75,7 +75,7 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 | [AI Directory (llms.txt)](docs/llms.txt) | Generated `llmstxt.org` directory covering all guides and references in `docs/` |
 | [Changelog](CHANGELOG.md) | Release notes and unreleased changes |
 
-Editor extensions and Draft 2020-12 JSON Schemas are maintained under [`editors/zed`](editors/zed/README.md), [`editors/vscode`](editors/vscode/README.md), and `schemas/` (`sorane-mark.toml.schema.json`, `options.schema.json`, `lint.schema.json`).
+Editor extensions and Draft 2020-12 JSON Schemas are maintained under [`editors/zed`](editors/zed/README.md), [`editors/vscode`](editors/vscode/README.md), and `schemas/` (`sorane-mark.toml.schema.json`, `options.schema.json`, `lint.schema.json`, `spec-suite.toml.schema.json`).
 
 ## Feature flags
 

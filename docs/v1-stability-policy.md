@@ -25,6 +25,7 @@ This document defines the stability guarantees and compatibility boundaries for 
 - `schemas/sorane-mark.toml.schema.json` (`SchemaTarget::ProjectConfig`)
 - `schemas/options.schema.json` (`SchemaTarget::RenderOptions`)
 - `schemas/lint.schema.json` (`SchemaTarget::LintOptions`)
+- `schemas/spec-suite.toml.schema.json` (`SchemaTarget::SpecSuite`)
 - Versioned structured JSON outputs (`SPECS_SCHEMA_VERSION`, `SPEC_DIFF_SCHEMA_VERSION`, `SPEC_GRAPH_SCHEMA_VERSION`, `DECISION_VERIFY_SCHEMA_VERSION`).
 - Minor `1.x` releases may add optional fields or new enum values but will not remove or change the type of existing required fields.
 

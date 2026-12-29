@@ -105,7 +105,7 @@ sorane-render --standalone --theme assets/themes/dads.yaml \
 `--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`. Pass `--source-lines`
 (`RenderOptions.emit_source_lines`) to attach 1-based `data-source-line` attributes on block
 HTML elements for editor-to-preview scroll synchronization. Export Draft 2020-12 JSON Schemas
-for editor validation with `--schema config|options|lint` (matching the committed files under
+for editor validation with `--schema config|options|lint|spec-suite` (matching the committed files under
 `schemas/`). JSON document outputs (`--json`) and `Document.diagnostics` include optional
 human-readable `Diagnostic.message` details across renderers, citations, and split Wasm modules.
 

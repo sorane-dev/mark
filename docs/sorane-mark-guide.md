@@ -432,7 +432,7 @@ sorane-render --lint --fix docs/
 
 ### 9.2 プロジェクト設定ファイル (`sorane-mark.toml`) の完全例
 
-CLI・ライブプレビュー・LSP は親ディレクトリを `.git`・ホーム・一時ディレクトリ境界まで遡って `sorane-mark.toml`（または `.sorane-mark.toml`）を自動検出し、`--profile NAME` でエディション別の設定上書きを適用します。設定ファイルと JSON オプションの検証用に、`schemas/`（および `sorane-render --schema config|options|lint`）で Draft 2020-12 JSON Schema を提供しています。
+CLI・ライブプレビュー・LSP は親ディレクトリを `.git`・ホーム・一時ディレクトリ境界まで遡って `sorane-mark.toml`（または `.sorane-mark.toml`）を自動検出し、`--profile NAME` でエディション別の設定上書きを適用します。設定ファイルと JSON オプションの検証用に、`schemas/`（および `sorane-render --schema config|options|lint|spec-suite`）で Draft 2020-12 JSON Schema を提供しています。
 
 ```toml
 theme = "auto"
