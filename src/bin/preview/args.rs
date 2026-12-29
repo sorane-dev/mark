@@ -10,6 +10,8 @@ pub(super) const USAGE: &str =
                       [--cache-dir DIR | --no-cache]
                       [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]]
                       [--typeset-bin PATH] [--pdf-page-size SIZE] [--pdf-writing-mode horizontal|vertical]
+                      [--pdf-standard default|pdf-a2b|pdf-a3b|pdf-a4|pdf-x4|pdf-ua1|pdf-a2b-ua1|pdf-a3b-ua1]
+                      [--pdf-attach PATH[:MIME[:DESC]]]...
                       [--pdf-font-regular PATH] [--pdf-font-bold PATH] [--pdf-font-italic PATH]
                       [--pdf-font-bold-italic PATH] [--pdf-font-mono PATH] [--pdf-font-cjk PATH]
                       [--publication-checker PATH --publication-policy FILE]
@@ -39,6 +41,8 @@ pub(super) struct CliArgs {
     pub(super) typeset_bin: Option<PathBuf>,
     pub(super) pdf_page_size: Option<String>,
     pub(super) pdf_writing_mode: Option<String>,
+    pub(super) pdf_standard: Option<String>,
+    pub(super) pdf_attachments: Vec<String>,
     pub(super) publication_checker: Option<PathBuf>,
     pub(super) publication_policy: Option<PathBuf>,
     pub(super) pdf_fonts: Vec<(String, PathBuf)>,
@@ -77,6 +81,8 @@ where
     let mut typeset_bin = None;
     let mut pdf_page_size = None;
     let mut pdf_writing_mode = None;
+    let mut pdf_standard = None;
+    let mut pdf_attachments = Vec::new();
     let mut publication_checker = None;
     let mut publication_policy = None;
     let mut pdf_fonts = Vec::new();
@@ -176,6 +182,48 @@ where
                 }
                 pdf_writing_mode = Some(s);
             }
+            Some("--pdf-standard") if pdf_standard.is_none() => {
+                let raw = iter
+                    .next()
+                    .ok_or("--pdf-standard requires a PDF standard name")?;
+                let s = raw
+                    .to_str()
+                    .ok_or("--pdf-standard must be UTF-8")?
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    s.as_str(),
+                    "default"
+                        | "pdf-a2b"
+                        | "pdf-a3b"
+                        | "pdf-a4"
+                        | "pdf-x4"
+                        | "pdf-ua1"
+                        | "pdf-a2b-ua1"
+                        | "pdf-a3b-ua1"
+                ) {
+                    return Err(
+                        "--pdf-standard must be one of default, pdf-a2b, pdf-a3b, pdf-a4, pdf-x4, pdf-ua1, pdf-a2b-ua1, or pdf-a3b-ua1"
+                            .into(),
+                    );
+                }
+                pdf_standard = Some(s);
+            }
+            Some("--pdf-attach") => {
+                let raw = iter
+                    .next()
+                    .ok_or("--pdf-attach requires PATH[:MIME[:DESC]]")?;
+                let s = raw
+                    .to_str()
+                    .ok_or("--pdf-attach must be UTF-8")?
+                    .trim()
+                    .to_owned();
+                let path_part = s.split(':').next().unwrap_or("").trim();
+                if path_part.is_empty() {
+                    return Err("--pdf-attach requires a non-empty file path".into());
+                }
+                pdf_attachments.push(s);
+            }
             Some(
                 flag @ ("--pdf-font-regular"
                 | "--pdf-font-bold"
@@ -247,6 +295,8 @@ where
         typeset_bin,
         pdf_page_size,
         pdf_writing_mode,
+        pdf_standard,
+        pdf_attachments,
         pdf_fonts,
         publication_checker,
         publication_policy,

@@ -18,13 +18,13 @@ use sorane_mark::{
     PreviewFormat, ProjectConfig, RenderOptions, RenderedDocument, Renderer, RuleLevel,
     SPEC_DIFF_SCHEMA_VERSION, SPEC_GRAPH_SCHEMA_VERSION, SPEC_SUITE_SCHEMA_VERSION,
     SPECS_SCHEMA_VERSION, SchemaTarget, SheetImage, SlideDeckIr, SlideLayoutKind, SlideVisualBlock,
-    SourceBlockKind, SpecDiffReport, SpecGraph, SpecSuiteChapterSpec, SpecSuiteComponent,
-    SpecSuiteManifest, StandaloneOptions, StructuredPreview, Theme, ThemeStylesheet,
-    ThemeTokenSource, ThemedDocument, WritingMode, analyze, build_spec_graph, calculate_cvss,
-    chunk, diff_specs, export_ai_markdown, export_typst, extract_specs, fence_capabilities,
-    fix_lint, generate_llms_txt, is_registered_fence_language, json_schema, lint, lint_workspace,
-    parse_document, parse_metadata, parse_slide_deck, preview, render, render_fence,
-    render_fence_blocks, render_fence_svg, render_standalone, render_with_theme,
+    SourceBlockKind, SpecDiffReport, SpecGraph, SpecSuiteAttachment, SpecSuiteChapterSpec,
+    SpecSuiteComponent, SpecSuiteManifest, StandaloneOptions, StructuredPreview, Theme,
+    ThemeStylesheet, ThemeTokenSource, ThemedDocument, WritingMode, analyze, build_spec_graph,
+    calculate_cvss, chunk, diff_specs, export_ai_markdown, export_typst, extract_specs,
+    fence_capabilities, fix_lint, generate_llms_txt, is_registered_fence_language, json_schema,
+    lint, lint_workspace, parse_document, parse_metadata, parse_slide_deck, preview, render,
+    render_fence, render_fence_blocks, render_fence_svg, render_standalone, render_with_theme,
     render_with_theme_pair, source_map, split_slides,
     typesetting::{Font as TypesetFont, Profile as TypesetProfile},
 };
@@ -56,6 +56,7 @@ fn core_types_are_send_and_sync() {
     assert_send_sync::<LintError>();
     assert_send_sync::<ProjectConfig>();
     assert_send_sync::<SpecSuiteManifest>();
+    assert_send_sync::<SpecSuiteAttachment>();
     assert_send_sync::<SpecSuiteComponent>();
     assert_send_sync::<SpecSuiteChapterSpec>();
     assert_send_sync::<FenceCapabilities>();

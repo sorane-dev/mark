@@ -173,6 +173,16 @@ id = "a"
 chapters = ["../secret.md"]
 "#;
     assert!(SpecSuiteManifest::from_toml(traversal).is_err());
+
+    let schema_traversal = r#"
+id = "X"
+title = "X"
+[[components]]
+id = "a"
+chapters = ["one.md"]
+schemas = ["../outside.json"]
+"#;
+    assert!(SpecSuiteManifest::from_toml(schema_traversal).is_err());
 }
 
 #[test]
@@ -376,6 +386,42 @@ chapters = ["02-details.md"]
     assert_eq!(spec_ir["files"].as_array().unwrap().len(), 2);
     assert!(llms_txt.contains("Sorane Multi-Repo Suite"));
     assert!(llms_txt.contains("comp-a/01-overview.html"));
+
+    let staged = suite_json["staged_attachments"]
+        .as_array()
+        .expect("staged_attachments array");
+    assert!(
+        staged.iter().any(|a| a["path"] == "spec-ir.json"
+            && a["mime_type"] == "application/json"
+            && a["relationship"] == "Data"
+            && a["sha256"].as_str().is_some_and(|h| h.len() == 64)),
+        "expected spec-ir.json in staged_attachments: {staged:?}"
+    );
+    #[cfg(feature = "spec-core")]
+    {
+        let err_att = staged
+            .iter()
+            .find(|a| {
+                a["path"]
+                    .as_str()
+                    .is_some_and(|p| p.ends_with("errors.yaml"))
+            })
+            .expect("expected errors.yaml staged attachment");
+        assert_eq!(err_att["mime_type"], "application/yaml");
+        assert_eq!(err_att["relationship"], "Source");
+        assert_eq!(err_att["sha256"].as_str().unwrap().len(), 64);
+        assert!(
+            out_dir.join(err_att["path"].as_str().unwrap()).is_file(),
+            "staged schema file should exist on disk"
+        );
+    }
+    let typeset_args = suite_json["typeset_args"]
+        .as_array()
+        .expect("typeset_args array");
+    assert!(
+        typeset_args.iter().any(|a| a == "--attach"),
+        "expected --attach entries in typeset_args: {typeset_args:?}"
+    );
 
     // Clean up temporary directory.
     let _ = fs::remove_dir_all(&root);

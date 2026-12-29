@@ -59,6 +59,8 @@ fn parse_args_supports_theme_and_tokens() {
             typeset_bin: None,
             pdf_page_size: None,
             pdf_writing_mode: None,
+            pdf_standard: None,
+            pdf_attachments: Vec::new(),
             pdf_fonts: Vec::new(),
             publication_checker: None,
             publication_policy: None,
@@ -100,6 +102,8 @@ fn parse_args_supports_theme_and_tokens() {
             typeset_bin: None,
             pdf_page_size: None,
             pdf_writing_mode: None,
+            pdf_standard: None,
+            pdf_attachments: Vec::new(),
             pdf_fonts: Vec::new(),
             publication_checker: None,
             publication_policy: None,
@@ -152,6 +156,8 @@ fn parse_args_supports_single_source_flags_and_validation() {
             typeset_bin: None,
             pdf_page_size: None,
             pdf_writing_mode: None,
+            pdf_standard: None,
+            pdf_attachments: Vec::new(),
             pdf_fonts: Vec::new(),
             publication_checker: None,
             publication_policy: None,
@@ -198,6 +204,8 @@ fn parse_args_and_sync_confinement_and_overlay() {
             typeset_bin: None,
             pdf_page_size: None,
             pdf_writing_mode: None,
+            pdf_standard: None,
+            pdf_attachments: Vec::new(),
             pdf_fonts: Vec::new(),
             publication_checker: None,
             publication_policy: None,
@@ -593,6 +601,10 @@ fn pdf_export_args_query_filename_and_standalone_html() {
             "JIS-B5",
             "--pdf-writing-mode",
             "Vertical",
+            "--pdf-standard",
+            "pdf-a3b-ua1",
+            "--pdf-attach",
+            "spec-ir.json:application/json:Specification IR",
             "--pdf-font-regular",
             "/fonts/reg.ttf",
             "--pdf-font-cjk",
@@ -607,6 +619,11 @@ fn pdf_export_args_query_filename_and_standalone_html() {
             assert_eq!(cli.typeset_bin, Some(PathBuf::from("/tmp/sorane-typeset")));
             assert_eq!(cli.pdf_page_size.as_deref(), Some("JIS-B5"));
             assert_eq!(cli.pdf_writing_mode.as_deref(), Some("vertical"));
+            assert_eq!(cli.pdf_standard.as_deref(), Some("pdf-a3b-ua1"));
+            assert_eq!(
+                cli.pdf_attachments,
+                vec!["spec-ir.json:application/json:Specification IR".to_owned()]
+            );
             assert_eq!(
                 cli.pdf_fonts,
                 vec![
@@ -614,9 +631,34 @@ fn pdf_export_args_query_filename_and_standalone_html() {
                     ("--font-cjk".to_owned(), PathBuf::from("/fonts/cjk.ttf")),
                 ]
             );
+            let export_args = super::pdf_export::build_export_args(
+                Some("Spec"),
+                &super::pdf_export::PdfExportConfig {
+                    typeset_bin: cli.typeset_bin.clone(),
+                    page_size: cli.pdf_page_size.clone(),
+                    writing_mode: cli.pdf_writing_mode.clone(),
+                    standard: cli.pdf_standard.clone(),
+                    attachments: cli.pdf_attachments.clone(),
+                    fonts: cli.pdf_fonts.clone(),
+                },
+                false,
+            );
+            assert!(
+                export_args
+                    .windows(2)
+                    .any(|w| w == ["--pdf-standard", "pdf-a3b-ua1"]),
+                "expected --pdf-standard forwarded: {export_args:?}"
+            );
+            assert!(
+                export_args
+                    .windows(2)
+                    .any(|w| w == ["--attach", "spec-ir.json:application/json:Specification IR"]),
+                "expected --attach forwarded: {export_args:?}"
+            );
         }
         ParsedArgs::Help => panic!("expected Run"),
     }
+    assert!(parse_args(os_args(&["--pdf-standard", "pdf-invalid", "book.md"]), None).is_err());
     assert!(
         parse_args(
             os_args(&["--pdf-writing-mode", "diagonal", "book.md"]),

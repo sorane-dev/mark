@@ -199,8 +199,8 @@ pub use export::publication::{
     generate_webpub_manifest, render_publication_chapters, resolve_publication_documents,
 };
 pub use export::spec_suite::{
-    MAX_SPEC_SUITE_CHAPTERS, SPEC_SUITE_SCHEMA_VERSION, SpecSuiteChapterSpec, SpecSuiteComponent,
-    SpecSuiteManifest,
+    MAX_SPEC_SUITE_CHAPTERS, SPEC_SUITE_SCHEMA_VERSION, SpecSuiteAttachment, SpecSuiteChapterSpec,
+    SpecSuiteComponent, SpecSuiteManifest,
 };
 pub use export::typst::{TypstExportOptions, export_typst};
 pub use metadata::{Metadata, MetadataError, MetadataFormat, parse_metadata};

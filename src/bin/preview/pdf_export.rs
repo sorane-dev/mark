@@ -27,6 +27,8 @@ pub(super) struct PdfExportConfig {
     pub(super) typeset_bin: Option<PathBuf>,
     pub(super) page_size: Option<String>,
     pub(super) writing_mode: Option<String>,
+    pub(super) standard: Option<String>,
+    pub(super) attachments: Vec<String>,
     pub(super) fonts: Vec<(String, PathBuf)>,
 }
 
@@ -181,6 +183,36 @@ pub(super) fn layout_report(
     serde_json::to_vec(&report).map_err(|e| e.to_string())
 }
 
+pub(super) fn build_export_args(
+    title: Option<&str>,
+    config: &PdfExportConfig,
+    checked: bool,
+) -> Vec<String> {
+    let mut args = vec!["-o".to_owned(), "-".to_owned()];
+    if let Some(t) = title.filter(|s| !checked && !s.trim().is_empty()) {
+        let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+        if !clean.trim().is_empty() {
+            args.push(format!("--title={clean}"));
+        }
+    }
+    if checked {
+        args.push("--pdf-standard".to_owned());
+        args.push("pdf-ua1".to_owned());
+        args.push("--strict-layout".to_owned());
+    } else if let Some(std_name) = config.standard.as_deref() {
+        args.push("--pdf-standard".to_owned());
+        args.push(std_name.to_owned());
+    }
+    for spec in &config.attachments {
+        let clean: String = spec.chars().filter(|c| !c.is_control()).collect();
+        if !clean.trim().is_empty() {
+            args.push("--attach".to_owned());
+            args.push(clean);
+        }
+    }
+    args
+}
+
 pub(super) fn export_standalone_html_to_pdf(
     bin: &Path,
     html: &str,
@@ -189,17 +221,7 @@ pub(super) fn export_standalone_html_to_pdf(
     check: Option<&PublicationCheck>,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = typeset_command(bin, config, false);
-    cmd.args(["-o", "-"]);
-    if let Some(t) = title.filter(|s| check.is_none() && !s.trim().is_empty()) {
-        let clean: String = t.chars().filter(|c| !c.is_control()).collect();
-        if !clean.trim().is_empty() {
-            cmd.arg(format!("--title={clean}"));
-        }
-    }
-
-    if check.is_some() {
-        cmd.args(["--pdf-standard", "pdf-ua1", "--strict-layout"]);
-    }
+    cmd.args(build_export_args(title, config, check.is_some()));
     let output = run_typesetter(cmd, html)?;
     if !output.status.success() {
         if check.is_some() {

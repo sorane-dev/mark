@@ -50,6 +50,124 @@ pub struct SpecSuiteChapterSpec {
     pub output_url: String,
 }
 
+/// Staged PDF/A-3 associated-file artifact emitted in `spec-suite.json` for `sorane-typeset --attach`
+/// and downstream `sorane-xml` / `sorane-pdf` `/EmbeddedFiles` verification.
+#[non_exhaustive]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SpecSuiteAttachment {
+    /// Relative path inside the generated publication output directory.
+    pub path: String,
+    /// MIME media type (e.g. `application/json`, `application/yaml`, `text/plain`).
+    pub mime_type: String,
+    /// PDF/A-3 `/AFRelationship` role (`Data`, `Source`, `Alternative`, or `Supplement`).
+    pub relationship: String,
+    /// Optional human-readable attachment description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Lowercase hex SHA-256 digest of the staged file bytes.
+    pub sha256: String,
+    /// Exact byte size of the staged file.
+    pub size_bytes: usize,
+    /// Ready-to-pass `sorane-typeset --attach` argument (`PATH:MIME[:DESC]`).
+    pub typeset_attach_arg: String,
+}
+
+impl SpecSuiteAttachment {
+    /// Construct a staged attachment record from its output-relative path and raw bytes.
+    pub fn from_bytes(
+        path: impl Into<String>,
+        bytes: &[u8],
+        explicit_mime: Option<&str>,
+        explicit_relationship: Option<&str>,
+        description: Option<String>,
+    ) -> Self {
+        let path = path.into();
+        let mime_type = explicit_mime
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| infer_attachment_mime(&path).to_owned());
+        let relationship = explicit_relationship
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| infer_attachment_relationship(&path).to_owned());
+        let clean_desc = description
+            .map(|d| d.trim().replace(['\r', '\n'], " "))
+            .filter(|d| !d.is_empty());
+        let typeset_attach_arg = match &clean_desc {
+            Some(desc) => format!("{path}:{mime_type}:{desc}"),
+            None => format!("{path}:{mime_type}"),
+        };
+        let mut hasher = crate::util::Sha256::new();
+        hasher.update(bytes);
+        let digest = hasher.finalize();
+        let mut sha256 = String::with_capacity(64);
+        for b in digest {
+            use std::fmt::Write as _;
+            let _ = write!(sha256, "{b:02x}");
+        }
+        Self {
+            path,
+            mime_type,
+            relationship,
+            description: clean_desc,
+            sha256,
+            size_bytes: bytes.len(),
+            typeset_attach_arg,
+        }
+    }
+}
+
+fn infer_attachment_mime(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".schema.json") {
+        "application/schema+json"
+    } else if lower.ends_with(".json") || lower.ends_with(".jsonld") {
+        "application/json"
+    } else if lower.ends_with(".yaml") || lower.ends_with(".yml") {
+        "application/yaml"
+    } else if lower.ends_with(".toml") {
+        "application/toml"
+    } else if lower.ends_with(".xml") || lower.ends_with(".xsd") || lower.ends_with(".xsl") {
+        "application/xml"
+    } else if lower.ends_with(".csv") {
+        "text/csv"
+    } else if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        "text/markdown"
+    } else if lower.ends_with(".abnf")
+        || lower.ends_with(".ebnf")
+        || lower.ends_with(".cddl")
+        || lower.ends_with(".sql")
+        || lower.ends_with(".graphql")
+        || lower.ends_with(".gql")
+        || lower.ends_with(".proto")
+        || lower.ends_with(".txt")
+    {
+        "text/plain"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn infer_attachment_relationship(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".schema.json")
+        || lower.ends_with(".abnf")
+        || lower.ends_with(".ebnf")
+        || lower.ends_with(".cddl")
+        || lower.ends_with(".xsd")
+        || lower.ends_with(".proto")
+        || lower.ends_with(".graphql")
+        || lower.ends_with(".gql")
+        || lower.ends_with(".sql")
+    {
+        "Source"
+    } else {
+        "Data"
+    }
+}
+
 /// Multi-repository specification suite manifest (`[spec-suite]` or `[spec_suite]`).
 #[non_exhaustive]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -207,6 +325,14 @@ impl SpecSuiteManifest {
                     )));
                 }
             }
+            for schema in &comp.schemas {
+                if crate::assets::is_safe_relative_asset_path(schema).is_none() {
+                    return Err(ConfigError::new(format!(
+                        "component {:?} schema path {:?} must be a safe relative path",
+                        comp.id, schema
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -265,7 +391,26 @@ impl SpecSuiteManifest {
     /// Emit a machine-readable JSON handoff manifest (`spec-suite.json`) for downstream
     /// `sorane-typeset` PDF/A-3 assembly and `sorane-xml` verification gates.
     pub fn to_typeset_plan_json(&self) -> Value {
+        self.to_typeset_plan_json_with_attachments(&[])
+    }
+
+    /// Emit a machine-readable JSON handoff manifest (`spec-suite.json`) enriched with staged
+    /// PDF/A-3 attachment records (SHA-256, MIME type, `/AFRelationship`) and ready-to-pass
+    /// `sorane-typeset` CLI arguments.
+    pub fn to_typeset_plan_json_with_attachments(&self, staged: &[SpecSuiteAttachment]) -> Value {
         let chapters = self.flatten_chapters();
+        let pdf_standard = self.pdf_standard.as_deref().unwrap_or("pdf-a3b-ua1");
+        let mut typeset_args = vec![
+            "--from".to_owned(),
+            "webpub".to_owned(),
+            "publication.json".to_owned(),
+            "--pdf-standard".to_owned(),
+            pdf_standard.to_owned(),
+        ];
+        for att in staged {
+            typeset_args.push("--attach".to_owned());
+            typeset_args.push(att.typeset_attach_arg.clone());
+        }
         json!({
             "schema_version": SPEC_SUITE_SCHEMA_VERSION,
             "id": self.id,
@@ -274,10 +419,12 @@ impl SpecSuiteManifest {
             "status": self.status,
             "lang": self.lang,
             "author": self.author,
-            "pdf_standard": self.pdf_standard.as_deref().unwrap_or("pdf-a3b-ua1"),
+            "pdf_standard": pdf_standard,
             "publication_manifest": "publication.json",
             "spec_ir": "spec-ir.json",
             "attachments": self.attachments,
+            "staged_attachments": staged,
+            "typeset_args": typeset_args,
             "components": self.components,
             "chapters": chapters,
         })
