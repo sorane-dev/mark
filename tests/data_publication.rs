@@ -4,7 +4,9 @@
 
 mod support;
 
-use sorane_mark::{DiagnosticKind, RenderOptions, render, render_fence};
+use sorane_mark::{
+    DiagnosticKind, RenderOptions, Theme, render, render_fence, render_fence_svg_with_theme,
+};
 
 const SOURCE: &str = include_str!("fixtures/compatibility/data-publication.md");
 
@@ -368,4 +370,54 @@ fn calendar_supports_disclosure_tree_source_and_descriptions() {
         "{source_only}"
     );
     assert!(!source_only.contains("<table"), "{source_only}");
+}
+
+#[test]
+fn themed_heatmap_uses_sequential_ramp_and_contrasting_labels() {
+    let theme = Theme::from_yaml(concat!(
+        "colors:\n",
+        "  primary: '#0017c1'\n",
+        "  surface_subtle: '#e8f1fe'\n",
+        "  text: '#1a1a1a'\n",
+        "  chart:\n",
+        "    - '#0017c1'\n",
+        "    - '#197a4b'\n",
+        "    - '#c74700'\n",
+        "    - '#5109ad'\n",
+    ))
+    .unwrap();
+    let source = concat!(
+        "type: heatmap\n",
+        "title: Coverage\n",
+        "categories: [Low, Mid, High]\n",
+        "series:\n",
+        "  - Row: [1, 2, 3]\n",
+    );
+    let svg = render_fence_svg_with_theme(source, "chart", &theme)
+        .unwrap()
+        .unwrap()
+        .svg;
+    let upper = svg.to_ascii_uppercase();
+    assert!(
+        upper.contains("FILL=\"#E8F1FE\""),
+        "missing low fill: {svg}"
+    );
+    assert!(
+        upper.contains("FILL=\"#0017C1\""),
+        "missing high fill: {svg}"
+    );
+    for forbidden in ["#706126", "#197A4B", "#C74700", "#5109AD"] {
+        assert!(
+            !upper.contains(forbidden),
+            "heatmap must not use categorical/muddy color {forbidden}: {svg}"
+        );
+    }
+    assert!(
+        upper.contains("FILL=\"#1A1A1A\""),
+        "missing dark ink for light cells: {svg}"
+    );
+    assert!(
+        upper.contains("FILL=\"#FFF\"") || upper.contains("FILL=\"#FFFFFF\""),
+        "missing light ink for dark cells: {svg}"
+    );
 }

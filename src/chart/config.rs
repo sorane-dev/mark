@@ -128,6 +128,7 @@ pub(in crate::chart) struct ChartCommon {
     pub(in crate::chart) theme_primary: Option<Color>,
     pub(in crate::chart) theme_text: Option<Color>,
     pub(in crate::chart) theme_surface_subtle: Option<Color>,
+    pub(in crate::chart) theme_font_family: Option<String>,
     pub(in crate::chart) is_dark: bool,
 }
 
@@ -158,8 +159,11 @@ impl ChartCommon {
 macro_rules! draw_chart {
     ($chart:expr, $common:expr) => {{
         let mut plot = $chart;
+        let font_family = $common.theme_font_family.clone();
         $crate::chart::config::apply_common_base(&mut plot, $common);
-        plot.svg().map_err(|error| error.to_string())
+        plot.svg()
+            .map(|svg| $crate::chart::cjk_svg::fix_cjk_chart_svg(svg, font_family.as_deref()))
+            .map_err(|error| error.to_string())
     }};
 }
 pub(in crate::chart) use draw_chart;

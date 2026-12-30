@@ -123,8 +123,16 @@ pub(crate) fn render_diagram(
     // A theme default lets declarations such as DOT's bgcolor take precedence.
     let mut options = DiagramRenderOptions::default();
     options.theme = Some(theme_name);
-    let result =
-        charts_rs::render_diagram(language, source, &options).map_err(|error| error.to_string());
+    let theme_font = theme.and_then(crate::Theme::font_family);
+    let result = charts_rs::render_diagram(language, source, &options)
+        .map(|svg| {
+            if matches!(language, DiagramLanguage::D2) {
+                super::cjk_svg::fix_cjk_d2_svg(svg, theme_font)
+            } else {
+                svg
+            }
+        })
+        .map_err(|error| error.to_string());
     drop(dynamic_guard);
     result
 }

@@ -14,6 +14,7 @@ use crate::{
 
 #[cfg(feature = "diagrams")]
 mod advanced;
+pub(crate) mod cjk_svg;
 #[cfg(feature = "diagrams")]
 mod config;
 mod diagram_theme;
@@ -190,6 +191,7 @@ fn parse_input(
         theme_primary: theme_color("primary"),
         theme_text: theme_color("text"),
         theme_surface_subtle: theme_color("surface_subtle"),
+        theme_font_family: theme.and_then(crate::Theme::font_family).map(str::to_owned),
         is_dark: theme.is_some_and(crate::Theme::is_dark),
     };
     Ok(ParsedChartInput {
@@ -456,9 +458,46 @@ pub(crate) fn render(
             (f32::INFINITY, f32::NEG_INFINITY),
             |(min, max), &(_, value)| (min.min(value), max.max(value)),
         );
-        let mut plot = HeatmapChart::new(cells, categories, rows);
-        if common.palette.len() >= 2 {
-            plot.heatmap_series.colors.clone_from(&common.palette);
+        let mut plot = HeatmapChart::new(cells, categories.clone(), rows.clone());
+        if common.width.is_none() {
+            let max_cat_px = categories
+                .iter()
+                .map(|c| cjk_svg::cjk_text_width_px(c, 14.0))
+                .fold(0.0_f32, f32::max);
+            let max_row_px = rows
+                .iter()
+                .map(|r| cjk_svg::cjk_text_width_px(r, 14.0))
+                .fold(0.0_f32, f32::max);
+            let col_w = (max_cat_px + 28.0).max(96.0);
+            let needed_w = max_row_px + 40.0 + col_w * categories.len() as f32;
+            if needed_w > plot.width {
+                plot.width = needed_w.min(1200.0);
+            }
+        }
+        let high = common
+            .theme_primary
+            .or_else(|| common.palette.first().copied());
+        if let Some(max_color) = high {
+            let min_color = common.theme_surface_subtle.unwrap_or_else(|| {
+                if common.is_dark {
+                    Color::from((30, 41, 59))
+                } else {
+                    Color::from((235, 237, 240))
+                }
+            });
+            let dark_ink = common
+                .theme_text
+                .filter(|c| !c.is_light())
+                .unwrap_or_else(|| Color::from((26, 26, 26)));
+            let light_ink = common
+                .theme_text
+                .filter(|c| c.is_light())
+                .unwrap_or_else(|| Color::from((255, 255, 255)));
+            plot.heatmap_series.min_color = min_color;
+            plot.heatmap_series.max_color = max_color;
+            plot.heatmap_series.colors = vec![min_color, max_color];
+            plot.heatmap_series.min_font_color = dark_ink;
+            plot.heatmap_series.max_font_color = light_ink;
         }
         plot.heatmap_series.min = min;
         plot.heatmap_series.max = if min == max {
@@ -558,6 +597,9 @@ pub(crate) fn render(
             {
                 return Err("radar charts require at least three nonnegative categories".into());
             }
+            let has_non_ascii_radar = series.iter().any(|s| cjk_svg::has_non_ascii(&s.name))
+                || categories.iter().any(|c| cjk_svg::has_non_ascii(c))
+                || cjk_svg::has_non_ascii(&common.title);
             let indicators = categories
                 .into_iter()
                 .enumerate()
@@ -570,7 +612,11 @@ pub(crate) fn render(
                     ..Default::default()
                 })
                 .collect();
-            draw_chart!(RadarChart::new(series, indicators), common)
+            let mut plot = RadarChart::new(series, indicators);
+            if common.width.is_none() && has_non_ascii_radar && plot.width < 680.0 {
+                plot.width = 680.0;
+            }
+            draw_chart!(plot, common)
         }
         _ => Err(format!("unsupported chart type {}", common.kind)),
     }

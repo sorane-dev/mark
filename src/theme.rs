@@ -277,6 +277,11 @@ impl Theme {
         self.properties.get(property).map(String::as_str)
     }
 
+    #[cfg(any(feature = "diagrams", feature = "plantuml"))]
+    pub(crate) fn font_family(&self) -> Option<&str> {
+        self.properties.get("font-body").map(String::as_str)
+    }
+
     /// Returns `true` when the resolved theme colors describe a dark surface or light ink.
     ///
     /// # Examples

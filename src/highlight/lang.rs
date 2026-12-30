@@ -310,12 +310,6 @@ pub(super) const SHELL_KWS: &[&str] = &[
     "case", "do", "done", "elif", "else", "esac", "export", "false", "fi", "for", "function", "if",
     "in", "local", "readonly", "return", "set", "then", "true", "unset", "until", "while",
 ];
-pub(super) const SHELL_SPEC: LangSpec = LangSpec {
-    hash_comment: HashComment::Boundary,
-    single_quote: SingleQuote::RawString,
-    dollar_sigil: DollarSigil::ShellVarAttr,
-    ..LangSpec::base(SHELL_KWS, &[])
-};
 
 pub(super) const JSON_KWS: &[&str] = &["false", "null", "true"];
 pub(super) const JSON_SPEC: LangSpec = LangSpec {

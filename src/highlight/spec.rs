@@ -6,7 +6,6 @@ use super::scan::*;
 pub(super) enum HashComment {
     None,
     Anywhere,
-    Boundary,
 }
 
 #[derive(Clone, Copy)]
@@ -34,7 +33,6 @@ pub(super) enum DoubleQuote {
 pub(super) enum SingleQuote {
     None,
     EscapedString,
-    RawString,
     DoubledString,
     RustCharOrLifetime,
 }
@@ -63,7 +61,6 @@ pub(super) enum AtSigil {
 #[derive(Clone, Copy)]
 pub(super) enum DollarSigil {
     None,
-    ShellVarAttr,
     IdentFn,
 }
 
@@ -140,9 +137,6 @@ pub(super) fn highlight_with_spec(src: &str, spec: &LangSpec, out: &mut String) 
         } else if match spec.hash_comment {
             HashComment::None => false,
             HashComment::Anywhere => b == b'#',
-            HashComment::Boundary => {
-                b == b'#' && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b';'))
-            }
         } {
             let end = scan_line_end(bytes, i + 1);
             em.span("hl-cm", i, end);
@@ -233,11 +227,6 @@ pub(super) fn highlight_with_spec(src: &str, spec: &LangSpec, out: &mut String) 
                     em.span("hl-str", i, end);
                     i = end;
                 }
-                SingleQuote::RawString => {
-                    let end = scan_raw_quoted(bytes, i, b'\'');
-                    em.span("hl-str", i, end);
-                    i = end;
-                }
                 SingleQuote::DoubledString => {
                     let end = scan_doubled_quoted(bytes, i, b'\'');
                     em.span("hl-str", i, end);
@@ -281,14 +270,6 @@ pub(super) fn highlight_with_spec(src: &str, spec: &LangSpec, out: &mut String) 
         } else if b == b'$' && !matches!(spec.dollar_sigil, DollarSigil::None) {
             match spec.dollar_sigil {
                 DollarSigil::None => unreachable!(),
-                DollarSigil::ShellVarAttr => {
-                    if let Some(end) = scan_dollar_var(bytes, i) {
-                        em.span("hl-attr", i, end);
-                        i = end;
-                    } else {
-                        i += 1;
-                    }
-                }
                 DollarSigil::IdentFn => {
                     if bytes.get(i + 1).copied().is_some_and(is_ident_start) {
                         let end = scan_ident(bytes, i + 1);

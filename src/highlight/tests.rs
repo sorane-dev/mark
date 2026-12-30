@@ -348,3 +348,29 @@ fn utf8_backslash_and_split_info_tokens_do_not_panic() {
     let huge_lang = "rust".repeat(16);
     assert!(highlight_code(&huge_lang, "let x = 1;").is_none());
 }
+
+#[test]
+fn shell_highlights_commands_flags_env_vars_and_avoids_flag_keyword_collisions() {
+    let src = concat!(
+        "# 1. Build and verify\n",
+        "RUSTFLAGS=-Dwarnings cargo clippy --locked --all-targets -- -D warnings\n",
+        "node scripts/release-pqc-sign.mjs verify \\\n",
+        "  --in SHA384SUMS.txt \\\n",
+        "  --pubkey-file \"$TRUSTED_SIGNER_JWK\"\n",
+        "for f in a b; do sha384sum -c $f; done\n",
+    );
+    let html = highlight_code("sh", src).unwrap();
+    assert!(html.contains(r#"<span class="hl-cm"># 1. Build and verify</span>"#));
+    assert!(html.contains(r#"<span class="hl-attr">RUSTFLAGS</span>=-Dwarnings"#));
+    assert!(html.contains(r#"<span class="hl-fn">cargo</span> clippy"#));
+    assert!(html.contains(r#"<span class="hl-attr">--locked</span>"#));
+    assert!(html.contains(r#"<span class="hl-attr">--all-targets</span>"#));
+    assert!(html.contains(r#"<span class="hl-attr">-D</span>"#));
+    assert!(html.contains(r#"<span class="hl-fn">node</span> scripts/release-pqc-sign.mjs"#));
+    assert!(html.contains(r#"<span class="hl-attr">--in</span>"#));
+    assert!(!html.contains(r#"--<span class="hl-kw">in</span>"#));
+    assert!(html.contains(r#"<span class="hl-attr">--pubkey-file</span>"#));
+    assert!(html.contains(r#"<span class="hl-str">&quot;$TRUSTED_SIGNER_JWK&quot;</span>"#));
+    assert!(html.contains(r#"<span class="hl-kw">for</span> f <span class="hl-kw">in</span>"#));
+    assert!(html.contains(r#"<span class="hl-fn">sha384sum</span> <span class="hl-attr">-c</span> <span class="hl-attr">$f</span>"#));
+}

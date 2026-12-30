@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use self::{
     custom::{
         highlight_css, highlight_diff, highlight_dockerfile, highlight_markdown, highlight_markup,
-        highlight_toml, highlight_yaml,
+        highlight_shell, highlight_toml, highlight_yaml,
     },
     lang::*,
     scan::skip_escaped_char,
@@ -33,6 +33,7 @@ enum Lang {
     Diff,
     Markdown,
     Dockerfile,
+    Shell,
 }
 
 impl Lang {
@@ -54,7 +55,7 @@ impl Lang {
             "go" | "golang" => Self::Spec(&GO_SPEC),
             "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "java" | "csharp" | "cs"
             | "kotlin" | "kt" | "swift" => Self::Spec(&CLIKE_SPEC),
-            "sh" | "bash" | "zsh" | "shell" => Self::Spec(&SHELL_SPEC),
+            "sh" | "bash" | "zsh" | "shell" => Self::Shell,
             "json" => Self::Spec(&JSON_SPEC),
             "jsonc" => Self::Spec(&JSONC_SPEC),
             "yaml" | "yml" => Self::Yaml,
@@ -399,6 +400,7 @@ pub(crate) fn highlight_code(language: &str, source: &str) -> Option<String> {
         Lang::Diff => highlight_diff(source, &mut out),
         Lang::Markdown => highlight_markdown(source, &mut out),
         Lang::Dockerfile => highlight_dockerfile(source, &mut out),
+        Lang::Shell => highlight_shell(source, &mut out),
     }
     Some(out)
 }

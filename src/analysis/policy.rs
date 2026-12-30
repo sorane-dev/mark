@@ -279,13 +279,15 @@ pub fn format_policies_plain_text(items: &[PolicyItem]) -> String {
                 let _ = write!(out, "\n・ {line}");
             }
         }
-        let lead = item.lead_ministry.as_deref().unwrap_or("—");
-        let related = if item.related_ministries.is_empty() {
-            "—".to_owned()
-        } else {
-            item.related_ministries.join("、")
-        };
-        let _ = write!(out, "\n【主担当府省庁】{lead} 【関係府省庁】{related}");
+        if item.lead_ministry.is_some() || !item.related_ministries.is_empty() {
+            let lead = item.lead_ministry.as_deref().unwrap_or("—");
+            let related = if item.related_ministries.is_empty() {
+                "—".to_owned()
+            } else {
+                item.related_ministries.join("、")
+            };
+            let _ = write!(out, "\n【主担当府省庁】{lead} 【関係府省庁】{related}");
+        }
         if let Some(deadline) = &item.deadline {
             let _ = write!(out, " 【期限】{deadline}");
         }
@@ -340,18 +342,20 @@ pub(crate) fn render_policy_html(source: &str, attrs: &str) -> Result<String, St
             }
             html.push_str("</ul>\n");
         }
-        let lead = item.lead_ministry.as_deref().unwrap_or("—");
-        let related = if item.related_ministries.is_empty() {
-            "—".to_owned()
-        } else {
-            item.related_ministries.join("　")
-        };
-        let _ = writeln!(
-            html,
-            "<p class=\"sorane-policy-ministries\"><strong>【主担当府省庁】</strong>{}　<strong>【関係府省庁】</strong>{}</p>",
-            escape(lead),
-            escape(&related)
-        );
+        if item.lead_ministry.is_some() || !item.related_ministries.is_empty() {
+            let lead = item.lead_ministry.as_deref().unwrap_or("—");
+            let related = if item.related_ministries.is_empty() {
+                "—".to_owned()
+            } else {
+                item.related_ministries.join("　")
+            };
+            let _ = writeln!(
+                html,
+                "<p class=\"sorane-policy-ministries\"><strong>【主担当府省庁】</strong>{}　<strong>【関係府省庁】</strong>{}</p>",
+                escape(lead),
+                escape(&related)
+            );
+        }
         html.push_str("</article>\n");
     }
     html.push_str("</section>\n");

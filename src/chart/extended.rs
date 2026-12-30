@@ -639,7 +639,18 @@ pub(super) fn render(
                 }
                 None => None,
             };
+            let max_task_px = tasks
+                .iter()
+                .map(|t| super::cjk_svg::cjk_text_width_px(&t.name, 14.0))
+                .fold(0.0_f32, f32::max);
+            let has_cjk_task = tasks.iter().any(|t| super::cjk_svg::has_non_ascii(&t.name));
             let mut plot = GanttChart::new(tasks);
+            if common.width.is_none() && has_cjk_task {
+                let needed_w = (max_task_px + 440.0).clamp(720.0, 1200.0);
+                if needed_w > plot.width {
+                    plot.width = needed_w;
+                }
+            }
             if !mode.unwrap_or(false) {
                 plot.x_axis.kind = AxisType::Value;
             }
@@ -670,11 +681,14 @@ pub(super) fn render(
             let mut plot = TimelineChart::new(periods);
             let auto_height = plot.natural_height().clamp(120.0, 1200.0);
             let has_height = common.height.is_some();
+            let font_family = common.theme_font_family.clone();
             super::config::apply_common_base(&mut plot, common);
             if !has_height {
                 plot.height = auto_height;
             }
-            plot.svg().map_err(|error| error.to_string())
+            plot.svg()
+                .map(|svg| super::cjk_svg::fix_cjk_chart_svg(svg, font_family.as_deref()))
+                .map_err(|error| error.to_string())
         }
         _ => unreachable!("handled by is_extended_kind"),
     }

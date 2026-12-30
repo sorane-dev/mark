@@ -925,6 +925,8 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
 .sorane-req-id {
   font-family: var(--sm-font-mono, ui-monospace, monospace);
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .sorane-req-level {
   padding: .1rem .45rem;
@@ -933,6 +935,18 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
   font-size: .78em;
   font-weight: 700;
   letter-spacing: .03em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sorane-req-chip {
+  padding: .08rem .4rem;
+  border: 1px solid var(--sorane-rule);
+  border-radius: .25rem;
+  font-size: .78em;
+  color: var(--sorane-muted);
+  background: var(--sm-surface, #ffffff);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .sorane-req-title {
   font-weight: 600;
@@ -941,6 +955,8 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
 .sorane-req-meta {
   font-size: .85em;
   color: var(--sorane-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .sorane-req-body {
   padding: .65rem .85rem;
@@ -964,6 +980,7 @@ pre.sorane-code[data-linenos="true"] .sorane-code-line::before {
   border: 1px solid var(--sorane-rule);
   vertical-align: top;
   overflow-wrap: anywhere;
+  text-align: start;
 }
 .sorane-bilingual-table thead th {
   background: var(--sorane-wash);
@@ -1208,13 +1225,14 @@ aside.sorane-sidenote {
 }
 .sorane-informative-header,
 .sorane-normative-header,
+.sorane-normativity-header,
 .sorane-example-header,
 .sorane-issue-header,
 .sorane-algo-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .4rem;
+  gap: .45rem .6rem;
   font-weight: 700;
   font-size: .92em;
   padding-block-end: .4rem;
@@ -1223,6 +1241,7 @@ aside.sorane-sidenote {
 }
 .sorane-informative-badge,
 .sorane-normative-badge,
+.sorane-normativity-badge,
 .sorane-example-badge,
 .sorane-algo-badge,
 .sorane-issue-status {
@@ -1232,6 +1251,25 @@ aside.sorane-sidenote {
   padding: .1rem .45rem;
   border-radius: .25rem;
   background: rgba(100, 116, 139, .14);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sorane-normativity-note {
+  font-weight: 400;
+  color: var(--sorane-muted);
+  font-size: .9em;
+}
+.sorane-issue-id,
+.sorane-issue-owner,
+.sorane-algo-id {
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sorane-issue-owner {
+  font-weight: 400;
+  color: var(--sorane-muted);
+  font-size: .88em;
 }
 .sorane-algo-signature {
   display: grid;

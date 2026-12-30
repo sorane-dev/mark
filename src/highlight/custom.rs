@@ -798,3 +798,220 @@ pub(super) fn highlight_dockerfile(src: &str, out: &mut String) {
         out.push_str(nl);
     });
 }
+
+fn is_shell_sep(b: u8) -> bool {
+    matches!(
+        b,
+        b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b')' | b'<' | b'>'
+    )
+}
+
+fn is_shell_word_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b'+' | b':')
+}
+
+fn is_shell_prefix_cmd(word: &str) -> bool {
+    matches!(
+        word,
+        "sudo" | "env" | "time" | "exec" | "command" | "nohup" | "builtin" | "xargs"
+    )
+}
+
+pub(super) fn highlight_shell(src: &str, out: &mut String) {
+    let mut expect_command = true;
+    for_each_line(src, |body, cr, nl| {
+        let bytes = body.as_bytes();
+        let mut em = Emitter::new(body, out);
+        let mut i = 0;
+        let mut at_cmd = expect_command;
+        let mut comment_start: Option<usize> = None;
+
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b >= 0x80 {
+                i += 1;
+                while i < bytes.len() && bytes[i] >= 0x80 {
+                    i += 1;
+                }
+                at_cmd = false;
+            } else if matches!(b, b' ' | b'\t') {
+                i += 1;
+            } else if b == b'#'
+                && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b';' | b'|' | b'&' | b'('))
+            {
+                comment_start = Some(i);
+                em.span("hl-cm", i, bytes.len());
+                i = bytes.len();
+            } else if bytes[i..].starts_with(b"$(") {
+                i += 2;
+                at_cmd = true;
+            } else if matches!(b, b';' | b'|' | b'&' | b'(') {
+                i += 1;
+                at_cmd = true;
+            } else if b == b'\\' {
+                i = skip_escaped_char(body, i);
+            } else if b == b'"' {
+                let end = scan_quoted(body, i, b'"');
+                em.span("hl-str", i, end);
+                i = end;
+                at_cmd = false;
+            } else if b == b'\'' {
+                let end = scan_raw_quoted(bytes, i, b'\'');
+                em.span("hl-str", i, end);
+                i = end;
+                at_cmd = false;
+            } else if b == b'`' {
+                let end = scan_quoted(body, i, b'`');
+                em.span("hl-str", i, end);
+                i = end;
+                at_cmd = false;
+            } else if b == b'$' {
+                if let Some(end) = scan_dollar_var(bytes, i) {
+                    em.span("hl-attr", i, end);
+                    i = end;
+                    at_cmd = false;
+                } else {
+                    i += 1;
+                }
+            } else if b == b'-' && (i == 0 || is_shell_sep(bytes[i - 1])) {
+                if bytes[i..].starts_with(b"--")
+                    && bytes.get(i + 2).is_some_and(u8::is_ascii_alphanumeric)
+                {
+                    let mut end = i + 3;
+                    while end < bytes.len() && (is_ident_cont(bytes[end]) || bytes[end] == b'-') {
+                        end += 1;
+                    }
+                    em.span("hl-attr", i, end);
+                    i = end;
+                    at_cmd = false;
+                } else if bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+                    let mut end = i + 2;
+                    while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                        end += 1;
+                    }
+                    if end == bytes.len() || is_shell_sep(bytes[end]) || bytes[end] == b'=' {
+                        em.span("hl-attr", i, end);
+                        i = end;
+                        at_cmd = false;
+                    } else {
+                        while end < bytes.len() && is_shell_word_char(bytes[end]) {
+                            end += 1;
+                        }
+                        i = end;
+                        at_cmd = false;
+                    }
+                } else {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] == b'-' {
+                        i += 1;
+                    }
+                    at_cmd = false;
+                }
+            } else if b.is_ascii_digit()
+                && (i == 0 || is_shell_sep(bytes[i - 1]) || bytes[i - 1] == b'=')
+            {
+                let end = scan_number(bytes, i);
+                if end == bytes.len() || is_shell_sep(bytes[end]) {
+                    em.span("hl-num", i, end);
+                    i = end;
+                } else {
+                    let mut wend = end;
+                    while wend < bytes.len() && is_shell_word_char(bytes[wend]) {
+                        wend += 1;
+                    }
+                    i = wend;
+                }
+                at_cmd = false;
+            } else if is_ident_start(b) || (at_cmd && matches!(b, b'.' | b'/')) {
+                let mut end = i + 1;
+                while end < bytes.len() && is_shell_word_char(bytes[end]) {
+                    end += 1;
+                }
+                let word = &body[i..end];
+                if at_cmd
+                    && bytes.get(end) == Some(&b'=')
+                    && is_ident_start(b)
+                    && word.bytes().all(is_ident_cont)
+                {
+                    em.span("hl-attr", i, end);
+                    i = end + 1;
+                    if bytes.get(i) == Some(&b'"') {
+                        let qend = scan_quoted(body, i, b'"');
+                        em.span("hl-str", i, qend);
+                        i = qend;
+                    } else if bytes.get(i) == Some(&b'\'') {
+                        let qend = scan_raw_quoted(bytes, i, b'\'');
+                        em.span("hl-str", i, qend);
+                        i = qend;
+                    } else if bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                        let nend = scan_number(bytes, i);
+                        if nend == bytes.len() || is_shell_sep(bytes[nend]) {
+                            em.span("hl-num", i, nend);
+                            i = nend;
+                        } else {
+                            while i < bytes.len() && !is_shell_sep(bytes[i]) {
+                                i += 1;
+                            }
+                        }
+                    } else {
+                        while i < bytes.len() && !is_shell_sep(bytes[i]) {
+                            i += 1;
+                        }
+                    }
+                } else if contains_sorted(super::lang::SHELL_KWS, word)
+                    && (at_cmd
+                        || matches!(
+                            word,
+                            "in" | "do"
+                                | "done"
+                                | "then"
+                                | "else"
+                                | "elif"
+                                | "fi"
+                                | "esac"
+                                | "true"
+                                | "false"
+                        ))
+                {
+                    em.span("hl-kw", i, end);
+                    at_cmd = matches!(
+                        word,
+                        "do" | "then"
+                            | "else"
+                            | "elif"
+                            | "if"
+                            | "while"
+                            | "until"
+                            | "export"
+                            | "local"
+                            | "readonly"
+                    );
+                    i = end;
+                } else if at_cmd {
+                    em.span("hl-fn", i, end);
+                    at_cmd = is_shell_prefix_cmd(word);
+                    i = end;
+                } else {
+                    i = end;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        em.finish();
+
+        let code_part = match comment_start {
+            Some(pos) => &body[..pos],
+            None => body,
+        };
+        let trimmed = code_part.trim_end_matches([' ', '\t']);
+        let trailing_bs = trimmed.bytes().rev().take_while(|&b| b == b'\\').count();
+        if trailing_bs % 2 == 1 {
+            expect_command = at_cmd;
+        } else {
+            expect_command = true;
+        }
+        out.push_str(cr);
+        out.push_str(nl);
+    });
+}

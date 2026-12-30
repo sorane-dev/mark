@@ -596,4 +596,23 @@ mod tests {
         let after_style = lower.split_once("</style>").unwrap().1;
         assert!(!after_style.contains("<script"), "{html}");
     }
+
+    #[test]
+    fn paged_media_css_keeps_document_transparent_for_watermark() {
+        let opts = StandaloneOptions {
+            watermark: Some("DRAFT".to_owned()),
+            ..StandaloneOptions::default()
+        };
+        let css = build_paged_media_css(&opts, "ja", false);
+        assert!(
+            css.contains("background: transparent; color: #000;"),
+            "{css}"
+        );
+        assert!(
+            css.contains(
+                ".sorane-document, .sorane-document > div { background-color: transparent; }"
+            ),
+            "{css}"
+        );
+    }
 }

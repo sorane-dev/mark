@@ -140,7 +140,303 @@ pub(super) fn render_mermaid(source: &str, theme: Option<&crate::Theme>) -> Resu
     }
     let needs_fix = (svg.contains("<br>") || svg.contains("&nbsp;") || svg.contains("xlink:"))
         && super::parse_xml(&svg, 32_768).is_err();
-    Ok(if needs_fix { normalize_svg(svg) } else { svg })
+    if needs_fix {
+        svg = normalize_svg(svg);
+    }
+    let theme_font = themed.and_then(crate::Theme::font_family);
+    let edge_bg = themed
+        .and_then(|t| t.color("surface_subtle"))
+        .unwrap_or("#ffffff");
+    let text_color = themed.and_then(|t| t.color("text")).unwrap_or("#1a1a1a");
+    if let Some(font_family) = crate::chart::cjk_svg::resolve_svg_font(theme_font, source) {
+        let escaped_font = crate::chart::cjk_svg::xml_escape_attr(&font_family);
+        svg = svg.replace(
+            "font-family:\"Recursive Variable\",arial,sans-serif",
+            &format!("font-family:{escaped_font},arial,sans-serif"),
+        );
+        if svg.contains("<foreignObject") {
+            svg = convert_foreign_objects_to_svg_text(&svg, &font_family, text_color, edge_bg);
+        }
+    }
+    Ok(svg)
+}
+
+/// Convert `<foreignObject>` HTML labels emitted by `oxmaid` into pure SVG `<text>`/`<tspan>`
+/// elements with CJK-aware line wrapping and automatic node rectangle expansion so labels render
+/// faithfully in browser-free SVG engines such as `sorane-typeset`.
+fn convert_foreign_objects_to_svg_text(
+    svg: &str,
+    font_family: &str,
+    text_color: &str,
+    edge_bg: &str,
+) -> String {
+    use crate::chart::cjk_svg::{
+        cjk_text_width_px, get_attr, set_or_insert_attr, xml_escape_attr, xml_escape_text,
+        xml_unescape,
+    };
+
+    fn extract_lines(html: &str) -> Vec<String> {
+        let normalized = html
+            .replace("<br/>", "\n")
+            .replace("<br />", "\n")
+            .replace("<br>", "\n")
+            .replace("</p>", "\n")
+            .replace("</div>", "\n");
+        let mut plain = String::with_capacity(normalized.len());
+        let mut in_tag = false;
+        for ch in normalized.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => plain.push(ch),
+                _ => {}
+            }
+        }
+        let unescaped = xml_unescape(&plain);
+        unescaped
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn tokenize_for_wrap(line: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut ascii = String::new();
+        let is_ascii_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+        for ch in line.chars() {
+            if is_ascii_word(ch) {
+                ascii.push(ch);
+            } else {
+                if !ascii.is_empty() {
+                    tokens.push(std::mem::take(&mut ascii));
+                }
+                tokens.push(ch.to_string());
+            }
+        }
+        if !ascii.is_empty() {
+            tokens.push(ascii);
+        }
+        tokens
+    }
+
+    fn is_break_after(tok: &str) -> bool {
+        matches!(tok, "・" | "、" | "。" | "／" | "/" | " " | "\t")
+    }
+
+    fn is_break_before(tok: &str) -> bool {
+        matches!(tok, "（" | "(" | "「" | "『")
+    }
+
+    fn wrap_line(line: &str, max_w: f32, font_size: f32) -> Vec<String> {
+        let full_w = cjk_text_width_px(line, font_size);
+        // Allow modest horizontal growth so rect auto-expansion prevents 1–2 char orphans.
+        if full_w <= max_w + font_size * 2.4 || max_w <= font_size * 1.5 {
+            return vec![line.to_owned()];
+        }
+        let tokens = tokenize_for_wrap(line);
+        let mut rows = Vec::new();
+        let mut cur = String::new();
+        let mut cur_w = 0.0_f32;
+        let mut last_good_byte: Option<usize> = None;
+
+        for tok in tokens {
+            let tw = cjk_text_width_px(&tok, font_size);
+            if !cur.is_empty() && cur_w + tw > max_w {
+                if let Some(bp) = last_good_byte
+                    && bp > 0
+                    && bp < cur.len()
+                {
+                    let head = cur[..bp].trim_end().to_owned();
+                    let tail = cur[bp..].trim_start().to_owned();
+                    if !head.is_empty() {
+                        rows.push(head);
+                    }
+                    cur = tail;
+                    cur_w = cjk_text_width_px(&cur, font_size);
+                } else {
+                    rows.push(cur.trim_end().to_owned());
+                    cur.clear();
+                    cur_w = 0.0;
+                }
+                last_good_byte = None;
+                if tok.chars().all(|c| c.is_ascii_whitespace()) {
+                    continue;
+                }
+            }
+            if is_break_before(&tok) && !cur.trim().is_empty() {
+                last_good_byte = Some(cur.len());
+            }
+            cur.push_str(&tok);
+            cur_w += tw;
+            if is_break_after(&tok) && !cur.trim().is_empty() {
+                last_good_byte = Some(cur.len());
+            }
+        }
+        if !cur.trim().is_empty() {
+            rows.push(cur.trim().to_owned());
+        }
+        // Prevent a tiny 1–2 char orphan on the final line by merging back into the previous line.
+        if rows.len() >= 2
+            && let Some(last) = rows.last()
+            && last.chars().count() <= 2
+            && let Some(tail) = rows.pop()
+            && let Some(prev) = rows.last_mut()
+        {
+            prev.push_str(&tail);
+        }
+        if rows.is_empty() {
+            vec![line.to_owned()]
+        } else {
+            rows
+        }
+    }
+
+    fn fmt_px(v: f32) -> String {
+        if (v - v.round()).abs() < 0.05 {
+            format!("{}", v.round() as i32)
+        } else {
+            format!("{v:.1}")
+        }
+    }
+
+    let escaped_font = xml_escape_attr(font_family);
+    let mut out = String::with_capacity(svg.len() + 256);
+    let mut cursor = 0;
+
+    while let Some(rel_fo) = svg[cursor..].find("<foreignObject") {
+        let fo_start = cursor + rel_fo;
+        let Some(rel_open_end) = svg[fo_start..].find('>') else {
+            break;
+        };
+        let fo_open_end = fo_start + rel_open_end + 1;
+        let Some(rel_close) = svg[fo_open_end..].find("</foreignObject>") else {
+            break;
+        };
+        let fo_close_start = fo_open_end + rel_close;
+        let fo_close_end = fo_close_start + "</foreignObject>".len();
+
+        let fo_tag = &svg[fo_start..fo_open_end];
+        let fo_inner = &svg[fo_open_end..fo_close_start];
+        let fo_w = get_attr(fo_tag, "width")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(120.0);
+        let fo_h = get_attr(fo_tag, "height")
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(24.0);
+        let is_edge = fo_inner.contains("labelBkg") || fo_inner.contains("edgeLabel");
+        let raw_lines = extract_lines(fo_inner);
+        if raw_lines.is_empty() {
+            out.push_str(&svg[cursor..fo_start]);
+            cursor = fo_close_end;
+            continue;
+        }
+
+        let base_fs = if is_edge { 12.0_f32 } else { 13.0_f32 };
+        // Allow edge labels to breathe horizontally without shrinking aggressively.
+        let mut wrap_w = if is_edge {
+            raw_lines
+                .iter()
+                .map(|l| cjk_text_width_px(l, base_fs))
+                .fold(fo_w, f32::max)
+                .max(fo_w)
+                + 8.0
+        } else {
+            (fo_w - 4.0).max(88.0)
+        };
+
+        let mut chosen_fs = base_fs;
+        let mut wrapped = Vec::new();
+        for candidate in [base_fs, 12.0, 11.5, 11.0, 10.5, 10.0] {
+            if candidate > base_fs {
+                continue;
+            }
+            let mut lines = Vec::new();
+            for l in &raw_lines {
+                lines.extend(wrap_line(l, wrap_w, candidate));
+            }
+            let total_h = lines.len() as f32 * candidate * 1.38;
+            chosen_fs = candidate;
+            wrapped = lines;
+            if total_h <= fo_h + 10.0 || is_edge {
+                break;
+            }
+            wrap_w = wrap_w.max(fo_w + 16.0);
+        }
+
+        let line_h = chosen_fs * 1.38;
+        let total_h = wrapped.len() as f32 * line_h;
+        let max_line_w = wrapped
+            .iter()
+            .map(|l| cjk_text_width_px(l, chosen_fs))
+            .fold(0.0_f32, f32::max);
+
+        // If inside a node group with `<rect class="basic label-container" ...>`, expand it if needed.
+        let mut prefix = svg[cursor..fo_start].to_owned();
+        if !is_edge
+            && let Some(rect_pos) = prefix.rfind("<rect class=\"basic label-container\"")
+            && let Some(rect_end_rel) = prefix[rect_pos..].find('>')
+        {
+            let rect_end = rect_pos + rect_end_rel + 1;
+            let rect_tag = prefix[rect_pos..rect_end].to_owned();
+            let rw = get_attr(&rect_tag, "width")
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            let rh = get_attr(&rect_tag, "height")
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            let need_w = (max_line_w + 26.0).max(rw);
+            let need_h = (total_h + 20.0).max(rh);
+            if need_w > rw + 0.5 || need_h > rh + 0.5 {
+                let mut updated = set_or_insert_attr(&rect_tag, "width", &fmt_px(need_w));
+                updated = set_or_insert_attr(&updated, "height", &fmt_px(need_h));
+                updated = set_or_insert_attr(&updated, "x", &fmt_px(-need_w * 0.5));
+                updated = set_or_insert_attr(&updated, "y", &fmt_px(-need_h * 0.5));
+                prefix.replace_range(rect_pos..rect_end, &updated);
+            }
+        }
+
+        out.push_str(&prefix);
+        let cx = fo_w * 0.5;
+        let cy = fo_h * 0.5;
+        if is_edge {
+            let bg_w = max_line_w + 10.0;
+            let bg_h = total_h + 4.0;
+            out.push_str(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\" fill=\"{}\" fill-opacity=\"0.92\"/>",
+                fmt_px(cx - bg_w * 0.5),
+                fmt_px(cy - bg_h * 0.5),
+                fmt_px(bg_w),
+                fmt_px(bg_h),
+                xml_escape_attr(edge_bg),
+            ));
+        }
+        let first_y = cy - (wrapped.len() as f32 - 1.0) * line_h * 0.5;
+        out.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" font-family=\"{escaped_font}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"middle\" dominant-baseline=\"central\">",
+            fmt_px(cx),
+            fmt_px(first_y),
+            fmt_px(chosen_fs),
+            xml_escape_attr(text_color),
+        ));
+        for (idx, line) in wrapped.iter().enumerate() {
+            let dy = if idx == 0 {
+                "0".to_owned()
+            } else {
+                fmt_px(line_h)
+            };
+            out.push_str(&format!(
+                "<tspan x=\"{}\" dy=\"{dy}\">{}</tspan>",
+                fmt_px(cx),
+                xml_escape_text(line),
+            ));
+        }
+        out.push_str("</text>");
+        cursor = fo_close_end;
+    }
+    out.push_str(&svg[cursor..]);
+    out
 }
 
 fn normalize_svg(svg: String) -> String {
@@ -283,4 +579,50 @@ fn map_value(value: &mut Value) -> &mut BTreeMap<String, Value> {
         unreachable!()
     };
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_cjk_mermaid_foreign_objects_to_svg_text() {
+        let source = "flowchart LR\n  A[\"1. 自動偵察・不要API発掘\"] --> B[\"2. クレデンシャル攻撃\"]\n  A -.->|\"遮断\"| B\n";
+        let svg = render_mermaid(source, None).expect("mermaid render succeeds");
+        assert!(
+            !svg.contains("<foreignObject"),
+            "expected <foreignObject> elements to be converted to SVG <text>"
+        );
+        assert!(svg.contains("<text "));
+        assert!(svg.contains("<tspan "));
+        assert!(svg.contains("Noto Sans JP"));
+    }
+
+    #[test]
+    fn avoids_cjk_orphans_and_midword_ascii_splits_in_mermaid() {
+        let source = concat!(
+            "flowchart LR\n",
+            "  A[\"2. 資格情報スプレー\"] --> B[\"3. 脆弱性連鎖・侵入\"]\n",
+            "  B --> C[\"2. 分類・ラベル付与\"]\n",
+            "  C --> D[\"メモリ安全・CDR・Strict-CSP\"]\n",
+        );
+        let svg = render_mermaid(source, None).expect("mermaid render succeeds");
+        for line in svg.split("<tspan ") {
+            if let Some((_, rest)) = line.split_once('>')
+                && let Some((txt, _)) = rest.split_once("</tspan>")
+            {
+                let trimmed = txt.trim();
+                if !trimmed.is_empty() {
+                    assert!(
+                        trimmed.chars().count() > 2,
+                        "unexpected orphan tspan {trimmed:?} in svg:\n{svg}"
+                    );
+                }
+            }
+        }
+        assert!(
+            !svg.contains("Stric<") && !svg.contains(">t-CSP"),
+            "Strict-CSP must not split mid-word:\n{svg}"
+        );
+    }
 }

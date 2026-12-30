@@ -69,61 +69,61 @@ impl Output {
                 }
                 open_html.push_str(">\n<header class=\"sorane-req-header\">");
                 open_html.push_str(&format!(
-                            "<span class=\"sorane-req-id\">{}</span><span class=\"sorane-req-level\">{}</span>",
-                            escape(&attrs.id),
-                            escape(&attrs.level)
-                        ));
+                    "<span class=\"sorane-req-id\">{}</span> <span class=\"sorane-req-level\">{}</span>",
+                    escape(&attrs.id),
+                    escape(&attrs.level)
+                ));
                 if let Some(ref title) = attrs.title {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-title\">{}</span>",
+                        " <span class=\"sorane-req-title\">{}</span>",
                         escape(title)
                     ));
                 }
                 if let Some(ref comp) = attrs.component {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-chip sorane-req-component\">{}</span>",
+                        " <span class=\"sorane-req-chip sorane-req-component\">{}</span>",
                         escape(comp)
                     ));
                 }
                 if let Some(ref prof) = attrs.profile {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-chip sorane-req-profile\">profile: {}</span>",
+                        " <span class=\"sorane-req-chip sorane-req-profile\">profile: {}</span>",
                         escape(prof)
                     ));
                 }
                 if let Some(ref since) = attrs.since {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-chip sorane-req-since\">since {}</span>",
+                        " <span class=\"sorane-req-chip sorane-req-since\">since {}</span>",
                         escape(since)
                     ));
                 }
                 if let Some(ref dep) = attrs.deprecated {
                     open_html.push_str(&format!(
-                                "<span class=\"sorane-req-chip sorane-req-deprecated\">deprecated {}</span>",
-                                escape(dep)
-                            ));
+                        " <span class=\"sorane-req-chip sorane-req-deprecated\">deprecated {}</span>",
+                        escape(dep)
+                    ));
                 }
                 if let Some(ref rem) = attrs.removed {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-chip sorane-req-removed\">removed {}</span>",
+                        " <span class=\"sorane-req-chip sorane-req-removed\">removed {}</span>",
                         escape(rem)
                     ));
                 }
                 if !attrs.basis.is_empty() {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-basis\">basis: {}</span>",
+                        " <span class=\"sorane-req-basis\">basis: {}</span>",
                         escape(&attrs.basis.join(", "))
                     ));
                 }
                 if !attrs.verify.is_empty() {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-verify\">verify: {}</span>",
+                        " <span class=\"sorane-req-verify\">verify: {}</span>",
                         escape(&attrs.verify.join(", "))
                     ));
                 }
                 if let Some(ref status) = attrs.status {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-req-meta\">{}</span>",
+                        " <span class=\"sorane-req-meta\">{}</span>",
                         escape(status)
                     ));
                 }
@@ -230,13 +230,13 @@ impl Output {
                 );
                 if let Some(t) = title {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-normativity-title\">{}</span>",
+                        " <span class=\"sorane-normativity-title\">{}</span>",
                         escape(t)
                     ));
                 } else if is_informative {
                     open_html.push_str(
-                                "<span class=\"sorane-normativity-note\">This section is non-normative.</span>",
-                            );
+                        " <span class=\"sorane-normativity-note\">This section is non-normative.</span>",
+                    );
                 }
                 open_html.push_str("</header>\n<div class=\"sorane-normativity-body\">\n");
                 let plain_label = match title {
@@ -349,19 +349,19 @@ impl Output {
                 }
                 open_html.push_str(">\n<header class=\"sorane-issue-header\">");
                 open_html.push_str(&format!(
-                            "<span class=\"sorane-issue-id\">{}</span><span class=\"sorane-issue-status\">{}</span>",
-                            escape(&attrs.id),
-                            escape(&attrs.status),
-                        ));
+                    "<span class=\"sorane-issue-id\">{}</span> <span class=\"sorane-issue-status\">{}</span>",
+                    escape(&attrs.id),
+                    escape(&attrs.status),
+                ));
                 if let Some(ref title) = attrs.title {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-issue-title\">{}</span>",
+                        " <span class=\"sorane-issue-title\">{}</span>",
                         escape(title)
                     ));
                 }
                 if let Some(ref owner) = attrs.owner {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-issue-owner\">owner: {}</span>",
+                        " <span class=\"sorane-issue-owner\">owner: {}</span>",
                         escape(owner)
                     ));
                 }
@@ -459,14 +459,14 @@ impl Output {
                     )
                 };
                 let mut open_html = format!(
-                    "<section class=\"sorane-algorithm\" id=\"{}\" data-sorane-algo-id=\"{}\">\n<header class=\"sorane-algo-header\"><span class=\"sorane-algo-badge\">Algorithm</span><span class=\"sorane-algo-id\">{}</span>",
+                    "<section class=\"sorane-algorithm\" id=\"{}\" data-sorane-algo-id=\"{}\">\n<header class=\"sorane-algo-header\"><span class=\"sorane-algo-badge\">Algorithm</span> <span class=\"sorane-algo-id\">{}</span>",
                     escape(&anchor),
                     escape(&attrs.id),
                     escape(&attrs.id),
                 );
                 if let Some(ref title) = attrs.title {
                     open_html.push_str(&format!(
-                        "<span class=\"sorane-algo-title\">{}</span>",
+                        " <span class=\"sorane-algo-title\">{}</span>",
                         escape(title)
                     ));
                 }

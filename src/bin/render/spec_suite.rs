@@ -10,11 +10,13 @@ use std::{
 use serde::Serialize;
 use sorane_mark::{
     DiskFenceCache, Document, ExtractedSpecsDocument, FootnoteMode, GlossaryTerm, LlmsEntry,
-    LlmsOptions, MemoryFenceCache, PublicationEntry, RenderExtensions, RenderOptions,
-    SpecSuiteAttachment, SpecSuiteManifest, StandaloneOptions, build_shared_publication_css,
-    extract_specs, generate_llms_txt, generate_toc_html, generate_vivliostyle_config,
-    generate_webpub_manifest, is_safe_relative_asset_path, llms_entry_from_source,
-    resolve_publication_documents, standalone_html_from_document,
+    LlmsOptions, MemoryFenceCache, PublicationEntry, PublicationTocChapter, RenderExtensions,
+    RenderOptions, SpecSuiteAttachment, SpecSuiteManifest, StandaloneOptions,
+    build_shared_publication_css, extract_chapter_publication_meta, extract_specs,
+    extract_toc_headings, find_auto_toc_insert_index, generate_llms_txt,
+    generate_publication_toc_html, generate_vivliostyle_config, generate_webpub_manifest,
+    is_safe_relative_asset_path, llms_entry_from_source, resolve_publication_documents,
+    should_include_chapter_in_toc, standalone_html_from_document,
 };
 
 use super::{
@@ -119,6 +121,7 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
     })?;
 
     let mut suite_opts = cfg.base_options.clone();
+    let cli_vars = std::mem::take(&mut suite_opts.vars);
     for raw_vars in &suite.shared_vars {
         let vars_path = resolve_confined_manifest_file(
             manifest_dir,
@@ -132,6 +135,9 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
                 vars_path.display()
             )
         })?;
+    }
+    for (k, v) in cli_vars {
+        suite_opts.vars.insert(k, v);
     }
     for raw_glossary in &suite.shared_glossary {
         let glossary_path = resolve_confined_manifest_file(
@@ -407,6 +413,7 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
     }
 
     let mut pub_entries = Vec::with_capacity(meta.len());
+    let mut toc_chapters = Vec::with_capacity(meta.len());
     let mut llms_entries = Vec::with_capacity(meta.len());
     let mut spec_files = Vec::with_capacity(meta.len());
     for (
@@ -427,6 +434,21 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
         let html = standalone_html_from_document(&doc, None, &chapter_standalone);
         write_batch_file(cfg.out_dir, &primary_dest, &html)
             .map_err(|err| format!("{display_path}: {err}"))?;
+        let ch_meta = doc
+            .metadata
+            .as_ref()
+            .map(extract_chapter_publication_meta)
+            .unwrap_or_default();
+        let include_in_toc = should_include_chapter_in_toc(&entry.url, &doc.html, &ch_meta);
+        let toc_headings = extract_toc_headings(&doc.html, &doc.headings);
+        toc_chapters.push(PublicationTocChapter {
+            url: entry.url.clone(),
+            title: entry.title.clone(),
+            rel: entry.rel.clone(),
+            matter: ch_meta.matter,
+            include_in_toc,
+            headings: toc_headings,
+        });
         spec_files.push(SuiteSpecsFile {
             component: component_id,
             path: entry.url.clone(),
@@ -453,6 +475,23 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
         },
         target_counter_pages: pub_cfg.target_counter_pages || cfg.args.target_counter_pages,
         paged_footnotes_css: pub_cfg.inline_footnotes,
+        watermark: standalone_options
+            .watermark
+            .clone()
+            .or_else(|| suite.watermark.clone()),
+        classification: standalone_options
+            .classification
+            .clone()
+            .or_else(|| suite.classification.clone()),
+        header: standalone_options
+            .header
+            .clone()
+            .or_else(|| suite.header.clone()),
+        footer: standalone_options
+            .footer
+            .clone()
+            .or_else(|| suite.footer.clone()),
+        cover_page: standalone_options.cover_page || suite.cover_page,
         ..standalone_options
     };
     let theme_css = cfg.theme.stylesheet_css();
@@ -469,16 +508,18 @@ pub(super) fn run_spec_suite(cfg: &SpecSuiteRunConfig<'_>) -> CliResult<ExitCode
                 "Contents".to_owned()
             }
         });
-        let toc_html = generate_toc_html(
+        let toc_html = generate_publication_toc_html(
             &toc_title,
             &pub_lang,
-            &manifest_entries,
+            &toc_chapters,
             &["sorane-mark.css".to_owned()],
             pub_cfg.writing_mode,
+            pub_cfg.toc_depth,
         );
         write_batch_file(cfg.out_dir, Path::new("toc.html"), &toc_html)?;
+        let insert_idx = find_auto_toc_insert_index(&toc_chapters).min(manifest_entries.len());
         manifest_entries.insert(
-            0,
+            insert_idx,
             PublicationEntry {
                 url: "toc.html".to_owned(),
                 title: toc_title,

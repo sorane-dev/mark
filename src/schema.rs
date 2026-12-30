@@ -613,6 +613,27 @@ fn spec_suite_manifest_object_schema() -> Value {
                 "items": { "type": "string", "minLength": 1 },
                 "description": "PDF/A-3 associated-file attachment specifications (PATH[:MIME[:DESC]])."
             },
+            "watermark": {
+                "type": ["string", "null"],
+                "description": "Optional diagonal page watermark text (e.g. DRAFT)."
+            },
+            "classification": {
+                "type": ["string", "null"],
+                "description": "Optional sensitivity or TLP classification label (e.g. TLP:CLEAR)."
+            },
+            "header": {
+                "type": ["string", "null"],
+                "description": "Optional running header text override."
+            },
+            "footer": {
+                "type": ["string", "null"],
+                "description": "Optional running footer text or {page}/{pages} template override."
+            },
+            "cover_page": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable dedicated @page cover rules for cover pages."
+            },
             "components": {
                 "type": "array",
                 "minItems": 1,

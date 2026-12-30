@@ -206,6 +206,16 @@ pub struct SpecSuiteManifest {
     pub shared_glossary: Vec<String>,
     /// PDF/A-3 associated-file attachment specifications (`PATH[:MIME[:DESC]]`).
     pub attachments: Vec<String>,
+    /// Optional diagonal page watermark text (e.g. `"DRAFT"`).
+    pub watermark: Option<String>,
+    /// Optional sensitivity or TLP classification label (e.g. `"TLP:CLEAR"`).
+    pub classification: Option<String>,
+    /// Optional running header text override.
+    pub header: Option<String>,
+    /// Optional running footer text or `{page}`/`{pages}` template override.
+    pub footer: Option<String>,
+    /// Enable dedicated `@page cover` rules for cover pages.
+    pub cover_page: bool,
     /// Ordered component repositories contributing chapters to this suite.
     pub components: Vec<SpecSuiteComponent>,
 }
@@ -229,6 +239,11 @@ impl Default for SpecSuiteManifest {
             shared_vars: Vec::new(),
             shared_glossary: Vec::new(),
             attachments: Vec::new(),
+            watermark: None,
+            classification: None,
+            header: None,
+            footer: None,
+            cover_page: false,
             components: Vec::new(),
         }
     }

@@ -492,11 +492,12 @@ pub fn build_paged_media_css(
     let mut css = String::from("@media print {\n  @page {\n");
     css.push_str(&size_decl);
     css.push_str(&format!("    margin: {margin_val};\n"));
-    if let Some(uri) = standalone
+    let watermark_uri = standalone
         .watermark
         .as_deref()
-        .and_then(build_watermark_svg_data_uri)
-    {
+        .and_then(build_watermark_svg_data_uri);
+    let has_watermark = watermark_uri.is_some();
+    if let Some(uri) = watermark_uri {
         css.push_str(&format!(
             "    background-image: url(\"{uri}\");\n    background-repeat: no-repeat;\n    background-position: center;\n    background-size: 75%;\n"
         ));
@@ -599,7 +600,11 @@ pub fn build_paged_media_css(
         }
         css.push_str("  }\n");
     }
-    let mut body_decls = String::from("background: #fff; color: #000;");
+    let mut body_decls = if has_watermark {
+        String::from("background: transparent; color: #000;")
+    } else {
+        String::from("background: #fff; color: #000;")
+    };
     let mut font_parts = Vec::new();
     if let Some(ff) = standalone
         .font_family
@@ -635,6 +640,11 @@ pub fn build_paged_media_css(
     css.push_str(&format!("  body {{ {body_decls} }}\n"));
     css.push_str("  .sorane-skip-link { display: none; }\n");
     css.push_str("  .sorane-document { max-inline-size: none; padding: 0; margin: 0; }\n");
+    if has_watermark {
+        css.push_str(
+            "  .sorane-document, .sorane-document > div { background-color: transparent; }\n",
+        );
+    }
     if let Some(cols) = standalone.columns.filter(|n| (2..=6).contains(n)) {
         if standalone.column_separator {
             css.push_str(&format!(
