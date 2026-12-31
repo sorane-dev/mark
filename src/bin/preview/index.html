@@ -45,6 +45,19 @@ function renderFrameDocument(htmlContent) {
     '<link rel="stylesheet" href="preview.css"></head>' +
     '<body class="preview-frame-body"><main>' + htmlContent + '</main></body></html>';
 }
+previewFrame.addEventListener("load", () => {
+  const doc = previewFrame.contentDocument;
+  if (!doc) return;
+  doc.addEventListener("click", (event) => {
+    const target = event.target;
+    const link = target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+    if (!link) return;
+    const href = link.getAttribute("href") || "";
+    if (!href.startsWith("#")) return;
+    event.preventDefault();
+    previewFrame.contentWindow.location.hash = href;
+  });
+});
 for (const btn of bgButtons) {
   btn.addEventListener("click", () => {
     const choice = safeBg(btn.dataset.bgChoice);
