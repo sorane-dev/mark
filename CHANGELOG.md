@@ -2,6 +2,16 @@
 
 All notable changes to `sorane-mark` are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+- **Added (Mermaid v13, Strict-CSP Slide Deck Renderer & CJK/Chart Improvements):**
+  - **Mermaid v13 full migration (`oxmaid 0.9`)**: Upgraded the pure-Rust Mermaid engine to `oxmaid 0.9.0` (`default-features = false, features = ["math"]`), supporting all 34 Mermaid v13 diagram types—including `json` / `yaml` data diagrams, `c4-beta`, embedded diagrams (`mermaid id { ... }` inside `flowchart` / `stateDiagram`), `swimlane` / `eventmodeling` swimlane layout, `layout: grid`, and `$$...$$` math labels—with frontmatter Sorane theme/transparency merging and a bounded static CSS custom property & CSS Color 5 (`color-mix()`, relative `rgb`/`hsl`/`color`) resolver for browser-free SVG/PDF/EPUB engines (#162).
+  - **Strict-CSP 16:9 interactive HTML slide deck renderer & CLI**: Added Strict-CSP 16:9 HTML slide deck generation and CLI support with feature-gated diagram/chart rendering (#161).
+  - **CJK diagrams, DADS heatmap ramp, shell highlighter & spec-suite print metadata**: Added CJK-aware SVG text measurement/wrapping, DADS heatmap color ramp, custom shell syntax highlighter, and print metadata propagation for `[spec-suite]` bundles (`dec2ec5`).
+  - **Repository governance**: Added `AGENTS.md` referencing the `sorane-dev/sorane` normative hierarchy (`SORANE-SEC-GL`, `SORANE-ARCH`, `SORANE-CODE`) (#159).
+- **Fixed:**
+  - Updated pure-SVG `<tspan>` line-split assertions for CJK Mermaid labels and registered `flex-shrink` in `TYPESET_SUBSET_PROPERTIES` (#160).
+
 ## [1.2.0] - 2026-12-30
 
 - **Added (Tooling Parity, Ecosystem Pipelines, Publication Controls & DX):**
