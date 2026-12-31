@@ -76,7 +76,13 @@ pub mod typesetting;
 mod typst_preview;
 mod util;
 mod visuals;
-#[cfg(any(test, all(feature = "wasm-fences", target_arch = "wasm32")))]
+#[cfg(any(
+    test,
+    all(
+        any(feature = "wasm-fences", feature = "wasm-lite"),
+        target_arch = "wasm32"
+    )
+))]
 mod wasm;
 
 use std::{borrow::Cow, collections::BTreeMap};
