@@ -1,0 +1,7 @@
+# Reviewed false positives in reachable Git history (CODE-CI-02).
+# Never add path-wide ignores; list exact commit:file:rule:line fingerprints only.
+
+# Synthetic lint/fence regression test inputs (deliberately fake tokens used to assert detector rules).
+a44829855ec4d9c9aa4f411ba8c4f74026a2b565:tests/domain_fences.rs:generic-api-key:397
+0a9e7d5106c40292a6846a1326d5a96449903bc9:tests/lint.rs:github-pat:262
+a01909d906c3082fc80197189d20420ea31436cd:tests/security_and_robustness.rs:private-key:991
