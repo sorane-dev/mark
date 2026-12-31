@@ -9,7 +9,10 @@ no-default-features = false
 version = 2
 yanked = "deny"
 # Any temporary ignore MUST include `(expires: YYYY-MM-DD)` <= 90 days from review in `reason`.
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2026-0194", reason = "Transitive quick-xml 0.38.4 pinned by citationberg 0.7.0 (hayagriva 0.10.1); tracking upstream citationberg upgrade to quick-xml 0.41 (expires: 2027-03-31)" },
+  { id = "RUSTSEC-2026-0195", reason = "Transitive quick-xml 0.38.4 pinned by citationberg 0.7.0 (hayagriva 0.10.1); tracking upstream citationberg upgrade to quick-xml 0.41 (expires: 2027-03-31)" },
+]
 
 [licenses]
 version = 2
