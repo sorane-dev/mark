@@ -96,6 +96,25 @@ function assertDocument(actual, expected, label) {
 }
 
 const loader = await import(pathToFileURL(resolve(directory, "loader.mjs")));
+const lite = await import(pathToFileURL(resolve(directory, "lite.mjs")));
+{
+  const liteSource = "---\naudience: internal\n---\n\n# 案内\n\n{申請|しんせい}。\n\n:::internal-only\n秘密\n:::\n";
+  const liteHtml = await lite.renderHtml(liteSource, { audience: "external" });
+  assert.ok(liteHtml.includes("<ruby>申請<rt>しんせい</rt></ruby>"), "lite.renderHtml renders ruby");
+  assert.ok(!liteHtml.includes("秘密"), "lite.renderHtml enforces audience=external");
+  const liteDoc = await lite.render(liteSource, { audience: "external" });
+  assert.equal(liteDoc.html, liteHtml, "lite.render matches lite.renderHtml");
+  const lightYaml = await lite.builtinThemeYaml("light");
+  assert.ok(typeof lightYaml === "string" && lightYaml.includes("name: light"), "lite.builtinThemeYaml");
+
+  const highDoc = await loader.render(liteSource, { audience: "external" });
+  assert.equal(highDoc.html, liteHtml, "high-level loader.render matches lite");
+  const highLint = await loader.lint(liteSource, { audience: "external" });
+  assert.ok(Array.isArray(highLint.issues), "high-level loader.lint returns parsed LintReport");
+  const highChunks = await loader.chunks(liteSource, { audience: "external" }, { max_chars: 400 });
+  assert.equal(highChunks.audience, "external", "high-level loader.chunks respects audience");
+  assert.ok(!JSON.stringify(highChunks).includes("秘密"), "high-level loader.chunks excludes internal-only");
+}
 const trace = "requirements: [{id: REQ, title: Intake, decisions: ['adr.md#intake'], tests: ['tests.feature#REQ']}]";
 const traceTargets = JSON.stringify({ "adr.md": "# Intake {#intake}" });
 const traceNative = spawnSync(binary, [
