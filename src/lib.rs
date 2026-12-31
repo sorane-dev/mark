@@ -151,9 +151,10 @@ pub use document_ir::{
     parse_document_with_extensions,
 };
 pub use export::ai::{
-    AiMarkdownDocument, AiMarkdownOptions, LlmsEntry, LlmsOptions, estimate_tokens,
-    export_ai_markdown, generate_llms_full_txt, generate_llms_full_txt_from_exported,
-    generate_llms_txt, llms_entry_from_source,
+    AiMarkdownDocument, AiMarkdownOptions, ClassificationGate, LlmsEntry, LlmsOptions,
+    estimate_tokens, export_ai_markdown, generate_llms_full_txt,
+    generate_llms_full_txt_from_exported, generate_llms_txt, is_publicly_releasable,
+    llms_entry_from_source, strip_internal_and_redacted,
 };
 pub use export::output::{
     ResolveOptions, StandaloneOptions, WritingMode, build_paged_media_css, render_standalone,

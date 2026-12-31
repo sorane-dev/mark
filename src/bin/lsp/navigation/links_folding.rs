@@ -153,8 +153,8 @@ pub(in super::super) fn folding_ranges(
             if info.is_empty() {
                 if let Some((open_width, _)) = colon_stack.last().copied()
                     && width >= open_width
+                    && let Some((_, start_line)) = colon_stack.pop()
                 {
-                    let (_, start_line) = colon_stack.pop().unwrap();
                     push_range(start_line, line_idx);
                 }
             } else if !is_single_line_directive(info) {
@@ -171,8 +171,9 @@ pub(in super::super) fn folding_ranges(
                     .is_some_and(|&b| b == b' ' || b == b'\t')
             {
                 let level = hashes as u8;
-                while heading_stack.last().is_some_and(|&(lvl, _)| lvl >= level) {
-                    let (_, start_line) = heading_stack.pop().unwrap();
+                while heading_stack.last().is_some_and(|&(lvl, _)| lvl >= level)
+                    && let Some((_, start_line)) = heading_stack.pop()
+                {
                     if line_idx > 0 {
                         push_range(start_line, line_idx - 1);
                     }

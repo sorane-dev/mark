@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+export type ByteInput = Uint8Array | ArrayBuffer | ArrayBufferView | string;
+
+export interface WasmIntegrityConfig {
+  integrityMap?: Record<string, string>;
+  manifestUrl?: string | URL;
+  allowUnverified?: boolean;
+}
+
+export function computeBytesSha384Sri(input: ByteInput): Promise<string>;
+export function verifyBytesSha384(
+  input: ByteInput,
+  expectedSri: string,
+  label?: string,
+): Promise<string>;
+export function configureWasmIntegrity(options?: WasmIntegrityConfig): void;
+
 export interface FenceCache {
   get(key: string): string | undefined;
   set(key: string, value: string): unknown;

@@ -36,6 +36,135 @@ fn default_llms_section() -> String {
     "Docs".to_owned()
 }
 
+/// Gate controlling how missing or non-public classification labels are handled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClassificationGate {
+    /// Reject only explicitly restricted labels (`RESTRICTED`, `TLP:RED`, `極秘`).
+    #[default]
+    Permissive,
+    /// Fail closed: unclassified documents are treated as `CONFIDENTIAL`.
+    /// Only explicit `PUBLIC`, `TLP:CLEAR`, or `公開` labels are permitted.
+    StrictPublic,
+}
+
+/// Returns `true` when `classification` may be released under `gate`.
+pub fn is_publicly_releasable(classification: Option<&str>, gate: ClassificationGate) -> bool {
+    let norm = classification
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty());
+    match gate {
+        ClassificationGate::StrictPublic => {
+            matches!(norm.as_deref(), Some("PUBLIC" | "TLP:CLEAR" | "公開"))
+        }
+        ClassificationGate::Permissive => {
+            !matches!(norm.as_deref(), Some("RESTRICTED" | "TLP:RED" | "極秘"))
+        }
+    }
+}
+
+/// Remove `:::internal-only ... :::` blocks and replace `[redacted: ...]` / `[redacted]`
+/// spans (outside fenced code blocks) so zero internal or redacted text leaks.
+pub fn strip_internal_and_redacted(markdown: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut code_fence: Option<(u8, usize)> = None;
+    let mut internal_fence_len: Option<usize> = None;
+
+    for line in markdown.split_inclusive('\n') {
+        let stripped = line.trim_end_matches(['\r', '\n']);
+        let trimmed = stripped.trim_start_matches([' ', '\t']);
+
+        if let Some((fch, flen)) = code_fence {
+            out.push_str(line);
+            if is_closing_code_fence(trimmed, fch, flen) {
+                code_fence = None;
+            }
+            continue;
+        }
+
+        if let Some(ilen) = internal_fence_len {
+            if is_closing_colon_fence(trimmed, ilen) {
+                internal_fence_len = None;
+            }
+            continue;
+        }
+
+        if let Some((fch, flen)) = opening_code_fence(trimmed) {
+            code_fence = Some((fch, flen));
+            out.push_str(line);
+            continue;
+        }
+
+        if let Some(ilen) = opening_internal_only_fence(trimmed) {
+            internal_fence_len = Some(ilen);
+            continue;
+        }
+
+        out.push_str(&scrub_redacted_spans(line));
+    }
+
+    out
+}
+
+fn opening_code_fence(trimmed: &str) -> Option<(u8, usize)> {
+    let b = trimmed.as_bytes();
+    let &ch = b.first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let len = b.iter().take_while(|&&c| c == ch).count();
+    (len >= 3).then_some((ch, len))
+}
+
+fn is_closing_code_fence(trimmed: &str, ch: u8, min_len: usize) -> bool {
+    let b = trimmed.as_bytes();
+    let len = b.iter().take_while(|&&c| c == ch).count();
+    len >= min_len && trimmed[len..].trim().is_empty()
+}
+
+fn opening_internal_only_fence(trimmed: &str) -> Option<usize> {
+    let len = trimmed.bytes().take_while(|&c| c == b':').count();
+    if len < 3 {
+        return None;
+    }
+    let info = trimmed[len..].trim().to_ascii_lowercase();
+    (info == "internal-only" || info.starts_with("internal-only ") || info == "{internal-only}")
+        .then_some(len)
+}
+
+fn is_closing_colon_fence(trimmed: &str, min_len: usize) -> bool {
+    let len = trimmed.bytes().take_while(|&c| c == b':').count();
+    len >= min_len && trimmed[len..].trim().is_empty()
+}
+
+fn scrub_redacted_spans(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open_idx) = rest.find('[') {
+        out.push_str(&rest[..open_idx]);
+        let after_open = &rest[open_idx + 1..];
+        let lower_prefix_ok = after_open
+            .as_bytes()
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"redacted"));
+        if lower_prefix_ok {
+            let after_word = &after_open[8..];
+            let next = after_word.chars().next();
+            if matches!(next, Some(']' | ':'))
+                && let Some(close_rel) = after_word.find(']')
+            {
+                out.push_str("[REDACTED]");
+                rest = &after_word[close_rel + 1..];
+                continue;
+            }
+        }
+        out.push('[');
+        rest = after_open;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Options controlling [`export_ai_markdown`].
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -51,6 +180,9 @@ pub struct AiMarkdownOptions {
     /// Collapse runs of extra blank lines outside fenced code blocks.
     #[serde(default = "default_true")]
     pub normalize_blank_lines: bool,
+    /// When `true`, fail closed unless front matter explicitly declares `PUBLIC`, `TLP:CLEAR`, or `公開`.
+    #[serde(default)]
+    pub strict_public_gate: bool,
 }
 
 impl Default for AiMarkdownOptions {
@@ -60,6 +192,7 @@ impl Default for AiMarkdownOptions {
             expand_structured_fences: true,
             strip_layout_containers: true,
             normalize_blank_lines: true,
+            strict_public_gate: false,
         }
     }
 }
@@ -306,7 +439,22 @@ fn export_ai_markdown_with_ctx(
     ctx: &AnalysisContext<'_>,
     ai_options: &AiMarkdownOptions,
 ) -> Result<(AiMarkdownDocument, bool), MetadataError> {
-    let mut body = ctx.body.text.as_ref().to_owned();
+    let metadata = ctx.analysis.metadata.as_ref();
+    if ai_options.strict_public_gate {
+        let cls = metadata.and_then(super::output::extract_classification_from_metadata);
+        if !is_publicly_releasable(cls.as_deref(), ClassificationGate::StrictPublic) {
+            return Err(MetadataError {
+                format: metadata
+                    .map(|m| m.format)
+                    .unwrap_or(crate::MetadataFormat::Yaml),
+                message: format!(
+                    "strict public gate rejected document classification {:?} (unclassified defaults to CONFIDENTIAL)",
+                    cls.as_deref().unwrap_or("UNCLASSIFIED")
+                ),
+            });
+        }
+    }
+    let mut body = strip_internal_and_redacted(ctx.body.text.as_ref());
     if ai_options.expand_structured_fences {
         body = expand_structured_fences_in_markdown(&body, &ctx.policy_titles);
     }
@@ -317,7 +465,6 @@ fn export_ai_markdown_with_ctx(
         body = normalize_blank_lines(&body);
     }
 
-    let metadata = ctx.analysis.metadata.as_ref();
     let explicit_title = meta_str(metadata, "title").or_else(|| {
         ctx.analysis
             .headings
@@ -977,5 +1124,42 @@ All paths are UTF-8 Markdown.
         assert!(full.contains("Source: https://docs.example.gov/guides/setup.md"));
         assert!(full.contains("Install the CLI tool first."));
         assert!(full.contains("Source: https://docs.example.gov/CHANGELOG.md"));
+    }
+
+    #[test]
+    fn strict_public_gate_rejects_unclassified_and_scrubs_redacted_spans() {
+        let strict = AiMarkdownOptions {
+            strict_public_gate: true,
+            ..AiMarkdownOptions::default()
+        };
+        assert!(
+            export_ai_markdown(
+                "# Unclassified\nHello\n",
+                &RenderOptions::default(),
+                &strict
+            )
+            .is_err()
+        );
+        assert!(
+            export_ai_markdown(
+                "---\nclassification: CONFIDENTIAL\n---\n# Secret\n",
+                &RenderOptions::default(),
+                &strict
+            )
+            .is_err()
+        );
+        let doc = export_ai_markdown(
+            "---\ntlp: TLP:CLEAR\n---\n# Public\n\n:::internal-only\nTOP_SECRET_BLOCK\n:::\n\nVisible [redacted: TOKEN_123] end.\n",
+            &RenderOptions::default(),
+            &strict,
+        )
+        .expect("public doc");
+        assert!(
+            doc.markdown.contains("Visible \\[REDACTED\\] end."),
+            "unexpected markdown:\n{}",
+            doc.markdown
+        );
+        assert!(!doc.markdown.contains("TOP_SECRET_BLOCK"));
+        assert!(!doc.markdown.contains("TOKEN_123"));
     }
 }

@@ -36,6 +36,7 @@ cp "$crate/wasm/loader.mjs" "$crate/wasm/loader.d.mts" \
   "$crate/wasm/element.mjs" "$crate/wasm/element.d.mts" \
   "$crate/wasm/README.md" \
   "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
+node "$crate/wasm/emit-manifest.mjs" "$scratch"
 cat "$crate/assets/sorane-mark.css" "$crate/assets/sorane-mark-stix-print.css" > "$scratch/sorane-mark.css"
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$crate/Cargo.toml" | head -n 1)
 cat > "$scratch/package.json" <<EOF
@@ -69,6 +70,8 @@ cat > "$scratch/package.json" <<EOF
     "lite.d.mts",
     "element.mjs",
     "element.d.mts",
+    "manifest.json",
+    "SHA256SUMS.txt",
     "sorane-mark.css",
     "themes/",
     "README.md",
@@ -105,6 +108,7 @@ cat > "$scratch/package.json" <<EOF
       "types": "./element.d.mts",
       "import": "./element.mjs"
     },
+    "./manifest.json": "./manifest.json",
     "./css": "./sorane-mark.css",
     "./themes/*": "./themes/*"
   }
