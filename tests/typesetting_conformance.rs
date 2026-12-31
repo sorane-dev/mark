@@ -77,6 +77,7 @@ const TYPESET_SUBSET_PROPERTIES: &[&str] = &[
     "display",
     "flex",
     "flex-direction",
+    "flex-shrink",
     "flex-wrap",
     "gap",
     "grid-column",
