@@ -107,6 +107,7 @@ fn library_ai_export_and_llms_generation_against_fixtures() {
             expand_structured_fences: false,
             strip_layout_containers: false,
             normalize_blank_lines: true,
+            strict_public_gate: false,
         },
     )
     .unwrap();
