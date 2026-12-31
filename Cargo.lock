@@ -1855,9 +1855,9 @@ checksum = "54b4ed3a7192fa19f5f48f99871f2755047fabefd7f222f12a1df1773796a102"
 
 [[package]]
 name = "oxmaid"
-version = "0.7.1"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcf318e0a5494a72727269ef0837f7c94676f1ab61debcb58d0fbbc1211aa9b5"
+checksum = "84f0c7a0fd484f14e0fce8f62a053be6805ff41d21b52674358f7424246a507a"
 dependencies = [
  "js-sys",
 ]

@@ -363,12 +363,16 @@ every Mermaid or PlantUML construct. PlantUML preprocessor directives and
 external `src=` inputs are rejected. The browser mockup is a static raster
 preview. Font availability can affect glyphs and line breaks.
 
-For Mermaid diagrams, Mark first parses the original source. If that fails,
-it can quote bare `x-axis` categories in `xychart` and `xychart-beta`, or
-bare `id` and `text` values in `requirementDiagram`. It also accepts plain
-Unicode node names in three-column `sankey` and `sankey-beta` CSV with
-finite, nonnegative weights. The fence inventory and `source=full` retain
-the original spelling.
+For Mermaid diagrams, Mark renders with the Mermaid 13 engine (`oxmaid 0.9`),
+covering all 34 Mermaid 13 diagram types—including `json` / `yaml` data diagrams,
+`c4-beta`, `swimlane`, `layout: grid`, embedded diagrams (`mermaid id { ... }` inside
+`flowchart` / `stateDiagram`), and `$$...$$` math labels—and resolves CSS custom
+properties and CSS Color 5 expressions into static SVG attributes for browser-free
+PDF/EPUB engines. Mark first parses the original source; if that fails, it can quote
+bare `x-axis` categories in `xychart` and `xychart-beta`, or bare `id` and `text`
+values in `requirementDiagram`, and falls back to ASCII placeholders for non-ASCII
+`sankey` CSV if needed. The fence inventory and `source=full` retain the original
+spelling.
 
 The Wasm diagram renderer reads the JavaScript clock for Mermaid Gantt
 charts. For reproducible output, use fixed task dates and `todayMarker off`.

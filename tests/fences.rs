@@ -85,8 +85,9 @@ fn mermaid_svg_preserves_links_and_html_label_layout_in_image_documents() {
     assert_eq!(images.len(), 3);
     let link = roxmltree::Document::parse(&images[0]).unwrap();
     assert!(link.descendants().any(|node| {
-        node.attribute(("http://www.w3.org/1999/xlink", "href"))
-            == Some("https://example.org/guide")
+        node.attribute("href") == Some("https://example.org/guide")
+            || node.attribute(("http://www.w3.org/1999/xlink", "href"))
+                == Some("https://example.org/guide")
     }));
     let event = roxmltree::Document::parse(&images[1]).unwrap();
     assert!(
@@ -1553,7 +1554,7 @@ fn mermaid_retries_unicode_labels_before_layout_and_keeps_the_manuscript() {
         &["4月", "5月", "6月"][..],
         &["受付前", "確認中", "受付済み"],
         &["FORM-01", "受付番号を発行すること", "satisfies"],
-        &["受付\n16", "確認中\n2", "再確認, 必要\n1", "処理済み\n15"],
+        &["受付 16", "確認中 2", "再確認, 必要 1", "処理済み 15"],
         &["募集期間", "結果通知"],
         &["開始", "分岐", "照合", "送信", "合流", "終了"],
     ]) {
@@ -1785,7 +1786,8 @@ fn mermaid_zenuml_and_state_composite_handle_transparent_and_dark_themes() {
         .unwrap(),
     );
     assert!(
-        explicit_zenuml.contains(".zenuml .frame-border-inner { fill: #e8ddba;"),
+        explicit_zenuml.contains(r##"class="zenuml-frame-background""##)
+            && explicit_zenuml.contains(r##"fill="#e8ddba""##),
         "{explicit_zenuml}"
     );
 
@@ -2024,4 +2026,92 @@ colors:
     );
     support::assert_transparent_svg_raw(&gpx, "dark gpx profile");
     assert!(gpx.contains("fill=\"#f8fafc\""), "{gpx}");
+}
+
+#[cfg(feature = "diagrams")]
+#[test]
+fn mermaid_v13_diagrams_and_layouts_render_statically_with_themes() {
+    use sorane_mark::render_fence_with_theme;
+
+    let dark = Theme::from_yaml(
+        "colors:\n  surface: '#0f172a'\n  surface_subtle: '#1e293b'\n  text: '#f8fafc'\n  primary: '#38bdf8'\n",
+    )
+    .unwrap();
+
+    let cases = [
+        (
+            "json",
+            "---\ntitle: Service Manifest\n---\njson\ndirection LR\nclassDef accent fill:#fef3c7,stroke:#d97706\n{\n  \"service\": \"checkout\",\n  \"version\": 3,\n  \"retry\": { \"attempts\": 3 }\n}\nclass retry accent\n",
+            &["checkout", "retry"][..],
+        ),
+        (
+            "yaml",
+            "yaml\ndirection LR\nname: deploy-docs\njobs:\n  build:\n    runs-on: ubuntu-latest\n",
+            &["deploy-docs", "ubuntu-latest"],
+        ),
+        (
+            "c4-beta",
+            "c4-beta\n  person user \"利用者\"\n  softwareSystem app \"受付システム\"\n  user --> app : \"申請\"\n",
+            &["利用者", "受付システム"],
+        ),
+        (
+            "embedded-flowchart",
+            "flowchart LR\n  Start([Request]) --> auth\n  mermaid auth[\"Auth Handshake\"] {\n    sequenceDiagram\n      Client->>IdP: Credentials\n      IdP-->>Client: Signed JWT\n  }\n  auth --> Done([App])\n",
+            &["Auth Handshake", "Credentials", "Signed JWT"],
+        ),
+        (
+            "embedded-state",
+            "stateDiagram\n  [*] --> Idle\n  Idle --> checkout : Begin\n  mermaid checkout[\"Checkout\"] {\n    flowchart LR\n      Cart --> Pay --> Receipt\n  }\n  checkout --> [*]\n",
+            &["Checkout", "Cart", "Receipt"],
+        ),
+        (
+            "swimlane",
+            "swimlane LR\n  subgraph Customer\n    req[Request]\n  end\n  subgraph Support\n    ans[Answer]\n  end\n  req --> ans\n",
+            &["Customer", "Support", "Request", "Answer"],
+        ),
+        (
+            "eventmodeling-swimlane",
+            "---\nconfig:\n  layout: swimlane\n---\neventmodeling\n  tf 01 ui ReceptionScreen\n  tf 02 cmd AssignNumber\n",
+            &["ReceptionScreen", "AssignNumber"],
+        ),
+        (
+            "grid-layout",
+            "---\nconfig:\n  layout: grid\n---\nflowchart TB\n  A@{ row: 1, column: 1 } --> B@{ row: 1, column: 2 }\n  B --> C@{ row: 2, column: 2 }\n",
+            &["A", "B", "C"],
+        ),
+        (
+            "math-label",
+            "flowchart LR\n  A[\"`$$E = mc^2$$`\"] --> B[Result]\n",
+            &["Result"],
+        ),
+    ];
+
+    for (name, source, expected_labels) in cases {
+        let light_svg = support::decode_svg(&render_fence(source, "mermaid").unwrap().unwrap());
+        support::assert_transparent_svg_raw(&light_svg, name);
+        assert!(
+            !light_svg.contains("var(--")
+                && !light_svg.contains("color-mix(")
+                && !light_svg.contains("hsl(from ")
+                && !light_svg.contains("color(from "),
+            "{name}: expected statically resolved CSS in SVG:\n{light_svg}"
+        );
+        for label in expected_labels {
+            assert!(
+                light_svg.contains(label),
+                "{name}: expected label {label:?} in SVG"
+            );
+        }
+
+        let dark_svg = support::decode_svg(
+            &render_fence_with_theme(source, "mermaid", &dark)
+                .unwrap()
+                .unwrap(),
+        );
+        support::assert_transparent_svg_raw(&dark_svg, &format!("dark {name}"));
+        assert!(
+            !dark_svg.contains("var(--") && !dark_svg.contains("color-mix("),
+            "dark {name}: unresolved CSS variable in SVG:\n{dark_svg}"
+        );
+    }
 }

@@ -64,7 +64,7 @@ gpx = { version = "0.10", optional = true }
 hayagriva = { version = "0.10.1", default-features = false, features = ["biblatex", "csl-json"], optional = true }
 ical-rs = { version = "0.7.3", default-features = false, features = ["parser", "tzdb"], optional = true }
 math-core = "0.9.1"
-oxmaid = { version = "0.7", optional = true }
+oxmaid = { version = "0.9", default-features = false, features = ["math"], optional = true }
 oxrdf = { version = "0.3.6", optional = true }
 oxttl = { version = "0.2.6", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }

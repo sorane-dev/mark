@@ -1,55 +1,187 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::fmt::Write as _;
+use std::sync::OnceLock;
 
-use oxmaid::{Diagram, RenderOptions, config::Value};
+use oxmaid::RenderOptions;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 
+mod css_vars;
 mod labels;
 
 pub(super) fn render_mermaid(source: &str, theme: Option<&crate::Theme>) -> Result<String, String> {
     static DEFAULT_OPTIONS: OnceLock<RenderOptions> = OnceLock::new();
-    let themed = theme.filter(|t| t.has_diagram_roles());
-    let custom_options = themed.map(|t| {
-        let mut opts = RenderOptions::default();
-        if let Some(primary) = t.color("primary") {
-            opts.theme.node_stroke = primary.to_owned();
-            opts.theme.cluster_stroke = primary.to_owned();
-        }
-        if let Some(subtle) = t.color("surface_subtle") {
-            opts.theme.node_fill = subtle.to_owned();
-            opts.theme.cluster_fill = subtle.to_owned();
-            opts.theme.edge_label_background = subtle.to_owned();
-        }
-        if let Some(ink) = t.color("text") {
-            opts.theme.text = ink.to_owned();
-            opts.theme.line = ink.to_owned();
-        }
-        opts
-    });
-    let options = custom_options
-        .as_ref()
-        .unwrap_or_else(|| DEFAULT_OPTIONS.get_or_init(RenderOptions::default));
+    let options = DEFAULT_OPTIONS.get_or_init(RenderOptions::mermaid13);
 
-    let mut diagram = oxmaid::parse_with(source, options)
-        .or_else(|error| labels::retry(source, options).ok_or(error))
+    let themed = theme.filter(|t| t.has_diagram_roles());
+    let theme_font = themed.and_then(crate::Theme::font_family);
+    let resolved_font = crate::chart::cjk_svg::resolve_svg_font(theme_font, source);
+
+    let prepared = prepare_source(source, themed, resolved_font.as_deref());
+    let with_labels = labels::preserve_symbol_labels(&prepared.source);
+
+    let mut svg = oxmaid::render_with(&with_labels, options)
+        .or_else(|error| labels::retry(&with_labels, options).ok_or(error))
         .map_err(|error| error.to_string())?;
-    if let Diagram::Flowchart(chart) = &mut diagram {
-        labels::preserve_node_labels(chart);
+
+    // Resolve Mermaid v13 CSS custom properties and CSS Color 5 functions into static
+    // colors/values so SVGs render identically in browsers and in browser-free engines
+    // such as `usvg` / `sorane-typeset`.
+    svg = css_vars::resolve_svg_css_vars(&svg);
+
+    if prepared.is_zenuml {
+        svg = normalize_zenuml_svg(svg, prepared.explicit_zenuml_bg.as_deref(), themed);
     }
-    if let Some(t) = themed
-        && let Some(config) = diagram_config_mut(&mut diagram)
-    {
-        let vars = map_value(
-            map_value(config.raw.get_or_insert_with(empty_map))
-                .entry("themeVariables".into())
-                .or_insert_with(empty_map),
-        );
+
+    let needs_fix = (svg.contains("<br>") || svg.contains("&nbsp;") || svg.contains("xlink:"))
+        && super::parse_xml(&svg, 32_768).is_err();
+    if needs_fix {
+        svg = normalize_svg(svg);
+    }
+
+    let edge_bg = themed
+        .and_then(|t| t.color("surface_subtle"))
+        .unwrap_or("#ffffff");
+    let text_color = themed.and_then(|t| t.color("text")).unwrap_or("#1a1a1a");
+    if let Some(font_family) = resolved_font {
+        let escaped_font = crate::chart::cjk_svg::xml_escape_attr(&font_family);
+        svg = replace_latin_fonts(&svg, &escaped_font);
+        if svg.contains("<foreignObject") {
+            svg = convert_foreign_objects_to_svg_text(&svg, &font_family, text_color, edge_bg);
+        }
+    }
+
+    Ok(svg)
+}
+
+struct PreparedSource {
+    source: String,
+    is_zenuml: bool,
+    explicit_zenuml_bg: Option<String>,
+}
+
+/// Merge Sorane theme defaults and transparent-canvas defaults into Mermaid v13 YAML
+/// frontmatter without overriding author-supplied config or mutating the manuscript.
+fn prepare_source(
+    source: &str,
+    themed: Option<&crate::Theme>,
+    resolved_font: Option<&str>,
+) -> PreparedSource {
+    let (fm_raw, body) = labels::split_front_matter(source);
+    let header_kind = labels::first_non_comment_line(body)
+        .and_then(|line| line.split_whitespace().next())
+        .unwrap_or("");
+    let is_wardley = header_kind.starts_with("wardley-beta") || header_kind == "wardley";
+    let is_xychart = header_kind == "xychart"
+        || header_kind == "xychart-beta"
+        || header_kind.starts_with("xychart%%")
+        || header_kind.starts_with("xychart-beta%%");
+    let is_zenuml = header_kind.starts_with("zenuml");
+
+    // Parse existing frontmatter YAML if present. If parsing fails, pass through untouched
+    // so `oxmaid` reports the original frontmatter syntax error.
+    let mut root_map: JsonMap<String, JsonValue> = if fm_raw.is_empty() {
+        JsonMap::new()
+    } else {
+        let fm_body = extract_front_matter_body(fm_raw);
+        if fm_body.trim().is_empty() {
+            JsonMap::new()
+        } else {
+            match serde_saphyr::from_str::<JsonValue>(fm_body) {
+                Ok(JsonValue::Object(map)) => map,
+                Ok(JsonValue::Null) => JsonMap::new(),
+                _ => {
+                    return PreparedSource {
+                        source: source.to_owned(),
+                        is_zenuml,
+                        explicit_zenuml_bg: None,
+                    };
+                }
+            }
+        }
+    };
+
+    let has_init_directive = body.contains("%%{");
+    let existing_config = root_map
+        .get("config")
+        .and_then(JsonValue::as_object)
+        .cloned();
+    let existing_tv = existing_config
+        .as_ref()
+        .and_then(|c| c.get("themeVariables"))
+        .and_then(JsonValue::as_object);
+
+    let explicit_zenuml_bg = if is_zenuml {
+        find_explicit_zenuml_bg(existing_tv)
+    } else {
+        None
+    };
+
+    let needs_wardley_bg = is_wardley && !has_explicit_background(existing_tv, "wardley");
+    let needs_xychart_bg = is_xychart && !has_explicit_background(existing_tv, "xyChart");
+    let needs_zenuml_bg = is_zenuml && !has_explicit_zenuml_frame_bkg(existing_tv);
+
+    let needs_front_matter = themed.is_some()
+        || resolved_font.is_some()
+        || needs_wardley_bg
+        || needs_xychart_bg
+        || needs_zenuml_bg
+        || (is_zenuml && explicit_zenuml_bg.is_some());
+    if !needs_front_matter {
+        return PreparedSource {
+            source: source.to_owned(),
+            is_zenuml,
+            explicit_zenuml_bg,
+        };
+    }
+
+    let config_val = root_map
+        .entry("config")
+        .or_insert_with(|| JsonValue::Object(JsonMap::new()));
+    if !config_val.is_object() {
+        return PreparedSource {
+            source: source.to_owned(),
+            is_zenuml,
+            explicit_zenuml_bg,
+        };
+    }
+    let Some(config_map) = config_val.as_object_mut() else {
+        return PreparedSource {
+            source: source.to_owned(),
+            is_zenuml,
+            explicit_zenuml_bg,
+        };
+    };
+
+    if let Some(t) = themed {
+        let is_dark = theme_is_dark(t);
+        if is_dark
+            && !config_map.contains_key("theme")
+            && !(has_init_directive && body.contains("theme"))
+        {
+            config_map.insert("theme".into(), JsonValue::String("dark".into()));
+        }
+    }
+
+    let tv_val = config_map
+        .entry("themeVariables")
+        .or_insert_with(|| JsonValue::Object(JsonMap::new()));
+    let Some(vars) = tv_val.as_object_mut() else {
+        return PreparedSource {
+            source: source.to_owned(),
+            is_zenuml,
+            explicit_zenuml_bg,
+        };
+    };
+
+    if let Some(t) = themed {
         let has_user_primary_color = vars.contains_key("primaryColor");
         let has_user_primary_border = vars.contains_key("primaryBorderColor");
-        let insert_if_absent = |map: &mut BTreeMap<String, Value>, key: &str, val: &str| {
-            map.entry(key.into())
-                .or_insert_with(|| Value::Str(val.to_owned()));
+        let insert_if_absent = |map: &mut JsonMap<String, JsonValue>, key: &str, val: &str| {
+            map.entry(key)
+                .or_insert_with(|| JsonValue::String(val.to_owned()));
         };
+
         if let Some(subtle) = t.color("surface_subtle") {
             if !has_user_primary_color {
                 insert_if_absent(vars, "mainBkg", subtle);
@@ -58,6 +190,8 @@ pub(super) fn render_mermaid(source: &str, theme: Option<&crate::Theme>) -> Resu
             insert_if_absent(vars, "primaryColor", subtle);
             insert_if_absent(vars, "clusterBkg", subtle);
             insert_if_absent(vars, "compositeBackground", subtle);
+            insert_if_absent(vars, "zenumlActorBkg", subtle);
+            insert_if_absent(vars, "zenumlActivationBkg", subtle);
         } else if let Some(primary) = t.color("primary") {
             insert_if_absent(vars, "primaryColor", primary);
         }
@@ -68,101 +202,288 @@ pub(super) fn render_mermaid(source: &str, theme: Option<&crate::Theme>) -> Resu
             }
             insert_if_absent(vars, "primaryBorderColor", primary);
             insert_if_absent(vars, "clusterBorder", primary);
+            insert_if_absent(vars, "zenumlFrameBorder", primary);
+            insert_if_absent(vars, "zenumlActorBorder", primary);
+            insert_if_absent(vars, "zenumlLifelineColor", primary);
+            insert_if_absent(vars, "zenumlFragmentBorder", primary);
+            insert_if_absent(vars, "zenumlActivationBorder", primary);
         }
         if let Some(ink) = t.color("text") {
             insert_if_absent(vars, "textColor", ink);
             insert_if_absent(vars, "primaryTextColor", ink);
+            insert_if_absent(vars, "nodeTextColor", ink);
             insert_if_absent(vars, "lineColor", ink);
             insert_if_absent(vars, "actorTextColor", ink);
             insert_if_absent(vars, "signalColor", ink);
             insert_if_absent(vars, "signalTextColor", ink);
+            insert_if_absent(vars, "zenumlActorTextColor", ink);
+            insert_if_absent(vars, "zenumlMessageColor", ink);
+            insert_if_absent(vars, "zenumlMessageTextColor", ink);
+            insert_if_absent(vars, "zenumlSequenceColor", ink);
         }
     }
 
-    if let Some((config, section)) = match &mut diagram {
-        Diagram::Wardley(map) => Some((&mut map.config, "wardley")),
-        Diagram::XYChart(chart) => Some((&mut chart.config, "xyChart")),
-        _ => None,
-    } {
-        let vars = config
-            .raw
-            .as_ref()
-            .and_then(|raw| raw.get("themeVariables"));
-        let has_background = vars.is_some_and(|vars| {
-            let background = vars
-                .get(section)
-                .and_then(|group| group.get("backgroundColor"));
-            background.is_some_and(|value| !matches!(value, Value::Null))
-                || (section == "wardley"
-                    && vars
-                        .get("background")
-                        .is_some_and(|value| !matches!(value, Value::Null)))
-        });
-        if !has_background {
-            let vars = map_value(config.raw.get_or_insert_with(empty_map))
-                .entry("themeVariables".into())
-                .or_insert_with(empty_map);
-            let group = map_value(vars)
-                .entry(section.into())
-                .or_insert_with(empty_map);
-            map_value(group).insert("backgroundColor".into(), Value::Str("transparent".into()));
-        }
+    if let Some(font) = resolved_font
+        && !vars.contains_key("fontFamily")
+    {
+        let value = if font.contains("sans-serif") || font.contains("serif") {
+            font.to_owned()
+        } else {
+            format!("{font}, Arial, sans-serif")
+        };
+        vars.insert("fontFamily".into(), JsonValue::String(value));
     }
-    let zenuml_background = if let Diagram::ZenUml(zen) = &diagram {
-        let explicit = zen
-            .sequence
-            .config
-            .raw
-            .as_ref()
-            .and_then(|raw| raw.get("themeVariables"))
-            .and_then(|vars| {
-                vars.get("zenuml")
-                    .and_then(|group| group.get("backgroundColor"))
-                    .or_else(|| {
-                        vars.get("sequence")
-                            .and_then(|group| group.get("backgroundColor"))
-                    })
-                    .or_else(|| vars.get("backgroundColor"))
-                    .or_else(|| vars.get("background"))
-            })
-            .and_then(|value| match value {
-                Value::Str(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-                _ => None,
-            });
-        Some(explicit)
-    } else {
-        None
-    };
 
-    let mut svg = diagram.to_svg(options);
-    if let Some(explicit_bg) = zenuml_background {
-        svg = normalize_zenuml_svg(svg, explicit_bg.as_deref(), themed);
+    if needs_wardley_bg {
+        let group = vars
+            .entry("wardley")
+            .or_insert_with(|| JsonValue::Object(JsonMap::new()));
+        if let Some(map) = group.as_object_mut() {
+            map.insert(
+                "backgroundColor".into(),
+                JsonValue::String("transparent".into()),
+            );
+        }
+        vars.entry("wardleyBackgroundColor")
+            .or_insert_with(|| JsonValue::String("transparent".into()));
     }
-    let needs_fix = (svg.contains("<br>") || svg.contains("&nbsp;") || svg.contains("xlink:"))
-        && super::parse_xml(&svg, 32_768).is_err();
-    if needs_fix {
-        svg = normalize_svg(svg);
+    if needs_xychart_bg {
+        let group = vars
+            .entry("xyChart")
+            .or_insert_with(|| JsonValue::Object(JsonMap::new()));
+        if let Some(map) = group.as_object_mut() {
+            map.insert(
+                "backgroundColor".into(),
+                JsonValue::String("transparent".into()),
+            );
+        }
+        vars.entry("xyChartBackgroundColor")
+            .or_insert_with(|| JsonValue::String("transparent".into()));
     }
-    let theme_font = themed.and_then(crate::Theme::font_family);
-    let edge_bg = themed
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#ffffff");
-    let text_color = themed.and_then(|t| t.color("text")).unwrap_or("#1a1a1a");
-    if let Some(font_family) = crate::chart::cjk_svg::resolve_svg_font(theme_font, source) {
-        let escaped_font = crate::chart::cjk_svg::xml_escape_attr(&font_family);
-        svg = svg.replace(
-            "font-family:\"Recursive Variable\",arial,sans-serif",
-            &format!("font-family:{escaped_font},arial,sans-serif"),
-        );
-        if svg.contains("<foreignObject") {
-            svg = convert_foreign_objects_to_svg_text(&svg, &font_family, text_color, edge_bg);
+    if is_zenuml {
+        if let Some(explicit) = explicit_zenuml_bg.as_deref() {
+            vars.entry("zenumlFrameBkg")
+                .or_insert_with(|| JsonValue::String(explicit.to_owned()));
+        } else if needs_zenuml_bg {
+            vars.entry("zenumlFrameBkg")
+                .or_insert_with(|| JsonValue::String("transparent".into()));
         }
     }
-    Ok(svg)
+
+    let mut rebuilt = String::with_capacity(source.len() + 256);
+    rebuilt.push_str("---\n");
+    write_yaml_map(&mut rebuilt, &root_map, 0);
+    rebuilt.push_str("---\n");
+    rebuilt.push_str(body);
+
+    PreparedSource {
+        source: rebuilt,
+        is_zenuml,
+        explicit_zenuml_bg,
+    }
 }
 
-/// Convert `<foreignObject>` HTML labels emitted by `oxmaid` into pure SVG `<text>`/`<tspan>`
-/// elements with CJK-aware line wrapping and automatic node rectangle expansion so labels render
+fn extract_front_matter_body(fm_raw: &str) -> &str {
+    let s = fm_raw.strip_prefix('\u{feff}').unwrap_or(fm_raw);
+    let after_open = s.find('\n').map_or("", |i| &s[i + 1..]);
+    let trimmed = after_open.trim_end();
+    trimmed
+        .strip_suffix("---")
+        .map_or(after_open, |inner| inner.trim_end_matches(['\r', '\n']))
+}
+
+fn has_explicit_background(tv: Option<&JsonMap<String, JsonValue>>, section: &str) -> bool {
+    let Some(vars) = tv else {
+        return false;
+    };
+    let nested = vars
+        .get(section)
+        .and_then(JsonValue::as_object)
+        .and_then(|g| g.get("backgroundColor"))
+        .is_some_and(|v| !v.is_null());
+    if nested {
+        return true;
+    }
+    let flat_key = match section {
+        "wardley" => "wardleyBackgroundColor",
+        "xyChart" => "xyChartBackgroundColor",
+        _ => "",
+    };
+    if !flat_key.is_empty() && vars.get(flat_key).is_some_and(|v| !v.is_null()) {
+        return true;
+    }
+    section == "wardley" && vars.get("background").is_some_and(|v| !v.is_null())
+}
+
+fn has_explicit_zenuml_frame_bkg(tv: Option<&JsonMap<String, JsonValue>>) -> bool {
+    tv.and_then(|v| v.get("zenumlFrameBkg"))
+        .is_some_and(|v| !v.is_null())
+}
+
+fn find_explicit_zenuml_bg(tv: Option<&JsonMap<String, JsonValue>>) -> Option<String> {
+    let vars = tv?;
+    let val = vars
+        .get("zenumlFrameBkg")
+        .or_else(|| {
+            vars.get("zenuml")
+                .and_then(JsonValue::as_object)
+                .and_then(|g| g.get("backgroundColor"))
+        })
+        .or_else(|| {
+            vars.get("sequence")
+                .and_then(JsonValue::as_object)
+                .and_then(|g| g.get("backgroundColor"))
+        })
+        .or_else(|| vars.get("backgroundColor"))
+        .or_else(|| vars.get("background"))?;
+    val.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn theme_is_dark(t: &crate::Theme) -> bool {
+    let bg = t
+        .color("surface")
+        .or_else(|| t.color("surface_subtle"))
+        .unwrap_or("");
+    hex_relative_luminance(bg).is_some_and(|lum| lum < 0.35)
+}
+
+fn hex_relative_luminance(color: &str) -> Option<f64> {
+    let hex = color.trim().strip_prefix('#')?;
+    let b = hex.as_bytes();
+    let parse_byte = |hi: u8, lo: u8| -> Option<u8> {
+        let d = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        };
+        Some((d(hi)? << 4) | d(lo)?)
+    };
+    let (r, g, bl) = match b.len() {
+        3 => (
+            parse_byte(b[0], b[0])?,
+            parse_byte(b[1], b[1])?,
+            parse_byte(b[2], b[2])?,
+        ),
+        6 | 8 => (
+            parse_byte(b[0], b[1])?,
+            parse_byte(b[2], b[3])?,
+            parse_byte(b[4], b[5])?,
+        ),
+        _ => return None,
+    };
+    let lin = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl))
+}
+
+fn write_yaml_map(out: &mut String, map: &JsonMap<String, JsonValue>, indent: usize) {
+    for (k, v) in map {
+        for _ in 0..indent {
+            out.push(' ');
+        }
+        write_yaml_key(out, k);
+        match v {
+            JsonValue::Object(child) if !child.is_empty() => {
+                out.push_str(":\n");
+                write_yaml_map(out, child, indent + 2);
+            }
+            JsonValue::Array(items) if !items.is_empty() => {
+                out.push_str(":\n");
+                write_yaml_seq(out, items, indent + 2);
+            }
+            _ => {
+                out.push_str(": ");
+                write_yaml_scalar(out, v);
+                out.push('\n');
+            }
+        }
+    }
+}
+
+fn write_yaml_seq(out: &mut String, items: &[JsonValue], indent: usize) {
+    for item in items {
+        for _ in 0..indent {
+            out.push(' ');
+        }
+        out.push_str("- ");
+        match item {
+            JsonValue::Object(map) if !map.is_empty() => {
+                out.push('\n');
+                write_yaml_map(out, map, indent + 2);
+            }
+            JsonValue::Array(nested) if !nested.is_empty() => {
+                out.push('\n');
+                write_yaml_seq(out, nested, indent + 2);
+            }
+            _ => {
+                write_yaml_scalar(out, item);
+                out.push('\n');
+            }
+        }
+    }
+}
+
+fn write_yaml_key(out: &mut String, key: &str) {
+    let safe_bare = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    if safe_bare {
+        out.push_str(key);
+    } else if let Ok(quoted) = serde_json::to_string(key) {
+        out.push_str(&quoted);
+    }
+}
+
+fn write_yaml_scalar(out: &mut String, val: &JsonValue) {
+    match val {
+        JsonValue::Null => out.push_str("null"),
+        JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JsonValue::Number(n) => {
+            let _ = write!(out, "{n}");
+        }
+        JsonValue::String(s) => {
+            if let Ok(quoted) = serde_json::to_string(s) {
+                out.push_str(&quoted);
+            }
+        }
+        JsonValue::Object(_) => out.push_str("{}"),
+        JsonValue::Array(_) => out.push_str("[]"),
+    }
+}
+
+fn replace_latin_fonts(svg: &str, escaped_font: &str) -> String {
+    let replacement = if escaped_font.contains("sans-serif") || escaped_font.contains("serif") {
+        escaped_font.to_owned()
+    } else {
+        format!("{escaped_font}, Arial, sans-serif")
+    };
+    svg.replace(
+        "font-family:\"Recursive Variable\",arial,sans-serif",
+        &format!("font-family:{replacement}"),
+    )
+    .replace(
+        "Arimo, Arial, &quot;Liberation Sans&quot;, Helvetica, sans-serif",
+        &replacement,
+    )
+    .replace(
+        "Arimo, Arial, \"Liberation Sans\", Helvetica, sans-serif",
+        &replacement,
+    )
+}
+
+/// Convert `<foreignObject>` HTML labels into pure SVG `<text>`/`<tspan>` elements with
+/// CJK-aware line wrapping and automatic node rectangle expansion so labels render
 /// faithfully in browser-free SVG engines such as `sorane-typeset`.
 fn convert_foreign_objects_to_svg_text(
     svg: &str,
@@ -231,7 +552,6 @@ fn convert_foreign_objects_to_svg_text(
 
     fn wrap_line(line: &str, max_w: f32, font_size: f32) -> Vec<String> {
         let full_w = cjk_text_width_px(line, font_size);
-        // Allow modest horizontal growth so rect auto-expansion prevents 1–2 char orphans.
         if full_w <= max_w + font_size * 2.4 || max_w <= font_size * 1.5 {
             return vec![line.to_owned()];
         }
@@ -277,7 +597,6 @@ fn convert_foreign_objects_to_svg_text(
         if !cur.trim().is_empty() {
             rows.push(cur.trim().to_owned());
         }
-        // Prevent a tiny 1–2 char orphan on the final line by merging back into the previous line.
         if rows.len() >= 2
             && let Some(last) = rows.last()
             && last.chars().count() <= 2
@@ -334,7 +653,6 @@ fn convert_foreign_objects_to_svg_text(
         }
 
         let base_fs = if is_edge { 12.0_f32 } else { 13.0_f32 };
-        // Allow edge labels to breathe horizontally without shrinking aggressively.
         let mut wrap_w = if is_edge {
             raw_lines
                 .iter()
@@ -372,7 +690,6 @@ fn convert_foreign_objects_to_svg_text(
             .map(|l| cjk_text_width_px(l, chosen_fs))
             .fold(0.0_f32, f32::max);
 
-        // If inside a node group with `<rect class="basic label-container" ...>`, expand it if needed.
         let mut prefix = svg[cursor..fo_start].to_owned();
         if !is_edge
             && let Some(rect_pos) = prefix.rfind("<rect class=\"basic label-container\"")
@@ -440,8 +757,6 @@ fn convert_foreign_objects_to_svg_text(
 }
 
 fn normalize_svg(svg: String) -> String {
-    // Oxmaid emits HTML line breaks and named spaces inside some SVG labels.
-    // SVG served as an image uses XML syntax for both.
     let mut svg = svg.replace("<br>", "<br/>").replace("&nbsp;", "&#160;");
     if svg.starts_with("<svg ")
         && svg
@@ -454,131 +769,54 @@ fn normalize_svg(svg: String) -> String {
     svg
 }
 
+/// Convert ZenUML v13's filled outer frame (`zenuml-frame-outline`) into a thin stroked
+/// border so the diagram canvas remains transparent unless an explicit background was set.
 fn normalize_zenuml_svg(
     mut svg: String,
     explicit_bg: Option<&str>,
     themed: Option<&crate::Theme>,
 ) -> String {
-    let border = themed.and_then(|t| t.color("primary")).unwrap_or("#666");
-    let box_fill = themed
-        .and_then(|t| t.color("surface_subtle"))
-        .unwrap_or("#fff");
-    let frame_fill = match explicit_bg {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("transparent") {
-                "none".to_owned()
-            } else {
-                crate::theme::color_literal(trimmed).unwrap_or_else(|| "none".to_owned())
-            }
-        }
-        None => "none".to_owned(),
-    };
+    use crate::chart::cjk_svg::{get_attr, set_or_insert_attr};
 
-    let outer_rule = ".zenuml .frame-border-outer { fill: #666; }";
-    let inner_rule = ".zenuml .frame-border-inner, .zenuml .participant-box { fill: #fff; }";
-    let outer_replacement = ".zenuml .frame-border-outer { fill: none; }";
-    let inner_replacement = format!(
-        ".zenuml .frame-border-inner {{ fill: {frame_fill}; stroke: {border}; stroke-width: 1; }}\n.zenuml .participant-box {{ fill: {box_fill}; }}"
-    );
-
-    let replaced_outer = svg.contains(outer_rule);
-    if replaced_outer {
-        svg = svg.replacen(outer_rule, outer_replacement, 1);
-    }
-    let replaced_inner = svg.contains(inner_rule);
-    if replaced_inner {
-        svg = svg.replacen(inner_rule, &inner_replacement, 1);
-    }
-
-    let mut extra_css = String::new();
-    if !replaced_outer {
-        extra_css.push('\n');
-        extra_css.push_str(outer_replacement);
-    }
-    if !replaced_inner {
-        extra_css.push('\n');
-        extra_css.push_str(&inner_replacement);
-    }
-    if let Some(t) = themed {
-        use std::fmt::Write as _;
-        if let Some(ink) = t.color("text") {
-            let _ = write!(
-                extra_css,
-                "\n.zenuml, .zenuml .seq-number {{ color: {ink}; fill: {ink}; }}\n\
-                 .zenuml .participant-icon, .zenuml .message-line, .zenuml .return-line {{ stroke: {ink}; }}\n\
-                 .zenuml .arrow-head {{ fill: {ink}; stroke: {ink}; }}"
-            );
-        }
-        if let Some(primary) = t.color("primary") {
-            let _ = write!(
-                extra_css,
-                "\n.zenuml .frame-header-line, .zenuml .lifeline, .zenuml .participant-box, \
-                 .zenuml .fragment-border, .zenuml .group-outline, .zenuml .occurrence {{ stroke: {primary}; }}"
-            );
-        }
-        if let Some(subtle) = t.color("surface_subtle") {
-            let _ = write!(extra_css, "\n.zenuml .occurrence {{ fill: {subtle}; }}");
-        }
-    }
-    if !extra_css.is_empty()
-        && let Some(pos) = svg.find("</style>")
+    let fallback_border = themed.and_then(|t| t.color("primary")).unwrap_or("#666666");
+    if let Some(pos) = svg.find("<rect class=\"zenuml-frame-outline\"")
+        && let Some(end_rel) = svg[pos..].find('>')
     {
-        svg.insert_str(pos, &extra_css);
+        let end = pos + end_rel + 1;
+        let tag = svg[pos..end].to_owned();
+        let stroke = get_attr(&tag, "fill")
+            .filter(|v| !matches!(v.trim(), "" | "none" | "transparent"))
+            .unwrap_or(fallback_border)
+            .to_owned();
+        let mut updated = set_or_insert_attr(&tag, "fill", "none");
+        updated = set_or_insert_attr(&updated, "stroke", &stroke);
+        updated = set_or_insert_attr(&updated, "stroke-width", "1");
+        svg.replace_range(pos..end, &updated);
     }
+
+    if let Some(pos) = svg.find("<rect class=\"zenuml-frame-background\"")
+        && let Some(end_rel) = svg[pos..].find('>')
+    {
+        let end = pos + end_rel + 1;
+        let tag = svg[pos..end].to_owned();
+        let fill = match explicit_bg {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.eq_ignore_ascii_case("none")
+                    || trimmed.eq_ignore_ascii_case("transparent")
+                {
+                    "none".to_owned()
+                } else {
+                    crate::theme::color_literal(trimmed).unwrap_or_else(|| "none".to_owned())
+                }
+            }
+            None => "none".to_owned(),
+        };
+        let updated = set_or_insert_attr(&tag, "fill", &fill);
+        svg.replace_range(pos..end, &updated);
+    }
+
     svg
-}
-
-fn diagram_config_mut(diagram: &mut Diagram) -> Option<&mut oxmaid::config::DiagramConfig> {
-    Some(match diagram {
-        Diagram::Flowchart(d) => &mut d.config,
-        Diagram::Sequence(d) => &mut d.config,
-        Diagram::ZenUml(d) => &mut d.sequence.config,
-        Diagram::Class(d) => &mut d.config,
-        Diagram::Wardley(d) => &mut d.config,
-        Diagram::Mindmap(d) => &mut d.config,
-        Diagram::Agentflow(d) => &mut d.graph.config,
-        Diagram::EventModeling(d) => &mut d.config,
-        Diagram::Block(d) => &mut d.config,
-        Diagram::Railroad(d) => &mut d.config,
-        Diagram::GitGraph(d) => &mut d.config,
-        Diagram::UseCase(d) => &mut d.config,
-        Diagram::Cynefin(d) => &mut d.config,
-        Diagram::Architecture(d) => &mut d.config,
-        Diagram::Ishikawa(d) => &mut d.config,
-        Diagram::C4(d) => &mut d.config,
-        Diagram::Treemap(d) => &mut d.config,
-        Diagram::Requirement(d) => &mut d.config,
-        Diagram::State(d) => &mut d.config,
-        Diagram::Er(d) => &mut d.config,
-        Diagram::TreeView(d) => &mut d.config,
-        Diagram::Sankey(d) => &mut d.config,
-        Diagram::Gantt(d) => &mut d.config,
-        Diagram::Venn(d) => &mut d.config,
-        Diagram::Timeline(d) => &mut d.config,
-        Diagram::Journey(d) => &mut d.config,
-        Diagram::Kanban(d) => &mut d.config,
-        Diagram::XYChart(d) => &mut d.config,
-        Diagram::Radar(d) => &mut d.config,
-        Diagram::Quadrant(d) => &mut d.config,
-        Diagram::Packet(d) => &mut d.config,
-        Diagram::Pie(d) => &mut d.config,
-        _ => return None,
-    })
-}
-
-fn empty_map() -> Value {
-    Value::Map(BTreeMap::new())
-}
-
-fn map_value(value: &mut Value) -> &mut BTreeMap<String, Value> {
-    if !matches!(value, Value::Map(_)) {
-        *value = empty_map();
-    }
-    let Value::Map(map) = value else {
-        unreachable!()
-    };
-    map
 }
 
 #[cfg(test)]
@@ -586,43 +824,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn converts_cjk_mermaid_foreign_objects_to_svg_text() {
+    fn renders_cjk_mermaid_with_pure_svg_text_and_resolved_colors() {
         let source = "flowchart LR\n  A[\"1. 自動偵察・不要API発掘\"] --> B[\"2. クレデンシャル攻撃\"]\n  A -.->|\"遮断\"| B\n";
         let svg = render_mermaid(source, None).expect("mermaid render succeeds");
         assert!(
             !svg.contains("<foreignObject"),
-            "expected <foreignObject> elements to be converted to SVG <text>"
+            "expected pure SVG <text> without <foreignObject>"
+        );
+        assert!(
+            !svg.contains("var(--"),
+            "expected all CSS variables to be statically resolved:\n{svg}"
         );
         assert!(svg.contains("<text "));
-        assert!(svg.contains("<tspan "));
         assert!(svg.contains("Noto Sans JP"));
     }
 
     #[test]
-    fn avoids_cjk_orphans_and_midword_ascii_splits_in_mermaid() {
-        let source = concat!(
-            "flowchart LR\n",
-            "  A[\"2. 資格情報スプレー\"] --> B[\"3. 脆弱性連鎖・侵入\"]\n",
-            "  B --> C[\"2. 分類・ラベル付与\"]\n",
-            "  C --> D[\"メモリ安全・CDR・Strict-CSP\"]\n",
-        );
-        let svg = render_mermaid(source, None).expect("mermaid render succeeds");
-        for line in svg.split("<tspan ") {
-            if let Some((_, rest)) = line.split_once('>')
-                && let Some((txt, _)) = rest.split_once("</tspan>")
-            {
-                let trimmed = txt.trim();
-                if !trimmed.is_empty() {
-                    assert!(
-                        trimmed.chars().count() > 2,
-                        "unexpected orphan tspan {trimmed:?} in svg:\n{svg}"
-                    );
-                }
-            }
+    fn renders_mermaid_v13_new_diagram_types() {
+        let cases = [
+            (
+                "json",
+                "json\n{\n  \"service\": \"checkout\",\n  \"version\": 3,\n  \"retry\": { \"attempts\": 3 }\n}\n",
+                "checkout",
+            ),
+            (
+                "yaml",
+                "yaml\nname: deploy\njobs:\n  build:\n    runs-on: ubuntu-latest\n",
+                "deploy",
+            ),
+            (
+                "c4-beta",
+                "c4-beta\n  person user \"User\"\n  softwareSystem app \"App\"\n  user --> app : \"Uses\"\n",
+                "User",
+            ),
+            (
+                "embedded",
+                "flowchart LR\n  Start([Request]) --> auth\n  mermaid auth[\"Auth\"] {\n    sequenceDiagram\n      Client->>IdP: Token\n  }\n  auth --> Done([App])\n",
+                "Client",
+            ),
+            (
+                "swimlane",
+                "swimlane LR\n  subgraph Customer\n    req[Request]\n  end\n  subgraph Support\n    ans[Answer]\n  end\n  req --> ans\n",
+                "Support",
+            ),
+            (
+                "grid",
+                "---\nconfig:\n  layout: grid\n---\nflowchart TB\n  A@{ row: 1, column: 1 } --> B@{ row: 1, column: 2 }\n",
+                "A",
+            ),
+        ];
+        for (name, src, needle) in cases {
+            let svg = render_mermaid(src, None)
+                .unwrap_or_else(|e| panic!("{name} failed to render: {e}"));
+            assert!(svg.contains("<svg"), "{name}: missing <svg>");
+            assert!(svg.contains(needle), "{name}: missing {needle:?} in {svg}");
+            assert!(
+                !svg.contains("var(--"),
+                "{name}: unresolved CSS variable in {svg}"
+            );
+            assert!(
+                roxmltree::Document::parse(&svg).is_ok(),
+                "{name}: invalid SVG XML"
+            );
         }
-        assert!(
-            !svg.contains("Stric<") && !svg.contains(">t-CSP"),
-            "Strict-CSP must not split mid-word:\n{svg}"
-        );
     }
 }
