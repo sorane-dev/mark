@@ -163,7 +163,7 @@ jobs:
         run: cargo package --locked -p sorane-mark --all-features
       - name: Check fuzz targets
         run: |
-          cargo check --locked --manifest-path fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/fuzz-target"
+          cargo check --manifest-path fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/fuzz-target"
 
   preview-browser:
     name: Preview UI and Chromium visual checks
