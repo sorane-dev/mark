@@ -22,6 +22,7 @@ build_module() {
 }
 
 build_module core wasm
+build_module lite wasm-lite
 for module in diagrams maps plantuml specifications browser-mockups calendars canvases rdf terminals references grammars; do
   build_module "$module" "wasm-fences,$module"
 done
@@ -31,6 +32,7 @@ cp "$crate/assets/themes/light.yaml" "$crate/assets/themes/dark.yaml" \
   "$crate/assets/themes/dads.yaml" "$crate/assets/themes/carbon.yaml" \
   "$scratch/themes/"
 cp "$crate/wasm/loader.mjs" "$crate/wasm/loader.d.mts" \
+  "$crate/wasm/lite.mjs" "$crate/wasm/lite.d.mts" \
   "$crate/wasm/element.mjs" "$crate/wasm/element.d.mts" \
   "$crate/wasm/README.md" \
   "$crate/LICENSE-APACHE" "$crate/LICENSE-MIT" "$scratch/"
@@ -63,6 +65,8 @@ cat > "$scratch/package.json" <<EOF
   "files": [
     "loader.mjs",
     "loader.d.mts",
+    "lite.mjs",
+    "lite.d.mts",
     "element.mjs",
     "element.d.mts",
     "sorane-mark.css",
@@ -71,6 +75,7 @@ cat > "$scratch/package.json" <<EOF
     "LICENSE-APACHE",
     "LICENSE-MIT",
     "core/",
+    "lite/",
     "diagrams/",
     "maps/",
     "plantuml/",
@@ -91,6 +96,10 @@ cat > "$scratch/package.json" <<EOF
     "./loader": {
       "types": "./loader.d.mts",
       "import": "./loader.mjs"
+    },
+    "./lite": {
+      "types": "./lite.d.mts",
+      "import": "./lite.mjs"
     },
     "./element": {
       "types": "./element.d.mts",

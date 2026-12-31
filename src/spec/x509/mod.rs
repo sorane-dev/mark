@@ -102,6 +102,18 @@ struct ParsedPemDocument {
     has_private_key: bool,
 }
 
+pub(super) fn summarize_plain_text(source: &str) -> Option<String> {
+    if let Some(summary) = super::summarize_masked_view(render(source, "pem", "preview")) {
+        return Some(summary);
+    }
+    if source.contains("PRIVATE KEY-----") {
+        return Some(String::from(
+            "[PEM / X.509 inspection]\n- Private key material redacted by default",
+        ));
+    }
+    None
+}
+
 pub(super) fn render(source: &str, language: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let mask = bool_attr(attrs, "mask", true)?;

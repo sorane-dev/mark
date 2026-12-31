@@ -161,7 +161,7 @@ test_cases:
     let tools = responses[1]["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 11);
 
     let extracted_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -261,4 +261,107 @@ impl TempDir {
     fn path_buf(&self) -> &PathBuf {
         &self.0
     }
+}
+
+#[test]
+fn workspace_list_and_cross_file_lint_tools_work_and_block_escapes() {
+    let dir = TempDir::new("workspace");
+    let docs = dir.0.join("docs");
+    fs::create_dir_all(&docs).expect("create docs");
+    fs::write(
+        docs.join("index.md"),
+        "---\ntitle: Index\n---\n\n# Index\n\nSee [Guide](guide.md#setup) and [Broken](missing.md).\n",
+    )
+    .expect("write index");
+    fs::write(
+        docs.join("guide.md"),
+        "---\ntitle: Guide\n---\n\n# Guide\n\n## Setup {#setup}\n",
+    )
+    .expect("write guide");
+
+    let root_str = dir.0.to_str().expect("utf8 root");
+    let responses = run_mcp_session(
+        &["--root", root_str],
+        &[
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "sorane_list_files",
+                    "arguments": { "subdir": "docs" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "sorane_lint_workspace",
+                    "arguments": { "subdir": "docs" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "sorane_lint_workspace",
+                    "arguments": { "subdir": "docs", "sarif": true }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "sorane_list_files",
+                    "arguments": { "subdir": ".." }
+                }
+            }),
+        ],
+    );
+
+    assert_eq!(responses.len(), 4);
+
+    let listed: Value = serde_json::from_str(
+        responses[0]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("list text"),
+    )
+    .expect("list json");
+    assert_eq!(listed["count"], 2);
+    assert_eq!(listed["files"], json!(["docs/guide.md", "docs/index.md"]));
+
+    let lint_report: Value = serde_json::from_str(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("lint text"),
+    )
+    .expect("lint json");
+    let serialized = lint_report.to_string();
+    assert!(
+        serialized.contains("missing.md"),
+        "expected broken link diagnostic for missing.md: {serialized}"
+    );
+    assert!(
+        !serialized.contains("guide.md#setup"),
+        "valid cross-file anchor should not be flagged: {serialized}"
+    );
+
+    let sarif: Value = serde_json::from_str(
+        responses[2]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("sarif text"),
+    )
+    .expect("sarif json");
+    assert_eq!(sarif["version"], "2.1.0");
+
+    assert_eq!(responses[3]["result"]["isError"], true);
+    assert!(
+        responses[3]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("escapes configured root")
+    );
 }

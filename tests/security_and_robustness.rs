@@ -966,3 +966,99 @@ fn dotenv_ai_markdown_and_rag_chunks_mask_secrets_by_default() {
         );
     }
 }
+
+#[cfg(feature = "spec-core")]
+#[test]
+fn all_secret_fences_mask_in_ai_markdown_and_rag_chunks() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "ini",
+            "```ini preview\n[db]\nhost = db.internal\npassword = sorane_demo_ini_pw_1001\n```\n",
+            "sorane_demo_ini_pw_1001",
+        ),
+        (
+            "properties",
+            "```properties preview\napp.name=portal\ndb.password=sorane_demo_prop_pw_1002\n```\n",
+            "sorane_demo_prop_pw_1002",
+        ),
+        (
+            "wireguard",
+            "```wireguard preview\n[Interface]\nPrivateKey = soraneDemoWgPrivKey00000000000000000000000=\nAddress = 10.0.0.1/24\n```\n",
+            "soraneDemoWgPrivKey00000000000000000000000=",
+        ),
+        (
+            "pem",
+            "```pem preview\n-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAsoraneDemoKey1004\n-----END PRIVATE KEY-----\n```\n",
+            "soraneDemoKey1004",
+        ),
+        (
+            "gitlab-ci",
+            "```gitlab-ci preview\nvariables:\n  DEPLOY_TOKEN: sorane_demo_gitlab_tok_1005\nbuild:\n  script:\n    - echo ok\n```\n",
+            "sorane_demo_gitlab_tok_1005",
+        ),
+        (
+            "k8s",
+            "```k8s preview\napiVersion: v1\nkind: Secret\nmetadata:\n  name: app-creds\nstringData:\n  db_password: sorane_demo_k8s_pw_1006\n```\n",
+            "sorane_demo_k8s_pw_1006",
+        ),
+        (
+            "docker-compose",
+            "```docker-compose preview\nservices:\n  api:\n    image: alpine:3.20\n    environment:\n      API_SECRET: sorane_demo_compose_sec_1007\n```\n",
+            "sorane_demo_compose_sec_1007",
+        ),
+        (
+            "dockerfile",
+            "```dockerfile preview\nFROM alpine:3.20\nENV API_SECRET=sorane_demo_docker_sec_1008\nRUN echo ok\n```\n",
+            "sorane_demo_docker_sec_1008",
+        ),
+        (
+            "systemd",
+            "```systemd preview\n[Unit]\nDescription=Demo\n[Service]\nEnvironment=API_SECRET=sorane_demo_systemd_sec_1009\nExecStart=/usr/bin/demo\n```\n",
+            "sorane_demo_systemd_sec_1009",
+        ),
+        (
+            "tfplan",
+            "```tfplan preview\n{\"resource_changes\":[{\"address\":\"aws_ssm_parameter.db\",\"change\":{\"actions\":[\"create\"],\"after\":{\"value\":\"sorane_demo_tf_sec_1010\"},\"after_sensitive\":{\"value\":true}}}]}\n```\n",
+            "sorane_demo_tf_sec_1010",
+        ),
+        (
+            "har",
+            "```har preview\n{\"log\":{\"version\":\"1.2\",\"entries\":[{\"request\":{\"method\":\"GET\",\"url\":\"https://example.org/api\",\"headers\":[{\"name\":\"Authorization\",\"value\":\"Bearer sorane_demo_har_tok_1011\"}]},\"response\":{\"status\":200,\"headers\":[]}}]}}\n```\n",
+            "sorane_demo_har_tok_1011",
+        ),
+        (
+            "jwks",
+            "```jwks preview\n{\"keys\":[{\"kty\":\"oct\",\"kid\":\"k1\",\"k\":\"sorane_demo_jwk_priv_1012\"}]}\n```\n",
+            "sorane_demo_jwk_priv_1012",
+        ),
+    ];
+
+    let render_opts = RenderOptions::default();
+    let ai_opts = sorane_mark::AiMarkdownOptions::default();
+    let chunk_opts = sorane_mark::ChunkOptions {
+        expand_structured_fences: true,
+        ..sorane_mark::ChunkOptions::default()
+    };
+
+    for &(name, fence_md, secret) in cases {
+        let md = format!("# {name}\n\n{fence_md}");
+        let ai = sorane_mark::export_ai_markdown(&md, &render_opts, &ai_opts)
+            .unwrap_or_else(|e| panic!("export_ai_markdown failed for {name}: {e}"));
+        assert!(
+            !ai.markdown.contains(secret),
+            "AI Markdown leaked secret for {name} fence:\n{}",
+            ai.markdown
+        );
+
+        let chunked = sorane_mark::chunk(&md, &render_opts, &chunk_opts)
+            .unwrap_or_else(|e| panic!("chunk failed for {name}: {e}"));
+        assert!(!chunked.chunks.is_empty(), "{name} produced no chunks");
+        for c in &chunked.chunks {
+            assert!(
+                !c.text.contains(secret),
+                "RAG chunk text leaked secret for {name} fence:\n{}",
+                c.text
+            );
+        }
+    }
+}

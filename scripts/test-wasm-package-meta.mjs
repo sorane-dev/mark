@@ -112,7 +112,22 @@ assert.ok(darkYaml.includes("name: dark"), "dark.yaml declares name: dark");
 
 const buildScript = readFileSync(resolve(root, "wasm/build.sh"), "utf8");
 assert.ok(buildScript.includes("./themes/*"), "wasm/build.sh exports ./themes/*");
+assert.ok(buildScript.includes("./lite"), "wasm/build.sh exports ./lite");
+assert.ok(buildScript.includes("build_module lite wasm-lite"), "wasm/build.sh builds wasm-lite");
 assert.ok(buildScript.includes("README.md"), "wasm/build.sh bundles README.md");
+
+const liteSource = readFileSync(resolve(root, "wasm/lite.mjs"), "utf8");
+const liteTypes = readFileSync(resolve(root, "wasm/lite.d.mts"), "utf8");
+for (const fnName of ["renderHtml", "renderJson", "render", "builtinThemeYaml"]) {
+  assert.ok(
+    liteSource.includes(`export async function ${fnName}(`),
+    `wasm/lite.mjs exports ${fnName}`,
+  );
+  assert.ok(
+    liteTypes.includes(`export function ${fnName}(`),
+    `wasm/lite.d.mts declares ${fnName}`,
+  );
+}
 
 const elementTypes = readFileSync(resolve(root, "wasm/element.d.mts"), "utf8");
 assert.ok(elementTypes.includes("targets:"), "element.d.mts declares targets");

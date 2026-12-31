@@ -488,19 +488,63 @@ field widths, labels, source retention and malformed packet diagnostics.
 The corpus runners download pinned upstream inputs and check their SHA-256.
 The authored Rust tests run offline once their dependencies have been fetched.
 
+## Task-oriented CLI subcommands and `init` scaffolding
+
+In addition to all flat legacy flags (which remain 100% supported under SemVer `1.x`), `sorane-render` supports task-oriented subcommands:
+
+- `sorane-render init [--template spec|book|gov-doc|slides] [--force] [DIR]` — Scaffolds `sorane-mark.toml`, starter Markdown, VS Code recommendations, and CI workflows without overwriting existing files unless `--force` is passed.
+- `sorane-render render [OPTIONS] [FILE|DIR|- ...]` — HTML fragments, `--standalone`, `--vivliostyle`/`--webpub`, `--typst`, `--xml2rfc`, or `--json`.
+- `sorane-render lint [--sarif|--json] [--profile NAME] [--fix] [--deny-warnings] [FILE|DIR|- ...]` — Workspace and single-file linting.
+- `sorane-render spec <extract|verify|diff|graph|suite|law-xml|law-amendment|trace> [OPTIONS]` — Semantic spec IR, FEEL decision verification, breaking diff, dependency graph, `[spec-suite]`, and legal XML tools.
+- `sorane-render slides [--html|--json] [--brand TEXT] [--doc-id ID] [FILE|-]` — Strict-CSP 16:9 interactive HTML slide deck or structured JSON.
+- `sorane-render ai <markdown|chunks|llms-txt> [OPTIONS] [FILE|DIR|- ...]` — Audience-isolated AI Markdown, RAG chunks, and `llms.txt` / `llms-full.txt`.
+- `sorane-render schema <config|options|lint|spec-suite>` — Draft 2020-12 JSON Schema export.
+
+## Offline MCP Server (`sorane-mcp`), GitHub Action, and Python Bindings
+
+### `sorane-mcp` (Model Context Protocol over stdio)
+
+Build or run the pure-Rust `#![forbid(unsafe_code)]` MCP server with `--features mcp`:
+
+```sh
+cargo run --locked --features mcp --bin sorane-mcp -- --root docs/ --audience external
+```
+
+- **Security boundaries**: In-memory only by default; `--root DIR` enables strictly root-confined, symlink-rejecting file reads and directory listing (`MAX_WALK_DEPTH = 32`, `MAX_WORKSPACE_FILES = 1024`, `MAX_FILE_BYTES = 4 MiB`); `--audience external` overrides front matter and caller arguments so agents cannot access `:::internal-only` or `[redacted: ...]` content.
+- **Tools (11)**: `sorane_render`, `sorane_lint`, `sorane_lint_workspace`, `sorane_list_files`, `sorane_extract_specs`, `sorane_verify_decisions`, `sorane_diff_specs`, `sorane_spec_graph`, `sorane_ai_markdown`, `sorane_chunk`, and `sorane_fence_catalog`.
+
+### Reusable GitHub Action (`action.yml`)
+
+```yaml
+- uses: sorane-dev/mark@v1
+  with:
+    mode: lint
+    paths: spec/
+    lint-profile: standards
+    sarif-file: results.sarif
+    deny-warnings: "true"
+```
+
+Supported modes: `lint` (SARIF 2.1.0), `spec-diff` (`--fail-on-breaking` + Job Summary), `render`, `ai-markdown`, `ai-chunks`, `llms-txt`, and `spec-suite`. Prebuilt release downloads are verified against `SHA256SUMS.txt`.
+
+### Python Bindings (`bindings/python/`)
+
+See [`bindings/python/README.md`](../bindings/python/README.md) for the `#![forbid(unsafe_code)]` PyO3 (`maturin`) extension and transparent `sorane-render` CLI fallback exposing `render`, `lint`, `chunk`, `export_ai_markdown`, `extract_specs`, `verify_decisions`, and `diff_specs` (with `audience="external"` default for RAG safety).
+
 ## Releases
 
-Update the version in `Cargo.toml` (and `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`; verified by `node scripts/check-editor-extensions.mjs`) and refresh `Cargo.lock`.
-After CI passes on `main`, push the matching tag, for example `v1.3.0`. The
+Update the version in `Cargo.toml` (and `action.yml`, `bindings/python/pyproject.toml`, `bindings/python/Cargo.toml`, `editors/vscode/package.json`, `editors/zed/Cargo.toml`, `editors/zed/extension.toml`, and `SECURITY.md`; verified by `node scripts/check-editor-extensions.mjs`) and refresh `Cargo.lock`.
+After CI passes on `main`, push the matching tag, for example `v1.4.0`. The
 [publish workflow](../.github/workflows/publish.yml) checks the tag and the successful CI
 run for its commit, then publishes `sorane-mark` using
 crates.io Trusted Publishing. The [release workflow](../.github/workflows/release.yml)
-builds cross-platform archives (`sorane-render`, `sorane-preview`, and `sorane-lsp` across
+builds cross-platform archives (`sorane-render`, `sorane-preview`, `sorane-lsp`, and `sorane-mcp` across
 Linux x86_64/aarch64, macOS Apple Silicon/Intel, and Windows x86_64) alongside the
-`@sorane/mark` Wasm tarball, the VS Code extension (`sorane-mark-<version>.vsix`),
+`@sorane/mark` Wasm tarball (including `@sorane/mark/lite`), the VS Code extension (`sorane-mark-<version>.vsix`),
 CycloneDX 1.6 SBOM, and `SHA256SUMS.txt` on GitHub Releases (with opt-in npm Trusted
 Publishing when `ENABLE_NPM_PUBLISH` is set, and opt-in Marketplace / Open VSX publishing
 when `ENABLE_VSCODE_PUBLISH` is set).
 Run workflows manually from `main` to verify builds without cutting a release tag.
 To rebuild and publish GitHub Release assets for an existing tag, dispatch the
 release workflow from `main` with `release_tag` set to that tag.
+

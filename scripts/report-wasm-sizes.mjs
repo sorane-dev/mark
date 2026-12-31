@@ -149,6 +149,13 @@ export function checkBudgets(
 ) {
   const failures = [];
   const core = report.modules.find((m) => m.name === "core") ?? null;
+  const lite = report.modules.find((m) => m.name === "lite") ?? null;
+
+  if (lite && core && lite.gzipBytes > core.gzipBytes) {
+    failures.push(
+      `lite gzip (${lite.gzipBytes} B) must not exceed core gzip (${core.gzipBytes} B)`,
+    );
+  }
 
   if (report.full && core) {
     const threshold = Math.floor(report.full.gzipBytes / 4);

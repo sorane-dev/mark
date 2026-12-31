@@ -7,6 +7,7 @@ WebAssembly Markdown renderer with Sorane extensions, dual light/dark themes, sp
 - `@sorane/mark` (`./loader.mjs`):
   - **Typed high-level API**: `render`, `renderThemed`, `lint`, `chunks`, `exportAiMarkdown`, `extractSpecs`, `buildSpecGraph`, `verifyDecisionTables`, `diffSpecs`, `analyze`, `selectBody`, `parseSlideDeck`, `preview`, `jsonSchema`.
   - **Low-level JSON / string API**: `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, `fenceHtml`, `previewJson`, `chunksJson`, `resolveMarkdown`, `selectBodyJson`, `analyzeJson`, `lintJson`, `fenceCacheKey`.
+- `@sorane/mark/lite` (`./lite.mjs`): minimal render-only Wasm bundle (`render`, `renderHtml`, `renderJson`, `builtinThemeYaml`) built with `--no-default-features --features wasm-lite` for lightweight browser viewers.
 - `@sorane/mark/element` (`./element.mjs`): `<sorane-mark>` Custom Element with Shadow DOM styling.
 - `@sorane/mark/css` (`./sorane-mark.css`): base Japanese composition, dual-theme toggle, and syntax highlighting stylesheet.
 - `@sorane/mark/themes/*`: bundled theme YAML presets (`light.yaml`, `dark.yaml`, `dads.yaml`, `carbon.yaml`).
