@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "sorane-mark"
-version = "1.3.0"
+version = "1.4.0"
 description = "Pure-Rust, offline-deterministic Markdown publishing, specification verification, and audience-safe RAG chunking for Python."
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }

@@ -17,11 +17,17 @@ function readTomlPackageVersion(relPath) {
   return match[1];
 }
 
-// 1. Version parity across crate and editor extensions
+// 1. Version parity across crate, action, Python bindings, and editor extensions
 const crateVersion = readTomlPackageVersion("Cargo.toml");
 const vscodePkg = JSON.parse(readUtf8("editors/vscode/package.json"));
 const zedCargoVersion = readTomlPackageVersion("editors/zed/Cargo.toml");
 const zedExtVersion = readTomlPackageVersion("editors/zed/extension.toml");
+const pyProjectVersion = readTomlPackageVersion("bindings/python/pyproject.toml");
+const pyCargoVersion = readTomlPackageVersion("bindings/python/Cargo.toml");
+const actionYml = readUtf8("action.yml");
+const actionVersionMatch = /version:\s*\n(?:\s+[^\n]+\n)*?\s+default:\s*"([^"]+)"/m.exec(actionYml);
+assert.ok(actionVersionMatch, "action.yml must declare inputs.version.default");
+const actionVersion = actionVersionMatch[1];
 
 assert.equal(
   vscodePkg.version,
@@ -37,6 +43,21 @@ assert.equal(
   zedExtVersion,
   crateVersion,
   `editors/zed/extension.toml version (${zedExtVersion}) must match Cargo.toml (${crateVersion})`,
+);
+assert.equal(
+  pyProjectVersion,
+  crateVersion,
+  `bindings/python/pyproject.toml version (${pyProjectVersion}) must match Cargo.toml (${crateVersion})`,
+);
+assert.equal(
+  pyCargoVersion,
+  crateVersion,
+  `bindings/python/Cargo.toml version (${pyCargoVersion}) must match Cargo.toml (${crateVersion})`,
+);
+assert.equal(
+  actionVersion,
+  crateVersion,
+  `action.yml inputs.version.default (${actionVersion}) must match Cargo.toml (${crateVersion})`,
 );
 
 // 2. VS Code bundled JSON schemas match canonical schemas/
