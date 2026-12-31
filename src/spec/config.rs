@@ -177,6 +177,41 @@ pub(super) fn render_dotenv(source: &str, attrs: &str) -> Rendered {
     Ok(view.render(&overview, &sections))
 }
 
+pub(super) fn summarize_dotenv(source: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut out = String::from("[Environment variables]");
+    let mut count = 0usize;
+    for raw_line in source.lines() {
+        let mut line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("export")
+            && rest.chars().next().is_some_and(char::is_whitespace)
+        {
+            line = rest.trim_start();
+        }
+        let (raw_key, raw_val) = line.split_once('=')?;
+        let key = raw_key.trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+        {
+            return None;
+        }
+        let value = parse_env_value(raw_val).ok()?;
+        let (shown, _) = mask_secret_if_sensitive(key, &value, true);
+        let _ = write!(out, "\n{key}={shown}");
+        count += 1;
+        if count >= MAX_SPEC_ROWS {
+            break;
+        }
+    }
+    (count > 0).then_some(out)
+}
+
 pub(super) fn render_ini(source: &str, attrs: &str) -> Rendered {
     let spec_layout = SpecLayout::parse(attrs, Layout::Table, false)?;
     let mask = bool_attr(attrs, "mask", true)?;

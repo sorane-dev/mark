@@ -934,3 +934,35 @@ fn batch_render_rejects_symlink_escape_inside_output_dir() {
         "file must not be written outside out-dir via symlink"
     );
 }
+
+#[cfg(feature = "spec-core")]
+#[test]
+fn dotenv_ai_markdown_and_rag_chunks_mask_secrets_by_default() {
+    let md = "# Config\n\n```dotenv preview\nAPP_ENV=prod\nAPI_TOKEN=sorane_demo_secret_token_0011223344\n```\n";
+    let ai = sorane_mark::export_ai_markdown(
+        md,
+        &RenderOptions::default(),
+        &sorane_mark::AiMarkdownOptions::default(),
+    )
+    .expect("export ai markdown");
+    assert!(ai.markdown.contains("APP_ENV=prod"));
+    assert!(
+        !ai.markdown.contains("sorane_demo_secret_token_0011223344"),
+        "AI Markdown leaked dotenv secret: {}",
+        ai.markdown
+    );
+
+    let chunk_opts = sorane_mark::ChunkOptions {
+        expand_structured_fences: true,
+        ..sorane_mark::ChunkOptions::default()
+    };
+    let doc = sorane_mark::chunk(md, &RenderOptions::default(), &chunk_opts).expect("chunk");
+    assert!(!doc.chunks.is_empty());
+    for chunk in &doc.chunks {
+        assert!(
+            !chunk.text.contains("sorane_demo_secret_token_0011223344"),
+            "RAG chunk text leaked dotenv secret: {}",
+            chunk.text
+        );
+    }
+}

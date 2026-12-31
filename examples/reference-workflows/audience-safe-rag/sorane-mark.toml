@@ -1,0 +1,25 @@
+theme = "auto"
+
+[options]
+heading_ids = "sites"
+audience = "external"
+
+[standalone]
+design_system = "dads"
+
+[lint]
+profile = "gov-accessible"
+check_fences = true
+
+[chunks]
+max_chars = 800
+overlap_chars = 80
+repeat_table_headers = true
+attach_referenced_footnotes = true
+expand_structured_fences = true
+
+[profiles.public.options]
+audience = "external"
+
+[profiles.internal.options]
+audience = "internal"

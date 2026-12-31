@@ -110,3 +110,201 @@ export function renderStandaloneHtml(
   themeTokens?: { format: "css" | "dtcg"; source: string },
   extensions?: RenderExtensions,
 ): Promise<string>;
+
+export type Audience = "external" | "internal";
+export type ManualProfile = "student" | "instructor";
+export type HeadingIds = "sites" | "docs";
+export type CriticMarkup = "accept" | "reject" | "review" | "preserve";
+export type LintProfile = "gov-accessible" | "agent-skill" | "madr" | "standards";
+
+export interface RenderOptions {
+  heading_ids?: HeadingIds;
+  audience?: Audience | null;
+  manual_profile?: ManualProfile | null;
+  critic_markup?: CriticMarkup;
+  highlight_code?: boolean;
+  targets?: string[];
+  preserve_speaker_notes?: boolean;
+  vars?: Record<string, unknown>;
+  includes?: Record<string, string>;
+  emit_source_lines?: boolean;
+  footnotes?: "end" | "inline-paged" | string;
+  sectionize?: boolean;
+  allow_safe_html?: boolean;
+  [key: string]: unknown;
+}
+
+export interface LintOptions {
+  profile?: LintProfile | null;
+  rules?: Record<string, "error" | "warn" | "info" | "off">;
+  include_render_diagnostics?: boolean;
+  check_fences?: boolean;
+  custom_secret_patterns?: string[];
+}
+
+export interface ChunkOptions {
+  max_chars?: number | null;
+  max_heading_level?: number;
+  include_code_in_text?: boolean;
+  overlap_chars?: number;
+  attach_referenced_footnotes?: boolean;
+  repeat_table_headers?: boolean;
+  expand_structured_fences?: boolean;
+  doc_id?: string | null;
+}
+
+export interface AiMarkdownOptions {
+  include_front_matter?: boolean;
+  expand_structured_fences?: boolean;
+  strip_layout_containers?: boolean;
+  normalize_blank_lines?: boolean;
+}
+
+export interface Heading {
+  level: number;
+  text: string;
+  id: string;
+}
+
+export interface Diagnostic {
+  kind: string;
+  message: string;
+  line?: number;
+  column?: number;
+  [key: string]: unknown;
+}
+
+export interface RenderedDocument {
+  html: string;
+  metadata: Record<string, unknown> | null;
+  headings: Heading[];
+  fences: Array<Record<string, unknown>>;
+  diagnostics: Diagnostic[];
+  [key: string]: unknown;
+}
+
+export interface ThemedDocument extends RenderedDocument {
+  stylesheet: { class_name: string; css: string };
+}
+
+export interface LintIssue {
+  rule: string;
+  severity: "error" | "warning" | "info" | string;
+  message: string;
+  line?: number;
+  column?: number;
+  [key: string]: unknown;
+}
+
+export interface LintReport {
+  issues: LintIssue[];
+  summary: { errors: number; warnings: number; infos: number };
+}
+
+export interface DocumentChunk {
+  id: string;
+  index: number;
+  heading_path: string[];
+  heading_id: string | null;
+  level: number;
+  markdown: string;
+  text: string;
+  char_count: number;
+  [key: string]: unknown;
+}
+
+export interface ChunkedDocument {
+  metadata: Record<string, unknown> | null;
+  audience: Audience;
+  manual_profile: ManualProfile;
+  chunks: DocumentChunk[];
+}
+
+export interface AiMarkdownDocument {
+  title?: string | null;
+  description?: string | null;
+  markdown: string;
+  estimated_tokens?: number;
+  [key: string]: unknown;
+}
+
+export interface DecisionVerificationReport {
+  schema_version: string;
+  tables: Array<Record<string, unknown>>;
+  total_tables: number;
+  total_tests: number;
+  tests_passed: number;
+  tests_failed: number;
+  error_count: number;
+  warning_count: number;
+  ok: boolean;
+}
+
+export interface SpecDiffReport {
+  schema_version: string;
+  has_breaking_changes: boolean;
+  changes: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export function render(
+  source: string,
+  options?: RenderOptions | string,
+  extensions?: RenderExtensions,
+): Promise<RenderedDocument>;
+export function renderThemed(
+  source: string,
+  themeYaml: string,
+  themeTokens?: { format: "css" | "dtcg"; source: string },
+  options?: RenderOptions | string,
+  extensions?: RenderExtensions,
+): Promise<ThemedDocument>;
+export function selectBody(
+  source: string,
+  options?: RenderOptions | string,
+): Promise<Record<string, unknown>>;
+export function analyze(
+  source: string,
+  options?: RenderOptions | string,
+): Promise<Record<string, unknown>>;
+export function lint(
+  source: string,
+  options?: RenderOptions | string,
+  lintOptions?: LintOptions | string,
+): Promise<LintReport>;
+export function chunks(
+  source: string,
+  options?: RenderOptions | string,
+  chunkOptions?: ChunkOptions | string,
+): Promise<ChunkedDocument>;
+export function exportAiMarkdown(
+  source: string,
+  options?: RenderOptions | string,
+  aiOptions?: AiMarkdownOptions | string,
+): Promise<AiMarkdownDocument>;
+export function extractSpecs(
+  source: string,
+  options?: RenderOptions | string,
+): Promise<Record<string, unknown>>;
+export function buildSpecGraph(
+  files: string | Array<{ path: string; source: string }>,
+  options?: RenderOptions | string,
+): Promise<Record<string, unknown>>;
+export function verifyDecisionTables(
+  source: string,
+  options?: RenderOptions | string,
+): Promise<DecisionVerificationReport>;
+export function diffSpecs(
+  before: string,
+  after: string,
+  options?: RenderOptions | string,
+): Promise<SpecDiffReport>;
+export function parseSlideDeck(
+  source: string,
+  options?: RenderOptions | string,
+): Promise<Record<string, unknown>>;
+export function jsonSchema(
+  target: "config" | "options" | "lint" | "spec-suite" | string,
+): Promise<Record<string, unknown>>;
+export function preview(source: string, format: string): Promise<RenderedDocument>;
+

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none';"
+    />
+    <title>soraneMark Playground (Offline Strict-CSP Wasm)</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./dist/sorane-mark.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <strong>soraneMark</strong>
+        <span class="badge">Offline Wasm · Strict-CSP · Zero-Exec</span>
+      </div>
+      <div class="controls">
+        <label>
+          Preset
+          <select id="preset-select">
+            <option value="spec">1. Normative Spec + FEEL + Mermaid</option>
+            <option value="audience">2. Audience Boundary &amp; Redaction</option>
+            <option value="japanese">3. Japanese Typesetting (Ruby / Spans)</option>
+            <option value="security">4. Security Audit &amp; Secret Masking</option>
+          </select>
+        </label>
+        <label>
+          Audience
+          <select id="audience-select">
+            <option value="external" selected>external (Public)</option>
+            <option value="internal">internal (Full)</option>
+          </select>
+        </label>
+        <label>
+          Theme
+          <select id="theme-select">
+            <option value="light" selected>light</option>
+            <option value="dark">dark</option>
+          </select>
+        </label>
+        <label>
+          Lint Profile
+          <select id="lint-profile-select">
+            <option value="">auto / default</option>
+            <option value="standards">standards</option>
+            <option value="gov-accessible">gov-accessible</option>
+            <option value="madr">madr</option>
+            <option value="agent-skill">agent-skill</option>
+          </select>
+        </label>
+        <label class="checkbox-label">
+          <input id="highlight-toggle" type="checkbox" checked />
+          Highlight
+        </label>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="pane editor-pane" aria-label="Markdown Editor">
+        <div class="pane-header">
+          <span>Source Markdown</span>
+          <span id="status-pill" class="status-pill">Loading Wasm…</span>
+        </div>
+        <textarea
+          id="source-input"
+          spellcheck="false"
+          aria-label="Markdown source"
+        ></textarea>
+      </section>
+
+      <section class="pane output-pane" aria-label="Rendered Output">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="preview" role="tab" aria-selected="true">Preview</button>
+          <button type="button" class="tab" data-tab="lint" role="tab" aria-selected="false">Lint</button>
+          <button type="button" class="tab" data-tab="specs" role="tab" aria-selected="false">Spec IR</button>
+          <button type="button" class="tab" data-tab="decisions" role="tab" aria-selected="false">FEEL Verify</button>
+          <button type="button" class="tab" data-tab="ai" role="tab" aria-selected="false">AI Markdown</button>
+          <button type="button" class="tab" data-tab="chunks" role="tab" aria-selected="false">RAG Chunks</button>
+        </div>
+        <div id="preview-surface" class="tab-panel active"></div>
+        <pre id="json-surface" class="tab-panel code-output" hidden></pre>
+      </section>
+    </main>
+  </body>
+</html>

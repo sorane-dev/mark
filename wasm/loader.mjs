@@ -386,3 +386,81 @@ export async function renderStandaloneHtml(
   const parsed = JSON.parse(documentJson);
   return core.wrap_standalone_html(documentJson, parsed.stylesheet?.css, standaloneOptionsJson);
 }
+
+function toJsonOpt(value) {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** Render Markdown to a parsed document object (ergonomic wrapper around `renderJson`). */
+export async function render(source, options, extensions) {
+  return JSON.parse(await renderJson(source, toJsonOpt(options), extensions));
+}
+
+/** Render Markdown with a theme to a parsed themed document object. */
+export async function renderThemed(source, themeYaml, themeTokens, options, extensions) {
+  return JSON.parse(
+    await renderThemedJson(source, themeYaml, themeTokens, toJsonOpt(options), extensions),
+  );
+}
+
+/** Select the active Markdown edition body and source map as a parsed object. */
+export async function selectBody(source, options) {
+  return JSON.parse(await selectBodyJson(source, toJsonOpt(options)));
+}
+
+/** Analyze Markdown structure without rendering fences, returning a parsed object. */
+export async function analyze(source, options) {
+  return JSON.parse(await analyzeJson(source, toJsonOpt(options)));
+}
+
+/** Lint Markdown and return a parsed `LintReport` object. */
+export async function lint(source, options, lintOptions) {
+  return JSON.parse(await lintJson(source, toJsonOpt(options), toJsonOpt(lintOptions)));
+}
+
+/** Split the selected edition into audience-isolated RAG chunks as a parsed object. */
+export async function chunks(source, options, chunkOptions) {
+  return JSON.parse(await chunksJson(source, toJsonOpt(options), toJsonOpt(chunkOptions)));
+}
+
+/** Export normalized AI-ready Markdown and metadata as a parsed object. */
+export async function exportAiMarkdown(source, options, aiOptions) {
+  return JSON.parse(await exportAiMarkdownJson(source, toJsonOpt(options), toJsonOpt(aiOptions)));
+}
+
+/** Extract typed semantic specification IR as a parsed object. */
+export async function extractSpecs(source, options) {
+  return JSON.parse(await extractSpecsJson(source, toJsonOpt(options)));
+}
+
+/** Build a cross-document specification dependency graph as a parsed object. */
+export async function buildSpecGraph(files, options) {
+  return JSON.parse(await buildSpecGraphJson(files, toJsonOpt(options)));
+}
+
+/** Verify embedded FEEL decision tables and return a parsed verification report. */
+export async function verifyDecisionTables(source, options) {
+  return JSON.parse(await verifyDecisionTablesJson(source, toJsonOpt(options)));
+}
+
+/** Semantically diff two Markdown specification revisions as a parsed report. */
+export async function diffSpecs(before, after, options) {
+  return JSON.parse(await diffSpecsJson(before, after, toJsonOpt(options)));
+}
+
+/** Parse a Marp-compatible Markdown slide deck into a parsed IR object. */
+export async function parseSlideDeck(source, options) {
+  return JSON.parse(await parseSlideDeckJson(source, toJsonOpt(options)));
+}
+
+/** Return the Draft 2020-12 JSON Schema object for the requested target. */
+export async function jsonSchema(target) {
+  return JSON.parse(await jsonSchemaJson(target));
+}
+
+/** Render a structured data preview (json, yaml, toml, csv, tsv, xml) as a parsed object. */
+export async function preview(source, format) {
+  return JSON.parse(await previewJson(source, format));
+}
+

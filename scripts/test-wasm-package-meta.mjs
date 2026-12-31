@@ -65,6 +65,32 @@ for (const [jsName, rustName] of [
   );
 }
 
+for (const highLevelName of [
+  "render",
+  "renderThemed",
+  "selectBody",
+  "analyze",
+  "lint",
+  "chunks",
+  "exportAiMarkdown",
+  "extractSpecs",
+  "buildSpecGraph",
+  "verifyDecisionTables",
+  "diffSpecs",
+  "parseSlideDeck",
+  "jsonSchema",
+  "preview",
+]) {
+  assert.ok(
+    loaderSource.includes(`export async function ${highLevelName}(`),
+    `wasm/loader.mjs exports high-level ${highLevelName}`,
+  );
+  assert.ok(
+    loaderTypes.includes(`export function ${highLevelName}(`),
+    `wasm/loader.d.mts declares high-level ${highLevelName}`,
+  );
+}
+
 const themeRsSource = readFileSync(resolve(root, "src/theme.rs"), "utf8");
 assert.ok(
   themeRsSource.includes('include_str!("../assets/themes/light.yaml")')

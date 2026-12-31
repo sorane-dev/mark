@@ -1,0 +1,285 @@
+name: soraneMark Check & Publish
+description: Run offline-deterministic Markdown linting (SARIF), breaking spec diff, AI export, or rendering with sorane-render.
+author: sorane-dev
+
+branding:
+  icon: file-text
+  color: blue
+
+inputs:
+  mode:
+    description: "Task to execute: lint, spec-diff, render, ai-markdown, ai-chunks, llms-txt, or spec-suite"
+    required: false
+    default: lint
+  version:
+    description: "sorane-mark release version without leading 'v' (e.g. 1.3.0) or 'latest'"
+    required: false
+    default: "1.3.0"
+  binary-path:
+    description: "Optional path to an already installed sorane-render binary (skips download)"
+    required: false
+    default: ""
+  paths:
+    description: "Space-separated files or directories to process"
+    required: false
+    default: "."
+  lint-profile:
+    description: "Optional lint profile: gov-accessible, agent-skill, madr, or standards"
+    required: false
+    default: ""
+  sarif-file:
+    description: "When set in lint mode, write SARIF 2.1.0 output to this file path"
+    required: false
+    default: ""
+  deny-warnings:
+    description: "Treat lint warnings as errors (true/false)"
+    required: false
+    default: "false"
+  before:
+    description: "Baseline Markdown path for spec-diff mode"
+    required: false
+    default: ""
+  after:
+    description: "Updated Markdown path for spec-diff mode"
+    required: false
+    default: ""
+  fail-on-breaking:
+    description: "Exit non-zero when spec-diff detects breaking changes (true/false)"
+    required: false
+    default: "true"
+  diff-markdown-file:
+    description: "Optional file path to write Markdown diff report in spec-diff mode"
+    required: false
+    default: ""
+  profile:
+    description: "Named [profiles.<name>] from sorane-mark.toml (e.g. public, internal)"
+    required: false
+    default: ""
+  spec-suite:
+    description: "Manifest path for spec-suite mode"
+    required: false
+    default: ""
+  out-dir:
+    description: "Output directory for render, ai-*, llms-txt, or spec-suite modes"
+    required: false
+    default: ""
+  extra-args:
+    description: "Additional arguments forwarded verbatim to sorane-render"
+    required: false
+    default: ""
+
+outputs:
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 report (if sarif-file was requested)"
+    value: ${{ steps.run.outputs.sarif-file }}
+  breaking-changes:
+    description: "true if spec-diff detected breaking changes, false otherwise"
+    value: ${{ steps.run.outputs.breaking-changes }}
+  diff-markdown-file:
+    description: "Path to Markdown diff report (if generated)"
+    value: ${{ steps.run.outputs.diff-markdown-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve sorane-render binary
+      id: bin
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BINARY_PATH: ${{ inputs.binary-path }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$INPUT_BINARY_PATH" ]]; then
+          if [[ ! -x "$INPUT_BINARY_PATH" ]]; then
+            echo "::error::binary-path '$INPUT_BINARY_PATH' does not exist or is not executable"
+            exit 1
+          fi
+          echo "path=$INPUT_BINARY_PATH" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        if command -v sorane-render >/dev/null 2>&1; then
+          echo "path=$(command -v sorane-render)" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        arch="$(uname -m)"
+        os="$(uname -s)"
+        case "${os}-${arch}" in
+          Linux-x86_64)  target="x86_64-unknown-linux-gnu"; ext="tar.gz" ;;
+          Linux-aarch64|Linux-arm64) target="aarch64-unknown-linux-gnu"; ext="tar.gz" ;;
+          Darwin-arm64)  target="aarch64-apple-darwin"; ext="tar.gz" ;;
+          Darwin-x86_64) target="x86_64-apple-darwin"; ext="tar.gz" ;;
+          *)
+            echo "::error::Unsupported runner platform ${os}-${arch}; provide binary-path instead"
+            exit 1
+            ;;
+        esac
+
+        version="$INPUT_VERSION"
+        if [[ "$version" == "latest" ]]; then
+          version="$(curl -fsSL https://api.github.com/repos/sorane-dev/mark/releases/latest \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/p' | head -n 1)"
+        fi
+        if [[ -z "$version" ]]; then
+          echo "::error::Unable to resolve sorane-mark release version"
+          exit 1
+        fi
+
+        archive="sorane-mark-${version}-${target}.${ext}"
+        base_url="https://github.com/sorane-dev/mark/releases/download/v${version}"
+        work="${RUNNER_TEMP}/sorane-mark-${version}"
+        mkdir -p "$work"
+
+        curl -fsSL "${base_url}/${archive}" -o "${work}/${archive}"
+        curl -fsSL "${base_url}/SHA256SUMS.txt" -o "${work}/SHA256SUMS.txt"
+
+        expected="$(grep " ${archive}\$" "${work}/SHA256SUMS.txt" | awk '{print $1}')"
+        if [[ -z "$expected" ]]; then
+          echo "::error::Checksum entry for ${archive} not found in SHA256SUMS.txt"
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "${work}/${archive}" | awk '{print $1}')"
+        else
+          actual="$(shasum -a 256 "${work}/${archive}" | awk '{print $1}')"
+        fi
+        if [[ "$expected" != "$actual" ]]; then
+          echo "::error::SHA-256 mismatch for ${archive}: expected ${expected}, got ${actual}"
+          exit 1
+        fi
+
+        tar -C "$work" -xzf "${work}/${archive}"
+        bin_path="${work}/sorane-mark-${version}-${target}/sorane-render"
+        chmod +x "$bin_path"
+        echo "path=${bin_path}" >> "$GITHUB_OUTPUT"
+
+    - name: Run sorane-render
+      id: run
+      shell: bash
+      env:
+        SORANE_BIN: ${{ steps.bin.outputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_LINT_PROFILE: ${{ inputs.lint-profile }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_DENY_WARNINGS: ${{ inputs.deny-warnings }}
+        INPUT_BEFORE: ${{ inputs.before }}
+        INPUT_AFTER: ${{ inputs.after }}
+        INPUT_FAIL_ON_BREAKING: ${{ inputs.fail-on-breaking }}
+        INPUT_DIFF_MARKDOWN_FILE: ${{ inputs.diff-markdown-file }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_SPEC_SUITE: ${{ inputs.spec-suite }}
+        INPUT_OUT_DIR: ${{ inputs.out-dir }}
+        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set -euo pipefail
+        common=()
+        if [[ -n "$INPUT_PROFILE" ]]; then
+          common+=(--profile "$INPUT_PROFILE")
+        fi
+        extra=()
+        if [[ -n "$INPUT_EXTRA_ARGS" ]]; then
+          # shellcheck disable=SC2206
+          extra=($INPUT_EXTRA_ARGS)
+        fi
+        # shellcheck disable=SC2206
+        target_paths=($INPUT_PATHS)
+
+        case "$INPUT_MODE" in
+          lint)
+            cmd=("$SORANE_BIN" lint "${common[@]}")
+            if [[ -n "$INPUT_LINT_PROFILE" ]]; then
+              cmd+=(--lint-profile "$INPUT_LINT_PROFILE")
+            fi
+            if [[ "$INPUT_DENY_WARNINGS" == "true" ]]; then
+              cmd+=(--deny-warnings)
+            fi
+            if [[ -n "$INPUT_SARIF_FILE" ]]; then
+              cmd+=(--sarif)
+              mkdir -p "$(dirname "$INPUT_SARIF_FILE")"
+              set +e
+              "${cmd[@]}" "${extra[@]}" "${target_paths[@]}" > "$INPUT_SARIF_FILE"
+              rc=$?
+              set -e
+              echo "sarif-file=${INPUT_SARIF_FILE}" >> "$GITHUB_OUTPUT"
+              exit "$rc"
+            else
+              "${cmd[@]}" "${extra[@]}" "${target_paths[@]}"
+            fi
+            ;;
+
+          spec-diff)
+            if [[ -z "$INPUT_BEFORE" || -z "$INPUT_AFTER" ]]; then
+              echo "::error::spec-diff mode requires both 'before' and 'after' inputs"
+              exit 1
+            fi
+            cmd=("$SORANE_BIN" spec diff --markdown "${common[@]}")
+            if [[ "$INPUT_FAIL_ON_BREAKING" == "true" ]]; then
+              cmd+=(--fail-on-breaking)
+            fi
+            diff_out="${INPUT_DIFF_MARKDOWN_FILE:-${RUNNER_TEMP}/sorane-spec-diff.md}"
+            mkdir -p "$(dirname "$diff_out")"
+            set +e
+            "${cmd[@]}" "${extra[@]}" "$INPUT_BEFORE" "$INPUT_AFTER" > "$diff_out"
+            rc=$?
+            set -e
+            cat "$diff_out"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              cat "$diff_out" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "diff-markdown-file=${diff_out}" >> "$GITHUB_OUTPUT"
+            if [[ "$rc" -ne 0 ]]; then
+              echo "breaking-changes=true" >> "$GITHUB_OUTPUT"
+              exit "$rc"
+            else
+              echo "breaking-changes=false" >> "$GITHUB_OUTPUT"
+            fi
+            ;;
+
+          render)
+            cmd=("$SORANE_BIN" render "${common[@]}")
+            if [[ -n "$INPUT_OUT_DIR" ]]; then
+              cmd+=(--out-dir "$INPUT_OUT_DIR")
+            fi
+            "${cmd[@]}" "${extra[@]}" "${target_paths[@]}"
+            ;;
+
+          ai-markdown)
+            cmd=("$SORANE_BIN" ai markdown "${common[@]}")
+            if [[ -n "$INPUT_OUT_DIR" ]]; then
+              cmd+=(--out-dir "$INPUT_OUT_DIR")
+            fi
+            "${cmd[@]}" "${extra[@]}" "${target_paths[@]}"
+            ;;
+
+          ai-chunks)
+            cmd=("$SORANE_BIN" ai chunks "${common[@]}")
+            if [[ -n "$INPUT_OUT_DIR" ]]; then
+              cmd+=(--out-dir "$INPUT_OUT_DIR")
+            fi
+            "${cmd[@]}" "${extra[@]}" "${target_paths[@]}"
+            ;;
+
+          llms-txt)
+            cmd=("$SORANE_BIN" ai llms-txt "${common[@]}")
+            if [[ -n "$INPUT_OUT_DIR" ]]; then
+              cmd+=(--out-dir "$INPUT_OUT_DIR")
+            fi
+            "${cmd[@]}" "${extra[@]}" "${target_paths[@]}"
+            ;;
+
+          spec-suite)
+            if [[ -z "$INPUT_SPEC_SUITE" || -z "$INPUT_OUT_DIR" ]]; then
+              echo "::error::spec-suite mode requires both 'spec-suite' and 'out-dir' inputs"
+              exit 1
+            fi
+            "$SORANE_BIN" spec suite "$INPUT_SPEC_SUITE" --out-dir "$INPUT_OUT_DIR" "${common[@]}" "${extra[@]}"
+            ;;
+
+          *)
+            echo "::error::Unknown mode '${INPUT_MODE}'"
+            exit 1
+            ;;
+        esac

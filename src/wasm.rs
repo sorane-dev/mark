@@ -776,3 +776,44 @@ mod tests {
         );
     }
 }
+
+/// Minimal render-only WebAssembly surface (`--no-default-features --features wasm-lite`).
+///
+/// Omits lint, spec analysis, Typst, xml2rfc, WebPub, and JSON Schema entry points so
+/// link-time optimization (`wasm-release` + `wasm-opt -Oz`) eliminates unused subsystems
+/// for lightweight browser viewers.
+#[cfg(all(feature = "wasm-lite", not(feature = "wasm"), target_arch = "wasm32"))]
+mod lite_bindings {
+    use wasm_bindgen::prelude::*;
+
+    fn js_err(error: impl std::fmt::Display) -> JsError {
+        JsError::new(&error.to_string())
+    }
+
+    fn parse_options(options_json: Option<String>) -> Result<crate::RenderOptions, JsError> {
+        match options_json {
+            Some(ref raw) if !raw.trim().is_empty() => serde_json::from_str(raw).map_err(js_err),
+            _ => Ok(crate::RenderOptions::default()),
+        }
+    }
+
+    /// Render Markdown to a sanitized HTML fragment string.
+    #[wasm_bindgen]
+    pub fn render_html(source: &str, options_json: Option<String>) -> Result<String, JsError> {
+        let doc = crate::render(source, &parse_options(options_json)?).map_err(js_err)?;
+        Ok(doc.html)
+    }
+
+    /// Render Markdown to the standard `Document` JSON payload.
+    #[wasm_bindgen]
+    pub fn render_json(source: &str, options_json: Option<String>) -> Result<String, JsError> {
+        let doc = crate::render(source, &parse_options(options_json)?).map_err(js_err)?;
+        serde_json::to_string(&doc).map_err(js_err)
+    }
+
+    /// Return built-in theme YAML preset (`"light"` or `"dark"`).
+    #[wasm_bindgen]
+    pub fn builtin_theme_yaml(name: &str) -> Option<String> {
+        crate::Theme::builtin_yaml(name).map(str::to_owned)
+    }
+}

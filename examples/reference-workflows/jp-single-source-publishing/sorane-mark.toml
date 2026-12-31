@@ -1,0 +1,18 @@
+theme = "auto"
+
+[options]
+heading_ids = "docs"
+highlight_code = true
+
+[standalone]
+design_system = "dads"
+page_size = "A4"
+print_styles = true
+target_counter_pages = true
+
+[publication]
+title = "デジタル手続ガイドライン"
+lang = "ja"
+toc_depth = 3
+heading_numbers = true
+heading_number_depth = 3
