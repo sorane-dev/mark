@@ -15,6 +15,9 @@ use sorane_mark::Audience;
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_WALK_DEPTH: usize = 32;
+const MAX_WORKSPACE_FILES: usize = 1024;
+const MAX_WORKSPACE_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 #[derive(Debug, Clone)]
@@ -62,6 +65,123 @@ impl ServerConfig {
         }
         fs::read_to_string(&canonical).map_err(|e| format!("failed to read '{rel}': {e}"))
     }
+
+    pub(super) fn list_confined_markdown_files(
+        &self,
+        subdir: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let root = self.root.as_ref().ok_or_else(|| {
+            "workspace listing is disabled; start sorane-mcp with `--root DIR`".to_owned()
+        })?;
+        let canonical_root = fs::canonicalize(root)
+            .map_err(|e| format!("failed to resolve configured root: {e}"))?;
+        let start_dir = match subdir.map(str::trim).filter(|s| !s.is_empty() && *s != ".") {
+            Some(rel) => {
+                let candidate = Path::new(rel);
+                if candidate.is_absolute()
+                    || candidate.components().any(|c| {
+                        matches!(
+                            c,
+                            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                        )
+                    })
+                {
+                    return Err(format!("subdir '{rel}' escapes configured root"));
+                }
+                let canonical = fs::canonicalize(canonical_root.join(candidate))
+                    .map_err(|e| format!("failed to resolve subdir '{rel}': {e}"))?;
+                if !canonical.starts_with(&canonical_root) {
+                    return Err(format!("subdir '{rel}' escapes configured root"));
+                }
+                if !canonical.is_dir() {
+                    return Err(format!("subdir '{rel}' is not a directory"));
+                }
+                canonical
+            }
+            None => canonical_root.clone(),
+        };
+
+        let mut files = Vec::new();
+        walk_markdown_confined(&canonical_root, &start_dir, 0, &mut files)?;
+        files.sort();
+        Ok(files)
+    }
+
+    pub(super) fn read_workspace_markdown(
+        &self,
+        paths: Option<&[String]>,
+        subdir: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let rel_paths = match paths {
+            Some(list) if !list.is_empty() => {
+                if list.len() > MAX_WORKSPACE_FILES {
+                    return Err(format!(
+                        "workspace file list exceeds limit ({MAX_WORKSPACE_FILES} files)"
+                    ));
+                }
+                list.to_vec()
+            }
+            _ => self.list_confined_markdown_files(subdir)?,
+        };
+        let mut total_bytes = 0usize;
+        let mut out = Vec::with_capacity(rel_paths.len());
+        for rel in rel_paths {
+            let content = self.read_confined_file(&rel)?;
+            total_bytes = total_bytes.saturating_add(content.len());
+            if total_bytes > MAX_WORKSPACE_TOTAL_BYTES {
+                return Err(format!(
+                    "workspace total size exceeds limit ({MAX_WORKSPACE_TOTAL_BYTES} bytes)"
+                ));
+            }
+            out.push((rel, content));
+        }
+        Ok(out)
+    }
+}
+
+fn walk_markdown_confined(
+    canonical_root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    if depth > MAX_WALK_DEPTH {
+        return Ok(());
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("failed to read directory: {e}"))?
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+
+    for path in entries {
+        if out.len() >= MAX_WORKSPACE_FILES {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if matches!(name, ".git" | "target" | "node_modules" | ".sorane-cache") {
+                continue;
+            }
+            walk_markdown_confined(canonical_root, &path, depth + 1, out)?;
+        } else if meta.is_file() {
+            let is_md = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"));
+            if is_md && let Ok(rel) = path.strip_prefix(canonical_root) {
+                let norm = rel.to_string_lossy().replace('\\', "/");
+                out.push(norm);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

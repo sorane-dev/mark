@@ -188,7 +188,33 @@ on error. `previewJson(source, format)` uses the core module.
 | `plantuml` | PlantUML |
 | `specifications` | OpenAPI, OpenAPI Overlay, OpenRPC, AsyncAPI, Arazzo (including themed SVG diagrams), CDDL (including themed SVG diagrams), JSON Schema, Table Schema, CycloneDX, SARIF, SPDX, OpenVEX, OSV, Sigma, OSCAL, CSAF, SLSA/in-toto, X.509/PEM/CSR, SD-JWT, COSE/CWT, DID, Verifiable Credentials, HAR / HTTP exchanges, OpenSLO, CloudEvents, A2A Agent Cards, MCP Tools, AI BOM, Akoma Ntoso, CSVW, JSON-LD, Gherkin, SQL DDL, decision tables (with FEEL verification), DMN, Rego/OPA, Cedar, AWS IAM policies, `form-spec`, `dcat`, `dpia`, `ocds`, `vpat`/`acr`, `bilingual`, amendment comparison tables, e-Gov / structured legal provisions, Terraform plans, Kubernetes manifests (including SVG topology), GitHub Actions & GitLab CI (including SVG DAGs), Docker Compose (including SVG service graphs), OpenTelemetry Collector (including SVG pipelines), Prometheus rules, CSP headers, DNS zone files, WireGuard (including SVG topology), SSH configs, Dockerfiles, systemd units, Nginx configs, robots.txt, security.txt, XML sitemaps and other specification previews |
 | `browser-mockups` | PNG renderings of browser and window mockups |
+| `lite` (`@sorane/mark/lite`) | Minimal render-only Wasm bundle (`--no-default-features --features wasm-lite`) exposing `render`, `renderHtml`, `renderJson`, and `builtinThemeYaml` for lightweight browser viewers |
+
+### Typed High-Level TypeScript API & `@sorane/mark/lite`
+
+Alongside the low-level `*Json` functions (`renderJson`, `lintJson`, `chunksJson`, etc.), `@sorane/mark` exports 14 ergonomic object-based wrappers (`render`, `renderThemed`, `selectBody`, `analyze`, `lint`, `chunks`, `exportAiMarkdown`, `extractSpecs`, `buildSpecGraph`, `verifyDecisionTables`, `diffSpecs`, `parseSlideDeck`, `jsonSchema`, `preview`) with full TypeScript interfaces in `wasm/loader.d.mts`.
+
+```ts
+import { render, lint, chunks } from "@sorane/mark";
+
+const doc = await render(source, { audience: "external", highlight_code: true });
+const report = await lint(source, { audience: "external" }, { profile: "standards" });
+const rag = await chunks(source, { audience: "external" }, { max_chars: 1000, repeat_table_headers: true });
+```
+
+For lightweight browser viewers that only need sanitized HTML rendering without lint, specification extraction, Typst, or JSON Schema exports, import `@sorane/mark/lite`:
+
+```ts
+import { renderHtml } from "@sorane/mark/lite";
+
+const html = await renderHtml(source, { audience: "external" });
+```
+
+### Offline Strict-CSP Browser Playground
+
+A zero-CDN, Strict-CSP (`default-src 'self'`, zero `'unsafe-inline'`) browser playground lives under [`playground/`](../playground/README.md). Build the split Wasm bundle into `playground/dist` (`./wasm/build.sh playground/dist`) and serve `playground/` locally to test presets, `audience` isolation, themes, Spec IR, FEEL verification, AI Markdown, and RAG chunks completely client-side.
 
 Deploy the loader and modules from the same build. The split loader is for
 runtime previews. Sites can keep using the synchronous Rust CLI to embed
 rendered fences at build time.
+

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use sorane_mark::{
     AiMarkdownOptions, Audience, ChunkOptions, LintOptions, LintProfile, RenderOptions,
     StandaloneOptions, build_spec_graph, chunk, diff_specs, diff_specs_to_markdown,
-    export_ai_markdown, extract_specs, fence_catalog_markdown, lint, render, render_standalone,
-    sarif_log, spec_graph_to_mermaid,
+    export_ai_markdown, extract_specs, fence_catalog_markdown, lint, lint_workspace, render,
+    render_standalone, sarif_log, spec_graph_to_mermaid,
 };
 
 use super::ServerConfig;
@@ -142,6 +142,47 @@ pub(super) fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Case-insensitive filter string." }
+                }
+            }
+        },
+        {
+            "name": "sorane_list_files",
+            "description": "List Markdown files strictly confined inside the configured --root directory (skips symlinks, .git, target, node_modules).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "subdir": { "type": "string", "description": "Optional relative subdirectory inside --root." },
+                    "prefix": { "type": "string", "description": "Optional path prefix filter." }
+                }
+            }
+        },
+        {
+            "name": "sorane_lint_workspace",
+            "description": "Lint multiple Markdown files together including cross-file relative links, anchors, wiki links, includes, secrets, and domain profiles. Accepts either inline `files` or reads from `--root`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "description": "Optional inline array of {path, source} objects.",
+                        "items": {
+                            "type": "object",
+                            "required": ["path", "source"],
+                            "properties": {
+                                "path": { "type": "string" },
+                                "source": { "type": "string" }
+                            }
+                        }
+                    },
+                    "paths": {
+                        "type": "array",
+                        "description": "Optional explicit relative paths under --root.",
+                        "items": { "type": "string" }
+                    },
+                    "subdir": { "type": "string", "description": "Optional subdirectory under --root to scan when files and paths are omitted." },
+                    "profile": { "type": "string", "enum": ["gov-accessible", "agent-skill", "madr", "standards"] },
+                    "audience": { "type": "string", "enum": ["external", "internal"] },
+                    "sarif": { "type": "boolean", "description": "Return SARIF 2.1.0 JSON instead of native WorkspaceLintReport JSON." }
                 }
             }
         }
@@ -407,6 +448,76 @@ fn dispatch(config: &ServerConfig, name: &str, args: &Value) -> Result<String, S
                 Ok(filtered)
             } else {
                 Ok(catalog)
+            }
+        }
+        "sorane_list_files" => {
+            let subdir = args.get("subdir").and_then(Value::as_str);
+            let mut files = config.list_confined_markdown_files(subdir)?;
+            if let Some(prefix) = args.get("prefix").and_then(Value::as_str) {
+                files.retain(|p| p.starts_with(prefix));
+            }
+            serde_json::to_string(&json!({
+                "count": files.len(),
+                "files": files,
+            }))
+            .map_err(|e| e.to_string())
+        }
+        "sorane_lint_workspace" => {
+            let opts = build_render_options(config, args)?;
+            let mut lint_opts = LintOptions::default();
+            if let Some(profile) = args.get("profile").and_then(Value::as_str) {
+                lint_opts.profile = Some(parse_lint_profile(profile)?);
+            }
+            let owned: Vec<(String, String)> =
+                if let Some(items) = args.get("files").and_then(Value::as_array) {
+                    let mut list = Vec::with_capacity(items.len());
+                    for item in items {
+                        let path = item
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .ok_or("each item in 'files' requires a string 'path'")?;
+                        let src = item
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .ok_or("each item in 'files' requires a string 'source'")?;
+                        list.push((path.to_owned(), src.to_owned()));
+                    }
+                    list
+                } else {
+                    let explicit_paths: Option<Vec<String>> = args
+                        .get("paths")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|v| {
+                                    v.as_str()
+                                        .map(str::to_owned)
+                                        .ok_or_else(|| "'paths' entries must be strings".to_owned())
+                                })
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .transpose()?;
+                    let subdir = args.get("subdir").and_then(Value::as_str);
+                    config.read_workspace_markdown(explicit_paths.as_deref(), subdir)?
+                };
+            if owned.is_empty() {
+                return Err("no Markdown files found to lint".to_owned());
+            }
+            let refs: Vec<(&str, &str)> = owned
+                .iter()
+                .map(|(p, s)| (p.as_str(), s.as_str()))
+                .collect();
+            let report = lint_workspace(&refs, &opts, &lint_opts).map_err(|e| e.to_string())?;
+            if args.get("sarif").and_then(Value::as_bool).unwrap_or(false) {
+                let pairs: Vec<(&str, &sorane_mark::LintReport)> = report
+                    .files
+                    .iter()
+                    .map(|f| (f.path.as_str(), &f.report))
+                    .collect();
+                let sarif = sarif_log(&pairs);
+                serde_json::to_string(&sarif).map_err(|e| e.to_string())
+            } else {
+                serde_json::to_string(&report).map_err(|e| e.to_string())
             }
         }
         other => Err(format!("unknown tool '{other}'")),

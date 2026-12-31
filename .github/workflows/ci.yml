@@ -123,9 +123,13 @@ jobs:
           cargo clippy --locked -p sorane-mark --no-default-features --features spec-core -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features standard-fences -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features lsp --bin sorane-lsp -- -D warnings
+          cargo clippy --locked -p sorane-mark --no-default-features --features mcp --bin sorane-mcp -- -D warnings
           cargo clippy --locked -p sorane-mark --no-default-features --features preview-server --bin sorane-preview -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --no-default-features
+          node --check wasm/loader.mjs
+          node --check wasm/lite.mjs
+          node --check playground/app.mjs
           node scripts/test-wasm-package-meta.mjs
           node scripts/test-wasm-size-report.mjs
           node scripts/test-generate-sbom.mjs
@@ -137,6 +141,15 @@ jobs:
           cargo test --locked -p sorane-mark --no-default-features --features standard-fences
           scripts/test-markup-commonmark.sh
           scripts/test-markup-corpora.sh
+          SORANE_RENDER_BIN=target/debug/sorane-render python3 -m unittest discover -s bindings/python/tests -v
+      - name: Smoke-test reusable GitHub Action (action.yml)
+        uses: ./
+        with:
+          mode: lint
+          binary-path: target/debug/sorane-render
+          paths: examples/reference-workflows/verifiable-spec-suite/01-overview.md
+          lint-profile: standards
+          deny-warnings: "true"
       - name: Validate documentation and examples
         run: |
           cargo run --locked --bin sorane-render -- --no-config --lint --lint-profile gov-accessible --deny-warnings docs/
@@ -373,12 +386,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "windows-check"
-      - name: Check CLI, preview, and LSP binaries on Windows
+      - name: Check CLI, preview, LSP, and MCP binaries on Windows
         shell: bash
         run: |
           cargo check --locked --bin sorane-render
           cargo check --locked --features preview-server --bin sorane-preview
           cargo check --locked --features lsp --bin sorane-lsp
+          cargo check --locked --features mcp --bin sorane-mcp
 
   release-binary-paths:
     name: Release binary path-leak check
@@ -409,7 +423,9 @@ jobs:
           cargo build --locked --release --bin sorane-render
           cargo build --locked --release --features preview-server --bin sorane-preview
           cargo build --locked --release --features lsp --bin sorane-lsp
+          cargo build --locked --release --features mcp --bin sorane-mcp
           scripts/check-binary-paths.sh \
             target/release/sorane-render \
             target/release/sorane-preview \
-            target/release/sorane-lsp
+            target/release/sorane-lsp \
+            target/release/sorane-mcp

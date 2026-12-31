@@ -327,6 +327,130 @@ pub(crate) fn expand_plain_text(lang: &str, source: &str) -> Option<String> {
         .and_then(|summarize| summarize(source))
 }
 
+fn append_fence_inlines_text(inlines: &[crate::FenceInline], out: &mut String) {
+    use crate::FenceInline;
+    for inline in inlines {
+        match inline {
+            FenceInline::Text { text } | FenceInline::Code { text } => out.push_str(text),
+            FenceInline::Math { tex, .. } => out.push_str(tex),
+            FenceInline::Ruby { base, ruby } => {
+                out.push_str(base);
+                if !ruby.is_empty() {
+                    out.push('(');
+                    out.push_str(ruby);
+                    out.push(')');
+                }
+            }
+            FenceInline::Strong { children }
+            | FenceInline::Emphasis { children }
+            | FenceInline::Underline { children }
+            | FenceInline::Superscript { children }
+            | FenceInline::Subscript { children }
+            | FenceInline::Ins { children }
+            | FenceInline::Del { children }
+            | FenceInline::Link { children, .. }
+            | FenceInline::Anchor { children, .. } => append_fence_inlines_text(children, out),
+            FenceInline::LineBreak => out.push(' '),
+        }
+    }
+}
+
+fn append_fence_blocks_plain_text(blocks: &[crate::FenceBlock], out: &mut String) {
+    use crate::FenceBlock;
+    use std::fmt::Write as _;
+
+    for block in blocks {
+        match block {
+            FenceBlock::Heading { text, .. } => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    let _ = write!(out, "[{trimmed}]");
+                }
+            }
+            FenceBlock::Paragraph { text, .. } => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(trimmed);
+                }
+            }
+            FenceBlock::Table {
+                caption,
+                headers,
+                rows,
+            } => {
+                if let Some(cap) = caption.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    let _ = write!(out, "[{cap}]");
+                }
+                let header_labels: Vec<&str> = headers.iter().map(|c| c.text.trim()).collect();
+                for row in rows {
+                    let mut parts = Vec::with_capacity(row.len());
+                    for (idx, cell) in row.iter().enumerate() {
+                        let val = cell.text.trim();
+                        if val.is_empty() {
+                            continue;
+                        }
+                        if let Some(&col) = header_labels.get(idx)
+                            && !col.is_empty()
+                        {
+                            parts.push(format!("{col}: {val}"));
+                        } else {
+                            parts.push(val.to_owned());
+                        }
+                    }
+                    if !parts.is_empty() {
+                        if !out.is_empty() {
+                            out.push('\n');
+                        }
+                        let _ = write!(out, "- {}", parts.join(" | "));
+                    }
+                }
+            }
+            FenceBlock::List { items, .. } => {
+                for item in items {
+                    let mut line = String::new();
+                    append_fence_inlines_text(item, &mut line);
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        if !out.is_empty() {
+                            out.push('\n');
+                        }
+                        let _ = write!(out, "- {trimmed}");
+                    }
+                }
+            }
+            FenceBlock::Callout { title, blocks, .. } => {
+                if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    let _ = write!(out, "[{t}]");
+                }
+                append_fence_blocks_plain_text(blocks, out);
+            }
+            // Deliberately omit raw Code / Svg / Chart blocks so source disclosures
+            // never bypass secret masking in AI Markdown or RAG chunk text.
+            FenceBlock::Code { .. } | FenceBlock::Svg { .. } | FenceBlock::Chart(_) => {}
+        }
+    }
+}
+
+pub(super) fn summarize_masked_view(rendered: Rendered) -> Option<String> {
+    let html = rendered.ok()?;
+    let blocks = crate::fence_blocks::html_to_blocks(&html);
+    let mut out = String::new();
+    append_fence_blocks_plain_text(&blocks, &mut out);
+    (!out.trim().is_empty()).then_some(out)
+}
+
 pub(super) fn findings_to_extract(
     findings: &[AuditFinding],
 ) -> Vec<crate::analysis::spec_extract::ExtractedFinding> {
