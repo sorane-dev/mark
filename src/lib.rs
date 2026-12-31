@@ -158,6 +158,7 @@ pub use export::slides::{
     SlideLayoutKind, SlideSpan, SlideTimelineItem, SlideVisualBlock, parse_slide_deck,
     parse_slide_deck_with_extensions, split_slides,
 };
+pub use export::slides_html::{RenderedSlideDeck, SlideDeckHtmlOptions, render_slide_deck_html};
 pub use export::standards::{
     StandardsLintIssue, StandardsLintReport, UiSpecCrossCheck, check_ui_spec_cross_references,
     export_xml2rfc_v3, lint_standards,
