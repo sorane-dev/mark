@@ -132,6 +132,7 @@ jobs:
           cargo build --locked --release --target "${{ matrix.target }}" --bin sorane-render
           cargo build --locked --release --target "${{ matrix.target }}" --features preview-server --bin sorane-preview
           cargo build --locked --release --target "${{ matrix.target }}" --features lsp --bin sorane-lsp
+          cargo build --locked --release --target "${{ matrix.target }}" --features mcp --bin sorane-mcp
       - name: Check release binaries for leaked host paths
         shell: bash
         run: |
@@ -144,7 +145,8 @@ jobs:
           scripts/check-binary-paths.sh \
             "target/${target}/release/sorane-render${exe}" \
             "target/${target}/release/sorane-preview${exe}" \
-            "target/${target}/release/sorane-lsp${exe}"
+            "target/${target}/release/sorane-lsp${exe}" \
+            "target/${target}/release/sorane-mcp${exe}"
       - name: Package release archive
         shell: bash
         run: |
@@ -161,6 +163,7 @@ jobs:
           cp "target/${target}/release/sorane-render${exe}" "$stage/"
           cp "target/${target}/release/sorane-preview${exe}" "$stage/"
           cp "target/${target}/release/sorane-lsp${exe}" "$stage/"
+          cp "target/${target}/release/sorane-mcp${exe}" "$stage/"
           cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
           cat assets/sorane-mark.css assets/sorane-mark-stix-print.css > "$stage/sorane-mark.css"
           cp assets/themes/*.yaml "$stage/themes/"

@@ -11,6 +11,7 @@
 - [Pure Rust CSS Paged Media 組版仕様（sorane-typeset へ移行）](css-typesetting-spec.md): Pure Rust CSS Paged Media 組版サブセット仕様は専用リポジトリ sorane-dev/typeset で管理されています。正本ドキュメントと sorane-mark 側の連携ガイドへの案内。
 - [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md): Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
 - [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.
+- [Security, Assurance, and Performance Benchmarks](security-and-assurance.md): Competitive capability matrix, security invariants, adversarial verification coverage, procurement Trust Sheet, and empirical release benchmarks for sorane-mark.
 - [Syntax Quick Reference](syntax-reference.md): One-page cheatsheet of inline markup, publication editions, layout blocks, and all bare vs opt-in preview code fences.
 - [Themes, Design Tokens, and WebAssembly](themes-and-wasm.md): Light/dark presets, DADS/Carbon/DTCG design token integration, dual-theme output, opt-in syntax highlighting, caching hooks, and split WebAssembly loading.
 - [CLI, Language Server, Live Preview, and Testing](tooling-cli-lsp-preview.md): CLI flags, AI Markdown & llms.txt exports, sorane-mark.toml config, lint profiles, SARIF, sorane-lsp, live preview with PDF export, sorane-typeset CLI/WASM, and tests.

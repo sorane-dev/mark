@@ -101,3 +101,17 @@ flowchart TD
 
 - Stage B を実施する際は、crates.io への複数クレート公開順序管理（`sorane-mark-core` のインデックス反映待ち）と `Cargo.toml` バージョン同期対象が増える。
 - `wasm/build.sh` の feature フラグ伝搬（`--features wasm-fences,spec-core` 等）が Facade 経由で正しく `sorane-mark-spec` / `sorane-mark-diagrams` へ渡ることを CI で追加検証する必要がある。
+
+## v1.3 時点の Stage B 事前監査結果
+
+v1.3.0 時点で実施した依存境界およびビルド時間の実測結果は以下のとおりです。
+
+| 判断基準 / 監査項目 | 実測値・現状 | 判定 |
+| --- | --- | --- |
+| インクリメンタル再ビルド時間（基準: > 15s） | 約 5〜6 秒（CLI/テスト編集時） | トリガー未達（単一クレート維持が合理的） |
+| `core` → `spec` 直接参照箇所 | 3 ファイル・4 箇所（`src/fence.rs`, `src/analysis/spec_extract.rs`, `src/chunk/text.rs`） | `tests/architecture_boundaries.rs` で増加を CI 禁止済み |
+| `spec` → `analysis` 逆参照 | IR 契約型（`SpecBlockExtraction`, `ExtractedEntity`, `ExtractedFinding`, `entity_anchor_id`）および `analysis::security::enrich_finding_value` に集中 | Stage B 時は IR 契約型を `sorane-mark-core` 側へ残し、`extract_spec_block` 呼び出しのみ Facade 層へ引き上げることで循環ゼロに分離可能 |
+| crates.io Trusted Publishing（`.github/workflows/publish.yml`） | 単一クレート `sorane-mark` のみ OIDC 登録済み | Stage B 実施前に crates.io 側での新規クレート初回登録と Trusted Publishing 設定が必要 |
+
+当面は `default-features = false` および `wasm-lite` feature による軽量ビルドと、`tests/architecture_boundaries.rs` による境界監視を維持しつつ、上記トリガー到達時に最小差分で Stage B へ移行します。
+

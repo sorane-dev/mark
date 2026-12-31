@@ -1,0 +1,15 @@
+[package]
+name = "sorane-mark-py"
+version = "1.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["abi3-py39"] }
+serde_json = "1"
+sorane-mark = { path = "../..", default-features = false, features = ["spec-core"] }

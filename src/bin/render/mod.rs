@@ -2,8 +2,10 @@
 
 mod batch;
 mod cli;
+mod init;
 mod io;
 mod spec_suite;
+mod subcommand;
 
 use std::{
     env,
@@ -28,11 +30,12 @@ use crate::cli_support::{
     theme::{LoadedTheme, resolve_loaded_theme},
 };
 use batch::{BatchConfig, run_batch};
-use cli::{ParsedCli, parse_args, print_usage};
+use cli::{ParsedCli, parse_args};
 use io::{
     format_fragment_output, source_may_have_includes, with_local_includes,
     write_file_atomic_no_symlink,
 };
+use subcommand::{DispatchOutcome, HelpTopic, normalize_args, print_help};
 
 #[derive(Deserialize)]
 struct FenceInput {
@@ -91,9 +94,20 @@ fn extract_law_source(raw: &str, options: &RenderOptions) -> String {
 }
 
 fn run() -> CliResult<ExitCode> {
-    let args = match parse_args(env::args_os().skip(1))? {
+    let forwarded = match normalize_args(env::args_os().skip(1))? {
+        DispatchOutcome::Help(topic) => {
+            print_help(topic);
+            return Ok(ExitCode::SUCCESS);
+        }
+        DispatchOutcome::Init(init_args) => {
+            init::run_init(&init_args)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        DispatchOutcome::Forward(args) => args,
+    };
+    let args = match parse_args(forwarded)? {
         ParsedCli::Help => {
-            print_usage();
+            print_help(HelpTopic::Overview);
             return Ok(ExitCode::SUCCESS);
         }
         ParsedCli::Run(cli) => cli,

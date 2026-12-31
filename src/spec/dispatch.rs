@@ -350,7 +350,7 @@ pub(super) const SPEC_HANDLERS: &[SpecHandler] = &[
         aliases: &["env"],
         render: |s, _, a, _| config::render_dotenv(s, a),
         render_svg: None,
-        summarize: None,
+        summarize: Some(config::summarize_dotenv),
         extract: ExtractMode::ValidatedSourceOnly,
         guard: None,
     },

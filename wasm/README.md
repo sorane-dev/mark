@@ -4,26 +4,31 @@ WebAssembly Markdown renderer with Sorane extensions, dual light/dark themes, sp
 
 ## Exports
 
-- `@sorane/mark` (`./loader.mjs`): async split Wasm API (`renderJson`, `renderThemedJson`, `renderStandaloneHtml`, `fenceHtml`, `previewJson`, `chunksJson`, `resolveMarkdown`, `selectBodyJson`, `analyzeJson`, `lintJson`, `fenceCacheKey`).
+- `@sorane/mark` (`./loader.mjs`):
+  - **Typed high-level API**: `render`, `renderThemed`, `lint`, `chunks`, `exportAiMarkdown`, `extractSpecs`, `buildSpecGraph`, `verifyDecisionTables`, `diffSpecs`, `analyze`, `selectBody`, `parseSlideDeck`, `preview`, `jsonSchema`.
+  - **Low-level JSON / string API**: `renderJson`, `renderThemedJson`, `renderStandaloneHtml`, `fenceHtml`, `previewJson`, `chunksJson`, `resolveMarkdown`, `selectBodyJson`, `analyzeJson`, `lintJson`, `fenceCacheKey`.
 - `@sorane/mark/element` (`./element.mjs`): `<sorane-mark>` Custom Element with Shadow DOM styling.
 - `@sorane/mark/css` (`./sorane-mark.css`): base Japanese composition, dual-theme toggle, and syntax highlighting stylesheet.
 - `@sorane/mark/themes/*`: bundled theme YAML presets (`light.yaml`, `dark.yaml`, `dads.yaml`, `carbon.yaml`).
 
 ## Quick Examples
 
-### ES Module Loader
+### Typed ES Module API
 
-```js
-import { renderJson, fenceCacheKey } from "@sorane/mark";
+```ts
+import { render, lint, chunks } from "@sorane/mark";
 
-const cache = new Map();
-const json = await renderJson(markdown, JSON.stringify({ highlight_code: true }), {
+const cache = new Map<string, string>();
+const doc = await render(markdown, { highlight_code: true, audience: "external" }, {
   cache,
   customFence(req) {
     if (req.language !== "badge") return null;
     return `<span class="badge">${req.source.trim()}</span>`;
   },
 });
+
+const report = await lint(markdown, { audience: "external" }, { profile: "standards" });
+const rag = await chunks(markdown, { audience: "external" }, { max_chars: 1000, repeat_table_headers: true });
 ```
 
 ### Web Component

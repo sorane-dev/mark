@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/access-token.schema.json",
+  "title": "AccessTokenClaims",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sub", "role", "mfa_verified", "exp"],
+  "properties": {
+    "sub": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "enum": ["admin", "operator", "reader"] },
+    "mfa_verified": { "type": "boolean" },
+    "exp": { "type": "integer", "minimum": 1 }
+  }
+}

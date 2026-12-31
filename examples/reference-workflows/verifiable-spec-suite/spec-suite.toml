@@ -1,0 +1,21 @@
+id = "REF-SPEC-SUITE-001"
+title = "Verifiable Access Gateway Specification Suite"
+version = "1.0.0"
+status = "stable"
+lang = "en"
+author = "Platform Security Working Group"
+size = "A4"
+margin = "22mm 20mm"
+pdf_standard = "pdf-a3b-ua1"
+
+[[components]]
+id = "gateway"
+title = "Access Gateway Core"
+root = "."
+chapters = [
+  "01-overview.md",
+  "02-access-policy.md",
+]
+schemas = [
+  "schemas/token.schema.json",
+]
