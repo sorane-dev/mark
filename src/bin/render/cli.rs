@@ -230,6 +230,7 @@ impl CliArgs {
             strip_layout_containers: !self.keep_layout_containers
                 && base.ai_markdown.strip_layout_containers,
             normalize_blank_lines: base.ai_markdown.normalize_blank_lines,
+            strict_public_gate: base.ai_markdown.strict_public_gate,
         }
     }
 

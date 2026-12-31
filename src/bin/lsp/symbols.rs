@@ -76,8 +76,9 @@ pub(super) fn document_symbols(
             selection_range: index.span_to_range(heading.span.start, heading.span.end),
             children: Vec::new(),
         };
-        while stack.last().is_some_and(|top| top.level >= node.level) {
-            let popped = stack.pop().unwrap();
+        while stack.last().is_some_and(|top| top.level >= node.level)
+            && let Some(popped) = stack.pop()
+        {
             match stack.last_mut() {
                 Some(parent) => parent.children.push(popped),
                 None => roots.push(popped),

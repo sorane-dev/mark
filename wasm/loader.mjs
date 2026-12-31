@@ -15,6 +15,143 @@ const imports = new Map([
   ["grammars", () => import("./grammars/sorane_mark.js")],
 ]);
 const modules = new Map();
+const SHA384_SRI_RE = /^sha384-[A-Za-z0-9+/]{64}$/;
+const BUILTIN_WASM_INTEGRITY = /* @WASM_INTEGRITY_MAP@ */ null;
+const manifestCache = new Map();
+const textEncoder = new TextEncoder();
+
+let integrityConfig = {
+  integrityMap: null,
+  manifestUrl: null,
+  allowUnverified: false,
+};
+
+function toDigestBytes(input) {
+  if (input instanceof Uint8Array) return input;
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  if (typeof input === "string") return textEncoder.encode(input);
+  throw new TypeError("input must be a Uint8Array, ArrayBuffer, ArrayBufferView, or string");
+}
+
+function bytesToBase64Integrity(bytes) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Compute a CNSA 2.0 compliant SHA-384 SRI digest (`sha384-<base64>`) for raw bytes.
+ */
+export async function computeBytesSha384Sri(input) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("SubtleCrypto is required to verify WebAssembly integrity");
+  }
+  const bytes = toDigestBytes(input);
+  const digest = new Uint8Array(await subtle.digest("SHA-384", bytes));
+  return `sha384-${bytesToBase64Integrity(digest)}`;
+}
+
+/**
+ * Verify raw bytes against an expected SHA-384 SRI digest (`sha384-<64 base64 chars>`).
+ * Fails closed on invalid digest format or mismatch.
+ */
+export async function verifyBytesSha384(input, expectedSri, label = "@sorane/mark WebAssembly artifact") {
+  if (typeof expectedSri !== "string" || !SHA384_SRI_RE.test(expectedSri)) {
+    throw new Error(`Invalid SHA-384 SRI digest for ${label}: ${String(expectedSri)}`);
+  }
+  const actual = await computeBytesSha384Sri(input);
+  if (actual !== expectedSri) {
+    throw new Error(`SHA-384 integrity mismatch for ${label} (expected ${expectedSri}, got ${actual})`);
+  }
+  return actual;
+}
+
+/**
+ * Configure SHA-384 integrity verification for `@sorane/mark` split Wasm modules.
+ */
+export function configureWasmIntegrity(options = {}) {
+  const nextMap = options.integrityMap ? { ...options.integrityMap } : null;
+  if (nextMap) {
+    for (const [k, v] of Object.entries(nextMap)) {
+      if (typeof v !== "string" || !SHA384_SRI_RE.test(v)) {
+        throw new Error(`Invalid SHA-384 SRI digest for module "${k}": ${String(v)}`);
+      }
+    }
+  }
+  integrityConfig = {
+    integrityMap: nextMap,
+    manifestUrl: options.manifestUrl ?? null,
+    allowUnverified: options.allowUnverified === true,
+  };
+  manifestCache.clear();
+}
+
+async function readManifestIntegrity(manifestUrl, key) {
+  const url = typeof manifestUrl === "string" ? new URL(manifestUrl, import.meta.url) : manifestUrl;
+  let pending = manifestCache.get(url.href);
+  if (!pending) {
+    pending = (async () => {
+      if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
+        const { readFile } = await import("node:fs/promises");
+        return JSON.parse(await readFile(url, "utf8"));
+      }
+      const res = await fetch(url, { credentials: "same-origin", redirect: "error" });
+      if (!res.ok) {
+        throw new Error(`Failed to fetch @sorane/mark manifest (${res.status}): ${url.href}`);
+      }
+      return res.json();
+    })();
+    manifestCache.set(url.href, pending);
+    pending.catch(() => {
+      if (manifestCache.get(url.href) === pending) manifestCache.delete(url.href);
+    });
+  }
+  const manifest = await pending;
+  const entry = manifest?.files?.[key];
+  const sri = typeof entry?.integrity === "string"
+    ? entry.integrity
+    : typeof entry?.sha384 === "string"
+      ? entry.sha384
+      : null;
+  if (!sri || !SHA384_SRI_RE.test(sri)) {
+    throw new Error(`Missing or invalid SHA-384 integrity entry for "${key}" in ${url.href}`);
+  }
+  return sri;
+}
+
+async function resolveExpectedIntegrity(name) {
+  const key = `${name}/sorane_mark_bg.wasm`;
+  if (integrityConfig.integrityMap) {
+    const pinned = integrityConfig.integrityMap[key] ?? integrityConfig.integrityMap[name];
+    if (pinned !== undefined) {
+      if (typeof pinned !== "string" || !SHA384_SRI_RE.test(pinned)) {
+        throw new Error(`Invalid SHA-384 SRI digest for module "${name}": ${String(pinned)}`);
+      }
+      return pinned;
+    }
+  }
+  if (integrityConfig.allowUnverified === true) {
+    return null;
+  }
+  const builtin = BUILTIN_WASM_INTEGRITY && typeof BUILTIN_WASM_INTEGRITY === "object"
+    ? BUILTIN_WASM_INTEGRITY[key]
+    : undefined;
+  if (typeof builtin === "string" && SHA384_SRI_RE.test(builtin)) {
+    return builtin;
+  }
+  const manifestTarget = integrityConfig.manifestUrl ?? new URL("./manifest.json", import.meta.url);
+  return readManifestIntegrity(manifestTarget, key);
+}
 
 function load(name) {
   const existing = modules.get(name);
@@ -22,11 +159,32 @@ function load(name) {
   const importModule = imports.get(name);
   if (!importModule) throw new Error(`Unknown fence module ${name}`);
   const ready = (async () => {
+    const expectedSri = await resolveExpectedIntegrity(name);
     const module = await importModule();
     const wasm = new URL(`./${name}/sorane_mark_bg.wasm`, import.meta.url);
     if (wasm.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
       const { readFile } = await import("node:fs/promises");
-      await module.default({ module_or_path: await readFile(wasm) });
+      const bytes = await readFile(wasm);
+      if (expectedSri) {
+        await verifyBytesSha384(bytes, expectedSri, wasm.href);
+        const compiled = await WebAssembly.compile(bytes);
+        await module.default({ module_or_path: compiled });
+      } else {
+        await module.default({ module_or_path: bytes });
+      }
+    } else if (expectedSri) {
+      const res = await fetch(wasm, {
+        integrity: expectedSri,
+        credentials: "same-origin",
+        redirect: "error",
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to fetch @sorane/mark Wasm (${res.status}): ${wasm.href}`);
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await verifyBytesSha384(bytes, expectedSri, wasm.href);
+      const compiled = await WebAssembly.compile(bytes);
+      await module.default({ module_or_path: compiled });
     } else {
       await module.default({ module_or_path: wasm });
     }

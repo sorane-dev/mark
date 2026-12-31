@@ -4,156 +4,65 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>soraneMark</title>
-<style>
-:root {
-  --preview-bg: #ffffff;
-  --preview-fg: #192937;
-  --preview-chrome-bg: #f4f8fa;
-  --preview-chrome-border: #dae4e9;
-  --preview-accent: #00675d;
-  --preview-chrome-muted: #506272;
-  --preview-notice: #953d08;
-  --preview-link: #006c84;
-  --preview-code-bg: #f2f6f8;
-  --preview-table-border: #cfdae0;
-  --preview-quote-border: #a7bec8;
-}
-body { margin: 0; background: var(--preview-bg); color: var(--preview-fg); font: 17px/1.8 system-ui, sans-serif; overflow-wrap: anywhere }
-header { position: sticky; top: 0; background: var(--preview-chrome-bg); border-bottom: 1px solid var(--preview-chrome-border);
-  font-size: 14px; display: flex; align-items: center; gap: 1rem; padding: .65rem 4vw; z-index: 1 }
-header b { color: var(--preview-accent) }
-header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.bg-toggle { display: inline-flex; gap: .25rem; margin-left: auto; flex-shrink: 0 }
-.bg-toggle button { font: inherit; font-size: 12px; padding: .15rem .45rem; border-radius: .3rem;
-  border: 1px solid var(--preview-chrome-border); background: transparent; color: var(--preview-chrome-muted); cursor: pointer }
-.bg-toggle button[aria-pressed="true"] { background: var(--preview-accent); border-color: var(--preview-accent); color: #ffffff }
-.view-controls { display: inline-flex; gap: .35rem; flex-shrink: 0; align-items: center }
-.view-controls[hidden] { display: none }
-.view-controls select { font: inherit; font-size: 12px; padding: .15rem .35rem; border-radius: .3rem;
-  border: 1px solid var(--preview-chrome-border); background: var(--preview-chrome-bg); color: var(--preview-fg); cursor: pointer }
-header small { margin-left: 0; white-space: nowrap; color: var(--preview-chrome-muted) }
-main, #notice { max-width: 54rem; margin: 2rem auto; padding: 0 5vw }
-#notice { color: var(--preview-notice); font-size: .9rem }
-#notice:empty { display: none }
-a { color: var(--preview-link) }
-h1,h2,h3 { line-height: 1.4; margin-top: 1.5em; letter-spacing: -.02em }
-:target { scroll-margin-top: 4rem }
-pre, :not(pre)>code { background: var(--preview-code-bg); border-radius: .3rem; padding: .15em .3em }
-pre { padding: 1rem; overflow: auto }
-img,svg { max-width: 100% }
-table { border-collapse: collapse; font-size: .93em }
-th,td { border: 1px solid var(--preview-table-border); padding: .35rem .75rem }
-th { background: var(--preview-chrome-bg) }
-blockquote { border-left: .25rem solid var(--preview-quote-border); margin-left: 0; padding-left: 1rem }
-{{css}}
-{{theme_css}}
-.patch-file thead th { white-space: nowrap }
-.patch-file code, table.data-preview code { background: transparent; padding: 0 }
-html[data-bg="light"] {
-  --preview-bg: #ffffff;
-  --preview-fg: #192937;
-  --preview-chrome-bg: #f4f8fa;
-  --preview-chrome-border: #dae4e9;
-  --preview-accent: #00675d;
-  --preview-chrome-muted: #506272;
-  --preview-notice: #953d08;
-  --preview-link: #006c84;
-  --preview-code-bg: #f2f6f8;
-  --preview-table-border: #cfdae0;
-  --preview-quote-border: #a7bec8;
-}
-html[data-bg="light"] main > div {
-  background-color: transparent;
-  color: #192937;
-  --sm-surface: transparent;
-  --sm-surface-subtle: #f1f5f9;
-  --sm-text: #192937;
-  --sm-text-muted: #506272;
-  --sm-link: #006c84;
-  --sm-code-background: #f2f6f8;
-  --sm-code-text: #192937;
-}
-html[data-bg="dark"] {
-  --preview-bg: #0f172a;
-  --preview-fg: #f1f5f9;
-  --preview-chrome-bg: #1e293b;
-  --preview-chrome-border: #334155;
-  --preview-accent: #60a5fa;
-  --preview-chrome-muted: #94a3b8;
-  --preview-notice: #fbbf24;
-  --preview-link: #60a5fa;
-  --preview-code-bg: #1e293b;
-  --preview-table-border: #334155;
-  --preview-quote-border: #475569;
-}
-html[data-bg="dark"] .bg-toggle button[aria-pressed="true"] {
-  color: #0f172a;
-}
-html[data-bg="dark"] main > div {
-  background-color: transparent;
-  color: #f1f5f9;
-  --sm-surface: transparent;
-  --sm-surface-subtle: #1e293b;
-  --sm-text: #f1f5f9;
-  --sm-text-muted: #94a3b8;
-  --sm-link: #60a5fa;
-  --sm-code-background: #1e293b;
-  --sm-code-text: #e2e8f0;
-}
-html[data-bg="grid"] {
-  --grid-base: #f8fafc;
-  --grid-tile: #dce4ec;
-}
-html[data-bg="grid"][data-theme-dark="true"] {
-  --grid-base: #0f172a;
-  --grid-tile: #1e293b;
-}
-html[data-bg="grid"] body {
-  background-color: var(--grid-base);
-  background-image:
-    linear-gradient(45deg, var(--grid-tile) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--grid-tile) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--grid-tile) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--grid-tile) 75%);
-  background-size: 16px 16px;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-}
-html[data-bg="grid"] main > div {
-  background-color: transparent;
-  --sm-surface: transparent;
-}
-.sorane-sync-highlight {
-  outline: 2px solid var(--preview-accent);
-  outline-offset: 4px;
-  border-radius: .2rem;
-  transition: outline-color .8s ease-out;
-}
-#layout-report {padding: .6rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere}
-.export-pdf { font: inherit; font-size: 12px; padding: .15rem .5rem; border-radius: .3rem;
-  border: 1px solid var(--preview-accent); background: transparent; color: var(--preview-accent);
-  text-decoration: none; white-space: nowrap; flex-shrink: 0 }
-.export-pdf:hover { background: var(--preview-accent); color: #ffffff }
-html[data-bg="dark"] .export-pdf:hover { color: #0f172a }
-</style>
+<link rel="stylesheet" href="preview.css">
 <header><b>soraneMark</b><span></span><div class="view-controls"><select id="audience-select" aria-label="Audience"><option value="">Default audience</option><option value="external">External</option><option value="internal">Internal</option></select><select id="target-select" aria-label="Target"><option value="">Default target</option></select></div><div class="bg-toggle" role="group" aria-label="Preview background"><button type="button" data-bg-choice="auto" aria-pressed="true">Auto</button><button type="button" data-bg-choice="light" aria-pressed="false">Light</button><button type="button" data-bg-choice="dark" aria-pressed="false">Dark</button><button type="button" data-bg-choice="grid" aria-pressed="false">Grid</button></div><button id="layout-check" type="button" class="export-pdf">Check layout</button><a id="export-pdf" class="export-pdf" href="export.pdf" download>Export PDF</a>{{checked_public_export}}<small></small></header>
 <div role="status" id="notice"></div>
 <section id="layout-report" role="status" hidden></section>
-<main></main>
+<iframe id="preview-frame" title="Document preview" sandbox="allow-same-origin"></iframe>
 <script nonce="{{nonce}}">
 const watch = {{watch}};
 const editorSync = {{editor_sync}};
+const ALLOWED_BG = new Set(["auto", "light", "dark", "grid"]);
+const FRAME_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'";
 const statusLabel = document.querySelector("header small");
-const article = document.querySelector("main");
+const previewFrame = document.querySelector("#preview-frame");
 const notice = document.querySelector("#notice");
 const bgButtons = document.querySelectorAll(".bg-toggle button");
 const viewControls = document.querySelector(".view-controls");
 const audienceSelect = document.querySelector("#audience-select");
 const targetSelect = document.querySelector("#target-select");
 const exportPdfLink = document.querySelector("#export-pdf");
+function safeBg(value) {
+  return ALLOWED_BG.has(value) ? value : "auto";
+}
+function safeThemeDark(value) {
+  return value === "true" ? "true" : "false";
+}
+function applyBgToFrame(choice) {
+  const doc = previewFrame.contentDocument;
+  if (doc && doc.documentElement) {
+    doc.documentElement.dataset.bg = choice;
+    doc.documentElement.dataset.themeDark = safeThemeDark(document.documentElement.dataset.themeDark);
+  }
+}
+function renderFrameDocument(htmlContent) {
+  const bg = safeBg(document.documentElement.dataset.bg);
+  const dark = safeThemeDark(document.documentElement.dataset.themeDark);
+  previewFrame.srcdoc =
+    '<!doctype html><html data-bg="' + bg + '" data-theme-dark="' + dark + '">' +
+    '<head><meta charset="utf-8">' +
+    '<meta http-equiv="Content-Security-Policy" content="' + FRAME_CSP + '">' +
+    '<link rel="stylesheet" href="preview.css"></head>' +
+    '<body class="preview-frame-body"><main>' + htmlContent + '</main></body></html>';
+}
+previewFrame.addEventListener("load", () => {
+  const doc = previewFrame.contentDocument;
+  if (!doc) return;
+  doc.addEventListener("click", (event) => {
+    const target = event.target;
+    const link = target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+    if (!link) return;
+    const href = link.getAttribute("href") || "";
+    if (!href.startsWith("#")) return;
+    event.preventDefault();
+    previewFrame.contentWindow.location.hash = href;
+  });
+});
 for (const btn of bgButtons) {
   btn.addEventListener("click", () => {
-    const choice = btn.dataset.bgChoice;
+    const choice = safeBg(btn.dataset.bgChoice);
     document.documentElement.dataset.bg = choice;
+    applyBgToFrame(choice);
     for (const b of bgButtons) {
       b.setAttribute("aria-pressed", String(b === btn));
     }
@@ -260,7 +169,7 @@ async function refresh() {
       document.querySelector("header span").textContent = data.name;
       document.title = data.name + " · soraneMark";
       syncViewMeta(data.meta);
-      if (data.html !== null) article.innerHTML = data.html;
+      if (data.html !== null) renderFrameDocument(data.html);
       notice.textContent = (data.html === null && version ? "Preview not updated. " : "") + data.message;
       layoutReport.hidden = true;
       version = res.headers.get("ETag") || "";
@@ -277,7 +186,9 @@ async function refresh() {
 let highlightTimer = 0;
 function scrollToSourceLine(line) {
   if (!Number.isFinite(line) || line < 1) return;
-  const nodes = article.querySelectorAll("[data-source-line]");
+  const doc = previewFrame.contentDocument;
+  if (!doc) return;
+  const nodes = doc.querySelectorAll("[data-source-line]");
   let best = null;
   let bestLine = -1;
   for (const el of nodes) {
@@ -289,7 +200,7 @@ function scrollToSourceLine(line) {
   }
   if (!best && nodes.length > 0) best = nodes[0];
   if (!best) return;
-  for (const prev of article.querySelectorAll(".sorane-sync-highlight")) {
+  for (const prev of doc.querySelectorAll(".sorane-sync-highlight")) {
     prev.classList.remove("sorane-sync-highlight");
   }
   best.scrollIntoView({ behavior: "smooth", block: "center" });

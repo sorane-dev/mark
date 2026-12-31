@@ -256,7 +256,10 @@ impl PublicationCheck {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| "Could not launch the publication checker.".to_owned())?;
-        let mut stdin = child.stdin.take().expect("piped checker input");
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Could not open checker input stream.".to_owned())?;
         let bundle = serde_json::json!({"html": html, "pdf": STANDARD.encode(pdf)});
         let sent = serde_json::to_writer(&mut stdin, &bundle);
         drop(stdin);

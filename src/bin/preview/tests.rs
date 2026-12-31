@@ -400,6 +400,10 @@ fn snapshot_watches_include_dir_and_switches_views_in_memory() {
 fn build_page_html_injects_theme_chrome_and_preserves_header_selectors() {
     let unthemed = build_page_html(false, "abc123", None);
     assert!(unthemed.contains(r#"data-bg="auto" data-theme-dark="false""#));
+    assert!(unthemed.contains(r#"<link rel="stylesheet" href="preview.css">"#));
+    assert!(unthemed.contains(r#"<iframe id="preview-frame" title="Document preview" sandbox="allow-same-origin"></iframe>"#));
+    assert!(!unthemed.contains("<style"));
+    assert!(!unthemed.contains("innerHTML"));
     assert!(unthemed.contains(r#"class="bg-toggle""#));
     assert!(unthemed.contains("<b>soraneMark</b><span></span>"));
     assert!(unthemed.contains("</div><button id=\"layout-check\" type=\"button\" class=\"export-pdf\">Check layout</button><a id=\"export-pdf\" class=\"export-pdf\" href=\"export.pdf\" download>Export PDF</a><small></small></header>"));
@@ -408,8 +412,57 @@ fn build_page_html_injects_theme_chrome_and_preserves_header_selectors() {
     let dark = Theme::from_yaml(include_str!("../../../assets/themes/dark.yaml")).unwrap();
     let themed = build_page_html(true, "def456", Some(&dark));
     assert!(themed.contains(r#"data-bg="auto" data-theme-dark="true""#));
-    assert!(themed.contains("--preview-bg: #0f172a;"));
-    assert!(themed.contains(&dark.stylesheet().class_name));
+    let css = build_preview_css(crate::cli_support::theme::LoadedThemeRef::Single(&dark));
+    assert!(css.contains("--preview-bg: #0f172a;"));
+    assert!(css.contains(&dark.stylesheet().class_name));
+}
+
+#[test]
+fn preview_security_helpers_enforce_constant_time_token_origin_and_strict_csp() {
+    let cap_value = "a1b2".repeat(8);
+    let other_value = format!("{}{}", "a1b2".repeat(7), "a1b3");
+    assert!(super::ct_token_eq(&cap_value, &cap_value));
+    assert!(!super::ct_token_eq(&cap_value, &other_value));
+    assert!(!super::ct_token_eq(&cap_value, "short"));
+
+    assert_eq!(
+        super::split_capability_route(&format!("/{cap_value}/"), &cap_value),
+        Some("")
+    );
+    assert_eq!(
+        super::split_capability_route(&format!("/{cap_value}/preview.css"), &cap_value),
+        Some("preview.css")
+    );
+    assert_eq!(
+        super::split_capability_route(&format!("/{cap_value}/document"), &cap_value),
+        Some("document")
+    );
+    assert_eq!(
+        super::split_capability_route("/wrong/document", &cap_value),
+        None
+    );
+    assert_eq!(super::split_capability_route("/", &cap_value), None);
+
+    assert!(super::is_allowed_origin(None, "127.0.0.1:4321"));
+    assert!(super::is_allowed_origin(
+        Some("http://127.0.0.1:4321"),
+        "127.0.0.1:4321"
+    ));
+    assert!(!super::is_allowed_origin(Some("null"), "127.0.0.1:4321"));
+    assert!(!super::is_allowed_origin(
+        Some("https://evil.example"),
+        "127.0.0.1:4321"
+    ));
+    assert!(!super::is_allowed_origin(
+        Some("http://127.0.0.1:9999"),
+        "127.0.0.1:4321"
+    ));
+
+    let csp = super::build_preview_csp("nonceXYZ");
+    assert!(!csp.contains("unsafe-inline"));
+    assert!(csp.contains("style-src 'self'"));
+    assert!(csp.contains("frame-src 'self'"));
+    assert!(csp.contains("script-src 'nonce-nonceXYZ'"));
 }
 
 #[test]

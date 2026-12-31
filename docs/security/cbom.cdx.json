@@ -1,0 +1,32 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "library",
+      "name": "sorane-mark",
+      "version": "1.3.0",
+      "description": "Markdown rendering, spec-suite linting, and X.509 certificate inspection."
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "mark-crypto-sha256",
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": { "primitive": "hash", "parameterSetIdentifier": "SHA-256", "cryptoFunctions": ["digest"], "nistQuantumSecurityLevel": 2 }
+      },
+      "evidence": {
+        "occurrences": [
+          { "location": "src/export/spec_suite.rs" },
+          { "location": "src/ext.rs" },
+          { "location": "src/spec/x509/mod.rs" },
+          { "location": "src/util.rs" }
+        ]
+      }
+    }
+  ]
+}

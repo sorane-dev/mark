@@ -17,10 +17,12 @@ use std::{
 
 use serde::Deserialize;
 use sorane_mark::{DiskFenceCache, RenderOptions};
+use subtle::ConstantTimeEq;
 use tiny_http::{Header, Method, Response, Server};
+use zeroize::{Zeroize, Zeroizing};
 
 use args::{ParsedArgs, USAGE, parse_args};
-use html::build_page_html_mode;
+use html::{build_page_html_mode, build_preview_css};
 use snapshot::{Snapshot, is_markdown_preview_path, parse_document_query};
 
 use crate::cli_support::{CliResult, options, paths, project_config, theme};
@@ -146,10 +148,45 @@ fn resolve_sync_path(workspace_canon: &Path, raw: &str) -> Result<PathBuf, &'sta
     Ok(canon)
 }
 
-fn secret() -> CliResult<String> {
-    let mut bytes = [0; 16];
+fn secret() -> CliResult<Zeroizing<String>> {
+    let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)?;
-    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+    let value = u128::from_le_bytes(bytes);
+    bytes.zeroize();
+    Ok(Zeroizing::new(format!("{value:032x}")))
+}
+
+pub(super) fn ct_token_eq(expected: &str, actual: &str) -> bool {
+    bool::from(expected.as_bytes().ct_eq(actual.as_bytes()))
+}
+
+pub(super) fn split_capability_route<'a>(
+    req_path: &'a str,
+    expected_token: &str,
+) -> Option<&'a str> {
+    let stripped = req_path.strip_prefix('/')?;
+    let (candidate, rest) = stripped.split_once('/')?;
+    if ct_token_eq(expected_token, candidate) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+pub(super) fn is_allowed_origin(origin: Option<&str>, host: &str) -> bool {
+    match origin {
+        None => true,
+        Some(val) => {
+            let expected = format!("http://{host}");
+            val.trim() == expected
+        }
+    }
+}
+
+pub(super) fn build_preview_csp(nonce: &str) -> String {
+    format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self'; img-src data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    )
 }
 
 pub(super) fn prefers_markdown(accept: Option<&str>) -> bool {
@@ -272,13 +309,8 @@ pub(crate) fn run() -> CliResult<()> {
     );
     let server = Server::http("127.0.0.1:0")?;
     let host = server.server_addr().to_string();
-    let root = format!("/{}/", secret()?);
-    let data = format!("{root}document");
-    let events_path = format!("{root}events");
-    let sync_path = format!("{root}sync");
-    let layout_path = format!("{root}layout.json");
-    let export_pdf_path = format!("{root}export.pdf");
-    let export_public_path = format!("{root}export-public.pdf");
+    let token = secret()?;
+    let root = format!("/{}/", token.as_str());
     let publication = parsed
         .publication_checker
         .as_ref()
@@ -300,12 +332,11 @@ pub(crate) fn run() -> CliResult<()> {
         parsed.watch,
         parsed.editor_sync,
         publication.is_some(),
-        &nonce,
+        nonce.as_str(),
         theme.as_ref(),
     );
-    let policy = format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-    );
+    let stylesheet = build_preview_css(theme.as_ref());
+    let policy = build_preview_csp(nonce.as_str());
     let hub: SyncHub = Arc::new((Mutex::new(SyncState::default()), Condvar::new()));
     let url = format!("http://{host}{root}");
     println!("{url}");
@@ -329,11 +360,16 @@ pub(crate) fn run() -> CliResult<()> {
         };
         let (req_path, req_query) = req.url().split_once('?').unwrap_or((req.url(), ""));
         let method = req.method().clone();
-        if !host_ok {
+        if !host_ok || !is_allowed_origin(header("Origin"), &host) {
             let _ = req.respond(Response::from_string("").with_status_code(403));
             continue;
         }
-        if req_path == events_path && method == Method::Get {
+        let Some(route) = split_capability_route(req_path, token.as_str()) else {
+            let status = if method == Method::Get { 404 } else { 403 };
+            let _ = req.respond(Response::from_string("").with_status_code(status));
+            continue;
+        };
+        if route == "events" && method == Method::Get {
             const MAX_SSE_CLIENTS: usize = 32;
             static ACTIVE_SSE: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
@@ -350,13 +386,16 @@ pub(crate) fn run() -> CliResult<()> {
                 }
             }
             let reader = SseReader::new(Arc::clone(&hub));
-            let headers = vec![
-                Header::from_bytes("Content-Type", "text/event-stream; charset=utf-8").unwrap(),
-                Header::from_bytes("Cache-Control", "no-cache").unwrap(),
-                Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap(),
-                Header::from_bytes("Referrer-Policy", "no-referrer").unwrap(),
-                Header::from_bytes("Content-Security-Policy", policy.as_str()).unwrap(),
-            ];
+            let headers = [
+                ("Content-Type", "text/event-stream; charset=utf-8"),
+                ("Cache-Control", "no-cache"),
+                ("X-Content-Type-Options", "nosniff"),
+                ("Referrer-Policy", "no-referrer"),
+                ("Content-Security-Policy", policy.as_str()),
+            ]
+            .into_iter()
+            .filter_map(|(k, v)| Header::from_bytes(k, v).ok())
+            .collect();
             let res = Response::new(tiny_http::StatusCode(200), headers, reader, None, None);
             std::thread::spawn(move || {
                 let _guard = SseGuard;
@@ -364,7 +403,16 @@ pub(crate) fn run() -> CliResult<()> {
             });
             continue;
         }
-        let mut response = if req_path == sync_path && method == Method::Post {
+        let add_opt_header = |mut res: Response<std::io::Cursor<Vec<u8>>>,
+                              key: &str,
+                              val: &str|
+         -> Response<std::io::Cursor<Vec<u8>>> {
+            if let Ok(h) = Header::from_bytes(key, val) {
+                res.add_header(h);
+            }
+            res
+        };
+        let mut response = if route == "sync" && method == Method::Post {
             let content_type_ok = header("Content-Type").is_some_and(|v| {
                 v.trim()
                     .to_ascii_lowercase()
@@ -381,11 +429,12 @@ pub(crate) fn run() -> CliResult<()> {
                     .take(MAX_SYNC_BODY_BYTES + 1)
                     .read_to_end(&mut body);
                 if read_res.is_err() || body.len() as u64 > MAX_SYNC_BODY_BYTES {
-                    Response::from_string("{\"error\":\"sync payload too large\"}")
-                        .with_status_code(413)
-                        .with_header(
-                            Header::from_bytes("Content-Type", "application/json").unwrap(),
-                        )
+                    add_opt_header(
+                        Response::from_string("{\"error\":\"sync payload too large\"}")
+                            .with_status_code(413),
+                        "Content-Type",
+                        "application/json",
+                    )
                 } else {
                     match serde_json::from_slice::<SyncPayload>(&body) {
                         Ok(payload) => {
@@ -394,12 +443,13 @@ pub(crate) fn run() -> CliResult<()> {
                                 None => Ok(None),
                             };
                             match path_check {
-                                Err(msg) => Response::from_string(
-                                    serde_json::json!({ "error": msg }).to_string(),
-                                )
-                                .with_status_code(403)
-                                .with_header(
-                                    Header::from_bytes("Content-Type", "application/json").unwrap(),
+                                Err(msg) => add_opt_header(
+                                    Response::from_string(
+                                        serde_json::json!({ "error": msg }).to_string(),
+                                    )
+                                    .with_status_code(403),
+                                    "Content-Type",
+                                    "application/json",
                                 ),
                                 Ok(new_path) => {
                                     let mut doc_changed = false;
@@ -444,29 +494,37 @@ pub(crate) fn run() -> CliResult<()> {
                                         hub.1.notify_all();
                                         guard.seq
                                     };
-                                    Response::from_string(
-                                        serde_json::json!({ "ok": true, "seq": seq }).to_string(),
-                                    )
-                                    .with_header(
-                                        Header::from_bytes("Content-Type", "application/json")
-                                            .unwrap(),
+                                    add_opt_header(
+                                        Response::from_string(
+                                            serde_json::json!({ "ok": true, "seq": seq })
+                                                .to_string(),
+                                        ),
+                                        "Content-Type",
+                                        "application/json",
                                     )
                                 }
                             }
                         }
-                        Err(err) => Response::from_string(
-                            serde_json::json!({ "error": err.to_string() }).to_string(),
-                        )
-                        .with_status_code(400)
-                        .with_header(
-                            Header::from_bytes("Content-Type", "application/json").unwrap(),
+                        Err(err) => add_opt_header(
+                            Response::from_string(
+                                serde_json::json!({ "error": err.to_string() }).to_string(),
+                            )
+                            .with_status_code(400),
+                            "Content-Type",
+                            "application/json",
                         ),
                     }
                 }
             }
         } else if method != Method::Get {
             Response::from_string("").with_status_code(403)
-        } else if req_path == root {
+        } else if route == "preview.css" {
+            add_opt_header(
+                Response::from_string(stylesheet.clone()),
+                "Content-Type",
+                "text/css; charset=utf-8",
+            )
+        } else if route.is_empty() {
             if prefers_markdown(header("Accept")) {
                 let view = parse_document_query(req_query);
                 if parsed.watch && !has_overlay {
@@ -477,48 +535,36 @@ pub(crate) fn run() -> CliResult<()> {
                 match snapshot.render_markdown_for_view(&active_input, &options, &view) {
                     Ok((md, tokens, tag)) => {
                         if header("If-None-Match") == Some(&tag) {
-                            let mut res = Response::from_string("").with_status_code(304);
-                            res.add_header(Header::from_bytes("Vary", "Accept").unwrap());
-                            if let Ok(etag) = Header::from_bytes("ETag", tag) {
-                                res.add_header(etag);
-                            }
-                            res
+                            let res = add_opt_header(
+                                Response::from_string("").with_status_code(304),
+                                "Vary",
+                                "Accept",
+                            );
+                            add_opt_header(res, "ETag", &tag)
                         } else {
-                            let mut res = Response::from_string(md)
-                                .with_header(
-                                    Header::from_bytes(
-                                        "Content-Type",
-                                        "text/markdown; charset=utf-8",
-                                    )
-                                    .unwrap(),
-                                )
-                                .with_header(Header::from_bytes("Vary", "Accept").unwrap())
-                                .with_header(
-                                    Header::from_bytes("X-Markdown-Tokens", tokens.to_string())
-                                        .unwrap(),
-                                );
-                            if let Ok(etag) = Header::from_bytes("ETag", tag) {
-                                res.add_header(etag);
-                            }
-                            res
+                            let res = Response::from_string(md);
+                            let res =
+                                add_opt_header(res, "Content-Type", "text/markdown; charset=utf-8");
+                            let res = add_opt_header(res, "Vary", "Accept");
+                            let res = add_opt_header(res, "X-Markdown-Tokens", &tokens.to_string());
+                            add_opt_header(res, "ETag", &tag)
                         }
                     }
-                    Err(err) => Response::from_string(err)
-                        .with_status_code(500)
-                        .with_header(
-                            Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
-                                .unwrap(),
-                        )
-                        .with_header(Header::from_bytes("Vary", "Accept").unwrap()),
+                    Err(err) => {
+                        let res = Response::from_string(err).with_status_code(500);
+                        let res = add_opt_header(res, "Content-Type", "text/plain; charset=utf-8");
+                        add_opt_header(res, "Vary", "Accept")
+                    }
                 }
             } else {
-                Response::from_string(page.clone())
-                    .with_header(
-                        Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
-                    )
-                    .with_header(Header::from_bytes("Vary", "Accept").unwrap())
+                let res = add_opt_header(
+                    Response::from_string(page.clone()),
+                    "Content-Type",
+                    "text/html; charset=utf-8",
+                );
+                add_opt_header(res, "Vary", "Accept")
             }
-        } else if req_path == data {
+        } else if route == "document" {
             let view = parse_document_query(req_query);
             if parsed.watch && !has_overlay {
                 let watch_owned = include_watch_for(&active_input);
@@ -529,20 +575,20 @@ pub(crate) fn run() -> CliResult<()> {
             if header("If-None-Match") == Some(&tag) {
                 Response::from_string("").with_status_code(304)
             } else {
-                let mut res = Response::from_string(body)
-                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                if let Ok(etag) = Header::from_bytes("ETag", tag) {
-                    res.add_header(etag);
-                }
-                res
+                let res = add_opt_header(
+                    Response::from_string(body),
+                    "Content-Type",
+                    "application/json",
+                );
+                add_opt_header(res, "ETag", &tag)
             }
-        } else if req_path == layout_path
-            || req_path == export_pdf_path
-            || (req_path == export_public_path && publication.is_some())
+        } else if route == "layout.json"
+            || route == "export.pdf"
+            || (route == "export-public.pdf" && publication.is_some())
         {
             let check = publication
                 .as_ref()
-                .filter(|_| req_path == export_public_path);
+                .filter(|_| route == "export-public.pdf");
             if parsed.watch && !has_overlay {
                 let watch_owned = include_watch_for(&active_input);
                 let watch_ref = watch_owned.as_ref().map(|(d, e)| (d.as_path(), *e));
@@ -550,14 +596,17 @@ pub(crate) fn run() -> CliResult<()> {
             }
             let (view, q_page_size, q_writing_mode) = pdf_export::parse_pdf_query(req_query);
             match pdf_export::resolve_typeset_binary(pdf_config.typeset_bin.as_deref()) {
-                None => Response::from_string(
-                    serde_json::json!({
-                        "error": "sorane-typeset binary not found; build it with `cargo build -p sorane-typeset --features cli` or pass --typeset-bin PATH"
-                    })
-                    .to_string(),
-                )
-                .with_status_code(503)
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
+                None => add_opt_header(
+                    Response::from_string(
+                        serde_json::json!({
+                            "error": "sorane-typeset binary not found; build it with `cargo build -p sorane-typeset --features cli` or pass --typeset-bin PATH"
+                        })
+                        .to_string(),
+                    )
+                    .with_status_code(503),
+                    "Content-Type",
+                    "application/json",
+                ),
                 Some(bin) => {
                     let eff_page_size = q_page_size
                         .as_deref()
@@ -578,10 +627,19 @@ pub(crate) fn run() -> CliResult<()> {
                             checked: check.is_some(),
                         },
                     ) {
-                        Ok((html,_)) if req_path==layout_path => match pdf_export::layout_report(&bin,&html,&pdf_config){
-                            Ok(bytes)=>Response::from_data(bytes).with_header(Header::from_bytes("Content-Type","application/json").unwrap()).with_header(Header::from_bytes("Cache-Control","no-store").unwrap()),
-                            Err(e)=>Response::from_string(e).with_status_code(500),
-                        },
+                        Ok((html, _)) if route == "layout.json" => {
+                            match pdf_export::layout_report(&bin, &html, &pdf_config) {
+                                Ok(bytes) => {
+                                    let res = add_opt_header(
+                                        Response::from_data(bytes),
+                                        "Content-Type",
+                                        "application/json",
+                                    );
+                                    add_opt_header(res, "Cache-Control", "no-store")
+                                }
+                                Err(e) => Response::from_string(e).with_status_code(500),
+                            }
+                        }
                         Ok((html, title)) => {
                             match pdf_export::export_standalone_html_to_pdf(
                                 &bin,
@@ -596,36 +654,29 @@ pub(crate) fn run() -> CliResult<()> {
                                     } else {
                                         pdf_export::sanitize_pdf_filename(&active_input)
                                     };
-                                    Response::from_data(pdf_bytes)
-                                        .with_header(
-                                            Header::from_bytes("Content-Type", "application/pdf")
-                                                .unwrap(),
-                                        )
-                                        .with_header(
-                                            Header::from_bytes(
-                                                "Content-Disposition",
-                                                format!("attachment; filename=\"{filename}\""),
-                                            )
-                                            .unwrap(),
-                                        )
+                                    let res = add_opt_header(
+                                        Response::from_data(pdf_bytes),
+                                        "Content-Type",
+                                        "application/pdf",
+                                    );
+                                    add_opt_header(
+                                        res,
+                                        "Content-Disposition",
+                                        &format!("attachment; filename=\"{filename}\""),
+                                    )
                                 }
-                                Err(err) => Response::from_string(err)
-                                    .with_status_code(500)
-                                    .with_header(
-                                        Header::from_bytes(
-                                            "Content-Type",
-                                            "text/plain; charset=utf-8",
-                                        )
-                                        .unwrap(),
-                                    ),
+                                Err(err) => add_opt_header(
+                                    Response::from_string(err).with_status_code(500),
+                                    "Content-Type",
+                                    "text/plain; charset=utf-8",
+                                ),
                             }
                         }
-                        Err(err) => Response::from_string(err)
-                            .with_status_code(500)
-                            .with_header(
-                                Header::from_bytes("Content-Type", "text/plain; charset=utf-8")
-                                    .unwrap(),
-                            ),
+                        Err(err) => add_opt_header(
+                            Response::from_string(err).with_status_code(500),
+                            "Content-Type",
+                            "text/plain; charset=utf-8",
+                        ),
                     }
                 }
             }
@@ -638,7 +689,9 @@ pub(crate) fn run() -> CliResult<()> {
             ("X-Content-Type-Options", "nosniff"),
             ("Content-Security-Policy", policy.as_str()),
         ] {
-            response.add_header(Header::from_bytes(key, value).unwrap());
+            if let Ok(h) = Header::from_bytes(key, value) {
+                response.add_header(h);
+            }
         }
         if let Err(e) = req.respond(response) {
             eprintln!("Preview connection: {e}");

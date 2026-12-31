@@ -233,6 +233,15 @@ fn deterministic_mutation_fuzz_across_fences_and_markdown_pipeline() {
     }
 }
 
+#[test]
+fn pathological_cjk_emphasis_delimiters_complete_in_linear_time() {
+    let opts = RenderOptions::default();
+    let unclosed = "**（".repeat(5_000);
+    let _ = render(&unclosed, &opts).expect("unclosed CJK delimiters render safely");
+    let alternating = "*（*）".repeat(5_000);
+    let _ = render(&alternating, &opts).expect("alternating CJK delimiters render safely");
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

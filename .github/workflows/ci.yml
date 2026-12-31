@@ -57,7 +57,7 @@ jobs:
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
             case "$f" in
-              .github/workflows/ci.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|scripts/check-binary-paths.sh|scripts/generate-sbom.mjs|scripts/test-generate-sbom.mjs)
+              .github/workflows/ci.yml|deny.toml|Cargo.toml|Cargo.lock|package.json|package-lock.json|scripts/check-binary-paths.sh|scripts/generate-sbom.mjs|scripts/test-generate-sbom.mjs)
                 run_all=true
                 ;;
               wasm/*|scripts/test-markup-wasm*.mjs|scripts/report-wasm-sizes.mjs|scripts/test-wasm-*.mjs)
@@ -113,6 +113,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "lint-test"
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: cargo-deny
+      - name: Supply-chain and license policy check
+        run: cargo deny check
       - name: Check formatting, lint, docs, and package metadata
         run: |
           cargo fmt --all --check
@@ -159,7 +164,6 @@ jobs:
       - name: Check fuzz targets
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --target-dir "$RUNNER_TEMP/fuzz-target"
-          rm -f fuzz/Cargo.lock
 
   preview-browser:
     name: Preview UI and Chromium visual checks
@@ -211,7 +215,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends poppler-utils python3-venv
           python3 -m venv "$RUNNER_TEMP/mark-publication-venv"
           export PATH="$RUNNER_TEMP/mark-publication-venv/bin:$PATH"
-          python3 -m pip install pypdf==7.4.2
+          python3 -m pip install --require-hashes --no-deps -r scripts/requirements-preview-test.txt
           cargo build --locked -p sorane-mark --features preview-server --bin sorane-preview --bin sorane-render
           node scripts/test-preview.mjs target/debug/sorane-preview
           node scripts/test-visual-transparency.mjs

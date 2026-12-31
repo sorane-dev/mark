@@ -34,7 +34,7 @@ path = "src/bin/sorane-mcp.rs"
 required-features = ["mcp"]
 
 [features]
-preview-server = ["dep:tiny_http", "dep:open", "dep:getrandom"]
+preview-server = ["dep:tiny_http", "dep:open", "dep:getrandom", "dep:subtle", "dep:zeroize"]
 lsp = []
 mcp = []
 default = ["standard-fences", "browser-mockups"]
@@ -95,6 +95,8 @@ vt100 = { version = "0.18.1", optional = true }
 tiny_http = { version = "0.12", optional = true }
 open = { version = "5", optional = true }
 getrandom = { version = "0.4.4", optional = true, features = ["std"] }
+subtle = { version = "2.6", optional = true }
+zeroize = { version = "1.9", features = ["alloc"], optional = true }
 typst = { version = "0.15.1", optional = true }
 typst-assets = { version = "0.15.1", features = ["fonts"], optional = true }
 typst-layout = { version = "0.15.1", optional = true }
