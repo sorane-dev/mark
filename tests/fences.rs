@@ -95,7 +95,15 @@ fn mermaid_svg_preserves_links_and_html_label_layout_in_image_documents() {
             .any(|node| node.text().is_some_and(|text| text.contains('\u{a0}')))
     );
     let map = roxmltree::Document::parse(&images[2]).unwrap();
-    assert!(map.descendants().any(|node| node.tag_name().name() == "br"));
+    let tspans: Vec<&str> = map
+        .descendants()
+        .filter(|node| node.tag_name().name() == "tspan")
+        .filter_map(|node| node.text())
+        .collect();
+    assert!(
+        tspans.contains(&"手順") && tspans.contains(&"注意"),
+        "expected multiline pure-SVG <tspan> labels, got {tspans:?}"
+    );
     assert!(
         render_fence(
             r#"<svg xmlns="http://www.w3.org/2000/svg"><text>A&nbsp;B</text></svg>"#,
