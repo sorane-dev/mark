@@ -19,6 +19,24 @@ pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-confi
 pub(super) struct CliArgs {
     pub(super) json: bool,
     pub(super) fences_json: bool,
+    pub(super) slides_json: bool,
+    pub(super) slides_html: bool,
+    pub(super) slides_css_href: Option<String>,
+    pub(super) slides_js_href: Option<String>,
+    pub(super) slides_extra_css: Vec<String>,
+    pub(super) slides_brand: Option<String>,
+    pub(super) slides_doc_id: Option<String>,
+    pub(super) slides_classification: Option<String>,
+    pub(super) slides_status: Option<String>,
+    pub(super) slides_draft: bool,
+    pub(super) slides_home_href: Option<String>,
+    pub(super) slides_home_label: Option<String>,
+    pub(super) slides_doc_href: Option<String>,
+    pub(super) slides_doc_label: Option<String>,
+    pub(super) slides_edit_href: Option<String>,
+    pub(super) slides_edit_label: Option<String>,
+    pub(super) slides_pdf_href: Option<String>,
+    pub(super) slides_pdf_label: Option<String>,
     pub(super) select_json: bool,
     pub(super) analyze_json: bool,
     pub(super) extract_specs_json: bool,
@@ -113,6 +131,35 @@ pub(super) enum ParsedCli {
 }
 
 impl CliArgs {
+    pub(super) fn slides_any(&self) -> bool {
+        self.slides_json || self.slides_html
+    }
+
+    pub(super) fn slides_options(&self) -> sorane_mark::SlideDeckHtmlOptions {
+        let mut opts = sorane_mark::SlideDeckHtmlOptions::default();
+        if let Some(ref v) = self.slides_css_href {
+            opts.css_href = v.clone();
+        }
+        if let Some(ref v) = self.slides_js_href {
+            opts.js_href = v.clone();
+        }
+        opts.extra_stylesheets = self.slides_extra_css.clone();
+        opts.brand = self.slides_brand.clone();
+        opts.doc_id = self.slides_doc_id.clone();
+        opts.classification = self.slides_classification.clone();
+        opts.status = self.slides_status.clone();
+        opts.draft = self.slides_draft;
+        opts.home_href = self.slides_home_href.clone();
+        opts.home_label = self.slides_home_label.clone();
+        opts.document_href = self.slides_doc_href.clone();
+        opts.document_label = self.slides_doc_label.clone();
+        opts.edit_href = self.slides_edit_href.clone();
+        opts.edit_label = self.slides_edit_label.clone();
+        opts.pdf_href = self.slides_pdf_href.clone();
+        opts.pdf_label = self.slides_pdf_label.clone();
+        opts
+    }
+
     pub(super) fn diff_any(&self) -> bool {
         self.diff_json || self.diff_markdown
     }
@@ -482,11 +529,13 @@ impl CliArgs {
             return Err("--typst-paper and --no-preamble require --typst".into());
         }
         if self.out_dir.is_some()
+            && !self.slides_html
             && (linting
                 || spec_graph_any
                 || self.chunks_jsonl
                 || self.format.is_some()
                 || self.fences_json
+                || self.slides_json
                 || self.select_json
                 || self.analyze_json
                 || self.verify_decisions_json
@@ -494,7 +543,7 @@ impl CliArgs {
                 || self.json)
         {
             return Err(
-                "--out-dir applies to --standalone, --vivliostyle, --spec-suite, --typst, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
+                "--out-dir applies to --standalone, --slides-html, --vivliostyle, --spec-suite, --typst, --extract-specs-json, --chunks-json, --resolved-markdown, --ai-markdown, --md-mirrors, --llms-txt, --llms-full-txt, or HTML outputs only"
                     .into(),
             );
         }
@@ -503,6 +552,7 @@ impl CliArgs {
         }
         if self.out_dir.is_some()
             && self.spec_suite.is_none()
+            && !self.slides_html
             && (self.inputs.is_empty() || (self.inputs.len() == 1 && self.inputs[0] == "-"))
         {
             return Err(
@@ -832,6 +882,35 @@ impl CliArgs {
                 "--lint, --lint-json, and --lint-sarif take Markdown and --options only".into(),
             );
         }
+        if self.slides_json && self.slides_html {
+            return Err("pass either --slides-json or --slides-html".into());
+        }
+        if self.slides_any()
+            && (self.format.is_some()
+                || self.fences_json
+                || self.standalone
+                || self.vivliostyle
+                || self.spec_suite.is_some()
+                || self.typst
+                || self.xml2rfc
+                || linting
+                || chunks_any
+                || self.resolved_markdown
+                || ai_export_any
+                || self.select_json
+                || self.analyze_json
+                || self.extract_specs_json
+                || self.verify_decisions_json
+                || spec_graph_any
+                || self.diff_any()
+                || self.law_amendment
+                || self.export_law_xml.is_some()
+                || self.json)
+        {
+            return Err(
+                "--slides-json / --slides-html cannot be combined with other output modes".into(),
+            );
+        }
         if self.fences_json && (self.format.is_some() || self.has_options) {
             return Err("--fences-json cannot be combined with --format or --options".into());
         }
@@ -860,6 +939,24 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut args = args.into_iter();
     let mut json = false;
     let mut fences_json = false;
+    let mut slides_json = false;
+    let mut slides_html = false;
+    let mut slides_css_href: Option<String> = None;
+    let mut slides_js_href: Option<String> = None;
+    let mut slides_extra_css: Vec<String> = Vec::new();
+    let mut slides_brand: Option<String> = None;
+    let mut slides_doc_id: Option<String> = None;
+    let mut slides_classification: Option<String> = None;
+    let mut slides_status: Option<String> = None;
+    let mut slides_draft = false;
+    let mut slides_home_href: Option<String> = None;
+    let mut slides_home_label: Option<String> = None;
+    let mut slides_doc_href: Option<String> = None;
+    let mut slides_doc_label: Option<String> = None;
+    let mut slides_edit_href: Option<String> = None;
+    let mut slides_edit_label: Option<String> = None;
+    let mut slides_pdf_href: Option<String> = None;
+    let mut slides_pdf_label: Option<String> = None;
     let mut select_json = false;
     let mut analyze_json = false;
     let mut extract_specs_json = false;
@@ -1225,6 +1322,144 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
                 );
             }
             Some("--fences-json") => fences_json = true,
+            Some("--slides-json") => slides_json = true,
+            Some("--slides-html") => slides_html = true,
+            Some("--slides-css-href") => {
+                slides_css_href = Some(
+                    args.next()
+                        .ok_or("--slides-css-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-css-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-js-href") => {
+                slides_js_href = Some(
+                    args.next()
+                        .ok_or("--slides-js-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-js-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-extra-css") => {
+                slides_extra_css.push(
+                    args.next()
+                        .ok_or("--slides-extra-css requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-extra-css must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-brand") => {
+                slides_brand = Some(
+                    args.next()
+                        .ok_or("--slides-brand requires a value")?
+                        .to_str()
+                        .ok_or("--slides-brand must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-doc-id") => {
+                slides_doc_id = Some(
+                    args.next()
+                        .ok_or("--slides-doc-id requires a value")?
+                        .to_str()
+                        .ok_or("--slides-doc-id must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-classification") => {
+                slides_classification = Some(
+                    args.next()
+                        .ok_or("--slides-classification requires a value")?
+                        .to_str()
+                        .ok_or("--slides-classification must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-status") => {
+                slides_status = Some(
+                    args.next()
+                        .ok_or("--slides-status requires a value")?
+                        .to_str()
+                        .ok_or("--slides-status must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-draft") => slides_draft = true,
+            Some("--slides-home-href") => {
+                slides_home_href = Some(
+                    args.next()
+                        .ok_or("--slides-home-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-home-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-home-label") => {
+                slides_home_label = Some(
+                    args.next()
+                        .ok_or("--slides-home-label requires a label")?
+                        .to_str()
+                        .ok_or("--slides-home-label must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-doc-href") => {
+                slides_doc_href = Some(
+                    args.next()
+                        .ok_or("--slides-doc-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-doc-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-doc-label") => {
+                slides_doc_label = Some(
+                    args.next()
+                        .ok_or("--slides-doc-label requires a label")?
+                        .to_str()
+                        .ok_or("--slides-doc-label must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-edit-href") => {
+                slides_edit_href = Some(
+                    args.next()
+                        .ok_or("--slides-edit-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-edit-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-edit-label") => {
+                slides_edit_label = Some(
+                    args.next()
+                        .ok_or("--slides-edit-label requires a label")?
+                        .to_str()
+                        .ok_or("--slides-edit-label must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-pdf-href") => {
+                slides_pdf_href = Some(
+                    args.next()
+                        .ok_or("--slides-pdf-href requires an HREF")?
+                        .to_str()
+                        .ok_or("--slides-pdf-href must be UTF-8")?
+                        .to_owned(),
+                );
+            }
+            Some("--slides-pdf-label") => {
+                slides_pdf_label = Some(
+                    args.next()
+                        .ok_or("--slides-pdf-label requires a label")?
+                        .to_str()
+                        .ok_or("--slides-pdf-label must be UTF-8")?
+                        .to_owned(),
+                );
+            }
             Some("--format") => {
                 let name = args.next().ok_or("--format requires a name")?;
                 let name = name.to_str().ok_or("format name must be UTF-8")?;
@@ -1271,6 +1506,24 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     Ok(ParsedCli::Run(Box::new(CliArgs {
         json,
         fences_json,
+        slides_json,
+        slides_html,
+        slides_css_href,
+        slides_js_href,
+        slides_extra_css,
+        slides_brand,
+        slides_doc_id,
+        slides_classification,
+        slides_status,
+        slides_draft,
+        slides_home_href,
+        slides_home_label,
+        slides_doc_href,
+        slides_doc_label,
+        slides_edit_href,
+        slides_edit_label,
+        slides_pdf_href,
+        slides_pdf_label,
         select_json,
         analyze_json,
         extract_specs_json,

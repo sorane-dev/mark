@@ -977,6 +977,12 @@ fn is_known_marp_directive(name: &str) -> bool {
             | "headingDivider"
             | "heading_divider"
             | "style"
+            | "layout"
+            | "chart"
+            | "kicker"
+            | "takeaway"
+            | "classification"
+            | "draft"
     )
 }
 
@@ -1318,6 +1324,17 @@ fn infer_layout(
     visuals: &[SlideVisualBlock],
     body_empty: bool,
 ) -> SlideLayoutKind {
+    if let Some(layout) = directives.extra.get("layout") {
+        match layout.trim().to_ascii_lowercase().as_str() {
+            "cover" | "title" | "lead" => return SlideLayoutKind::Title,
+            "section" | "divider" => return SlideLayoutKind::Section,
+            "compare" => return SlideLayoutKind::Compare,
+            "timeline" => return SlideLayoutKind::Timeline,
+            "cards" => return SlideLayoutKind::Cards,
+            "two-column" | "two_column" => return SlideLayoutKind::TwoColumn,
+            _ => {}
+        }
+    }
     if let Some(ref cls) = directives.class {
         let tokens: Vec<String> = cls
             .split_whitespace()

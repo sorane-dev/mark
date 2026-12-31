@@ -18,8 +18,9 @@ use sorane_mark::{
     DiskFenceCache, FootnoteMode, LintOptions, RenderExtensions, RenderOptions, ResolveOptions,
     analyze, build_spec_graph, chunk, diff_specs, diff_specs_to_markdown, export_ai_markdown,
     export_typst, extract_specs, fix_lint, generate_llms_full_txt_from_exported, generate_llms_txt,
-    lint, llms_entry_from_source, preview, render_fence, render_fence_with_theme, resolve_markdown,
-    sarif_log, select_body, spec_graph_to_mermaid, spec_graph_to_svg,
+    lint, llms_entry_from_source, preview, render_fence, render_fence_with_theme,
+    render_slide_deck_html, resolve_markdown, sarif_log, select_body, spec_graph_to_mermaid,
+    spec_graph_to_svg,
 };
 
 use crate::cli_support::{
@@ -303,9 +304,12 @@ fn run() -> CliResult<ExitCode> {
         });
     }
 
-    let is_batch = args.out_dir.is_some()
-        || args.inputs.len() > 1
-        || (args.inputs.len() == 1 && args.inputs[0] != "-" && Path::new(&args.inputs[0]).is_dir());
+    let is_batch = !args.slides_html
+        && (args.out_dir.is_some()
+            || args.inputs.len() > 1
+            || (args.inputs.len() == 1
+                && args.inputs[0] != "-"
+                && Path::new(&args.inputs[0]).is_dir()));
 
     if is_batch {
         return run_batch(&BatchConfig {
@@ -476,6 +480,26 @@ fn run() -> CliResult<ExitCode> {
         }
         if report.has_errors() || (args.deny_warnings && report.has_warnings()) {
             return Ok(ExitCode::FAILURE);
+        }
+    } else if args.slides_any() {
+        let single_theme = match &theme {
+            LoadedTheme::Single(t) => Some(t),
+            LoadedTheme::None | LoadedTheme::Dual { .. } => None,
+        };
+        if theme.is_dual() {
+            return Err("--slides-json / --slides-html does not support dual themes".into());
+        }
+        let deck_opts = args.slides_options();
+        let rendered = render_slide_deck_html(&source, &options, &deck_opts, single_theme)?;
+        if args.slides_json {
+            println!("{}", serde_json::to_string(&rendered)?);
+        } else if let Some(ref out_dir) = args.out_dir {
+            fs::create_dir_all(out_dir)?;
+            write_file_atomic_no_symlink(&out_dir.join("index.html"), rendered.html.as_bytes())?;
+            write_file_atomic_no_symlink(&out_dir.join("slides.css"), rendered.css.as_bytes())?;
+            write_file_atomic_no_symlink(&out_dir.join("slides.js"), rendered.js.as_bytes())?;
+        } else {
+            print!("{}", rendered.html);
         }
     } else if args.fences_json {
         let fences: Vec<FenceInput> = serde_json::from_str(&source)?;
