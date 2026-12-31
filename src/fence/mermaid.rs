@@ -121,13 +121,13 @@ fn prepare_source(
     let needs_xychart_bg = is_xychart && !has_explicit_background(existing_tv, "xyChart");
     let needs_zenuml_bg = is_zenuml && !has_explicit_zenuml_frame_bkg(existing_tv);
 
-    if themed.is_none()
-        && resolved_font.is_none()
-        && !needs_wardley_bg
-        && !needs_xychart_bg
-        && !needs_zenuml_bg
-        && !(is_zenuml && explicit_zenuml_bg.is_some())
-    {
+    let needs_front_matter = themed.is_some()
+        || resolved_font.is_some()
+        || needs_wardley_bg
+        || needs_xychart_bg
+        || needs_zenuml_bg
+        || (is_zenuml && explicit_zenuml_bg.is_some());
+    if !needs_front_matter {
         return PreparedSource {
             source: source.to_owned(),
             is_zenuml,
