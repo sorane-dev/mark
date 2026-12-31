@@ -1193,6 +1193,7 @@ fn render_chart_directive(
     Ok(None)
 }
 
+#[cfg(feature = "diagrams")]
 fn yaml_quote(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| format!("\"{}\"", s.replace('"', "\\\"")))
 }
