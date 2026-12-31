@@ -134,7 +134,7 @@ async function withPreview(themePath, fileName, fn) {
     await page.goto(url);
     await expect(page.locator("header span")).toHaveText(fileName);
     await expect(page.locator("#notice")).toBeEmpty();
-    await fn(page);
+    await fn(page, page.frameLocator("#preview-frame"));
     await page.close();
   } finally {
     server.kill();
@@ -153,17 +153,17 @@ async function bodyStyles(page) {
 }
 
 try {
-  await withPreview("assets/themes/dark.yaml", "dark-transparency.md", async page => {
+  await withPreview("assets/themes/dark.yaml", "dark-transparency.md", async (page, doc) => {
     await expect(page.locator("html")).toHaveAttribute("data-theme-dark", "true");
     await expect(page.locator("html")).toHaveAttribute("data-bg", "auto");
     assert.equal((await bodyStyles(page)).backgroundColor, "rgb(15, 23, 42)");
 
     for (const alt of ["Flow", "Sequence", "Sales", "Roadmap", "ABNF", "Regex", "Light Transparent QR"]) {
-      const stats = await inspectImage(page, page.locator(`img[alt="${alt}"]`));
+      const stats = await inspectImage(page, doc.locator(`img[alt="${alt}"]`));
       assertTransparentCanvas(stats, `dark/${alt}`);
     }
 
-    const opaqueQr = await inspectImage(page, page.locator('img[alt="Opaque QR"]'));
+    const opaqueQr = await inspectImage(page, doc.locator('img[alt="Opaque QR"]'));
     assert.equal(opaqueQr.corners.topLeft, 255, "dark/Opaque QR: top-left should be opaque");
     assert.equal(opaqueQr.corners.topRight, 255, "dark/Opaque QR: top-right should be opaque");
     assert.equal(opaqueQr.corners.bottomLeft, 255, "dark/Opaque QR: bottom-left should be opaque");
@@ -174,7 +174,7 @@ try {
     );
     assert.equal(opaqueQr.opaqueCount, opaqueQr.total, "dark/Opaque QR: all pixels should be opaque");
 
-    const darkQr = await inspectImage(page, page.locator('img[alt="Dark Transparent QR"]'));
+    const darkQr = await inspectImage(page, doc.locator('img[alt="Dark Transparent QR"]'));
     assert.equal(darkQr.corners.topLeft, 255, "dark/Dark Transparent QR: top-left should be opaque");
     assert.equal(darkQr.corners.topRight, 255, "dark/Dark Transparent QR: top-right should be opaque");
     assert.equal(darkQr.corners.bottomLeft, 255, "dark/Dark Transparent QR: bottom-left should be opaque");
@@ -184,7 +184,7 @@ try {
       "dark/Dark Transparent QR: expected transparent dark module cutouts",
     );
 
-    const mockup = await inspectImage(page, page.locator('img[alt="Mockup"]'));
+    const mockup = await inspectImage(page, doc.locator('img[alt="Mockup"]'));
     assert.equal(mockup.corners.bottomRight, 0, "dark/Mockup: bottom-right corner should be transparent");
     assert.ok(mockup.opaqueCount > 0, "dark/Mockup: expected rendered text pixels");
 
@@ -205,12 +205,12 @@ try {
     assert.equal((await bodyStyles(page)).backgroundColor, "rgb(15, 23, 42)");
   });
 
-  await withPreview("assets/themes/light.yaml", "light-transparency.md", async page => {
+  await withPreview("assets/themes/light.yaml", "light-transparency.md", async (page, doc) => {
     await expect(page.locator("html")).toHaveAttribute("data-theme-dark", "false");
     assert.equal((await bodyStyles(page)).backgroundColor, "rgb(255, 255, 255)");
 
     for (const alt of ["Flow", "Sequence", "Roadmap", "ABNF", "Regex", "Light Transparent QR"]) {
-      const stats = await inspectImage(page, page.locator(`img[alt="${alt}"]`));
+      const stats = await inspectImage(page, doc.locator(`img[alt="${alt}"]`));
       assertTransparentCanvas(stats, `light/${alt}`);
     }
 
