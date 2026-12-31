@@ -234,13 +234,21 @@ fn renders_strict_csp_html_deck_with_charts_and_all_layouts() {
             .html
             .contains("href=\"../media/dads/fonts/noto-sans-jp/index.css\"")
     );
+    #[cfg(feature = "diagrams")]
+    {
+        assert_eq!(
+            rendered.html.matches("data:image/svg+xml;base64,").count(),
+            2
+        );
+        assert!(
+            !rendered.html.contains("<td>7400</td>"),
+            "consumed chart table should not duplicate"
+        );
+    }
+    #[cfg(not(feature = "diagrams"))]
     assert_eq!(
         rendered.html.matches("data:image/svg+xml;base64,").count(),
-        2
-    );
-    assert!(
-        !rendered.html.contains("<td>7400</td>"),
-        "consumed chart table should not duplicate"
+        0
     );
     assert!(rendered.css.contains("@media print"));
     assert!(rendered.js.contains("btn-print"));
@@ -279,5 +287,8 @@ fn cli_slides_json_emits_valid_bundle() {
     let html = val["html"].as_str().expect("html string");
     assert_strict_csp(html);
     assert!(html.contains("TestBrand"));
+    #[cfg(feature = "diagrams")]
     assert_eq!(html.matches("data:image/svg+xml;base64,").count(), 2);
+    #[cfg(not(feature = "diagrams"))]
+    assert_eq!(html.matches("data:image/svg+xml;base64,").count(), 0);
 }
