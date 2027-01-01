@@ -60,7 +60,7 @@ pub(crate) fn parser(source: &str) -> Parser<'_> {
 
 pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
     let events = parser(source).into_offset_iter();
-    if source
+    let events = if source
         .as_bytes()
         .windows(5)
         .any(|w| w.eq_ignore_ascii_case(b"<kbd>"))
@@ -68,7 +68,8 @@ pub(crate) fn document_events(source: &str) -> Vec<SpannedEvent<'_>> {
         crate::inline::keycaps(events)
     } else {
         events.collect()
-    }
+    };
+    crate::cjk_emphasis::cjk_emphasis(events, source)
 }
 
 type FenceRenderer<'a> = dyn FnMut(usize, &str, &str) -> Option<Result<String, FenceError>> + 'a;

@@ -30,6 +30,7 @@ mod canvas;
 mod chart;
 mod chunk;
 mod citations;
+mod cjk_emphasis;
 mod config;
 mod crossrefs;
 mod disclosure;
