@@ -94,6 +94,12 @@ surfaces. Raw `svg` fences keep their supplied fills.
 
 ### Checking requirement references
 
+A `:::requirement` definition owns the public `#req-…` link even if a
+`traceability` matrix appears earlier in the same chapter. If the chapter
+has no definition, the first visible table row or disclosure entry keeps
+that link. Subsequent rows receive distinct local IDs. Use `[[req:PUB-01]]`
+or `#req-PUB-01` when linking to a requirement.
+
 Use `check_traceability` in Rust, `check_traceability_json` in Wasm, or
 `checkTraceabilityJson` with the split loader. Supply the body of a
 `traceability` fence and a map from the path in each reference to its source text.

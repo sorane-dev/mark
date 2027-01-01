@@ -86,6 +86,65 @@ pub(crate) fn heading_text(
     text.trim().to_owned()
 }
 
+/// Fences can be rendered in isolation (or reused from a cache). Allocate
+/// their row anchors only when assembling the surrounding document.
+pub(super) struct TraceabilityAnchors {
+    next: HashMap<String, usize>,
+}
+
+impl TraceabilityAnchors {
+    pub(super) fn new(normalized: &crate::myst::Normalized<'_>) -> Self {
+        // A definition owns the public fragment even if the matrix comes first.
+        let next = normalized
+            .requirements
+            .iter()
+            .map(|req| {
+                (
+                    crate::analysis::spec_extract::entity_anchor_id("requirement", &req.id),
+                    1,
+                )
+            })
+            .collect();
+        Self { next }
+    }
+
+    pub(super) fn assign(&mut self, markup: String, used: &mut HashSet<String>) -> String {
+        // Match only the opening tags emitted by the table and tree views.
+        // Ignore links, escaped source previews and all other attributes.
+        static ENTRY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r#"(?:<tr|<details class="spec-entry") id="(req-[\p{Alphabetic}\p{N}_.-]+)""#,
+            )
+            .expect("traceability entry pattern")
+        });
+        let mut out = String::new();
+        let mut start = 0;
+        for captures in ENTRY.captures_iter(&markup) {
+            let id = captures.get(1).expect("entry id");
+            let ordinal = self.next.entry(id.as_str().to_owned()).or_default();
+            if *ordinal == 0 {
+                *ordinal = 1;
+                continue;
+            }
+            let replacement = loop {
+                let candidate = format!("trace-{}-{ordinal}", id.as_str());
+                *ordinal += 1;
+                if used.insert(candidate.clone()) {
+                    break candidate;
+                }
+            };
+            out.push_str(&markup[start..id.start()]);
+            out.push_str(&replacement);
+            start = id.end();
+        }
+        if start == 0 {
+            return markup;
+        }
+        out.push_str(&markup[start..]);
+        out
+    }
+}
+
 pub(crate) struct Anchors {
     policy: HeadingIds,
     pub(crate) used: HashSet<String>,
