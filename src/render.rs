@@ -171,6 +171,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
             diagnostics,
         },
         anchor_used: anchors.used,
+        traceability_anchors: anchors::TraceabilityAnchors::new(&normalized_source.normalized),
         headings_ir: headings,
         directives_ir: directives,
         review: &prepared_source.review,
@@ -317,6 +318,7 @@ struct Renderer<'a, 'r, 'f> {
     output: Vec<Event<'a>>,
     document: Document,
     anchor_used: HashSet<String>,
+    traceability_anchors: anchors::TraceabilityAnchors,
     headings_ir: Vec<ResolvedHeading>,
     directives_ir: Vec<ResolvedDirective>,
     review: &'a Review,
@@ -844,6 +846,13 @@ impl<'a> Renderer<'a, '_, '_> {
                                             )
                                             .ok()
                                             .or(Some(markup));
+                                    } else if crate::fence::resolve_spec_fence(info)
+                                        .is_some_and(|(fence, _)| fence.canonical == "traceability")
+                                    {
+                                        rendered = Some(
+                                            self.traceability_anchors
+                                                .assign(markup, &mut self.anchor_used),
+                                        );
                                     } else {
                                         rendered = Some(markup);
                                     }
