@@ -399,6 +399,22 @@ fn adversarial_dialect_translator_rejects_unsafe_and_malformed_inputs() {
     assert!(!escaped.changed);
 }
 
+#[cfg(feature = "diagrams")]
+#[test]
+fn mermaid_frontmatter_yaml_alias_bomb_is_bounded() {
+    let bomb = "\
+---
+a: &a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+---
+flowchart LR
+  A --> B
+";
+    let _ = render_fence(bomb, "mermaid");
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

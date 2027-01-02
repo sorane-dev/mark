@@ -160,11 +160,7 @@ fn take_tag_inner<'a>(after_tag_prefix: &'a str, close_tag: &str) -> Option<(&'a
 }
 
 pub(super) fn unescape_html_basic(raw: &str) -> String {
-    raw.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+    crate::util::unescape_html_basic(raw).into_owned()
 }
 
 pub(super) fn find_matching_end(

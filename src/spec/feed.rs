@@ -178,7 +178,7 @@ fn parse_atom(root: roxmltree::Node<'_, '_>) -> Result<ParsedFeedTuple, String> 
         let summary_clean = if summary_is_html {
             strip_html_tags(&raw_summary)
         } else {
-            raw_summary.split_whitespace().collect::<Vec<_>>().join(" ")
+            crate::util::collapse_whitespace(&raw_summary)
         };
         let summary = crate::util::truncate_within(&summary_clean, 240);
 
@@ -292,23 +292,7 @@ fn find_html_tag_end(raw: &str, start: usize) -> Option<usize> {
     if raw[start..].starts_with("<!--") {
         return raw[start + 4..].find("-->").map(|rel| start + 4 + rel + 3);
     }
-    let bytes = raw.as_bytes();
-    let mut quote: Option<u8> = None;
-    let mut pos = start + 1;
-    while pos < bytes.len() {
-        let b = bytes[pos];
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        } else if b == b'>' {
-            return Some(pos + 1);
-        }
-        pos += 1;
-    }
-    None
+    crate::util::find_html_tag_end(raw.as_bytes(), start).map(|pos| pos + 1)
 }
 
 trait EmptyFallback {

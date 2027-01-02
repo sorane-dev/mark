@@ -46,16 +46,12 @@ pub(crate) fn nested_source(comment: &str) -> Option<String> {
     if markdown.len() > 64 * 1024 {
         return None;
     }
-    Some(
-        markdown
-            .replace("<br>", "\n")
-            .replace("<br/>", "\n")
-            .replace("<br />", "\n")
-            .replace("\\|", "|")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
+    let normalized = markdown
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("\\|", "|");
+    Some(crate::util::unescape_html_basic(&normalized).into_owned())
 }
 
 struct Cell {

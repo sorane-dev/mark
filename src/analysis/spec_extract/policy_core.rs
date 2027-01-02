@@ -254,7 +254,7 @@ fn extract_rego_body_summary(stmt: &str) -> (String, Option<String>) {
                 .join("; ");
             (head, Some(condensed))
         }
-        None => (stmt.split_whitespace().collect::<Vec<_>>().join(" "), None),
+        None => (crate::util::collapse_whitespace(stmt), None),
     }
 }
 
@@ -750,7 +750,7 @@ pub(crate) fn parse_cedar_core(source: &str) -> Result<ParsedCedarDoc, String> {
         let mut action = String::from("action");
         let mut resource = String::from("resource");
         for part in split_top_level_commas_cedar(scope_inner) {
-            let trimmed = part.split_whitespace().collect::<Vec<_>>().join(" ");
+            let trimmed = crate::util::collapse_whitespace(part);
             if trimmed.starts_with("principal") {
                 principal = trimmed;
             } else if trimmed.starts_with("action") {

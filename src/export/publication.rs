@@ -468,22 +468,7 @@ fn is_html_void_tag(tag_lower: &str) -> bool {
 }
 
 fn find_tag_end_bytes(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut i = start + 1;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        } else if b == b'>' {
-            return Some(i + 1);
-        }
-        i += 1;
-    }
-    None
+    crate::util::find_html_tag_end(bytes, start).map(|pos| pos + 1)
 }
 
 /// Filter rendered chapter headings to those eligible for a table of contents.
@@ -1163,63 +1148,44 @@ pub fn resolve_publication_documents(
 
         // 2b. Resolve cross-chapter @kind:id references outside HTML tags.
         if html.contains('@') {
+            let mut push_replaced_xrefs = |segment: &str, out: &mut String| {
+                let replaced = XREF_TOKEN_RE.replace_all(segment, |caps: &regex::Captures<'_>| {
+                    let id = &caps[1];
+                    if let Some(target) = global_xrefs.get(id)
+                        && target.chapter_idx != idx
+                    {
+                        resolved_cross_tokens.insert(format!("@{id}"));
+                        let rel = relative_chapter_url(current_url, &target.url);
+                        let href = format!("{rel}#{id}");
+                        format!(
+                            "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
+                            escape(&href),
+                            escape(&target.label)
+                        )
+                    } else {
+                        caps[0].to_owned()
+                    }
+                });
+                out.push_str(&replaced);
+            };
             let mut out = String::with_capacity(html.len());
-            let mut in_tag = false;
-            let mut seg_start = 0usize;
-            for (pos, ch) in html.char_indices() {
-                if ch == '<' && !in_tag {
-                    let text_seg = &html[seg_start..pos];
-                    let replaced =
-                        XREF_TOKEN_RE.replace_all(text_seg, |caps: &regex::Captures<'_>| {
-                            let id = &caps[1];
-                            if let Some(target) = global_xrefs.get(id)
-                                && target.chapter_idx != idx
-                            {
-                                resolved_cross_tokens.insert(format!("@{id}"));
-                                let rel = relative_chapter_url(current_url, &target.url);
-                                let href = format!("{rel}#{id}");
-                                format!(
-                                    "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
-                                    escape(&href),
-                                    escape(&target.label)
-                                )
-                            } else {
-                                caps[0].to_owned()
-                            }
-                        });
-                    out.push_str(&replaced);
-                    seg_start = pos;
-                    in_tag = true;
-                } else if ch == '>' && in_tag {
-                    out.push_str(&html[seg_start..=pos]);
-                    seg_start = pos + 1;
-                    in_tag = false;
+            let mut cursor = 0usize;
+            let bytes = html.as_bytes();
+            while cursor < bytes.len() {
+                let Some(rel_lt) = html[cursor..].find('<') else {
+                    push_replaced_xrefs(&html[cursor..], &mut out);
+                    break;
+                };
+                let lt = cursor + rel_lt;
+                if lt > cursor {
+                    push_replaced_xrefs(&html[cursor..lt], &mut out);
                 }
-            }
-            if seg_start < html.len() {
-                let tail = &html[seg_start..];
-                if in_tag {
-                    out.push_str(tail);
-                } else {
-                    let replaced = XREF_TOKEN_RE.replace_all(tail, |caps: &regex::Captures<'_>| {
-                        let id = &caps[1];
-                        if let Some(target) = global_xrefs.get(id)
-                            && target.chapter_idx != idx
-                        {
-                            resolved_cross_tokens.insert(format!("@{id}"));
-                            let rel = relative_chapter_url(current_url, &target.url);
-                            let href = format!("{rel}#{id}");
-                            format!(
-                                "<a href=\"{}\" class=\"sorane-xref\">{}</a>",
-                                escape(&href),
-                                escape(&target.label)
-                            )
-                        } else {
-                            caps[0].to_owned()
-                        }
-                    });
-                    out.push_str(&replaced);
-                }
+                let Some(gt) = crate::util::find_html_tag_end(bytes, lt) else {
+                    out.push_str(&html[lt..]);
+                    break;
+                };
+                out.push_str(&html[lt..=gt]);
+                cursor = gt + 1;
             }
             html = out;
         }
@@ -1267,38 +1233,31 @@ pub fn resolve_publication_documents(
                 format!("{rel}#{anchor}")
             }
         };
-        if !all_figures.is_empty() && html.contains("class=\"sorane-lof\"") {
+        let render_xref_list = |items: &[PubListXref]| -> String {
+            use std::fmt::Write as _;
             let mut body = String::from("<ul>\n");
-            for item in &all_figures {
+            for item in items {
                 let href = chapter_href(item.chapter_idx, &item.url, &item.id);
-                body.push_str(&format!(
+                let _ = write!(
+                    body,
                     "<li><a href=\"{}\"><span class=\"sorane-list-label\">{}</span>",
                     escape(&href),
                     escape(&item.label)
-                ));
+                );
                 if !item.caption.is_empty() {
-                    body.push_str(&format!(": {}", escape(&item.caption)));
+                    let _ = write!(body, ": {}", escape(&item.caption));
                 }
                 body.push_str("</a></li>\n");
             }
             body.push_str("</ul>\n");
+            body
+        };
+        if !all_figures.is_empty() && html.contains("class=\"sorane-lof\"") {
+            let body = render_xref_list(&all_figures);
             html = replace_auto_list_body(&html, "<nav class=\"sorane-lof\"", "</nav>", &body);
         }
         if !all_tables.is_empty() && html.contains("class=\"sorane-lot\"") {
-            let mut body = String::from("<ul>\n");
-            for item in &all_tables {
-                let href = chapter_href(item.chapter_idx, &item.url, &item.id);
-                body.push_str(&format!(
-                    "<li><a href=\"{}\"><span class=\"sorane-list-label\">{}</span>",
-                    escape(&href),
-                    escape(&item.label)
-                ));
-                if !item.caption.is_empty() {
-                    body.push_str(&format!(": {}", escape(&item.caption)));
-                }
-                body.push_str("</a></li>\n");
-            }
-            body.push_str("</ul>\n");
+            let body = render_xref_list(&all_tables);
             html = replace_auto_list_body(&html, "<nav class=\"sorane-lot\"", "</nav>", &body);
         }
         if !all_requirements.is_empty()
@@ -1436,13 +1395,7 @@ fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
     let needle = format!("{name}=\"");
     let start = attrs.find(&needle)? + needle.len();
     let end = attrs[start..].find('"')? + start;
-    Some(
-        attrs[start..end]
-            .replace("&quot;", "\"")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
+    Some(crate::util::unescape_html_basic(&attrs[start..end]).into_owned())
 }
 
 fn replace_auto_list_body(

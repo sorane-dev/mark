@@ -387,7 +387,7 @@ fn split_brace_attrs_and_title(arg: &str) -> (&str, &str) {
 }
 
 pub(crate) fn normalize_req_level(raw: &str) -> String {
-    let norm = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let norm = crate::util::collapse_whitespace(raw);
     let upper = norm.to_ascii_uppercase();
     match upper.as_str() {
         "" => "MUST".to_owned(),

@@ -87,7 +87,7 @@ fn prepare_source(
         if fm_body.trim().is_empty() {
             JsonMap::new()
         } else {
-            match serde_saphyr::from_str::<JsonValue>(fm_body) {
+            match crate::metadata::parse_yaml::<JsonValue>(fm_body) {
                 Ok(JsonValue::Object(map)) => map,
                 Ok(JsonValue::Null) => JsonMap::new(),
                 _ => {
