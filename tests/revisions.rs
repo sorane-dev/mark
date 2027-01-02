@@ -283,11 +283,11 @@ flowchart LR
     assert_eq!(review.diagnostics[0].offset, source.find("{~~").unwrap());
     let doc = render(source, &RenderOptions::default()).unwrap();
     assert!(doc.html.contains(r#"href="new.html""#));
-    let math = r#":::{math}
+    let math = r#":::math
 \text{++x++}
 :::
 
-```{math}
+```math
 \text{--y--}
 ```
 "#;
@@ -306,7 +306,7 @@ flowchart LR
 
 #[test]
 fn notes_and_original_locations_survive_myst_and_multiple_edits() {
-    let source = ":::internal-only\nPRIVATE\n:::\n:::{note}\n前{~~旧文~>新文~~}{++追加++} [[term:missing]]\n:::\n";
+    let source = ":::internal-only\nPRIVATE\n:::\n:::note\n前{~~旧文~>新文~~}{++追加++} [[term:missing]]\n:::\n";
     for mode in [
         CriticMarkup::Accept,
         CriticMarkup::Reject,

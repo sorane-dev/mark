@@ -235,7 +235,7 @@ math_macros:
 
 $$x \in \R, \norm{x} = 1$$ {#eq:unit}
 
-:::{math}
+:::math
 :label: eq:euler
 e^{i\pi} + 1 = 0
 :::
@@ -301,7 +301,7 @@ typesetting:
 
 <ruby><rb>漢</rb><rt>かん</rt><rtc>Han</rtc></ruby> <q>引用</q> <table><colgroup span="2"><col span="1"></colgroup><tr><td>A</td><td>B</td></tr></table>
 
-:::{figure} diagram.png
+:::figure diagram.png
 :alt: Diagram
 :align: center
 :float: snap

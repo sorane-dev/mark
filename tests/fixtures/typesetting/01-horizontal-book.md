@@ -8,7 +8,7 @@ lang: ja
 
 # 横書き技術書 Conformance {#sec:intro}
 
-[TOC]
+:::toc
 
 本書は @sec:intro から始まり、@fig:arch と @tbl:spec、および文献 [@knuth1984] を参照する。
 
@@ -24,8 +24,9 @@ lang: ja
 Docusaurus 互換コールアウトの組版確認。
 :::
 
-> [!WARNING]
-> GitHub / Obsidian 互換コールアウトの組版確認。
+:::warning
+GitHub / Obsidian 互換コールアウトの組版確認。
+:::
 
 :::tabs
 :::tab[Rust]

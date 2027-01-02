@@ -52,23 +52,32 @@ fn p1_2_policy_refs_preserve_multiline_plain_ids_and_reject_blank_object_ids() {
 
 #[test]
 fn p1_3_parse_toc_directive_strictly_validates_syntax_and_options() {
-    for valid in [
-        "[TOC]\n\n# Heading\n",
-        "::: toc depth=2\n\n# Heading\n",
-        "[TOC depth=2]\n\n# Heading\n",
-    ] {
+    for valid in [":::toc\n\n# Heading\n", "::: toc depth=2\n\n# Heading\n"] {
         let doc = render(valid, &RenderOptions::default()).unwrap();
         assert!(doc.html.contains("toc-level-1"), "{valid}\n{}", doc.html);
+    }
+
+    // Legacy [TOC] stays literal in strict canonical v2 and translates under InputDialect::Vfm.
+    let canonical_legacy = render("[TOC]\n\n# Heading\n", &RenderOptions::default()).unwrap();
+    assert!(!canonical_legacy.html.contains("toc-level-1"));
+    assert!(canonical_legacy.html.contains("[TOC]"));
+    let vfm_opts = RenderOptions {
+        dialect: sorane_mark::InputDialect::Vfm,
+        ..RenderOptions::default()
+    };
+    for legacy in ["[TOC]\n\n# Heading\n", "[TOC depth=2]\n\n# Heading\n"] {
+        let doc = render(legacy, &vfm_opts).unwrap();
+        assert!(doc.html.contains("toc-level-1"), "{legacy}\n{}", doc.html);
     }
 
     for (invalid, needle) in [
         ("[TOC foo]\n\n# Heading\n", "[TOC foo]"),
         ("[TOC] [bar]\n\n# Heading\n", "[TOC] [bar]"),
         ("::: toc\nfoo\n\n# Heading\n", "::: toc"),
-        ("[TOC depth=9]\n\n# Heading\n", "[TOC depth=9]"),
+        (":::toc depth=9\n\n# Heading\n", ":::toc depth=9"),
         (
-            "[TOC depth=2 depth=3]\n\n# Heading\n",
-            "[TOC depth=2 depth=3]",
+            ":::toc depth=2 depth=3\n\n# Heading\n",
+            ":::toc depth=2 depth=3",
         ),
     ] {
         let doc = render(invalid, &RenderOptions::default()).unwrap();
@@ -245,9 +254,9 @@ fn p1_6_lint_autofix_and_workspace_policy_and_percent_links() {
         frag_fixed.remaining.issues
     );
 
-    // 3) Indented MyST figure preserves leading prefix when adding `:alt:`
+    // 3) Indented canonical figure preserves leading prefix when adding `:alt:`
     let fig_fixed = fix_lint(
-        "# Guide\n\n  ```{figure} pic.png\n  Caption\n  ```\n",
+        "# Guide\n\n  :::figure pic.png\n  Caption\n  :::\n",
         &RenderOptions::default(),
         &LintOptions::default(),
     )
@@ -255,7 +264,7 @@ fn p1_6_lint_autofix_and_workspace_policy_and_percent_links() {
     assert!(
         fig_fixed
             .source
-            .contains("  ```{figure} pic.png\n  :alt: Image\n  Caption\n  ```"),
+            .contains("  :::figure pic.png\n  :alt: Image\n  Caption\n  :::"),
         "{}",
         fig_fixed.source
     );
@@ -434,7 +443,10 @@ fn dotfile_md_link_is_not_rewritten_to_empty_stem() {
 
 #[test]
 fn mixed_case_note_link_strips_md_and_replaces_existing_fragment() {
-    let mut opts = sorane_mark::RenderOptions::default();
+    let mut opts = sorane_mark::RenderOptions {
+        dialect: sorane_mark::InputDialect::Obsidian,
+        ..sorane_mark::RenderOptions::default()
+    };
     let mut headings = std::collections::BTreeMap::new();
     headings.insert("intro".into(), "intro-id".into());
     opts.note_links.insert(
@@ -2187,7 +2199,7 @@ fn traceability_phase1_2_4c2_typeless_sql_myst_labels_and_examples_tags() {
 
     let reqs = "requirements:\n  - id: REQ_C2\n    title: Check\n    decisions: ['doc.md#myst_lbl']\n    tests: ['t.feature#EX_TAG']\n";
     let targets = std::collections::BTreeMap::from([
-        ("doc.md".into(), "(myst_lbl)=\n# Titled Section\n".into()),
+        ("doc.md".into(), "# Titled Section {#myst_lbl}\n".into()),
         (
             "t.feature".into(),
             "Feature: Out\n  Scenario Outline: SO\n    Given <x>\n    @EX_TAG\n    Examples:\n      | x |\n      | 1 |\n"
@@ -2203,6 +2215,19 @@ fn traceability_phase1_2_4c2_typeless_sql_myst_labels_and_examples_tags() {
     );
     assert_eq!(
         report[0].tests[0].status,
+        sorane_mark::ReferenceStatus::Found
+    );
+    let legacy_targets = std::collections::BTreeMap::from([
+        ("doc.md".into(), "(myst_lbl)=\n# Titled Section\n".into()),
+        ("t.feature".into(), targets["t.feature"].clone()),
+    ]);
+    let myst_opts = sorane_mark::RenderOptions {
+        dialect: sorane_mark::InputDialect::Myst,
+        ..sorane_mark::RenderOptions::default()
+    };
+    let legacy_report = sorane_mark::check_traceability(reqs, &legacy_targets, &myst_opts).unwrap();
+    assert_eq!(
+        legacy_report[0].decisions[0].status,
         sorane_mark::ReferenceStatus::Found
     );
 }

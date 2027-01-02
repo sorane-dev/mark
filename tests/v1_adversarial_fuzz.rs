@@ -342,6 +342,63 @@ fn p2_adversarial_prepress_css_sanitization() {
     }
 }
 
+#[test]
+fn adversarial_dialect_translator_rejects_unsafe_and_malformed_inputs() {
+    use sorane_mark::{InputDialect, RenderOptions, render, translate_dialect};
+
+    let cases = [
+        // Backslash followed by multi-byte UTF-8 (regression for char-boundary slicing)
+        "\\あ漢字《かんじ》 \\《《強調》》 \\![[pic.png]] \\漢字《かんじ》",
+        // Multi-byte note name where len() - 3 lands inside a UTF-8 char
+        "[[あa]]",
+        // Deeply nested callout / alert markers
+        &format!("{} [!NOTE] deep\n{} body\n", ">".repeat(64), ">".repeat(64)),
+        // Unbalanced delimiters and control chars
+        "｜《》 《《unclosed [[unclosed ![[unclosed {ref}`unclosed\0\x01\x1b",
+        // Malformed / unclosed front matter
+        "---\ntitle: unclosed\n漢字《かんじ》\n> [!NOTE] x\n",
+        "+++\ntitle = 'unclosed\n[[Note]]\n",
+        // Unsafe URL schemes inside Obsidian links/embeds
+        "[[javascript:alert(1)|x]] ![[data:text/html,<script>x</script>]] [[vbscript:msgbox(1)]]",
+        // Long ruby / bouten runs exceeding MAX_INLINE_LEN
+        &format!("｜{}《{}》", "漢".repeat(20_000), "か".repeat(100)),
+        &format!("《《{}》》", "あ".repeat(20_000)),
+        // Escaped backslash before code span / math span with multi-byte chars
+        "$\\あ + \\漢$ `[[a]]` ```\n> [!NOTE] x\n",
+        // BOM + CRLF + mixed retired syntax
+        "\u{feff}---\r\ntitle: t\r\n---\r\n\r\n[TOC]\r\n\r\n:::message alert\r\n漢字《か》\r\n:::\r\n",
+    ];
+
+    for input in cases {
+        let first = translate_dialect(input, InputDialect::Auto);
+        let second = translate_dialect(&first.text, InputDialect::Auto);
+        assert_eq!(first.text, second.text, "non-idempotent on {input:?}");
+        if let Ok(doc) = render(&first.text, &RenderOptions::default()) {
+            assert!(
+                !doc.html.contains("<script>"),
+                "script leaked for {input:?}"
+            );
+            assert!(
+                !doc.html.contains("href=\"javascript:"),
+                "unsafe href for {input:?}"
+            );
+            assert!(!doc.html.contains("<img"), "unsafe img for {input:?}");
+        }
+    }
+
+    // Unsafe URL schemes in Obsidian links/embeds must stay untranslated as inert text.
+    let unsafe_obs =
+        "[[javascript:alert(1)|x]] ![[data:text/html,<script>x</script>]] [[vbscript:msgbox(1)]]";
+    let obs_res = translate_dialect(unsafe_obs, InputDialect::Auto);
+    assert!(!obs_res.changed, "rewrote unsafe link: {}", obs_res.text);
+    assert_eq!(obs_res.text, unsafe_obs);
+
+    // Specifically verify escaped \![[ stays escaped and never becomes a wiki link or image.
+    let escaped = translate_dialect("\\![[pic.png]]", InputDialect::Obsidian);
+    assert_eq!(escaped.text, "\\![[pic.png]]");
+    assert!(!escaped.changed);
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

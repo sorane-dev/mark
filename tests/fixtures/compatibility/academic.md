@@ -5,7 +5,7 @@ citation_style: ieee
 bibliography: library.bib
 ...
 
-[TOC]
+:::toc
 
 :::internal-only
 [@hidden]

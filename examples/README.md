@@ -11,14 +11,14 @@ grammar and fence catalog.
 | File | Demonstrates |
 | --- | --- |
 | [preview.md](preview.md) | Compact Japanese starter with Ruby, CSV preview, and unified diff preview |
-| [publication-markup.md](publication-markup.md) | Front matter variables, `[TOC]`, Ruby, emphasis dots, tate-chu-yoko, MathML, callouts, merged tables, editions/CriticMarkup, cross-references, citations, `prompt`, `diff`, and `vtt` |
+| [publication-markup.md](publication-markup.md) | Front matter variables, `:::toc`, Ruby, emphasis dots, tate-chu-yoko, MathML, callouts, merged tables, editions/CriticMarkup, cross-references, citations, `prompt`, `diff`, and `vtt` |
 | [diagrams-and-charts.md](diagrams-and-charts.md) | Mermaid, PlantUML, charts (`bar`, `timeline`), OTel trace waterfall, GeoJSON map, JSON Canvas, packet bitfields, QR transparency, link card, ABNF, OpenAPI, SQL DDL, SARIF, and structured data |
 | [security-incident.md](security-incident.md) | Japanese incident report with a timeline, evidence table, impact and sequence diagrams, STIX observables, and edition filtering |
 | [domain-fences.md](domain-fences.md) | Domain fences: `amendment`, `egov-law`, `regex`, `tfplan`, `k8s`, `csp`, `dns`, `dockerfile`, `systemd`, `nginx`, `robots`, and `sitemap` |
 | [v05-machine-readable.md](v05-machine-readable.md) | v0.5 compliance, legislation, API workflow, reliability, and AI specs (`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`) |
 | [v06-semantic-specs.md](v06-semantic-specs.md) | v0.6 end-to-end semantic specification showcase (JSON-LD, `:::requirement`, typed cross-refs, `egov-law`, `decision-table` with FEEL tests, `rego`, `cedar`, `form-spec`, `dcat`, `dpia`, `ocds`, `bilingual`) |
 | [identity-security-and-ops.md](identity-security-and-ops.md) | Protocol grammars (`ebnf`, `cddl`), PKI/PQC & digital identity (`x509`, `sd-jwt`, `cose`/`cwt`, `did`, `vc`), security ops (`security-txt`, `osv`, `sigma`, `aws-iam`), CI/infra/observability diagrams (`gitlab-ci`, `github-actions`, `docker-compose`, `k8s`, `wireguard`, `otel-collector`), `ssh-config`, `prom-rules`, `openapi-overlay`, `openrpc`, and `vpat`/`acr` |
-| [typesetting-and-editors.md](typesetting-and-editors.md) | Paged Media / Vivliostyle & Typst showcase (front matter title page, `[TOC]`, Ruby/emphasis dots/tate-chu-yoko, inline paged footnotes, `:::pagebreak`, `:::page landscape`/`colophon`, cross-refs) |
+| [typesetting-and-editors.md](typesetting-and-editors.md) | Paged Media / Vivliostyle & Typst showcase (front matter title page, `:::toc`, Ruby/emphasis dots/tate-chu-yoko, inline paged footnotes, `:::pagebreak`, `:::page landscape`/`colophon`, cross-refs) |
 | [publication-book/](publication-book/sorane-mark.toml) | Multi-chapter Vivliostyle / Web Publication book project (`sorane-mark.toml` `[publication]` + 3 ordered chapters `01-introduction.md`, `02-layout-and-notes.md`, `03-colophon.md`) |
 
 Japanese official XML fence examples (`gov-xml-showcase.md`) have moved to [`sorane-dev/xml`](https://github.com/sorane-dev/xml/blob/main/examples/gov-xml-showcase.md).

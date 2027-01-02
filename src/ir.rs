@@ -541,13 +541,12 @@ mod tests {
     #[test]
     fn ir_keeps_render_and_analyze_headings_identical_across_policies_and_directives() {
         let doc = concat!(
-            "(intro_sec)=\n",
-            "# Introduction\n\n",
+            "# Introduction {#intro_sec}\n\n",
             "## Setup {#custom-id}\n\n",
             "## Setup\n\n",
             "## Setup\n\n",
-            "```{figure} diagram.png\n:name: fig_arch\n:alt: Arch\n\nCaption\n```\n\n",
-            "```{math}\n:label: eq_main\n\nx^2 + y^2 = z^2\n```\n\n",
+            ":::figure diagram.png\n:name: fig_arch\n:alt: Arch\n\nCaption\n:::\n\n",
+            ":::math\n:label: eq_main\n\nx^2 + y^2 = z^2\n:::\n\n",
             "```policy\n- id: POL-1\n  title: Auth\n```\n\n",
             "Text[^a][^b].\n\n",
             "[^b]: Second\n",
@@ -595,10 +594,20 @@ mod tests {
 
     #[test]
     fn ir_extract_explicit_heading_ids_reads_myst_and_brace_ids() {
-        let md = "(lbl_top)=\n# Title\n\n## Second {#sec-two}\n\n## Plain\n";
+        let md = "# Title {#lbl_top}\n\n## Second {#sec-two}\n\n## Plain\n";
         let ids = extract_explicit_heading_ids(md, &RenderOptions::default()).expect("ids");
         assert!(ids.contains("lbl_top"));
         assert!(ids.contains("sec-two"));
         assert!(!ids.contains("plain"));
+
+        let myst_md = "(lbl_top)=\n# Title\n\n## Second {#sec-two}\n\n## Plain\n";
+        let myst_opts = RenderOptions {
+            dialect: crate::InputDialect::Myst,
+            ..Default::default()
+        };
+        let myst_ids = extract_explicit_heading_ids(myst_md, &myst_opts).expect("myst ids");
+        assert!(myst_ids.contains("lbl_top"));
+        assert!(myst_ids.contains("sec-two"));
+        assert!(!myst_ids.contains("plain"));
     }
 }

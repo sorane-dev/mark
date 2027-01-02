@@ -7,7 +7,7 @@ audience: internal
 
 # 電子申請サポート窓口ガイド {#top}
 
-[TOC]
+:::toc
 
 ## 利用者向け案内 {#public-guide}
 

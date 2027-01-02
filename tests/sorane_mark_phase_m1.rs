@@ -253,15 +253,15 @@ fn parse_document_preserves_full_ir_and_matches_render_and_analyze() {
         "vars:\n",
         "  product: soraneDocs\n",
         "---\n",
-        "(intro_lbl)=\n",
-        "# 概要\n\n",
+        "# 概要 {#intro_lbl}\n\n",
         "## 詳細 {#sec:detail}\n\n",
-        "対象製品は {{product}} です。{漢字|かんじ}と漢《かん》、++下線++、==強調==、x^2^、H~2~O、$E=mc^2$。\n\n",
-        "参照: @sec:detail @tbl:spec [[term:ooxml]] [[Guide|ガイド]] [@smith2024] [^n1]\n\n",
+        "対象製品は {{product}} です。{漢字|かんじ}と{漢|かん}、++下線++、==強調==、x^2^、H~2~O、$E=mc^2$。\n\n",
+        "参照: @sec:detail @tbl:spec [[term:ooxml]] [ガイド](/guide) [@smith2024] [^n1]\n\n",
         "編集: {++追加++} {--削除--} {~~旧~>新~~} {>>確認メモ<<}\n\n",
-        "> [!warning]+ 注意事項\n",
-        "> 重要な本文です。\n\n",
-        ":::info\n",
+        ":::warning+[注意事項]\n",
+        "重要な本文です。\n",
+        ":::\n\n",
+        ":::note\n",
         "補足情報です。\n",
         ":::\n\n",
         "| 見出しA | 見出しB |\n",
@@ -394,9 +394,11 @@ fn parse_document_preserves_full_ir_and_matches_render_and_analyze() {
     assert!(all_inlines.iter().any(
         |i| matches!(i, DocumentInline::TermRef { id, definition: Some(_), .. } if id == "ooxml")
     ));
-    assert!(all_inlines.iter().any(
-        |i| matches!(i, DocumentInline::WikiLink { resolved_href: Some(h), .. } if h == "/guide")
-    ));
+    assert!(
+        all_inlines
+            .iter()
+            .any(|i| matches!(i, DocumentInline::Link { href, .. } if href == "/guide"))
+    );
     assert!(
         all_inlines
             .iter()

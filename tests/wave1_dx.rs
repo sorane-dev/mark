@@ -93,8 +93,11 @@ fn lint_workspace_validates_cross_file_markdown_and_wiki_links() {
             "# Guide\n\n## Setup {#setup}\n\n[Back](index.md#home)\n",
         ),
     ];
-    let report =
-        lint_workspace(&files, &RenderOptions::default(), &LintOptions::default()).unwrap();
+    let opts = RenderOptions {
+        dialect: sorane_mark::InputDialect::Obsidian,
+        ..Default::default()
+    };
+    let report = lint_workspace(&files, &opts, &LintOptions::default()).unwrap();
     let index_issues = &report.files[0].report.issues;
     let rules_and_msgs: Vec<(&str, &str)> = index_issues
         .iter()
@@ -127,7 +130,7 @@ fn lint_workspace_validates_cross_file_markdown_and_wiki_links() {
     assert!(
         rules_and_msgs
             .iter()
-            .any(|(r, m)| *r == "broken-fragment-link" && m.contains("#NoSuchSection")),
+            .any(|(r, m)| *r == "broken-fragment-link" && m.contains("#nosuchsection")),
         "{rules_and_msgs:?}"
     );
     assert_eq!(report.files[1].report.summary.errors, 0);

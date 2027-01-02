@@ -52,3 +52,14 @@ This document defines the stability guarantees and compatibility boundaries for 
 - **I/O isolation**: Core rendering consumes UTF-8 strings in memory and never performs implicit filesystem reads, network requests, or subprocess execution.
 - **Secret masking by default**: Security-sensitive fences (`dotenv`, `ini`, `properties`, `x509`/`pem`, `wireguard`, `gitlab-ci`, `k8s`, `dockerfile`, `systemd`, `tfplan`, `jwks`) redact private keys and credentials unless explicitly opted out via `mask=false`.
 - **No panics on untrusted inputs**: All parsers enforce explicit size, nesting depth, and row/node bounds. Enforced continuously by `tests/v1_adversarial_fuzz.rs`, `fuzz/fuzz_targets/`, and `tests/docs_validation.rs`.
+
+## v2.0.0 Breaking Changes (Canonical Syntax & Dialect Translator)
+
+In **v2.0.0**, `sorane-mark` narrows its core parser to **Canonical soraneMark v2 syntax** to eliminate multi-dialect parser complexity and ambiguity:
+
+- **Canonical syntax kept in core**: `{親|上|下}` ruby (including double-sided `<rtc>`), `[語]{.em}` emphasis dots, `:::note` / `tip` / `important` / `warning` / `caution` / `details` callouts (with optional trailing `+`/`-` fold and inline-parsed `[Title]` or plain title; `:::caution` now preserves its distinct `caution` tone), `:::toc` (with optional `depth=1..=6`), `:::bibliography`, `:::figure url`, `:::math`, `![alt](src){#fig:id}` (no space before `{`), `@kind:id` cross-references, `[[term:...]]`, and typed entity refs `[[req:...]]`.
+- **Retired dialects moved to opt-in pre-translator (`sorane_mark::dialect`)**: Aozora Bunko ruby/bouten (`漢字《かんじ》`, `｜親《よみ》`, `《《語》》`), Zenn/Docusaurus aliases (`:::message`, `:::info`, `:::danger`, `:::hint`, `:::attention`), MyST directives & labels (```` ```{figure} ````, ```` ```{math} ````, `:::{...}`, `(label)=`, `` {ref}`...` ``), GitHub/Obsidian blockquote alerts (`> [!NOTE]`), Obsidian wiki links/embeds (`[[...]]`, `![[...]]`), `[TOC]`, `[[bibliography]]` / `{{bibliography}}`, and space-separated `![alt](src) {#fig:id}`.
+- **Migration path**:
+  - Runtime opt-in via `RenderOptions.dialect` (default `canonical`), front matter `dialect:`, or CLI `--dialect <canonical|auto|legacy-v1|vfm|zenn|myst|obsidian|aozora|gfm-alerts>`.
+  - One-shot source migration via `sorane-render migrate [--from DIALECT] [--in-place|-i] [--check] [FILE|DIR|- ...]`.
+

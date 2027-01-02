@@ -31,7 +31,7 @@ fn run_cli(args: &[&str], stdin_data: &str) -> std::process::Output {
 
 #[test]
 fn analyze_extracts_structure_with_accurate_utf8_and_crlf_spans() {
-    let source = "\u{feff}---\r\ntitle: 案内\r\naudience: external\r\nmanual_profile: student\r\n---\r\n\r\n# 概要\r\n\r\n(sec_label)=\r\n## 手続 {#apply}\r\n\r\n{ref}`手続き案内 <sec_label>` と [[#概要|概要へ]] と [[Note#Heading|別ノート]] と [[term:receipt]] と @fig:flow と [@knuth1984]。\r\n\r\n[案内](#apply) と [![ロゴ](logo.png)](https://example.com) と <https://example.com/auto> 。\r\n\r\n図の説明 {#fig:flow}\r\n\r\n```mermaid\r\n%% alt: 処理フロー\r\nflowchart LR\r\n  A --> B\r\n```\r\n\r\n```rust\r\nfn main() {}\r\n```\r\n\r\n```{figure} assets/diagram.png\r\n:label: fig_myst\r\n:alt: MyST図\r\nキャプション\r\n```\r\n\r\n| 列A <!-- colspan:2 --> | | 列C |\r\n| --- | --- | --- |\r\n| 1 | 2 | 3 |\r\n\r\n脚注参照[^note1]。\r\n\r\n[^note1]: 脚注の説明。\r\n";
+    let source = "\u{feff}---\r\ntitle: 案内\r\naudience: external\r\nmanual_profile: student\r\n---\r\n\r\n# 概要\r\n\r\n## 手続 {#apply}\r\n\r\n[手続き案内](#apply) と [概要へ](#概要) と [別ノート](Note.md#Heading) と [[term:receipt]] と @fig:flow と [@knuth1984]。\r\n\r\n[案内](#apply) と [![ロゴ](logo.png)](https://example.com) と <https://example.com/auto> 。\r\n\r\n図の説明 {#fig:flow}\r\n\r\n```mermaid\r\n%% alt: 処理フロー\r\nflowchart LR\r\n  A --> B\r\n```\r\n\r\n```rust\r\nfn main() {}\r\n```\r\n\r\n:::figure assets/diagram.png\r\n:label: fig_myst\r\n:alt: MyST図\r\nキャプション\r\n:::\r\n\r\n| 列A <!-- colspan:2 --> | | 列C |\r\n| --- | --- | --- |\r\n| 1 | 2 | 3 |\r\n\r\n脚注参照[^note1]。\r\n\r\n[^note1]: 脚注の説明。\r\n";
 
     let mut options = RenderOptions::default();
     options.glossary.insert(
@@ -56,16 +56,10 @@ fn analyze_extracts_structure_with_accurate_utf8_and_crlf_spans() {
 
     assert_eq!(analysis.headings[1].id, "apply");
     assert_eq!(analysis.headings[1].explicit_id.as_deref(), Some("apply"));
-    assert_eq!(analysis.headings[1].span.line, 10);
+    assert_eq!(analysis.headings[1].span.line, 9);
     assert_eq!(analysis.headings[1].section_end, source.len());
 
-    // Labels: (sec_label)=, {#apply}, {#fig:flow}, :label: fig_myst
-    assert!(
-        analysis
-            .labels
-            .iter()
-            .any(|l| l.id == "sec_label" && l.kind == LabelKind::Heading)
-    );
+    // Labels: {#apply}, {#fig:flow}, :label: fig_myst
     assert!(
         analysis
             .labels
@@ -85,24 +79,24 @@ fn analyze_extracts_structure_with_accurate_utf8_and_crlf_spans() {
             .any(|l| l.id == "fig_myst" && l.kind == LabelKind::Directive)
     );
 
-    // Links across syntaxes
+    // Links across canonical syntaxes
     assert!(
         analysis
             .links
             .iter()
-            .any(|l| l.kind == LinkKind::MystRef && l.target == "sec_label")
+            .any(|l| l.kind == LinkKind::Markdown && l.target == "#apply")
     );
     assert!(
         analysis
             .links
             .iter()
-            .any(|l| l.kind == LinkKind::WikiHeading && l.target == "概要")
+            .any(|l| l.kind == LinkKind::Markdown && l.target == "#概要")
     );
     assert!(
         analysis
             .links
             .iter()
-            .any(|l| l.kind == LinkKind::WikiNote && l.target == "Note#Heading")
+            .any(|l| l.kind == LinkKind::Markdown && l.target == "Note.md#Heading")
     );
     assert!(
         analysis

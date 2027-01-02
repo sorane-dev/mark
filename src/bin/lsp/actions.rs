@@ -789,8 +789,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_image_alt_quickfix_preserves_myst_figure_indentation() {
-        let text = "# Title\n\n  ```{figure} pic.png\n  Caption\n  ```\n";
+    fn missing_image_alt_quickfix_preserves_figure_indentation() {
+        let text = "# Title\n\n  :::figure pic.png\n  Caption\n  :::\n";
         let actions = code_actions(
             "file:///doc.md",
             text,

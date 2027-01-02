@@ -9,7 +9,7 @@ section: Examples
 
 このドキュメントは `sorane-mark` v0.5 で追加された 12 種類の機械可読仕様ブロックと、`--ai-markdown`・`--theme auto`（`<picture>` 自動切替）の動作を 1 ファイルで確認できる実行可能ショーケースです。
 
-[TOC]
+:::toc
 
 ## 1. コンプライアンス・SBOM・サプライチェーン
 

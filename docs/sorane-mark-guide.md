@@ -11,7 +11,7 @@ section: Guides
 
 `soraneMark`（クレート名 `sorane-mark` / ライブラリ名 `sorane_mark`）は、CommonMark 0.31.2 および GFM を土台に、日本語組版・単一ソース出版制御・相互参照と学術引用・純粋 Rust 製の図表および機械可読仕様プレビュー・AI 向け構造化出力・品質 Lint を統合した Markdown 処理系です。ネイティブ Rust / CLI / LSP / ライブプレビュー / WebAssembly の全ターゲットで同一のパース規約と出力契約を共有します。
 
-[TOC]
+:::toc
 
 ## 1. 基本設計と CommonMark / GFM 基盤
 
@@ -32,18 +32,17 @@ section: Guides
 | `A - B` | `a-b` | `a---b` | スペースのハイフン変換の違い |
 | `Über Cafe` | `ber-cafe` | `über-cafe` | `docs` は Unicode 文字を保持 |
 
-いずれのプロファイルでも、以下の明示的ラベルが自動生成 ID より優先されます。
+いずれのプロファイルでも、以下の明示的ラベルが自動生成 ID より優先されます（MyST の `(label)=` は `dialect: myst` または `sorane-render migrate` で変換できます）。
 
 ```markdown
 ## 申請手続の流れ {#apply-flow}
 
-(review-gate)=
-### 審査基準の確認
+### 審査基準の確認 {#review-gate}
 ```
 
-### 1.3 目次 `[TOC]`・GFM テーブル拡張・定義リスト
+### 1.3 目次 `:::toc`・GFM テーブル拡張・定義リスト
 
-- **目次埋め込み**: 段落単独行として `[TOC]` または `::: toc` を記述すると、文書内の見出し ID へリンクする目次を生成します（マーカーより後に出現する見出しも含まれます）。
+- **目次埋め込み**: 段落単独行として `:::toc`（または `::: toc`、任意の `depth=1..=6`）を記述すると、文書内の見出し ID へリンクする目次を生成します（マーカーより後に出現する見出しも含まれます）。`[TOC]` は `dialect: vfm` / `auto` で変換可能です。
 - **水平結合・垂直結合・セル内ネストテーブル**: GFM パイプテーブルのヘッダ・データセル末尾に HTML コメントマーカーを記述することで、列結合・行結合・セル内入れ子テーブル（最大 8 階層）を表現できます。被結合セルは空にしておきます。
 
 ```markdown
@@ -82,7 +81,8 @@ section: Guides
 | `section` | `llms.txt` インデックス出力時の明示セクション分類 | `section: API Reference` |
 | `llms_optional` | `llms.txt` で `## Optional` セクションへ分類するか (`optional` 別名可) | `llms_optional: true` |
 | `status` | MADR 設計決定レコードの状態宣言（`madr` Lint プロファイル） | `status: accepted` |
-| `x-ibis-blocks` | GitHub/Obsidian コールアウト既定タイトル・トーンの上書き | `x-ibis-blocks: ...` |
+| `x-ibis-blocks` | 明示タイトルを持たない正規コールアウトの既定タイトル・トーンの上書き | `x-ibis-blocks: ...` |
+| `dialect` | 外部・旧 v1 方言トランスレータ選択（既定 `canonical` / `auto` / `legacy-v1` / `vfm` / `zenn` / `myst` / `obsidian` / `aozora` / `gfm-alerts`） | `dialect: auto` |
 
 ### 2.3 フロントマター変数展開 (`vars`)
 
@@ -157,9 +157,8 @@ AI 検索インデックスには含めない補足装飾です。
 
 | 機能 | 記法例 | HTML 出力・クラス仕様 |
 | --- | --- | --- |
-| ルビ（パイプ記法） | `{申請\|しんせい}` | `<ruby>申請<rt>しんせい</rt></ruby>`（表セル内は `\{申請\|しんせい}` でなく `{申請\|しんせい}` とエスケープ） |
-| ルビ（二重山括弧） | `漢字《かんじ》` / `｜親文字《よみ》` | `<ruby>漢字<rt>かんじ</rt></ruby>`（親文字範囲明示に全角 `｜` 使用可） |
-| 傍点（圏点） | `《《重要語》》` または `[重要語]{.em}` | `<span class="sorane-emphasis">重要語</span>` (`text-emphasis: filled dot`) |
+| ルビ（正規記法） | `{申請\|しんせい}` / `{親\|上\|下}` | `<ruby>申請<rt>しんせい</rt></ruby>`（両面ルビ `<rtc>` 対応。青空文庫 `漢字《かんじ》` / `｜親《よみ》` は `dialect: aozora`） |
+| 傍点（圏点） | `[重要語]{.em}` | `<span class="sorane-emphasis">重要語</span>` (`text-emphasis: filled dot`。`《《重要語》》` は `dialect: aozora`) |
 | 縦中横 | `[25]{.tcy}` | `<span class="sorane-tcy">25</span>` (`text-combine-upright: all`) |
 | ハイライト・下線 | `==注目語==` ・ `++追記線++` | `<mark>` / `<ins>` または専用インライン装飾 |
 | 上付き・下付き | `m^2^` ・ `H~2~O` | `<sup>2</sup>` / `<sub>2</sub>`（`~~打消~~` は打消線として維持） |
@@ -167,33 +166,34 @@ AI 検索インデックスには含めない補足装飾です。
 
 ### 4.2 数式 (MathML) と図表ラベル・相互参照
 
-- **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`、およびフェンス `math` / `latex` / `tex`（MyST の `:::{math}` 含む）を `math-core` によりネイティブ MathML へ変換します。不正な数式はソースを安全に表示し `invalid_math` 診断を出します。
+- **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`、およびフェンス `math` / `latex` / `tex`（正規ディレクティブ `:::math` 含む）を `math-core` によりネイティブ MathML へ変換します。不正な数式はソースを安全に表示し `invalid_math` 診断を出します。
 - **相互参照と自動採番**: 段落末尾または見出しに `{#fig:arch}`・`{#tbl:rates}`・`{#eq:mass}`・`{#sec:intro}` のプレフィックス付きラベルを付与すると、種別ごとの連番が付与され、本文中の `@fig:arch`・`@tbl:rates`・`@eq:mass`・`@sec:intro` から前方参照も含めて自動リンクされます。出力ラベル言語はフロントマター `lang: ja` / `lang: en` で明示するか、省略時は選択本文中の仮名・漢字有無から自動判定します。
 - **ポリシー ID 参照**: 後述の `policy` / `policy-list` フェンスで定義したポリシーは `@policy:POL-01` 構文で同一ファイルおよびワークスペース横断で参照できます。
 - **型付きエンティティ相互参照 (`[[prefix:id]]`)**: `[[law:art-1]]`・`[[req:REQ-01]]`・`[[ctrl:CTRL-01]]`・`[[op:createOrder]]`・`[[wf:checkout]]`・`[[rule:authz.allow]]`・`[[decision:fee-table]]`・`[[screen:FORM-01]]`・`[[dataset:DS-01]]`・`[[threat:THREAT-01]]`・`[[ref:ocds-001]]` 形式で、`:::requirement` や各種仕様ブロックの決定論的アンカーへリンクし、ワークスペース Lint・依存グラフ・LSP 補完/定義ジャンプ/リネームと連動します。
 
-### 4.3 用語リンク・Obsidian Wiki リンク・学術引用
+### 4.3 用語リンク・学術引用（および外部方言トランスレータ）
 
 - **用語集リンク**: `[[term:receipt]]` や表示名上書き付きの `[[term:receipt|受付確認票]]` は `RenderOptions.glossary` と照合され、未登録用語には `unknown_term` 診断が出ます。
-- **Obsidian Wiki リンク・埋め込み**: `[[#見出し|リンク文]]`（同一文書内）、`[[別ノート#見出し|リンク文]]`（ホストの `note_links` マップ経由）、`![[assets/chart.png|120x80]]`（`image_links` マップ経由）に対応します。
-- **学術引用と参考文献**: `[@knuth1984, p. 99; @guide]` や `{{cite:Tanaka:1041#12–15}}` を本文に書くと、文書内の `bib` / `bibtex` / `csl-json` フェンスまたはホスト供給の `RenderOptions.bibliographies`（フロントマター `bibliography: refs.bib` 指定）から解決し、初出順で番号付き参考文献リストを生成します。リスト配置は末尾自動挿入のほか `::: bibliography` で任意位置へ配置可能です。引用スタイルは `citation_style: ieee`（既定）・`apa`・`sist02` を選択できます。
+- **学術引用と参考文献**: `[@knuth1984, p. 99; @guide]` や `{{cite:Tanaka:1041#12–15}}` を本文に書くと、文書内の `bib` / `bibtex` / `csl-json` フェンスまたはホスト供給の `RenderOptions.bibliographies`（フロントマター `bibliography: refs.bib` 指定）から解決し、初出順で番号付き参考文献リストを生成します。リスト配置は末尾自動挿入のほか `:::bibliography`（または `::: bibliography`）で任意位置へ配置可能です。引用スタイルは `citation_style: ieee`（既定）・`apa`・`sist02` を選択できます。
+- **外部・旧 v1 方言の移行 (`dialect`)**: 青空文庫ルビ・傍点、Zenn コールアウト別名、MyST ディレクティブ／ラベル／`{ref}` ロール、GitHub/Obsidian `> [!NOTE]` アラート、Obsidian Wiki リンク／埋め込み、`[TOC]`、`[[bibliography]]` 等の旧記法はコアパーサから分離されました。利用時は `RenderOptions.dialect`、フロントマター `dialect:`、または CLI `--dialect`（`canonical` / `auto` / `legacy-v1` / `vfm` / `zenn` / `myst` / `obsidian` / `aozora` / `gfm-alerts`）を明示指定するか、`sorane-render migrate --from auto --in-place` で正規 v2 記法へ変換してください。
 
 ## 5. コールアウト・レイアウトコンテナ・コードブロック拡張
 
-### 5.1 GitHub/Obsidian・Docusaurus/Zenn・MyST コールアウト
+### 5.1 正規コールアウト (`:::note`, `:::tip`, `:::important`, `:::warning`, `:::caution`, `:::details`)
 
 ```markdown
-> [!WARNING]+ メンテナンス窓口の注意
-> 先頭の `+` で初期展開、`-` で初期折りたたみ状態を指定できます。
+:::warning+[メンテナンス窓口の注意]
+コールアウト名直後の `+` で初期展開、`-` で初期折りたたみ状態（`<details>`）を指定できます。
+:::
 
 ::::details 折りたたみ解説（ネスト時はコロン数を増やす）
 :::tip[構成のヒント]
-`:::info` / `:::note` / `:::message` は NOTE、`:::warning` / `:::caution` は WARNING、`:::danger` / `:::message alert` は CAUTION ラベルを付与します。
+明示タイトル内のインライン Markdown / CriticMarkup / `<kbd>` も解析・診断対象になります。`:::caution` は `caution` トーンを保持します。
 :::
 ::::
 ```
 
-MyST 互換として、コードフェンス ```` ```{figure} ```` やコロンブロック `:::{math}` / `:::{note}` / `:::{caution}`、ロール `` {ref}`表示名 <label>` ``、先頭行見出しラベル `(label)=` もサポートします。
+旧 v1 / 外部方言（`> [!WARNING]+`、`:::message`、`:::info`、`:::danger`、```` ```{figure} ````、`:::{note}`、`(label)=`、`` {ref}`...` ``）は `sorane_mark::dialect`（`--dialect` / `sorane-render migrate`）で正規 v2 構文へ変換されます。
 
 ### 5.2 レイアウトコンテナ (`tabs`, `steps`, `columns`, `cards`, `lead`, `center`, `align`)
 

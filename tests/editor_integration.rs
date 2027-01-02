@@ -19,7 +19,7 @@ title: Guide
 
 # Title
 
-[TOC]
+:::toc
 
 Intro paragraph.
 

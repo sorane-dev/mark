@@ -9,7 +9,7 @@ Vivliostyle 向けバンドル出力では、`sorane-mark.css` が `@layer soran
 
 ## 2.1 日本語表現とインライン脚注
 
-技術書でもルビ（組版《くみはん》）や《《傍点》》を自然に記述できます。`inline_footnotes = true` の場合、脚注[^paged]は CSS Paged Media の `float: footnote` に適合した `<span class="footnote" role="doc-footnote">` として展開されます。
+技術書でもルビ（{組版|くみはん}）や[傍点]{.em}を自然に記述できます。`inline_footnotes = true` の場合、脚注[^paged]は CSS Paged Media の `float: footnote` に適合した `<span class="footnote" role="doc-footnote">` として展開されます。
 
 :::tip
 見開き印刷（`spread = true`）を有効にすると、`@page :left` と `@page :right` の柱・ノンブル配置が自動で切り替わります。

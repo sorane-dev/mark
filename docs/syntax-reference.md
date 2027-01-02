@@ -41,14 +41,15 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `section` | Explicit `llms.txt` section heading override | `section: Reference` |
 | `llms_optional` | Place entry under `## Optional` in `llms.txt` (`optional` alias) | `llms_optional: true` |
 | `status` | MADR decision status (`proposed`, `accepted`, etc.) | `status: accepted` |
-| `x-ibis-blocks` | Tone/title overrides for GitHub-style callouts | `x-ibis-blocks: ...` |
+| `x-ibis-blocks` | Tone/title overrides for canonical callouts without an explicit title | `x-ibis-blocks: ...` |
+| `dialect` | Optional transitional input dialect pre-translator (`canonical` default, `auto`, `legacy-v1`, `vfm`, `zenn`, `myst`, `obsidian`, `aozora`, `gfm-alerts`) | `dialect: auto` |
 
-## Inline markup
+## Inline markup (Canonical v2)
 
 | Feature | Syntax | Notes |
 | --- | --- | --- |
-| Ruby | `{漢字\|かんじ}`, `{親\|上\|下}`, `漢字《かんじ》`, `｜親文字《よみ》` | Supports double-sided `<rtc>` ruby; escapes `\|` inside pipe tables |
-| Emphasis dots | `《《傍点》》`, `[傍点]{.em}` | Emits `.sorane-emphasis` (`text-emphasis: filled dot`) |
+| Ruby | `{漢字\|かんじ}`, `{親\|上\|下}` | Supports double-sided `<rtc>` ruby; escapes `\|` inside pipe tables (Aozora `《》` moved to `--dialect aozora`) |
+| Emphasis dots | `[傍点]{.em}` | Emits `.sorane-emphasis` (`text-emphasis: filled dot`) (Aozora `《《》》` moved to `--dialect aozora`) |
 | Warichu | `（[電磁的記録を含む]{.warichu}）` | Emits `.sorane-warichu`. Vertical sorane-typeset output uses two half-size columns. Other renderers retain the text. |
 | Tate-chu-yoko | `[25]{.tcy}` | Emits `.sorane-tcy` (`text-combine-upright: all`) |
 | Kanbun & typography | `[レ]{.kaeriten}`, `[ク]{.okurigana}`, `[―]{.tateten}`, `[保持]{.nobr}`, `[123]{.horizontal}`, `[SC]{.smallcaps}`, `[頭]{.dropcap}` | Emits `.sorane-*` spans aligned with `sorane-typeset` |
@@ -58,12 +59,11 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | Keyboard keys | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | Renders escaped `[Ctrl]+[S]` labels safely |
 | Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML with global `math_macros` and equation counter |
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
-| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `Table: Summary {#tbl:rates}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:`, `thm:`, `lem:`, `prop:`, `cor:` (flush-right equation numbers when `sectionize: true` or via `:::{math}` `:label: eq:...`) |
+| Cross-reference target | `![alt](src){#fig:arch}`, `$$...$$ {#eq:mass}`, `Table: Summary {#tbl:rates}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:`, `thm:`, `lem:`, `prop:`, `cor:` (no space before `{#fig:id}`; flush-right equation numbers when `sectionize: true` or via `:::math` `:label: eq:...`) |
 | Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@lst:code`, `@algo:id`, `@def:term`, `@ex:id`, `@thm:id`, `@lem:id`, `@prop:id`, `@cor:id`, `@policy:P-1` | Forward references and chapter-scoped numbering (`crossref_numbering: chapter`) supported |
 | Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement`, `:::issue`, `:::algorithm`, and spec fences |
 | Inline footnote | `text^[Inline *note* with link]` | Desugars to standard footnote supporting `Endnotes` and `InlinePaged`; escape with `\^[` |
 | Index term & sidenote | `[term]{.index sub="..." sort="..."}`, `[note]{.sidenote}`, `[^sn-1]`, `[^norm-1]`, `[^ed-1]` | Inline index markers for `:::index`, print margin sidenotes (`float: sidenote`), and named footnote streams (`data-footnote-stream`) |
-| Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
 | Citations | `[@knuth1984, p. 99; @guide]`, `[see -@knuth1984]`, `@knuth1984`, `{{cite:Tanaka:1041#12–15}}` | Supports prefixes, suppress-author, narrative `@key`, 3+ range compression, year disambiguation, and rich CSL output |
 | Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
 | Inline include | `{{include:snippets/note.md}}` | Expands Markdown snippet (stripping front matter) before parsing |
@@ -87,9 +87,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `::: {#id .cls1 .cls2}` … `:::` | Generic container `<div>` with strict `#id` / `.class` attribute allowlist |
 | `Table: Caption {#tbl:id}` / `表: キャプション` | Paragraph immediately before or after a GFM table emits semantic `<table><caption>...</caption>` with inline formatting |
 | `:::index [Title]`, `:::list-of-figures`, `:::list-of-tables`, `:::list-of-requirements`, `:::list-of-issues` | Auto-generated back-of-book index and figure/table/requirement/issue catalogs |
-| `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
-| `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |
-| `> [!NOTE] Title`, `> [!WARNING]+ Title`, `> [!TIP]- Title` | GitHub/Obsidian callouts (`+` open, `-` closed) |
+| `:::note`, `:::tip`, `:::important`, `:::warning`, `:::caution`, `:::details` | Canonical callouts (`+` open / `-` closed fold on name, e.g. `:::note+[Title]`, `:::warning- Title`; inline Markdown parsed in explicit titles; `:::caution` keeps distinct `caution` tone; nestable with `::::`) |
 | `Term` + `:   Definition` | Definition list (`<dl><dt><dd>`, supporting multiple terms/definitions and indented blocks) |
 | `:::tabs` + `:::tab[Label]` (`active`/`default`) … `:::` | CSS-only tabbed panels (zero JS; expands all panels with titles on print) |
 | `:::steps [Title]` … `:::` | Numbered step-by-step guide styling top-level ordered lists or headings |
@@ -99,11 +97,32 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::pagebreak [right\|recto\|left\|verso]` | Single-line CSS Paged Media page break (`#pagebreak()` in Typst; omitted in AI Markdown) |
 | `:::page landscape\|portrait\|wide\|cover\|colophon` … `:::` | Named page container (`role="doc-cover"` / `role="doc-colophon"` for cover/colophon; wrapper omitted in AI Markdown) |
 | ```` ```rust{2,4} title="src/main.rs" hl="6-8" linenos start=10 ```` | Code block header title/filename, highlighted line ranges, and copy-safe line-number gutter |
-| ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives (`:float: top\|bottom\|block-start\|block-end\|snap-block` on figures, `:label: eq:*` flush-right numbering on math) and `{ref}` role |
-| `(label)=` before heading | MyST explicit heading label target |
-| `[TOC]` or `::: toc` | Table of contents linked to heading IDs |
-| `::: bibliography` | Manual bibliography placement (default: end of document) |
+| `:::figure url`, `:::math` | Canonical figure & math directives (`:float: top\|bottom\|block-start\|block-end\|snap-block` on figures, `:label: eq:*` flush-right numbering on math) |
+| `:::toc` / `::: toc [depth=1..=6]` | Table of contents linked to heading IDs |
+| `:::bibliography` / `::: bibliography [locale]` | Manual bibliography placement (default: end of document) |
 | Table spans | Trailing `<!-- colspan:2 -->`, `<!-- vmerge:start -->`, `<!-- vmerge:continue -->`, `<!-- nested-table -->` |
+
+## Transitional Dialect Translator (`v2.0.0`)
+
+External and v1 legacy dialects are handled outside the core parser by `sorane_mark::dialect` (opt-in via `RenderOptions.dialect`, front matter `dialect:`, or CLI `--dialect`):
+
+| Dialect | Translates to Canonical v2 |
+| --- | --- |
+| `canonical` (default) | None (strict Canonical soraneMark v2 only) |
+| `auto` / `legacy-v1` | All rules below (`vfm`, `zenn`, `myst`, `obsidian`, `aozora`, `gfm-alerts`) |
+| `aozora` | `漢字《かんじ》` / `｜親《よみ》` → `{親\|よみ}`, `《《語》》` → `[語]{.em}` |
+| `zenn` | `:::message` / `:::info` → `:::note`, `:::danger` / `:::message alert` → `:::caution`, `:::hint` → `:::tip`, `:::attention` → `:::warning` |
+| `myst` | ```` ```{figure} ```` / ```` ```{math} ```` / `:::{note}` → colon form, `(label)=` → `{#label}`, `` {ref}`Label <id>` `` → `[Label](#id)` |
+| `gfm-alerts` | `> [!NOTE]` / `> [!WARNING]+ Title` → `:::note` / `:::warning+[Title]` |
+| `obsidian` | `[[Note#Heading\|Label]]` / `![[img.png]]` → standard Markdown links/images (preserving `[[term:...]]` / `[[req:...]]`) and GFM alerts |
+| `vfm` | `[TOC]` → `:::toc`, `[[bibliography]]` / `{{bibliography}}` → `:::bibliography`, `![alt](src) {#fig:id}` → `![alt](src){#fig:id}`, plus Aozora ruby/bouten |
+
+Migrate files in place or check in CI with:
+
+```bash
+sorane-render migrate --from auto --check docs/
+sorane-render migrate --from auto --in-place docs/
+```
 
 ## Fenced blocks quick index
 

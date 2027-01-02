@@ -45,13 +45,16 @@ fn docs_uses_unicode_and_numbers_only_published_headings() {
         assert!(doc.html.contains(&format!("href=\"#{}\"", h.id)));
         assert_eq!(doc.html.matches(&format!("id=\"{}\"", h.id)).count(), 1);
     }
-    assert!(doc.html.contains(r##"href="#同じ見出し-2">3番目</a>"##));
+    assert!(
+        doc.html
+            .contains(r##"href="#%E5%90%8C%E3%81%98%E8%A6%8B%E5%87%BA%E3%81%97-2">3番目</a>"##)
+    );
     assert!(doc.diagnostics.is_empty());
 }
 
 #[test]
 fn docs_reserves_explicit_targets_and_keeps_combining_marks() {
-    let source = "## CAFE\u{301} ☕️\n\n## B\n\n## B\n\n## 名前 {#b-1}\n\n(b)=\n## 見出し\n\n## !!!\n\n## Sorane fn 1\n";
+    let source = "## CAFE\u{301} ☕️\n\n## B\n\n## B\n\n## 名前 {#b-1}\n\n## 見出し {#b}\n\n## !!!\n\n## Sorane fn 1\n";
     assert_eq!(
         ids(source, HeadingIds::Docs),
         [

@@ -16,7 +16,7 @@ Internal triage checklist: DO NOT PUBLISH.
 Confidential token rotation key.
 :::
 
-:::info[Compliance Note]
+:::note[Compliance Note]
 Always validate outputs against schema {{vars.release}}.
 :::
 

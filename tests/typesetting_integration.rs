@@ -81,7 +81,7 @@ First claim[^a] and second claim[^a].
 #[test]
 fn sectionize_dpub_aria_xrefs_and_source_lines() {
     let md = "\
-[TOC]
+:::toc
 
 # Chapter 1 {#sec-ch1}
 
@@ -171,7 +171,7 @@ Cover copy.
 
 #[test]
 fn paged_media_standalone_options_and_css_sanitization() {
-    let md = "---\ntitle: \"縦書き文書\"\nsubtitle: \"副題\"\nauthor: \"Author\"\ndate: \"2026-12-18\"\nlang: \"ja\"\n---\n\n[TOC]\n\n# 第一章\n\nSee @sec:s1 and [site](https://example.com).\n\n## 節 {#s1}\n\n本文。\n";
+    let md = "---\ntitle: \"縦書き文書\"\nsubtitle: \"副題\"\nauthor: \"Author\"\ndate: \"2026-12-18\"\nlang: \"ja\"\n---\n\n:::toc\n\n# 第一章\n\nSee @sec:s1 and [site](https://example.com).\n\n## 節 {#s1}\n\n本文。\n";
     let opts = RenderOptions {
         sectionize: true,
         footnotes: FootnoteMode::InlinePaged,
@@ -367,11 +367,11 @@ author: \"Team\"
 lang: \"ja\"
 ---
 
-[TOC]
+:::toc
 
 # Heading {#sec-intro}
 
-漢字《かんじ》と《《傍点》》と脚注[^1]。Special chars: # * _ $ < > @ ` [ ]
+{漢字|かんじ}と[傍点]{.em}と脚注[^1]。Special chars: # * _ $ < > @ ` [ ]
 
 :::note
 Callout body.

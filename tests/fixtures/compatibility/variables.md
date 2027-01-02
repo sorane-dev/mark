@@ -7,7 +7,7 @@ vars:
   ready: true
 ...
 
-[TOC]
+:::toc
 
 # {{vars.edition.name}}
 

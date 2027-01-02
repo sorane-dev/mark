@@ -40,7 +40,7 @@ fn chunk_enforces_editions_revisions_and_variables_before_splitting() {
         "前文の案内です。\n\n",
         "# 手続き\n\n",
         "## {申請|しんせい}の流れ\n\n",
-        "版 {{vars.ver}} で {++新設++}{--旧設--} の [redacted: SECRET_KEY_123] と [[term:receipt]] と [[guide|ガイド]]。\n\n",
+        "版 {{vars.ver}} で {++新設++}{--旧設--} の [redacted: SECRET_KEY_123] と [[term:receipt]] と [ガイド](guide.md)。\n\n",
         ":::internal-only\n",
         "社内限定の秘密手順 INTERNAL_ONLY_MARKER。\n",
         ":::\n\n",
