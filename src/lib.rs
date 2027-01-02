@@ -33,6 +33,7 @@ mod citations;
 mod cjk_emphasis;
 mod config;
 mod crossrefs;
+pub mod dialect;
 mod disclosure;
 mod document_ir;
 mod dual_theme;
@@ -145,6 +146,9 @@ pub use assets::{FsAssetResolver, discover_project_config};
 pub use chart::parse_chart_spec;
 pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProfileConfig, ProjectConfig};
+pub use dialect::{
+    DialectTranslation, InputDialect, translate_dialect, translate_dialect_with_options,
+};
 pub use document_ir::{
     ByteRange, DocumentBlock, DocumentCitationEntry, DocumentCrossRefTarget,
     DocumentDefinitionItem, DocumentFootnote, DocumentHeadingSummary, DocumentInline, DocumentIr,
@@ -204,7 +208,7 @@ pub use visuals::{
 pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use export::output::{ChapterPublicationMeta, extract_chapter_publication_meta};
 pub use export::publication::{
-    PublicationChapter, PublicationConfig, PublicationEntry, PublicationTocChapter,
+    PrepressConfig, PublicationChapter, PublicationConfig, PublicationEntry, PublicationTocChapter,
     PublicationTocHeading, RenderedChapter, TOC_ENTRY_PLACEHOLDER, build_shared_publication_css,
     extract_toc_headings, find_auto_toc_insert_index, generate_publication_toc_html,
     generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest, is_colophon_chapter,
@@ -277,6 +281,9 @@ pub struct RenderOptions {
     pub critic_markup: CriticMarkup,
     /// Host-supplied BibTeX or CSL-JSON text keyed by the bibliography path in front matter.
     pub bibliographies: BTreeMap<String, String>,
+    /// Host-supplied CSL XML stylesheets keyed by the style path/identifier in front matter `csl:` or `citation_style:`.
+    #[serde(default)]
+    pub csl_styles: BTreeMap<String, String>,
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
     pub glossary: BTreeMap<String, GlossaryTerm>,
     /// Published paths or aliases for resolving Obsidian note links.
@@ -309,6 +316,12 @@ pub struct RenderOptions {
     /// Controls whether visible edition containers are unwrapped (default) or preserved for authoring pipelines.
     #[serde(default)]
     pub edition_containers: EditionContainerMode,
+    /// Render Markdown soft line breaks as hard `<br />` breaks inside paragraphs.
+    #[serde(default)]
+    pub hard_line_breaks: bool,
+    /// Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing.
+    #[serde(default)]
+    pub dialect: InputDialect,
 }
 
 /// A published note and the anchors of its headings.

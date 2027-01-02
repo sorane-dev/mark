@@ -57,6 +57,16 @@ impl Renderer<'_, '_, '_> {
         };
         if language == crate::myst::MATH {
             let math = self.math(options.body, MathDisplay::Block, offset);
+            if let Some(label) = options.label
+                && label.starts_with("eq:")
+            {
+                let _ = self.crossrefs.register_directive_label("eq", label, None);
+                if let Some(n) = self.crossrefs.kind_seq("eq", label) {
+                    return Some(format!(
+                        "<div class=\"sorane-equation myst-math\"{id}><div class=\"sorane-equation-body\">{math}</div><span class=\"sorane-equation-number\">({n})</span></div>\n"
+                    ));
+                }
+            }
             return Some(format!("<div class=\"myst-math\"{id}>{math}</div>\n"));
         }
         let src = options.src?;
@@ -72,9 +82,18 @@ impl Renderer<'_, '_, '_> {
             }
             None => src,
         };
-        let class = options.align.map_or_else(String::new, |align| {
-            format!(" class=\"myst-align-{align}\"")
-        });
+        let mut classes = Vec::new();
+        if let Some(align) = options.align {
+            classes.push(format!("myst-align-{align}"));
+        }
+        if let Some(float) = options.float {
+            classes.push(format!("sorane-float-{float}"));
+        }
+        let class = if classes.is_empty() {
+            String::new()
+        } else {
+            format!(" class=\"{}\"", classes.join(" "))
+        };
         let width = options
             .width
             .map_or_else(String::new, |value| format!(" width=\"{value}\""));
@@ -123,11 +142,69 @@ impl Renderer<'_, '_, '_> {
     }
 
     pub(super) fn math(&mut self, source: &str, display: MathDisplay, offset: usize) -> String {
-        let converter = self.math.get_or_insert_with(|| {
-            LatexToMathML::new(MathCoreConfig::default(), Vec::new())
-                .expect("default math configuration")
-        });
-        match converter.convert_with_local_state(source.trim(), display) {
+        if self.math.is_none() {
+            let mut macros: Vec<(String, String)> = Vec::new();
+            let mut macro_diags: Vec<String> = Vec::new();
+            if let Some(obj) = self
+                .document
+                .metadata
+                .as_ref()
+                .and_then(|meta| meta.values.get("math_macros"))
+                .and_then(serde_json::Value::as_object)
+            {
+                const MAX_MATH_MACROS: usize = 128;
+                const MAX_MACRO_VALUE_BYTES: usize = 512;
+                for (raw_key, raw_val) in obj {
+                    if macros.len() >= MAX_MATH_MACROS {
+                        macro_diags.push(format!(
+                            "math_macros exceeds {MAX_MATH_MACROS} entries; remaining ignored"
+                        ));
+                        break;
+                    }
+                    let key = raw_key.trim().strip_prefix('\\').unwrap_or(raw_key.trim());
+                    if key.is_empty()
+                        || key.len() > 64
+                        || !key.bytes().all(|b| b.is_ascii_alphabetic())
+                    {
+                        macro_diags.push(format!("invalid math_macros name {raw_key:?}"));
+                        continue;
+                    }
+                    let Some(val) = raw_val.as_str() else {
+                        macro_diags.push(format!("math_macros entry {raw_key:?} must be a string"));
+                        continue;
+                    };
+                    if val.len() > MAX_MACRO_VALUE_BYTES {
+                        macro_diags.push(format!(
+                            "math_macros entry {raw_key:?} exceeds {MAX_MACRO_VALUE_BYTES} bytes"
+                        ));
+                        continue;
+                    }
+                    macros.push((key.to_owned(), val.to_owned()));
+                }
+            }
+            for msg in macro_diags {
+                self.document.diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::InvalidMath,
+                    offset: 0,
+                    message: Some(msg),
+                });
+            }
+            let converter = match LatexToMathML::new(MathCoreConfig::default(), macros) {
+                Ok(conv) => conv,
+                Err((err, _idx, def)) => {
+                    self.document.diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::InvalidMath,
+                        offset: 0,
+                        message: Some(format!("invalid math_macros definition {def:?}: {err}")),
+                    });
+                    LatexToMathML::new(MathCoreConfig::default(), Vec::new())
+                        .expect("default math configuration")
+                }
+            };
+            self.math = Some(converter);
+        }
+        let converter = self.math.as_mut().expect("math converter initialized");
+        match converter.convert_with_global_state(source.trim(), display) {
             Ok(converted) => converted.mathml,
             Err(err) => {
                 self.diagnostic_with_message(DiagnosticKind::InvalidMath, offset, err.to_string());
@@ -201,20 +278,12 @@ pub(crate) fn parse_toc_directive(trimmed: &str) -> Option<u8> {
     if trimmed.contains(['\n', '\r']) {
         return None;
     }
-    if matches!(trimmed, "[TOC]" | "::: toc") {
+    let rest = trimmed
+        .strip_prefix("::: toc")
+        .or_else(|| trimmed.strip_prefix(":::toc"))?;
+    if rest.is_empty() {
         return Some(6);
     }
-    let rest = if let Some(rest) = trimmed.strip_prefix("::: toc") {
-        rest
-    } else {
-        let rest = trimmed
-            .strip_prefix("[TOC")
-            .and_then(|s| s.strip_suffix(']'))?;
-        if rest.contains(['[', ']']) {
-            return None;
-        }
-        rest
-    };
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }

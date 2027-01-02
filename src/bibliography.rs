@@ -41,10 +41,57 @@ pub(crate) struct Entry {
     pub(crate) id: String,
     pub(crate) description: String,
     pub(crate) author_year: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) year: Option<String>,
+}
+
+fn serialize_safe_bib_node(node: roxmltree::Node<'_, '_>, out: &mut String) {
+    for child in node.children() {
+        if child.is_text() {
+            if let Some(text) = child.text() {
+                escape_into(out, text);
+            }
+            continue;
+        }
+        if !child.is_element() {
+            continue;
+        }
+        let tag = child.tag_name().name();
+        match tag {
+            "i" | "b" | "em" | "strong" | "u" | "sup" | "sub" => {
+                out.push('<');
+                out.push_str(tag);
+                out.push('>');
+                serialize_safe_bib_node(child, out);
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+            "span" if child.attribute("class") == Some("sorane-smallcaps") => {
+                out.push_str("<span class=\"sorane-smallcaps\">");
+                serialize_safe_bib_node(child, out);
+                out.push_str("</span>");
+            }
+            "a" => {
+                if let Some(href) = child.attribute("href")
+                    && crate::inline::safe_url(href, false)
+                {
+                    out.push_str("<a href=\"");
+                    escape_into(out, href);
+                    out.push_str("\">");
+                    serialize_safe_bib_node(child, out);
+                    out.push_str("</a>");
+                } else {
+                    serialize_safe_bib_node(child, out);
+                }
+            }
+            _ => serialize_safe_bib_node(child, out),
+        }
+    }
 }
 
 pub(crate) fn read_rendered(html: &str) -> Option<Vec<Entry>> {
-    let document = crate::fence::parse_xml(html, 8_192).ok()?;
+    let document = crate::fence::parse_xml(html, 65_536).ok()?;
     let list = document.root_element();
     if !list.has_tag_name("ol")
         || list.attribute("class") != Some("bibliography bibliography-academic")
@@ -55,10 +102,16 @@ pub(crate) fn read_rendered(html: &str) -> Option<Vec<Entry>> {
         .filter(roxmltree::Node::is_element)
         .map(|item| {
             let id = item.attribute("id")?.strip_prefix("sorane-bib-")?;
-            (item.has_tag_name("li") && valid_id(id)).then(|| Entry {
-                id: id.to_owned(),
-                description: item.text().unwrap_or_default().to_owned(),
-                author_year: item.attribute("data-author-year").map(str::to_owned),
+            (item.has_tag_name("li") && valid_id(id)).then(|| {
+                let mut description = String::new();
+                serialize_safe_bib_node(item, &mut description);
+                Entry {
+                    id: id.to_owned(),
+                    description,
+                    author_year: item.attribute("data-author-year").map(str::to_owned),
+                    author: item.attribute("data-author").map(str::to_owned),
+                    year: item.attribute("data-year").map(str::to_owned),
+                }
             })
         })
         .collect()
@@ -87,12 +140,13 @@ pub(crate) fn has_spanned_marker(events: &[crate::inline::SpannedEvent<'_>]) -> 
 
 pub(crate) fn parse_marker_locale(text: &str) -> Option<Option<&str>> {
     let trimmed = text.trim();
-    if trimmed == "::: bibliography" {
+    let rest = trimmed
+        .strip_prefix("::: bibliography")
+        .or_else(|| trimmed.strip_prefix(":::bibliography"))?;
+    if rest.is_empty() {
         return Some(None);
     }
-    let rest = trimmed
-        .strip_prefix("::: bibliography")?
-        .strip_prefix(char::is_whitespace)?;
+    let rest = rest.strip_prefix(char::is_whitespace)?;
     let locale = rest.trim();
     if locale.is_empty()
         || !locale
@@ -217,6 +271,48 @@ pub(crate) fn list_html_with_locale(
 }
 
 #[cfg(feature = "references")]
+pub(crate) fn list_academic_rich(
+    entries: &[(String, String)],
+    labels: &[String],
+    authors: &[String],
+    years: &[String],
+) -> String {
+    let mut list = String::from("<ol class=\"bibliography bibliography-academic\">");
+    for (index, (id, description)) in entries.iter().enumerate() {
+        list.push_str("<li id=\"sorane-bib-");
+        list.push_str(id);
+        list.push('"');
+        if let Some(label) = labels.get(index)
+            && !label.is_empty()
+        {
+            list.push_str(" data-author-year=\"");
+            escape_into(&mut list, label);
+            list.push('"');
+        }
+        if let Some(author) = authors.get(index)
+            && !author.is_empty()
+        {
+            list.push_str(" data-author=\"");
+            escape_into(&mut list, author);
+            list.push('"');
+        }
+        if let Some(year) = years.get(index)
+            && !year.is_empty()
+        {
+            list.push_str(" data-year=\"");
+            escape_into(&mut list, year);
+            list.push('"');
+        }
+        list.push('>');
+        list.push_str(description);
+        list.push_str("</li>");
+    }
+    list.push_str("</ol>\n");
+    list
+}
+
+#[cfg(feature = "references")]
+#[allow(dead_code)]
 pub(crate) fn list_with_labels(
     entries: &[(String, String)],
     academic: bool,
@@ -255,7 +351,11 @@ pub(crate) fn list_with_labels_and_locale(
             list.push('"');
         }
         list.push('>');
-        escape_into(&mut list, description);
+        if academic {
+            list.push_str(description);
+        } else {
+            escape_into(&mut list, description);
+        }
         list.push_str("</li>");
     }
     list.push_str("</ol>\n");

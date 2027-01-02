@@ -8,6 +8,7 @@
 
 ## Reference
 
+- [Canonical soraneMark v2 Reference](canonical-v2-reference.md): Complete, self-contained single-page specification of Canonical soraneMark v2 front matter, inline markup, block directives, fenced blocks, transitional dialect migration, and sora…
 - [Pure Rust CSS Paged Media 組版仕様（sorane-typeset へ移行）](css-typesetting-spec.md): Pure Rust CSS Paged Media 組版サブセット仕様は専用リポジトリ sorane-dev/typeset で管理されています。正本ドキュメントと sorane-mark 側の連携ガイドへの案内。
 - [Diagrams, Charts, and Specification Fences](diagrams-and-fences.md): Mermaid, PlantUML, charts, maps, grammars, compliance (OSCAL/CSAF/SLSA), Akoma Ntoso/CSVW/JSON-LD, Arazzo, OpenSLO, CloudEvents, A2A, MCP, AI BOM, and previews.
 - [Editions, Publication Markup, and References](editions-and-publication.md): YAML/TOML metadata, audience/manual_profile editions, targets, includes, CriticMarkup, variables, heading IDs, cross-references, and citations.

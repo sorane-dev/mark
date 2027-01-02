@@ -56,6 +56,9 @@ pub(crate) enum LayoutMarkerKind {
         structure: LayoutStructure,
     },
     DtNextParagraph,
+    CalloutTitleNextParagraph {
+        is_summary: bool,
+    },
 }
 
 pub(crate) struct LayoutMarker {
@@ -113,6 +116,15 @@ pub(crate) struct ScannedExample {
     pub(crate) end: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedTheorem {
+    pub(crate) kind: &'static str,
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
 pub(crate) struct Normalized<'a> {
     pub(crate) text: Cow<'a, str>,
     offsets: Vec<(usize, usize, bool)>,
@@ -122,6 +134,7 @@ pub(crate) struct Normalized<'a> {
     pub(crate) issues: Vec<ScannedIssue>,
     pub(crate) algorithms: Vec<ScannedAlgorithm>,
     pub(crate) examples: Vec<ScannedExample>,
+    pub(crate) theorems: Vec<ScannedTheorem>,
 }
 
 impl Normalized<'_> {
@@ -369,7 +382,11 @@ pub(crate) fn scan_informative_directives(source: &str) -> Vec<ScannedInformativ
 
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
     let myst_fence = source.contains('{') && (source.contains("```") || source.contains("~~~"));
-    if !myst_fence && !source.contains(":::") && !has_definition_list_line(source) {
+    if !myst_fence
+        && !source.contains(":::")
+        && !source.contains("^[")
+        && !has_definition_list_line(source)
+    {
         return Normalized {
             text: Cow::Borrowed(source),
             offsets: Vec::new(),
@@ -379,6 +396,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: Vec::new(),
             algorithms: Vec::new(),
             examples: Vec::new(),
+            theorems: Vec::new(),
         };
     }
     // In a list, the opening code fence can follow a bullet while the
@@ -413,6 +431,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
         ..Default::default()
     };
     output.lines(&lines, "", 0);
+    output.flush_inline_footnotes(source.len());
     if output.changed {
         Normalized {
             text: Cow::Owned(output.text),
@@ -423,6 +442,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: output.issues,
             algorithms: output.algorithms,
             examples: output.examples,
+            theorems: output.theorems,
         }
     } else {
         Normalized {
@@ -434,6 +454,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: Vec::new(),
             algorithms: Vec::new(),
             examples: Vec::new(),
+            theorems: Vec::new(),
         }
     }
 }
@@ -517,6 +538,7 @@ pub(crate) struct Options<'a> {
     pub(crate) src: Option<&'a str>,
     pub(crate) alt: &'a str,
     pub(crate) align: Option<&'a str>,
+    pub(crate) float: Option<&'a str>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) body: &'a str,
@@ -529,6 +551,7 @@ impl<'a> Options<'a> {
             src: None,
             alt: "",
             align: None,
+            float: None,
             width: None,
             height: None,
             body: "",
@@ -543,12 +566,20 @@ impl<'a> Options<'a> {
             };
             let value = value.trim();
             match key {
-                "label" | "name" if valid_label(value) => options.label = Some(value),
+                "label" | "name" if is_valid_myst_label(value) => options.label = Some(value),
                 "src" if options.src.is_none() && image_url(value) => options.src = Some(value),
                 "alt" => options.alt = value,
                 "align" if matches!(value, "left" | "center" | "right") => {
                     options.align = Some(value)
                 }
+                "float" => match value {
+                    "top" => options.float = Some("top"),
+                    "bottom" => options.float = Some("bottom"),
+                    "block-start" => options.float = Some("block-start"),
+                    "block-end" => options.float = Some("block-end"),
+                    "snap-block" | "snap" => options.float = Some("snap-block"),
+                    _ => {}
+                },
                 "width" => options.width = dimension(value),
                 "height" => options.height = dimension(value),
                 _ => {}
@@ -558,6 +589,19 @@ impl<'a> Options<'a> {
         options.body = source.trim();
         options
     }
+}
+
+fn is_valid_myst_label(value: &str) -> bool {
+    if valid_label(value) {
+        return true;
+    }
+    value.len() <= 64
+        && value.strip_prefix("eq:").is_some_and(|key| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
 }
 
 fn dimension(value: &str) -> Option<u32> {

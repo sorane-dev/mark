@@ -350,6 +350,9 @@ pub(crate) fn container_name(info: &str) -> Option<String> {
             .to_owned(),
         );
     }
+    if trimmed.starts_with('{') && crate::render::safe_html::parse_brace_attrs(trimmed).is_some() {
+        return Some("div".to_owned());
+    }
     let name = trimmed
         .split(|c: char| c.is_whitespace() || c == '{')
         .next()?
@@ -1247,6 +1250,30 @@ pub(crate) fn prepare<'a>(
         }
     };
     let (body, review) = critic::apply(body, options.critic_markup, edition, rendering)?;
-    let (body, review) = vars::expand(body, review, metadata.as_ref(), &options.vars, edition)?;
+    let (mut body, review) = vars::expand(body, review, metadata.as_ref(), &options.vars, edition)?;
+    let effective_dialect = if options.dialect != crate::dialect::InputDialect::Canonical {
+        options.dialect
+    } else {
+        metadata
+            .as_ref()
+            .and_then(|m| m.values.get("dialect"))
+            .and_then(|v| v.as_str())
+            .and_then(crate::dialect::InputDialect::parse)
+            .unwrap_or(crate::dialect::InputDialect::Canonical)
+    };
+    if effective_dialect != crate::dialect::InputDialect::Canonical {
+        let (translated, changed) =
+            crate::dialect::translate_body(&body.text, effective_dialect, Some(options));
+        if changed {
+            body = SelectedBody {
+                text: Cow::Owned(translated.into_owned()),
+                spans: vec![SourceSpan {
+                    start: 0,
+                    end: 0,
+                    source_start: start,
+                }],
+            };
+        }
+    }
     Ok((metadata, body, review))
 }

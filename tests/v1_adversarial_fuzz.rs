@@ -242,6 +242,163 @@ fn pathological_cjk_emphasis_delimiters_complete_in_linear_time() {
     let _ = render(&alternating, &opts).expect("alternating CJK delimiters render safely");
 }
 
+#[test]
+fn adversarial_csl_math_macros_and_bibtex_stay_bounded_and_safe() {
+    // 1. Malformed and oversized custom CSL XML
+    for bad_csl in ["<style><unclosed", &"<x/>".repeat(80_000)] {
+        let mut opts = RenderOptions::default();
+        opts.csl_styles.insert("bad.csl".into(), bad_csl.to_owned());
+        let src = "---\ncsl: bad.csl\n---\n\n[@a]\n\n```bibtex\n@book{a, title={T}, author={A}, year={2020}}\n```\n";
+        let doc = render(src, &opts).expect("must not panic on bad CSL");
+        assert!(!doc.diagnostics.is_empty());
+    }
+
+    // 2. Excess math_macros (>128) and recursive macro expansion
+    let mut macro_lines = String::new();
+    for i in 0..140 {
+        macro_lines.push_str(&format!("  m{i}: \"x_{i}\"\n"));
+    }
+    macro_lines.push_str("  loopa: \"\\\\loopb\"\n  loopb: \"\\\\loopa\"\n");
+    let src_macros = format!("---\nmath_macros:\n{macro_lines}---\n\n$$\\loopa$$\n");
+    let doc_macros = render(&src_macros, &RenderOptions::default()).expect("must not panic");
+    assert!(!doc_macros.diagnostics.is_empty());
+
+    // 3. Hostile HTML/URL in BibTeX never executes or leaks unescaped tags
+    let src_xss = "---\n---\n\n[@x]\n\n```bibtex\n@misc{x, author={<img src=x onerror=alert(1)>}, title={<script>alert(1)</script>}, url={javascript:alert(1)}}\n```\n";
+    let doc_xss = render(src_xss, &RenderOptions::default()).expect("must not panic");
+    assert!(!doc_xss.html.contains("<script>"));
+    assert!(!doc_xss.html.contains("onerror=alert"));
+    assert!(!doc_xss.html.contains("href=\"javascript:"));
+}
+
+#[test]
+fn p1_adversarial_inline_footnotes_and_generic_attrs() {
+    // 1. Unclosed inline footnote must not panic or hang.
+    let unclosed = "Start ^[unclosed text without bracket";
+    let doc_unclosed = render(unclosed, &RenderOptions::default()).expect("unclosed must not fail");
+    assert!(doc_unclosed.html.contains("^[unclosed"));
+
+    // 2. Deeply nested brackets exceed nesting limit and stay literal.
+    let deep = format!("X ^[{}inner{}]", "[".repeat(16), "]".repeat(16));
+    let doc_deep = render(&deep, &RenderOptions::default()).expect("deep nesting must not fail");
+    assert!(doc_deep.html.contains("inner"));
+    assert!(!doc_deep.html.contains("footnote-reference"));
+
+    // 3. More than MAX_INLINE_FOOTNOTES (512) are capped safely.
+    let mut many = String::new();
+    for i in 0..600 {
+        many.push_str(&format!("n{i}^[note {i}] "));
+    }
+    let doc_many = render(&many, &RenderOptions::default()).expect("many notes must not fail");
+    let count = doc_many
+        .html
+        .matches("class=\"footnote-reference\"")
+        .count();
+    assert!(
+        count <= 512,
+        "expected inline footnotes to be capped at 512, got {count}"
+    );
+
+    // 4. Hostile generic span/div attributes are rejected cleanly.
+    let hostile = r#"[click]{onclick=alert(1)} and [x]{.a"onmouseover=alert(1)}
+
+::: {#bad onclick=alert(1)}
+body
+:::
+"#;
+    let doc_hostile = render(hostile, &RenderOptions::default()).expect("hostile attrs safe");
+    assert!(doc_hostile.html.contains("[click]{onclick=alert(1)}"));
+    assert!(!doc_hostile.html.contains("<span onclick"));
+    assert!(!doc_hostile.html.contains("<div id=\"bad\""));
+    assert!(!doc_hostile.html.contains("onmouseover=\"alert"));
+}
+
+#[test]
+fn p2_adversarial_prepress_css_sanitization() {
+    use sorane_mark::{PrepressConfig, StandaloneOptions, build_paged_media_css};
+    for bad_bleed in [
+        "3mm; background: url(evil)",
+        "-3mm",
+        "3mm 4mm",
+        "calc(10mm)",
+        "3em",
+        "9999999999999999999999999mm",
+    ] {
+        let opts = StandaloneOptions {
+            prepress: Some(PrepressConfig {
+                bleed: Some(bad_bleed.to_owned()),
+                marks: Some("crop; content: 'xss'".to_owned()),
+                ..PrepressConfig::default()
+            }),
+            ..StandaloneOptions::default()
+        };
+        let css = build_paged_media_css(&opts, "en", false);
+        assert!(
+            !css.contains("bleed:"),
+            "bad bleed {bad_bleed:?} leaked into CSS:\n{css}"
+        );
+        assert!(!css.contains("marks:"), "bad marks leaked into CSS:\n{css}");
+        assert!(!css.contains("evil") && !css.contains("xss"));
+    }
+}
+
+#[test]
+fn adversarial_dialect_translator_rejects_unsafe_and_malformed_inputs() {
+    use sorane_mark::{InputDialect, RenderOptions, render, translate_dialect};
+
+    let cases = [
+        // Backslash followed by multi-byte UTF-8 (regression for char-boundary slicing)
+        "\\あ漢字《かんじ》 \\《《強調》》 \\![[pic.png]] \\漢字《かんじ》",
+        // Multi-byte note name where len() - 3 lands inside a UTF-8 char
+        "[[あa]]",
+        // Deeply nested callout / alert markers
+        &format!("{} [!NOTE] deep\n{} body\n", ">".repeat(64), ">".repeat(64)),
+        // Unbalanced delimiters and control chars
+        "｜《》 《《unclosed [[unclosed ![[unclosed {ref}`unclosed\0\x01\x1b",
+        // Malformed / unclosed front matter
+        "---\ntitle: unclosed\n漢字《かんじ》\n> [!NOTE] x\n",
+        "+++\ntitle = 'unclosed\n[[Note]]\n",
+        // Unsafe URL schemes inside Obsidian links/embeds
+        "[[javascript:alert(1)|x]] ![[data:text/html,<script>x</script>]] [[vbscript:msgbox(1)]]",
+        // Long ruby / bouten runs exceeding MAX_INLINE_LEN
+        &format!("｜{}《{}》", "漢".repeat(20_000), "か".repeat(100)),
+        &format!("《《{}》》", "あ".repeat(20_000)),
+        // Escaped backslash before code span / math span with multi-byte chars
+        "$\\あ + \\漢$ `[[a]]` ```\n> [!NOTE] x\n",
+        // BOM + CRLF + mixed retired syntax
+        "\u{feff}---\r\ntitle: t\r\n---\r\n\r\n[TOC]\r\n\r\n:::message alert\r\n漢字《か》\r\n:::\r\n",
+    ];
+
+    for input in cases {
+        let first = translate_dialect(input, InputDialect::Auto);
+        let second = translate_dialect(&first.text, InputDialect::Auto);
+        assert_eq!(first.text, second.text, "non-idempotent on {input:?}");
+        if let Ok(doc) = render(&first.text, &RenderOptions::default()) {
+            assert!(
+                !doc.html.contains("<script>"),
+                "script leaked for {input:?}"
+            );
+            assert!(
+                !doc.html.contains("href=\"javascript:"),
+                "unsafe href for {input:?}"
+            );
+            assert!(!doc.html.contains("<img"), "unsafe img for {input:?}");
+        }
+    }
+
+    // Unsafe URL schemes in Obsidian links/embeds must stay untranslated as inert text.
+    let unsafe_obs =
+        "[[javascript:alert(1)|x]] ![[data:text/html,<script>x</script>]] [[vbscript:msgbox(1)]]";
+    let obs_res = translate_dialect(unsafe_obs, InputDialect::Auto);
+    assert!(!obs_res.changed, "rewrote unsafe link: {}", obs_res.text);
+    assert_eq!(obs_res.text, unsafe_obs);
+
+    // Specifically verify escaped \![[ stays escaped and never becomes a wiki link or image.
+    let escaped = translate_dialect("\\![[pic.png]]", InputDialect::Obsidian);
+    assert_eq!(escaped.text, "\\![[pic.png]]");
+    assert!(!escaped.changed);
+}
+
 #[cfg(feature = "diagrams")]
 #[test]
 fn mermaid_frontmatter_yaml_alias_bomb_is_bounded() {

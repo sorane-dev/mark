@@ -5,7 +5,7 @@ use std::{ops::Range, sync::LazyLock};
 use pulldown_cmark::{CowStr, Event};
 use regex::Regex;
 
-const DELIMITERS: [char; 12] = ['@', '{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
+const DELIMITERS: [char; 10] = ['@', '{', '}', '=', '+', '^', '~', '[', ']', '!'];
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
@@ -46,17 +46,16 @@ pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec
 
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
-        r"(?P<crossref>@(?:(?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
+        r"(?P<citation>\[(?:[A-Za-z0-9.,: \t\p{Han}\p{Hiragana}\p{Katakana}-]{1,40}[ \t]+)?-?@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*(?:[A-Za-z0-9.,: \t\p{Han}\p{Hiragana}\p{Katakana}-]{1,40}[ \t]+)?-?@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
+        r"(?P<crossref>@(?:(?:fig|tbl|eq|sec|lst|algo|def|ex|thm|lem|prop|cor):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
+        r"(?P<narrative_citation>@[A-Za-z0-9_-](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue|glyph):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
-        r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
-        r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
-        r"|《《(?P<dots>[^《》\r\n]+)》》",
+        r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)(?:\|(?P<ruby_under>[^{}|\r\n]+))?\}",
         r"|\[(?P<index_text>[^\[\]\r\n]+)\]\{\.index(?P<index_attrs>(?:[ \t]+[^\}\r\n]+)?)\}",
         r"|\[(?P<sidenote_text>[^\[\]\r\n]+)\]\{\.sidenote\}",
-        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em)\}",
-        r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
+        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em|kaeriten|okurigana|tateten|nobr|horizontal|smallcaps|dropcap)\}",
+        r"|\[(?P<generic_span_text>[^\[\]\r\n]+)\]\{(?P<generic_span_attrs>[#\.][^\}\r\n]{1,160})\}",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
     )).expect("fixed inline syntax")
@@ -130,19 +129,19 @@ impl TextRun {
                         continue;
                     }
                     Span::CrossRef(reference, source_offset())
+                } else if let Some(narrative) = get("narrative_citation") {
+                    if text.as_bytes()[..whole.start()].last().is_some_and(|&b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+')
+                    }) {
+                        continue;
+                    }
+                    Span::NarrativeCitation(narrative)
                 } else if let Some(term) = get("term") {
                     Span::Term(term, source_offset())
                 } else if let Some(entityref) = get("entityref") {
                     Span::EntityRef(entityref, source_offset())
-                } else if let Some(wiki) = get("wiki") {
-                    Span::Wiki(wiki, source_offset())
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
-                    Span::Ruby(base, reading)
-                } else if let Some(reading) = get("reading") {
-                    let base = get("explicit").or_else(|| get("han")).expect("ruby base");
-                    Span::Ruby(base, reading)
-                } else if let Some(value) = get("dots") {
-                    Span::Japanese("sorane-emphasis", value)
+                    Span::Ruby(base, reading, get("ruby_under"))
                 } else if let Some(value) = get("index_text") {
                     Span::IndexTerm(value, get("index_attrs").unwrap_or(""))
                 } else if let Some(value) = get("sidenote_text") {
@@ -151,9 +150,24 @@ impl TextRun {
                     let class = match get("style") {
                         Some("tcy") => "sorane-tcy",
                         Some("warichu") => "sorane-warichu",
+                        Some("kaeriten") => "sorane-kaeriten",
+                        Some("okurigana") => "sorane-okurigana",
+                        Some("tateten") => "sorane-tateten",
+                        Some("nobr") => "sorane-nobr",
+                        Some("horizontal") => "sorane-horizontal",
+                        Some("smallcaps") => "sorane-smallcaps",
+                        Some("dropcap") => "sorane-dropcap",
                         _ => "sorane-emphasis",
                     };
                     Span::Japanese(class, value)
+                } else if let Some(value) = get("generic_span_text") {
+                    let raw_attrs = get("generic_span_attrs").unwrap_or("");
+                    if crate::render::safe_html::parse_brace_attrs(&format!("{{{raw_attrs}}}"))
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    Span::Attrs(value, raw_attrs)
                 } else if let Some(value) = get("mark") {
                     Span::Styled("mark", value)
                 } else if let Some(value) = get("underline") {
@@ -198,14 +212,15 @@ impl TextRun {
 
 pub(crate) enum Span<'a> {
     Text(&'a str),
-    Ruby(&'a str, &'a str),
+    Ruby(&'a str, &'a str, Option<&'a str>),
     Citation(&'a str, usize),
+    NarrativeCitation(&'a str),
     CrossRef(&'a str, usize),
     Term(&'a str, usize),
     EntityRef(&'a str, usize),
-    Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
+    Attrs(&'a str, &'a str),
     IndexTerm(&'a str, &'a str),
     Sidenote(&'a str),
 }
@@ -305,13 +320,14 @@ impl<'a> Span<'a> {
         match *self {
             Self::Text(text)
             | Self::Citation(text, _)
+            | Self::NarrativeCitation(text)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::EntityRef(text, _)
-            | Self::Wiki(text, _)
-            | Self::Ruby(text, _)
+            | Self::Ruby(text, _, _)
             | Self::Styled(_, text)
             | Self::Japanese(_, text)
+            | Self::Attrs(text, _)
             | Self::IndexTerm(text, _)
             | Self::Sidenote(text) => text,
         }
@@ -321,17 +337,46 @@ impl<'a> Span<'a> {
         match self {
             Self::Text(text)
             | Self::Citation(text, _)
+            | Self::NarrativeCitation(text)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
-            | Self::EntityRef(text, _)
-            | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
-            Self::Ruby(base, reading) => html(format!(
+            | Self::EntityRef(text, _) => Event::Text(text.to_owned().into()),
+            Self::Ruby(base, reading, None) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),
                 escape(reading)
             )),
+            Self::Ruby(base, reading, Some(under)) => html(format!(
+                "<ruby>{}<rt>{}</rt><rtc>{}</rtc></ruby>",
+                escape(base),
+                escape(reading),
+                escape(under)
+            )),
             Self::Japanese(class, text) => {
                 html(format!("<span class=\"{class}\">{}</span>", escape(text)))
+            }
+            Self::Attrs(text, raw_attrs) => {
+                let mut open = String::from("<span");
+                if let Some(attrs) =
+                    crate::render::safe_html::parse_brace_attrs(&format!("{{{raw_attrs}}}"))
+                {
+                    if let Some(ref id) = attrs.id {
+                        open.push_str(&format!(" id=\"{}\"", escape(id)));
+                    }
+                    if !attrs.classes.is_empty() {
+                        open.push_str(&format!(
+                            " class=\"{}\"",
+                            attrs
+                                .classes
+                                .iter()
+                                .map(|c| escape(c))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        ));
+                    }
+                }
+                open.push('>');
+                html(format!("{open}{}</span>", escape(text)))
             }
             Self::IndexTerm(text, attrs) => html(render_index_term_html(text, attrs)),
             Self::Sidenote(text) => html(format!(

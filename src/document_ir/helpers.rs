@@ -45,8 +45,27 @@ pub(super) fn finalize_layout(
     open: OpenLayout,
     normalized: &NormalizedSource<'_, '_>,
     end: usize,
+    callout_defs: Option<&serde_json::Value>,
 ) -> DocumentBlock {
     match open {
+        OpenLayout::Container {
+            kind,
+            title,
+            attrs,
+            start,
+            blocks,
+        } if kind == "callout" => {
+            let (ckind, tone, resolved_title, fold) =
+                crate::render::resolve_callout_meta(&attrs, title.as_deref(), callout_defs);
+            DocumentBlock::Callout {
+                kind: ckind,
+                tone,
+                title: (!resolved_title.trim().is_empty()).then_some(resolved_title),
+                fold,
+                blocks,
+                span: to_byte_range(normalized, &(start..end)),
+            }
+        }
         OpenLayout::Container {
             kind,
             title,

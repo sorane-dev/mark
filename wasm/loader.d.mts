@@ -132,12 +132,24 @@ export type ManualProfile = "student" | "instructor";
 export type HeadingIds = "sites" | "docs";
 export type CriticMarkup = "accept" | "reject" | "review" | "preserve";
 export type LintProfile = "gov-accessible" | "agent-skill" | "madr" | "standards";
+export type InputDialect =
+  | "canonical"
+  | "auto"
+  | "legacy-v1"
+  | "vfm"
+  | "zenn"
+  | "myst"
+  | "obsidian"
+  | "aozora"
+  | "gfm-alerts";
 
 export interface RenderOptions {
   heading_ids?: HeadingIds;
   audience?: Audience | null;
   manual_profile?: ManualProfile | null;
   critic_markup?: CriticMarkup;
+  bibliographies?: Record<string, string>;
+  csl_styles?: Record<string, string>;
   highlight_code?: boolean;
   targets?: string[];
   preserve_speaker_notes?: boolean;
@@ -147,6 +159,8 @@ export interface RenderOptions {
   footnotes?: "end" | "inline-paged" | string;
   sectionize?: boolean;
   allow_safe_html?: boolean;
+  hard_line_breaks?: boolean;
+  dialect?: InputDialect;
   [key: string]: unknown;
 }
 

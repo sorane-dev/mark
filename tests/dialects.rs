@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use sorane_mark::{CriticMarkup, DiagnosticKind, RenderOptions, render, select_body};
+use sorane_mark::{CriticMarkup, DiagnosticKind, InputDialect, RenderOptions, render, select_body};
 
 const SOURCE: &str = include_str!("fixtures/compatibility/dialects.md");
 
 #[test]
 fn public_manual_keeps_keyboard_labels_and_only_the_visible_diagram() {
-    let options = RenderOptions::default();
+    let options = RenderOptions {
+        dialect: InputDialect::Auto,
+        ..Default::default()
+    };
     let body = select_body(SOURCE, &options).unwrap();
     assert!(body.text.contains(":::tip[保存]"));
     assert!(!body.text.contains("PRIVATE"));
@@ -22,9 +25,9 @@ fn public_manual_keeps_keyboard_labels_and_only_the_visible_diagram() {
         doc.html.matches("<kbd>[Ctrl]</kbd>+<kbd>[S]</kbd>").count(),
         2
     );
-    assert!(doc.html.contains("<strong>事前準備</strong>"));
+    assert!(doc.html.contains("事前準備</p>"));
     assert!(doc.html.contains("<a href=\"guide.html\">手順</a>"));
-    assert!(doc.html.contains("<strong>保存</strong>"));
+    assert!(doc.html.contains("保存</p>"));
     assert!(doc.html.contains("<code>&lt;kbd&gt;Esc&lt;/kbd&gt;</code>"));
     assert!(!doc.html.contains(":::"));
     let details = doc
@@ -42,29 +45,35 @@ fn public_manual_keeps_keyboard_labels_and_only_the_visible_diagram() {
 
 #[test]
 fn docs_alert_types_keep_their_labels_and_distinguish_myst_caution() {
-    for (name, label) in [
-        ("info", "NOTE"),
-        ("NOTE", "NOTE"),
-        ("message", "NOTE"),
-        ("tip", "TIP"),
-        ("warning", "WARNING"),
-        ("caution", "WARNING"),
-        ("danger", "CAUTION"),
+    let opts = RenderOptions {
+        dialect: InputDialect::Auto,
+        ..Default::default()
+    };
+    for (name, tone) in [
+        ("info", "note"),
+        ("NOTE", "note"),
+        ("message", "note"),
+        ("tip", "tip"),
+        ("warning", "warning"),
+        ("caution", "caution"),
+        ("danger", "caution"),
     ] {
         let source = format!("::: {name}\tキー <kbd>F1</kbd>\n本文\n:::");
-        let html = render(&source, &RenderOptions::default()).unwrap().html;
-        let expected = format!(
-            "class=\"callout-title\">{label}</p>\n<p><strong>キー <kbd>[F1]</kbd></strong>\n本文</p>"
+        let html = render(&source, &opts).unwrap().html;
+        let expected = format!("class=\"callout callout-{tone}\"");
+        assert!(html.contains(&expected), "{name}: {html}");
+        assert!(
+            html.contains("キー <kbd>[F1]</kbd></p>\n<p>本文</p>"),
+            "{name}: {html}"
         );
-        assert!(html.contains(&expected), "{html}");
     }
     let source =
         ":::message ALERT\nA\n:::\n:::{caution} 注意\nB\n:::\n:::message alert level\nC\n:::\n";
-    let html = render(source, &RenderOptions::default()).unwrap().html;
+    let html = render(source, &opts).unwrap().html;
     assert_eq!(html.matches("data-callout=\"caution\"").count(), 2);
-    assert!(html.contains(">CAUTION</p>\n<p>A</p>"));
-    assert!(html.contains(">注意</p>\n<p>B</p>"));
-    assert!(html.contains(">NOTE</p>\n<p><strong>alert level</strong>"));
+    assert!(html.contains(">Caution</p>\n<p>A</p>"), "{html}");
+    assert!(html.contains(">注意</p>\n<p>B</p>"), "{html}");
+    assert!(html.contains("alert level</p>\n<p>C</p>"), "{html}");
 }
 
 #[test]
@@ -164,7 +173,9 @@ fn review_annotations_in_an_alert_title_and_body_remain_visible() {
     assert!(doc.diagnostics.is_empty());
     assert!(
         doc.html
-            .contains("<strong><ins class=\"critic\">追記</ins></strong>")
+            .contains("<p class=\"callout-title\"><ins class=\"critic\">追記</ins></p>"),
+        "{}",
+        doc.html
     );
     assert!(
         doc.html

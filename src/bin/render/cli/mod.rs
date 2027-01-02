@@ -19,7 +19,7 @@ mod validate;
 
 pub(super) use parse::{parse_args, print_usage};
 
-pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize] [--allow-safe-html]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--dialect DIALECT] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize] [--allow-safe-html]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 pub(super) struct CliArgs {
     pub(super) json: bool,
@@ -91,6 +91,7 @@ pub(super) struct CliArgs {
     pub(super) inline_footnotes: bool,
     pub(super) sectionize: bool,
     pub(super) allow_safe_html: bool,
+    pub(super) dialect: Option<sorane_mark::InputDialect>,
     pub(super) vivliostyle: bool,
     pub(super) typst: bool,
     pub(super) typst_paper: Option<String>,

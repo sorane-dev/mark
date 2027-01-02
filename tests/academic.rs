@@ -7,7 +7,7 @@ fn captions_and_heading_targets_are_numbered_per_kind_after_selection() {
     let source = r#"---
 audience: external
 ...
-[TOC]
+:::toc
 
 :::internal-only
 非公開 {#fig:private}
@@ -25,7 +25,7 @@ $$
 E=mc^2
 $$ {#eq:mass}
 
-![概念図](chart.png) {#fig:next}
+![概念図](chart.png){#fig:next}
 
 ## @fig:next の補足 {#sec:notes}
 
@@ -42,7 +42,7 @@ $$ {#eq:mass}
         r#"<p id="fig:arch"><strong>図 1</strong>: <strong>構成</strong>図</p>"#,
         r#"<p id="tbl:perf"><strong>表 1</strong>: 処理時間</p>"#,
         r#"<p id="eq:mass"><strong>式 (1)</strong>: <math"#,
-        r#"<p id="fig:next"><strong>図 2</strong>: <img"#,
+        r#"<figure id="fig:next"><img src="chart.png" alt="概念図" /><figcaption><strong>図 2</strong>: 概念図</figcaption></figure>"#,
         r##"<a href="#sec:notes">図 2 の補足</a>"##,
     ] {
         assert!(doc.html.contains(expected), "{expected}\n{}", doc.html);

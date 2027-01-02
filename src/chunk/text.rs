@@ -9,7 +9,6 @@ use crate::{
     RenderOptions,
     analysis::policy::{format_policies_plain_text, parse_policy_fence, parse_policy_refs_entries},
     inline::{Span, TextRun},
-    local_links::Target,
     metadata::parse_yaml,
     render::document_events,
 };
@@ -155,16 +154,6 @@ pub(super) fn plain_text_from_events(
                         Span::EntityRef(raw, _) => {
                             if let Some(er) = crate::inline::EntityRef::parse(raw) {
                                 out.push_str(er.label.unwrap_or(er.id));
-                            } else {
-                                out.push_str(raw);
-                            }
-                        }
-                        Span::Wiki(raw, _) => {
-                            if raw.starts_with("![[") {
-                                continue;
-                            }
-                            if let Some(target) = Target::wiki(raw) {
-                                out.push_str(target.label);
                             } else {
                                 out.push_str(raw);
                             }

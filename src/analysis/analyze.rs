@@ -16,7 +16,6 @@ use crate::{
     fence,
     inline::{Span, SpannedEvent, TextRun},
     ir::{NormalizedSource, PreparedDocument, PreparedOutcome, PreparedSource},
-    local_links::{self, Target},
     myst,
     publication::{self, SelectedBody},
     table_spans::{self, Marker},
@@ -561,16 +560,6 @@ pub(crate) fn analyze_internal<'a>(
                         kind: crossref_label_kind(id),
                         span: map_range(&normalized_source, range, &line_index),
                     });
-                } else if let Some(label) =
-                    local_links::heading_label(&events[index..], norm_source)
-                {
-                    labels.push(AnalyzedLabel {
-                        id: label.to_owned(),
-                        kind: LabelKind::Heading,
-                        span: map_range(&normalized_source, range, &line_index),
-                    });
-                    index += 3;
-                    continue;
                 }
                 index += 1;
             }
@@ -796,22 +785,7 @@ pub(crate) fn analyze_internal<'a>(
                 index += 1;
             }
 
-            Event::Code(code) if image_depth == 0 && link_depth == 0 => {
-                if local_links::role_prefix(&norm_source[..range.start])
-                    && let Some(target) = Target::role(code)
-                    && let Some((Event::Text(prev_text), prev_range)) =
-                        index.checked_sub(1).and_then(|prev| events.get(prev))
-                    && prev_text.ends_with("{ref}")
-                {
-                    let role_start = prev_range.end.saturating_sub(5);
-                    let span = map_range(&normalized_source, &(role_start..range.end), &line_index);
-                    links.push(AnalyzedLink {
-                        kind: LinkKind::MystRef,
-                        target: target.target.to_owned(),
-                        text: target.label.to_owned(),
-                        span,
-                    });
-                }
+            Event::Code(_) if image_depth == 0 && link_depth == 0 => {
                 index += 1;
             }
             Event::Text(_) if image_depth == 0 => {
@@ -887,42 +861,6 @@ pub(crate) fn analyze_internal<'a>(
                                             &span_range,
                                             &line_index,
                                         ),
-                                    });
-                                }
-                            }
-                            Span::Wiki(raw, offset) => {
-                                let span_range = offset..offset + raw.len();
-                                let span = map_range(&normalized_source, &span_range, &line_index);
-                                if let Some(inner) =
-                                    raw.strip_prefix("![[").and_then(|s| s.strip_suffix("]]"))
-                                {
-                                    let path = inner
-                                        .split_once('|')
-                                        .map_or(inner, |(path, _)| path)
-                                        .trim();
-                                    let dest = options
-                                        .image_links
-                                        .get(path)
-                                        .cloned()
-                                        .unwrap_or_else(|| path.to_owned());
-                                    let alt = path.rsplit('/').next().unwrap_or(path).to_owned();
-                                    images.push(AnalyzedImage {
-                                        dest,
-                                        alt,
-                                        is_myst_figure: false,
-                                        span,
-                                    });
-                                } else if let Some(target) = Target::wiki(raw) {
-                                    let kind = if target.is_heading() {
-                                        LinkKind::WikiHeading
-                                    } else {
-                                        LinkKind::WikiNote
-                                    };
-                                    links.push(AnalyzedLink {
-                                        kind,
-                                        target: target.target.to_owned(),
-                                        text: target.label.to_owned(),
-                                        span,
                                     });
                                 }
                             }

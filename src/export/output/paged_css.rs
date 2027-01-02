@@ -20,6 +20,49 @@ pub(crate) fn sanitize_css_page_value(raw: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+fn sanitize_css_bleed_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 {
+        return None;
+    }
+    if trimmed == "0" {
+        return Some("0".to_owned());
+    }
+    let unit_start = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .filter(|&idx| idx > 0)?;
+    let (num, unit) = trimmed.split_at(unit_start);
+    if num.starts_with('.') || num.ends_with('.') || num.matches('.').count() > 1 {
+        return None;
+    }
+    let norm_unit = if unit.eq_ignore_ascii_case("q") {
+        "Q"
+    } else {
+        match unit.to_ascii_lowercase().as_str() {
+            "mm" => "mm",
+            "cm" => "cm",
+            "in" => "in",
+            "pt" => "pt",
+            "pc" => "pc",
+            "px" => "px",
+            _ => return None,
+        }
+    };
+    Some(format!("{num}{norm_unit}"))
+}
+
+fn sanitize_css_marks_value(raw: &str) -> Option<String> {
+    let normalized = raw
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    match normalized.as_str() {
+        "none" | "crop" | "cross" | "crop cross" | "cross crop" => Some(normalized),
+        _ => None,
+    }
+}
+
 pub(super) fn sanitize_css_font_family(raw: &str) -> Option<String> {
     const GENERICS: &[&str] = &[
         "serif",
@@ -416,6 +459,7 @@ pub fn build_paged_media_css(
         && !standalone.cover_page
         && !standalone.heading_numbers
         && !standalone.frontmatter_roman_pages
+        && standalone.prepress.is_none()
         && !(standalone.target_counter_pages && standalone.writing_mode == WritingMode::Vertical);
     if is_default {
         return STANDALONE_PRINT_CSS.to_owned();
@@ -492,6 +536,14 @@ pub fn build_paged_media_css(
     let mut css = String::from("@media print {\n  @page {\n");
     css.push_str(&size_decl);
     css.push_str(&format!("    margin: {margin_val};\n"));
+    if let Some(ref prepress) = standalone.prepress {
+        if let Some(bleed) = prepress.bleed.as_deref().and_then(sanitize_css_bleed_value) {
+            css.push_str(&format!("    bleed: {bleed};\n"));
+        }
+        if let Some(marks) = prepress.marks.as_deref().and_then(sanitize_css_marks_value) {
+            css.push_str(&format!("    marks: {marks};\n"));
+        }
+    }
     let watermark_uri = standalone
         .watermark
         .as_deref()
@@ -689,7 +741,7 @@ pub fn build_paged_media_css(
         }
     }
     css.push_str("  figure, pre, blockquote, table, aside.callout, details.callout, .sorane-link-card, .sorane-card, .sorane-code-block, .sorane-tab-panel, .sorane-columns { break-inside: avoid; page-break-inside: avoid; }\n");
-    css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .sorane-algorithm, .sorane-issue, .sorane-example, .sorane-informative, .sorane-normative, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-requirement, .sorane-policy-card, .sorane-finding-summary, .sorane-ioc, .sorane-timeline, .sorane-algorithm, .sorane-issue, .sorane-example, .sorane-theorem, .sorane-epigraph, .sorane-informative, .sorane-normative, .spec-preview { break-inside: avoid; page-break-inside: avoid; }\n");
     css.push_str("  thead { display: table-header-group; }\n");
     css.push_str(
         "  .sorane-page-landscape table { break-inside: auto; page-break-inside: auto; }\n",
@@ -706,6 +758,22 @@ pub fn build_paged_media_css(
         );
     }
     css.push_str("  .sorane-sidenote { float: sidenote; font-size: 82%; line-height: 1.4; color: #475569; }\n");
+    css.push_str("  .sorane-float-top { float: top; }\n");
+    css.push_str("  .sorane-float-bottom { float: bottom; }\n");
+    css.push_str("  .sorane-float-block-start { float: block-start; }\n");
+    css.push_str("  .sorane-float-block-end { float: block-end; }\n");
+    css.push_str("  .sorane-float-snap-block { float: snap-block; }\n");
+    css.push_str("  .sorane-equation { display: flex; align-items: center; justify-content: space-between; gap: 1rem; break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-equation-body { flex: 1 1 auto; text-align: center; }\n");
+    css.push_str("  .sorane-equation-number { flex: 0 0 auto; }\n");
+    css.push_str("  .sorane-theorem { margin-block: 0.8em; padding: 0.6em 0.8em; border-inline-start: 3pt solid #7c3aed; }\n");
+    css.push_str("  .sorane-theorem-header { font-weight: bold; margin-block-end: 0.35em; }\n");
+    css.push_str("  .sorane-theorem-badge { font-weight: bold; margin-inline-end: 0.4em; }\n");
+    css.push_str("  .sorane-proof { margin-block: 0.7em; }\n");
+    css.push_str("  .sorane-proof-header { font-style: italic; font-weight: bold; }\n");
+    css.push_str("  .sorane-qed { float: right; }\n");
+    css.push_str("  .sorane-epigraph { margin-block: 1em; margin-inline-start: auto; max-inline-size: 70%; text-align: end; }\n");
+    css.push_str("  table > caption { caption-side: top; text-align: start; font-weight: bold; margin-block-end: 0.35em; }\n");
     if standalone.target_counter_pages {
         if standalone.writing_mode == WritingMode::Vertical {
             css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader(var(--sorane-toc-leader, '・')) target-counter(attr(href url), page); }\n");

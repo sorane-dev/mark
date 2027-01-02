@@ -9,7 +9,7 @@ description: "インライン脚注、DPUB-ARIA セクション化、改ペー�
 
 # soraneMark 組版・エディタ連携ショーケース
 
-[TOC]
+:::toc
 
 ## 1. 組版とエディタ連携のパイプライン
 
@@ -27,7 +27,7 @@ flowchart LR
 
 ## 2. 日本語組版・相互参照・インライン脚注
 
-縦書き・横書きを問わず、ルビ（漢字《かんじ》）、《《傍点》》、および縦中横（[2026]{.tcy}）を組み込めます。`--inline-footnotes`（または `footnotes = "inline-paged"`）を有効にすると、通常の脚注[^single]だけでなく複数段落の脚注[^multi]も参照位置に `<span class="footnote" role="doc-footnote">` として展開され、Typst 出力では `#footnote[...]` に変換されます。
+縦書き・横書きを問わず、ルビ（{漢字|かんじ}）、[傍点]{.em}、および縦中横（[2026]{.tcy}）を組み込めます。`--inline-footnotes`（または `footnotes = "inline-paged"`）を有効にすると、通常の脚注[^single]だけでなく複数段落の脚注[^multi]も参照位置に `<span class="footnote" role="doc-footnote">` として展開され、Typst 出力では `#footnote[...]` に変換されます。
 
 主な出力モードの比較は @tbl:modes のとおりです。
 

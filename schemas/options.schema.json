@@ -53,6 +53,13 @@
       },
       "description": "Host-supplied BibTeX or CSL-JSON contents keyed by bibliography path."
     },
+    "csl_styles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Host-supplied CSL XML stylesheets keyed by front matter csl: or citation_style: key."
+    },
     "glossary": {
       "type": "object",
       "additionalProperties": {
@@ -169,6 +176,27 @@
       ],
       "default": "unwrap",
       "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
+    },
+    "hard_line_breaks": {
+      "type": "boolean",
+      "default": false,
+      "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
+    },
+    "dialect": {
+      "type": "string",
+      "enum": [
+        "canonical",
+        "auto",
+        "legacy-v1",
+        "vfm",
+        "zenn",
+        "myst",
+        "obsidian",
+        "aozora",
+        "gfm-alerts"
+      ],
+      "default": "canonical",
+      "description": "Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing."
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

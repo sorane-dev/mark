@@ -318,6 +318,9 @@ pub struct StandaloneOptions {
     /// Number `front` matter pages in `lower-roman` and reset `page` to `1` at `main` matter start.
     #[serde(default)]
     pub frontmatter_roman_pages: bool,
+    /// Optional prepress, bleed/marks, and imposition configuration aligned with `sorane-typeset`.
+    #[serde(default)]
+    pub prepress: Option<crate::PrepressConfig>,
 }
 
 impl Default for StandaloneOptions {
@@ -361,6 +364,7 @@ impl Default for StandaloneOptions {
             chapter_counter_style: None,
             appendix_counter_style: None,
             frontmatter_roman_pages: false,
+            prepress: None,
         }
     }
 }
@@ -490,6 +494,23 @@ impl StandaloneOptions {
                 .and_then(parse_bool_meta_value)
         {
             self.frontmatter_roman_pages = val;
+        }
+        if self.prepress.is_none() {
+            if let Some(val) = metadata.values.get("prepress")
+                && let Ok(parsed) = serde_json::from_value::<crate::PrepressConfig>(val.clone())
+            {
+                self.prepress = Some(parsed);
+            } else {
+                let bleed = extract_string_from_metadata(metadata, &["bleed"]);
+                let marks = extract_string_from_metadata(metadata, &["marks"]);
+                if bleed.is_some() || marks.is_some() {
+                    self.prepress = Some(crate::PrepressConfig {
+                        bleed,
+                        marks,
+                        ..crate::PrepressConfig::default()
+                    });
+                }
+            }
         }
         self.apply_design_system_defaults();
     }

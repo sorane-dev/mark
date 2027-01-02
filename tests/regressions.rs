@@ -4,11 +4,23 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::json;
 use sorane_mark::{
-    DiagnosticKind, Document, GlossaryTerm, MetadataFormat, RenderOptions, parse_metadata, render,
+    DiagnosticKind, Document, GlossaryTerm, InputDialect, MetadataFormat, RenderOptions,
+    parse_metadata, render,
 };
 
 fn docs(source: &str) -> Document {
     render(source, &RenderOptions::default()).unwrap()
+}
+
+fn docs_with_dialect(source: &str, dialect: InputDialect) -> Document {
+    render(
+        source,
+        &RenderOptions {
+            dialect,
+            ..RenderOptions::default()
+        },
+    )
+    .unwrap()
 }
 
 fn markup(source: &str, expected: &[&str], forbidden: &[&str]) {
@@ -56,18 +68,18 @@ cases! {
     named_case_and_repeated_footnotes: "同じ[^a]ともう一度[^A]。\n\n[^A]: 根拠。\n" =>
         &["href=\"#sorane-fn-1\"", "id=\"sorane-fn-1\"", "根拠。"], &["sorane-fn-2"];
     undefined_footnote_keeps_source: "参照[^missing]。" => &["参照[^missing]。"], &["footnote-reference"];
-    japanese_ruby_inline: "{手続|てつづき}と｜オンライン申請《おんらいんしんせい》。" =>
+    japanese_ruby_inline: "{手続|てつづき}と{オンライン申請|おんらいんしんせい}。" =>
         &["<ruby>手続<rt>てつづき</rt></ruby>", "<ruby>オンライン申請<rt>おんらいんしんせい</rt></ruby>"], &[];
-    implicit_ruby_preserves_surrounding_kana: "この公的機関《こうてききかん》から。" =>
+    implicit_ruby_preserves_surrounding_kana: "この{公的機関|こうてききかん}から。" =>
         &["この<ruby>公的機関<rt>こうてききかん</rt></ruby>から。"], &[];
-    high_plane_kanji_and_ivs_are_part_of_ruby_base: "𠮷󠄀野《よしの》" =>
+    high_plane_kanji_and_ivs_are_part_of_ruby_base: "{𠮷󠄀野|よしの}" =>
         &["<ruby>𠮷󠄀野<rt>よしの</rt></ruby>"], &[];
     empty_ruby_does_not_eat_source: "{|読み} {漢字|} 漢字《》" => &["{|読み} {漢字|} 漢字《》"], &["<ruby>"];
     escaped_ruby_openers_stay_plain: "\\{漢字|かな} &#123;文字|もじ} 漢字《》" =>
         &["{漢字|かな} {文字|もじ} 漢字《》"], &["<ruby>"];
     literal_inline_code: "`{紙|かみ} [[term:a]] $x$ ==色==`" =>
         &["<code>{紙|かみ} [[term:a]] $x$ ==色==</code>"], &["<ruby>", "<math", "<mark>"];
-    japanese_typography_with_ruby_and_code: "受付《《重要》》、[25]{.tcy}日、[必須]{.em}、｜受付《うけつけ》。`[25]{.tcy}`" =>
+    japanese_typography_with_ruby_and_code: "受付[重要]{.em}、[25]{.tcy}日、[必須]{.em}、{受付|うけつけ}。`[25]{.tcy}`" =>
         &["受付<span class=\"sorane-emphasis\">重要</span>", "<span class=\"sorane-tcy\">25</span>日", "<span class=\"sorane-emphasis\">必須</span>", "<ruby>受付<rt>うけつけ</rt></ruby>", "<code>[25]{.tcy}</code>"], &[];
     warichu_preserves_plain_and_code_spans: "資料（[図を含む]{.warichu}）と `[例]{.warichu}`" =>
         &["資料（<span class=\"sorane-warichu\">図を含む</span>）", "<code>[例]{.warichu}</code>"], &[];
@@ -77,14 +89,12 @@ cases! {
         &["<u>下線</u>", "<mark>強調</mark>", "x<sup>2</sup>", "H<sub>2</sub>O", "<del>旧</del>"], &[];
     escaped_inline_styles_stay_plain: "\\==色== x\\^2^ H\\~2~O \\~~消さない~~" =>
         &["==色==", "x^2^", "H~2~O", "~~消さない~~"], &["<mark>", "<sup>", "<sub>", "<del>"];
-    git_style_warning_with_rich_body: "> [!WARNING] 提出前に確認\n> **締切**があります。\n>\n> - 事前に書類を用意する\n" =>
-        &["<aside class=\"callout callout-warning\"", "<p class=\"callout-title\">提出前に確認</p>", "<strong>締切</strong>", "<li>事前に書類を用意する</li>"], &["[!WARNING]"];
-    callout_without_custom_title: "> [!NOTE]\n> 内容。\n" =>
-        &["data-callout=\"note\"", ">NOTE</p>", "<p>内容。</p>"], &[];
-    folded_tip_and_alias: "> [!hint]+ 補足\n> 詳細。\n\n> [!attention]- 非表示\n> 詳細。\n" =>
-        &["<details class=\"callout callout-tip\" data-callout=\"hint\" open>", "<summary>補足</summary>", "<details class=\"callout callout-warning\" data-callout=\"attention\">"], &[];
-    unknown_callout_uses_note_tone: "> [!LOCAL] 窓口案内\n> 受付時間。\n" =>
-        &["class=\"callout callout-note\" data-callout=\"local\"", ">窓口案内</p>"], &[];
+    canonical_warning_with_rich_body: ":::warning[提出前に確認]\n**締切**があります。\n\n- 事前に書類を用意する\n:::\n" =>
+        &["<aside class=\"callout callout-warning\"", "<p class=\"callout-title\">提出前に確認</p>", "<strong>締切</strong>", "<li>事前に書類を用意する</li>"], &[];
+    callout_without_custom_title: ":::note\n内容。\n:::\n" =>
+        &["data-callout=\"note\"", ">Note</p>", "<p>内容。</p>"], &[];
+    folded_tip_and_warning: ":::tip+[補足]\n詳細。\n:::\n\n:::warning-[非表示]\n詳細。\n:::\n" =>
+        &["<details class=\"callout callout-tip\" data-callout=\"tip\" open>", "<summary>補足</summary>", "<details class=\"callout callout-warning\" data-callout=\"warning\">"], &[];
     normal_quote_is_unchanged: "> 普通の引用。\n\n> 本文の [!NOTE] はタイトルではない。\n" =>
         &["<blockquote>", "本文の [!NOTE]"], &["<aside", "<details"];
     callout_marker_does_not_cross_an_inline_span: "> [!NOTE] **題名\n> 続き**\n" =>
@@ -348,16 +358,57 @@ fn generated_mixed_inputs_render_deterministically_with_unique_heading_ids() {
 
 #[test]
 fn custom_callout_definitions_work_from_both_metadata_formats() {
-    let body = "\n> [!MUST]\n> 対象。\n\n> [!MUST]- 個別の題名\n> 内容。\n";
-    let yaml = "---\nx-ibis-blocks:\n  must: {title: 資料を参照, tone: important}\n---\n";
-    let toml = "+++\n[x-ibis-blocks.must]\ntitle = '資料を参照'\ntone = 'important'\n+++\n";
+    let body = "\n:::note\n対象。\n:::\n\n:::note-[個別の題名]\n内容。\n:::\n";
+    let yaml = "---\nx-ibis-blocks:\n  note: {title: 資料を参照, tone: important}\n---\n";
+    let toml = "+++\n[x-ibis-blocks.note]\ntitle = '資料を参照'\ntone = 'important'\n+++\n";
     let expected = [
-        "class=\"callout callout-important\" data-callout=\"must\"",
+        "class=\"callout callout-important\" data-callout=\"note\"",
         ">資料を参照</p>",
         "<summary>個別の題名</summary>",
     ];
     markup(&format!("{yaml}{body}"), &expected, &[]);
     markup(&format!("{toml}{body}"), &expected, &[]);
+}
+
+#[test]
+fn aozora_and_gfm_alerts_dialects_translate_to_canonical_v2() {
+    let aozora = docs_with_dialect(
+        "この公的機関《こうてききかん》の𠮷󠄀野《よしの》と｜オンライン申請《おんらいんしんせい》は受付《《重要》》。",
+        InputDialect::Aozora,
+    );
+    for expected in [
+        "<ruby>公的機関<rt>こうてききかん</rt></ruby>",
+        "<ruby>𠮷󠄀野<rt>よしの</rt></ruby>",
+        "<ruby>オンライン申請<rt>おんらいんしんせい</rt></ruby>",
+        "<span class=\"sorane-emphasis\">重要</span>",
+    ] {
+        assert!(
+            aozora.html.contains(expected),
+            "missing {expected:?}\n{}",
+            aozora.html
+        );
+    }
+
+    let gfm = docs_with_dialect(
+        "> [!WARNING] 提出前に確認\n> **締切**があります。\n\n> [!NOTE]\n> 内容。\n\n> [!hint]+ 補足\n> 詳細。\n\n> [!attention]- 非表示\n> 詳細。\n\n> [!LOCAL] 窓口案内\n> 受付時間。\n",
+        InputDialect::GfmAlerts,
+    );
+    for expected in [
+        "<aside class=\"callout callout-warning\"",
+        "<p class=\"callout-title\">提出前に確認</p>",
+        "<strong>締切</strong>",
+        "data-callout=\"note\"",
+        "<details class=\"callout callout-tip\" data-callout=\"tip\" open>",
+        "<summary>補足</summary>",
+        "<details class=\"callout callout-warning\" data-callout=\"warning\">",
+        "<p class=\"callout-title\">窓口案内</p>",
+    ] {
+        assert!(
+            gfm.html.contains(expected),
+            "missing {expected:?}\n{}",
+            gfm.html
+        );
+    }
 }
 
 #[test]
@@ -429,12 +480,14 @@ fn long_escape_runs_do_not_lose_following_ruby() {
 }
 
 #[test]
-fn footnotes_only_link_back_to_rendered_references() {
-    let source = "[^n]: 出典。\n\n> [!NOTE] 注記[^n]付きの題\n> 普通の本文。\n\n文中の参照[^n]。\n";
+fn footnotes_link_back_to_every_rendered_reference_including_callout_title() {
+    let source =
+        "[^n]: 出典。\n\n:::note[注記[^n]付きの題]\n普通の本文。\n:::\n\n文中の参照[^n]。\n";
     let html = docs(source).html;
     assert_eq!(html.matches("id=\"sorane-fnref-1-1\"").count(), 1);
     assert_eq!(html.matches("href=\"#sorane-fnref-1-1\"").count(), 1);
-    assert!(!html.contains("sorane-fnref-1-2"));
+    assert_eq!(html.matches("id=\"sorane-fnref-1-2\"").count(), 1);
+    assert_eq!(html.matches("href=\"#sorane-fnref-1-2\"").count(), 1);
 }
 
 #[test]
@@ -516,7 +569,7 @@ fn toc_placeholder_text_is_never_substituted_and_escaped_wiki_image_stays_litera
         .image_links
         .insert("images/chart.png".into(), "/chart.png".into());
     let source = concat!(
-        "[TOC]\n\n# 見出し\n\n本文 <!--SORANE-TOC-0--> `<!--SORANE-TOC-0-->`\n\n",
+        ":::toc\n\n# 見出し\n\n本文 <!--SORANE-TOC-0--> `<!--SORANE-TOC-0-->`\n\n",
         "\\![[images/chart.png]]\n\n",
         "```sorane-myst-figure\n:src: img.png\n```\n\n",
         "```sorane-myst-math\nx^2\n```\n",
@@ -567,7 +620,7 @@ fn leading_legacy_bibliography_never_exposes_raw_metadata() {
 }
 
 #[test]
-fn unsafe_note_links_wiki_images_and_myst_figures_emit_diagnostics() {
+fn unsafe_note_links_wiki_images_and_figures_are_blocked() {
     let mut options = RenderOptions::default();
     options.note_links.insert(
         "bad".into(),
@@ -583,27 +636,20 @@ fn unsafe_note_links_wiki_images_and_myst_figures_emit_diagnostics() {
         .image_links
         .insert("fig.png".into(), "javascript:alert(1)".into());
 
+    let mut auto_options = options.clone();
+    auto_options.dialect = InputDialect::Auto;
+
     let note_src = "Link [[bad]]";
-    let note_doc = render(note_src, &options).unwrap();
-    assert_eq!(note_doc.diagnostics.len(), 1);
-    assert_eq!(note_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);
-    assert_eq!(
-        note_doc.diagnostics[0].offset,
-        note_src.find("[[bad]]").unwrap()
-    );
+    let note_doc = render(note_src, &auto_options).unwrap();
     assert!(!note_doc.html.contains("javascript:"));
+    assert!(!note_doc.html.contains(r#"href="bad.html""#));
 
     let img_src = "Img ![[bad.png]]";
-    let img_doc = render(img_src, &options).unwrap();
-    assert_eq!(img_doc.diagnostics.len(), 1);
-    assert_eq!(img_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);
-    assert_eq!(
-        img_doc.diagnostics[0].offset,
-        img_src.find("![[bad.png]]").unwrap()
-    );
+    let img_doc = render(img_src, &auto_options).unwrap();
+    assert!(!img_doc.html.contains("javascript:"));
     assert!(!img_doc.html.contains("<img"));
 
-    let fig_src = ":::{figure} fig.png\n:::\n";
+    let fig_src = ":::figure fig.png\n:::\n";
     let fig_doc = render(fig_src, &options).unwrap();
     assert_eq!(fig_doc.diagnostics.len(), 1);
     assert_eq!(fig_doc.diagnostics[0].kind, DiagnosticKind::UnsafeUrl);

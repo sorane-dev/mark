@@ -113,7 +113,7 @@ fn unicode_boxes_have_an_arrow_between_the_named_nodes() {
 
 #[test]
 fn table_of_contents_resolves_actual_heading_ids() {
-    let source = "[TOC]\n\n# 受付\n\n## 審査 {#review}\n\n## 審査\n\n## 審査\n\n::: toc\n";
+    let source = ":::toc\n\n# 受付\n\n## 審査 {#review}\n\n## 審査\n\n## 審査\n\n::: toc\n";
     let doc = render(source, &RenderOptions::default()).unwrap();
     assert_eq!(doc.html.matches("class=\"table-of-contents\"").count(), 2);
     for heading in &doc.headings {

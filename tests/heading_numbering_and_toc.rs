@@ -57,7 +57,7 @@ entries = ["cover.md", ":toc", "ch1.md"]
 
 #[test]
 fn heading_hidden_and_structural_classes_work_without_allow_safe_html() {
-    let md = r#"[TOC]
+    let md = r#":::toc
 
 # 表紙 {.cover}
 

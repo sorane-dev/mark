@@ -192,12 +192,13 @@ on error. `previewJson(source, format)` uses the core module.
 
 ### Typed High-Level TypeScript API & `@sorane/mark/lite`
 
-Alongside the low-level `*Json` functions (`renderJson`, `lintJson`, `chunksJson`, etc.), `@sorane/mark` exports 14 ergonomic object-based wrappers (`render`, `renderThemed`, `selectBody`, `analyze`, `lint`, `chunks`, `exportAiMarkdown`, `extractSpecs`, `buildSpecGraph`, `verifyDecisionTables`, `diffSpecs`, `parseSlideDeck`, `jsonSchema`, `preview`) with full TypeScript interfaces in `wasm/loader.d.mts`.
+Alongside the low-level `*Json` functions (`renderJson`, `lintJson`, `chunksJson`, etc.), `@sorane/mark` exports 14 ergonomic object-based wrappers (`render`, `renderThemed`, `selectBody`, `analyze`, `lint`, `chunks`, `exportAiMarkdown`, `extractSpecs`, `buildSpecGraph`, `verifyDecisionTables`, `diffSpecs`, `parseSlideDeck`, `jsonSchema`, `preview`) with full TypeScript interfaces in `wasm/loader.d.mts`. Pass `dialect` (`"canonical"` default, `"auto"`, `"legacy-v1"`, `"vfm"`, `"zenn"`, `"myst"`, `"obsidian"`, `"aozora"`, `"gfm-alerts"`) in `RenderOptions` / Wasm JSON options to opt in to transitional dialect pre-translation.
 
 ```ts
 import { render, lint, chunks } from "@sorane/mark";
 
 const doc = await render(source, { audience: "external", highlight_code: true });
+const legacy = await render(source, { dialect: "auto" });
 const report = await lint(source, { audience: "external" }, { profile: "standards" });
 const rag = await chunks(source, { audience: "external" }, { max_chars: 1000, repeat_table_headers: true });
 ```

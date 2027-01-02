@@ -204,16 +204,8 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 Event::Start(Tag::BlockQuote(kind)) => {
                     let end = find_matching_end(events, i);
                     self.ensure_blank_line();
-                    let (detected_kind, inner_slice) = if let Some(k) = kind {
-                        (
-                            Some(format!("{k:?}").to_ascii_uppercase()),
-                            &events[i + 1..end],
-                        )
-                    } else if let Some((k, rest)) = strip_callout_marker(&events[i + 1..end]) {
-                        (Some(k), rest)
-                    } else {
-                        (None, &events[i + 1..end])
-                    };
+                    let detected_kind = kind.map(|k| format!("{k:?}").to_ascii_uppercase());
+                    let inner_slice = &events[i + 1..end];
                     let inner_raw = self.emit_slice_to_string(inner_slice, false);
                     let inner = inner_raw.trim();
                     if let Some(kind_name) = detected_kind {
@@ -522,7 +514,7 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                     for span in run.spans() {
                         match span {
                             Span::Text(t) => self.out.push_str(&escape_typst_text(t)),
-                            Span::Ruby(base, rt) => {
+                            Span::Ruby(base, rt, _) => {
                                 self.out.push_str(&format!(
                                     "#sorane-ruby(\"{}\", \"{}\")",
                                     escape_typst_string(base),
@@ -536,6 +528,9 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                             Span::Japanese(_, t) => {
                                 self.out
                                     .push_str(&format!("#box[{}]", escape_typst_text(t)));
+                            }
+                            Span::Attrs(t, _) => {
+                                self.out.push_str(&escape_typst_text(t));
                             }
                             Span::Styled("mark", t) => {
                                 self.out
@@ -582,7 +577,9 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                                     self.out.push_str(&cites.join(" "));
                                 }
                             }
-                            Span::Term(raw, _) | Span::EntityRef(raw, _) | Span::Wiki(raw, _) => {
+                            Span::NarrativeCitation(raw)
+                            | Span::Term(raw, _)
+                            | Span::EntityRef(raw, _) => {
                                 self.out.push_str(&escape_typst_text(raw));
                             }
                             Span::IndexTerm(text, attrs) => {
@@ -676,6 +673,19 @@ impl<'a> TypstEmitter<'a, '_, '_> {
         let inner = inner_raw.trim();
 
         match kind {
+            "callout" => {
+                self.ensure_blank_line();
+                let kind_name = attrs
+                    .get("kind")
+                    .map(String::as_str)
+                    .unwrap_or("note")
+                    .to_ascii_uppercase();
+                self.out.push_str(&format!(
+                    "#sorane-callout(\"{}\")[\n{}\n]\n\n",
+                    escape_typst_string(&kind_name),
+                    inner
+                ));
+            }
             "normative" => {
                 self.ensure_blank_line();
                 self.write_sorane_box(

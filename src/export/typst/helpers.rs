@@ -299,32 +299,6 @@ pub(super) fn find_matching_end(events: &[SpannedEvent<'_>], start: usize) -> us
     events.len().saturating_sub(1)
 }
 
-pub(super) fn strip_callout_marker<'e, 'a>(
-    events: &'e [SpannedEvent<'a>],
-) -> Option<(String, &'e [SpannedEvent<'a>])> {
-    let Event::Start(Tag::Paragraph) = &events.first()?.0 else {
-        return None;
-    };
-    let end = find_matching_end(events, 0);
-    let text = plain_text(&events[1..end]);
-    let trimmed = text.trim();
-    let rest = trimmed.strip_prefix("[!")?;
-    let (kind, tail) = rest.split_once(']')?;
-    let upper = kind.trim().to_ascii_uppercase();
-    if !matches!(
-        upper.as_str(),
-        "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION" | "HINT" | "ATTENTION" | "DETAILS"
-    ) {
-        return None;
-    }
-    // Only strip when the paragraph is just the marker (and optional +/- fold indicator).
-    let tail_clean = tail.trim().trim_start_matches(['+', '-']).trim();
-    if !tail_clean.is_empty() {
-        return None;
-    }
-    Some((upper, &events[end + 1..]))
-}
-
 pub(super) fn is_toc_paragraph(events: &[SpannedEvent<'_>]) -> bool {
     let mut text = String::new();
     for (ev, _) in events {
@@ -333,8 +307,7 @@ pub(super) fn is_toc_paragraph(events: &[SpannedEvent<'_>]) -> bool {
             _ => return false,
         }
     }
-    let trimmed = text.trim();
-    trimmed.eq_ignore_ascii_case("[toc]") || trimmed.eq_ignore_ascii_case("[[_toc_]]")
+    crate::render::parse_toc_directive(text.trim()).is_some()
 }
 
 pub(super) fn plain_text(events: &[SpannedEvent<'_>]) -> String {

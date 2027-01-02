@@ -20,7 +20,7 @@ use crate::{
     citations::{Citations, Input, Plan},
     crossrefs::CrossRefs,
     inline::SpannedEvent,
-    local_links, myst,
+    myst,
     notes::Footnotes,
     publication::Review,
     render::{Anchors, document_events, heading_text, valid_id},
@@ -178,6 +178,36 @@ impl<'a> PreparedDocument<'a> {
         for ex in &normalized_source.normalized.examples {
             crossrefs.register_directive_label("ex", &ex.id, ex.title.as_deref());
         }
+        for thm in &normalized_source.normalized.theorems {
+            let prefix = match thm.kind {
+                "lemma" => "lem",
+                "proposition" => "prop",
+                "corollary" => "cor",
+                _ => "thm",
+            };
+            crossrefs.register_directive_label(prefix, &thm.id, thm.title.as_deref());
+        }
+        for (idx, (event, range)) in events.iter().enumerate() {
+            if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event
+                && info.split_whitespace().next() == Some(crate::myst::MATH)
+                && normalized_source.normalized.is_generated_fence(range.start)
+            {
+                let mut content = String::new();
+                for (inner, _) in &events[idx + 1..] {
+                    match inner {
+                        Event::Text(t) => content.push_str(t),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                }
+                let opts = crate::myst::Options::read(&content);
+                if let Some(label) = opts.label
+                    && label.starts_with("eq:")
+                {
+                    crossrefs.register_directive_label("eq", label, None);
+                }
+            }
+        }
 
         let mut policies = Vec::new();
         let mut policy_titles = BTreeMap::new();
@@ -248,19 +278,10 @@ impl<'a> PreparedDocument<'a> {
 
         let mut headings = Vec::new();
         let mut directives = Vec::new();
-        let mut pending_heading_label: Option<&str> = None;
         let mut index = 0usize;
         while index < events.len() {
             let (event, range) = &events[index];
             match event {
-                Event::Start(Tag::Paragraph) => {
-                    if let Some(label) = local_links::heading_label(&events[index..], source) {
-                        pending_heading_label = Some(label);
-                        index += 3;
-                        continue;
-                    }
-                    index += 1;
-                }
                 Event::Start(Tag::Heading {
                     level,
                     id,
@@ -276,10 +297,9 @@ impl<'a> PreparedDocument<'a> {
                         &crossrefs,
                         &citations,
                     );
-                    let myst_label = pending_heading_label.take();
                     let explicit = id.as_deref().filter(|id| valid_id(id));
                     let has_heading_attr_id = explicit.is_some();
-                    let requested = explicit.or(myst_label);
+                    let requested = explicit;
                     let crossref_prefix = requested
                         .filter(|id| !id.starts_with("sec:"))
                         .and_then(|id| crossrefs.label(id))
@@ -503,28 +523,12 @@ pub(crate) fn extract_explicit_heading_ids(
         .into_offset_iter()
         .collect();
     let mut ids = HashSet::new();
-    let mut pending_label: Option<String> = None;
-    let mut i = 0usize;
-    while i < events.len() {
-        if let Some(label) = local_links::heading_label(&events[i..], &normalized.text) {
-            pending_label = Some(label.to_owned());
-            i += 3;
-            continue;
+    for (event, _) in &events {
+        if let Event::Start(Tag::Heading { id, .. }) = event
+            && let Some(explicit) = id.as_ref().filter(|s| valid_id(s))
+        {
+            ids.insert(explicit.as_ref().to_owned());
         }
-        match &events[i].0 {
-            Event::Start(Tag::Heading { id, .. }) => {
-                if let Some(explicit) = id.as_ref().filter(|s| valid_id(s)) {
-                    ids.insert(explicit.as_ref().to_owned());
-                } else if let Some(label) = pending_label.take() {
-                    ids.insert(label);
-                }
-                pending_label = None;
-            }
-            _ => {
-                pending_label = None;
-            }
-        }
-        i += 1;
     }
     Some(ids)
 }
@@ -537,13 +541,12 @@ mod tests {
     #[test]
     fn ir_keeps_render_and_analyze_headings_identical_across_policies_and_directives() {
         let doc = concat!(
-            "(intro_sec)=\n",
-            "# Introduction\n\n",
+            "# Introduction {#intro_sec}\n\n",
             "## Setup {#custom-id}\n\n",
             "## Setup\n\n",
             "## Setup\n\n",
-            "```{figure} diagram.png\n:name: fig_arch\n:alt: Arch\n\nCaption\n```\n\n",
-            "```{math}\n:label: eq_main\n\nx^2 + y^2 = z^2\n```\n\n",
+            ":::figure diagram.png\n:name: fig_arch\n:alt: Arch\n\nCaption\n:::\n\n",
+            ":::math\n:label: eq_main\n\nx^2 + y^2 = z^2\n:::\n\n",
             "```policy\n- id: POL-1\n  title: Auth\n```\n\n",
             "Text[^a][^b].\n\n",
             "[^b]: Second\n",
@@ -591,10 +594,20 @@ mod tests {
 
     #[test]
     fn ir_extract_explicit_heading_ids_reads_myst_and_brace_ids() {
-        let md = "(lbl_top)=\n# Title\n\n## Second {#sec-two}\n\n## Plain\n";
+        let md = "# Title {#lbl_top}\n\n## Second {#sec-two}\n\n## Plain\n";
         let ids = extract_explicit_heading_ids(md, &RenderOptions::default()).expect("ids");
         assert!(ids.contains("lbl_top"));
         assert!(ids.contains("sec-two"));
         assert!(!ids.contains("plain"));
+
+        let myst_md = "(lbl_top)=\n# Title\n\n## Second {#sec-two}\n\n## Plain\n";
+        let myst_opts = RenderOptions {
+            dialect: crate::InputDialect::Myst,
+            ..Default::default()
+        };
+        let myst_ids = extract_explicit_heading_ids(myst_md, &myst_opts).expect("myst ids");
+        assert!(myst_ids.contains("lbl_top"));
+        assert!(myst_ids.contains("sec-two"));
+        assert!(!myst_ids.contains("plain"));
     }
 }

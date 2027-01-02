@@ -63,19 +63,22 @@ fn strip_opt_quotes(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-// Canonicalize only colon containers. A code fence named "tip" is a
-// source example, and MyST {caution} has its own, distinct severity.
+// Canonicalize only colon containers. External dialects (MyST `{kind}`, Zenn
+// aliases) are handled upstream by `sorane_mark::dialect`.
 pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
-    if let Some(info) = open.info.strip_prefix('{') {
-        let (kind, argument) = info.split_once('}')?;
-        return (kind != "details").then_some((kind, argument.trim()));
-    }
     if open.marker != b':' {
         return None;
+    }
+    if open.info.starts_with('{')
+        && crate::render::safe_html::parse_brace_attrs(open.info).is_some()
+    {
+        return Some(("div", open.info));
     }
     let (name, tail) = split_name_tail(open.info)?;
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
+        "figure" => return Some(("figure", tail.trim())),
+        "math" => return Some(("math", tail.trim())),
         "columns" => return Some(("columns", tail.trim())),
         "cards" => return Some(("cards", tail.trim())),
         "align" => return Some(("align", tail.trim())),
@@ -84,6 +87,16 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
         "informative" | "non-normative" => return Some(("informative", tail.trim())),
         "normative" => return Some(("normative", tail.trim())),
         "example" => return Some(("example", tail.trim())),
+        "theorem" => return Some(("theorem", tail.trim())),
+        "lemma" => return Some(("lemma", tail.trim())),
+        "proposition" => return Some(("proposition", tail.trim())),
+        "corollary" => return Some(("corollary", tail.trim())),
+        "proof" => return Some(("proof", tail.trim())),
+        "epigraph" => return Some(("epigraph", tail.trim())),
+        "frontmatter" => return Some(("frontmatter", tail.trim())),
+        "mainmatter" => return Some(("mainmatter", tail.trim())),
+        "appendix" => return Some(("appendix", tail.trim())),
+        "backmatter" => return Some(("backmatter", tail.trim())),
         "issue" => return Some(("issue", tail.trim())),
         "sidenote" => return Some(("sidenote", tail.trim())),
         "algorithm" => return Some(("algorithm", tail.trim())),
@@ -98,12 +111,24 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
     }
     let title = parse_bracket_or_plain_title(tail)?;
     let kind = match lower.as_str() {
-        "message" if tail.trim().eq_ignore_ascii_case("alert") => return Some(("caution", "")),
-        "message" | "info" | "note" => "note",
+        "note" => "note",
+        "note+" => "note+",
+        "note-" => "note-",
         "tip" => "tip",
-        "warning" | "caution" => "warning",
-        "danger" => "caution",
+        "tip+" => "tip+",
+        "tip-" => "tip-",
+        "important" => "important",
+        "important+" => "important+",
+        "important-" => "important-",
+        "warning" => "warning",
+        "warning+" => "warning+",
+        "warning-" => "warning-",
+        "caution" => "caution",
+        "caution+" => "caution+",
+        "caution-" => "caution-",
         "details" => "details",
+        "details+" => "details+",
+        "details-" => "details-",
         "steps" => "steps",
         _ => return None,
     };

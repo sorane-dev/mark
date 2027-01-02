@@ -19,11 +19,11 @@ x-ibis-blocks:
 
 # {{vars.product}} 互換タグ検証 {#sec:compat}
 
-[TOC]
+:::toc
 
 ## コールアウトと詳細折りたたみ
 
-:::info
+:::note
 情報コールアウト。
 :::
 
@@ -35,7 +35,7 @@ x-ibis-blocks:
 警告コールアウト。
 :::
 
-:::danger
+:::caution
 危険コールアウト。
 :::
 
@@ -43,12 +43,13 @@ x-ibis-blocks:
 注意コールアウト。
 :::
 
-:::message
+:::note
 メッセージコールアウト。
 :::
 
-> [!NOTE]+
-> 展開状態の GitHub / Obsidian コールアウト。
+:::note+
+展開状態の GitHub / Obsidian コールアウト。
+:::
 
 :::details 詳細情報
 折りたたみコンテナの本文。

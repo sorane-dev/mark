@@ -300,40 +300,41 @@ A leading `bibtex preview` or `csl-json preview` explicitly selects the
 source-order list, including uncited records.
 
 
-## Publication markup
+## Publication markup (Canonical v2)
 
-- MyST code and colon fences support `{figure}`, `{math}` and admonitions such
-  as `{note}` and `{warning}`. Figures support alt text, fixed dimensions,
-  alignment and a Markdown caption. A unique label on a figure, formula or
-  heading is a target for `{ref}` with explicit link text.
-- Obsidian `[[Note#Heading|Link text]]` and `![[images/chart.png|120x80]]`
-  accept URLs supplied by the host. Set `note_links` using lowercase note names
-  or paths without a final `.md`. Each note has an `href` and a `headings` map
-  from heading names or IDs to their published fragments. Set `image_links`
-  using the attachment paths written in the source. Unresolved links and images
-  remain visible as Markdown text.
+- `:::figure url` and `:::math` directives use colon fences. Figures support
+  `:alt:`, `:src:`, `:width:`, `:height:`, `:align:`, `:float:` (`top`,
+  `bottom`, `block-start`, `block-end`, `snap-block`), `:label:` / `:name:`, and
+  a Markdown caption body. Math supports `:label: eq:<id>` for flush-right
+  equation numbers. A unique label on a figure, formula, theorem, or heading is
+  a target for `@fig:`, `@eq:`, `@thm:`, or `@sec:` references (forward
+  references supported).
 - GFM table cells support `colspan`, `vmerge:start`, `vmerge:continue` and
   `nested-table` comments. Within a nested-table comment, write `<br>` between
   inner rows and escape inner pipes as `\|`. Tables can nest up to eight levels
   below the outer table.
 
-### Docusaurus and Zenn manuals
+### Canonical callouts and disclosures
 
 Start a container on its own line and close it with at least as many colons.
-Use a longer delimiter around nested blocks. An alert keeps its label and
-shows an optional title in bold. Both `:::tip Save` and `:::tip[Save]` work.
+Use a longer delimiter around nested blocks. Canonical callout kinds are
+`:::note`, `:::tip`, `:::important`, `:::warning`, `:::caution`, and
+`:::details`. Append `+` (initially open) or `-` (initially closed) directly to
+the kind name for `<details>` disclosure state. Explicit titles accept both
+`:::tip[Save]` and `:::tip Save` and parse inline Markdown, `<kbd>`, and
+CriticMarkup with full diagnostic spans.
 
-| Opening line | Default label |
+| Opening line | Tone / Default label |
 | --- | --- |
-| `:::info`, `:::note`, `:::message` | NOTE |
-| `:::tip` | TIP |
-| `:::warning`, `:::caution` | WARNING |
-| `:::danger`, `:::message alert` | CAUTION |
+| `:::note` | `note` / NOTE |
+| `:::tip` | `tip` / TIP |
+| `:::important` | `important` / IMPORTANT |
+| `:::warning` | `warning` / WARNING |
+| `:::caution` | `caution` / CAUTION |
+| `:::details` | Collapsible disclosure (`<details>`) |
 
-MyST `:::{caution}` retains its CAUTION label. Use `:::details` with a
-plain-text title for a section the reader can expand. The contents are
-included in the HTML even when the section is closed. Apply the publication
-controls above to exclude private material.
+The contents of a closed disclosure remain present in the HTML. Apply the
+publication controls above to exclude private material.
 
 ```markdown
 ::::details Keyboard shortcuts
@@ -342,6 +343,24 @@ Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save the current file.
 :::
 ::::
 ```
+
+### Transitional dialect translator (`v2.0.0`)
+
+External and retired v1 dialects are isolated outside the core parser in
+`sorane_mark::dialect` (opt-in via `RenderOptions.dialect`, front matter
+`dialect:`, or CLI `--dialect`):
+
+- **Aozora Bunko (`aozora`)**: ruby (`漢字《かんじ》`, `｜親文字《よみ》`) and bouten (`《《傍点》》`) rewrite to `{親|よみ}` and `[傍点]{.em}`.
+- **Zenn / Docusaurus (`zenn`)**: `:::info` / `:::message` → `:::note`, `:::danger` / `:::message alert` → `:::caution`, `:::hint` → `:::tip`, `:::attention` → `:::warning`.
+- **MyST (`myst`)**: code/brace directives (`{figure}`, `{math}`, `{note}`) → colon form, `(label)=` → `{#label}`, `{ref}` role → `[Label](#id)`.
+- **GitHub / Obsidian alerts (`gfm-alerts`)**: blockquote alerts (`[!NOTE]`, `[!WARNING]+ Title`) → `:::note` / `:::warning+[Title]`.
+- **Obsidian (`obsidian`)**: wiki links (`[[Note#Heading|Label]]`) and embeds (`![[images/chart.png|120x80]]`) resolve via host `note_links` / `image_links` while preserving `[[term:...]]` / `[[req:...]]` and typed entity links; also enables `gfm-alerts`.
+- **VFM (`vfm`)**: `[TOC]` → `:::toc`, `[[bibliography]]` / `{{bibliography}}` → `:::bibliography`, space-separated `![alt](src) {#fig:id}` → `![alt](src){#fig:id}`, plus Aozora ruby/bouten.
+
+Pass `dialect: auto` (or `legacy-v1`) to enable all rules, or rewrite sources
+permanently with `sorane-render migrate --from auto --in-place docs/`. See the
+[Canonical soraneMark v2 Reference](canonical-v2-reference.md) for the complete
+mapping table.
 
 Inline `<kbd>` pairs around plain text on one line produce keyboard labels
 such as `[Ctrl]+[S]` in the document, headings and table of contents. Mark
@@ -415,43 +434,51 @@ Format references include [Git patch format](https://git-scm.com/docs/diff-forma
 - CommonMark blocks and inlines, plus pipe tables with alignment, task lists,
   strikethrough, and named footnotes with return links.
 - Explicit heading IDs such as `## 手続 {#apply}` and stable, unique generated
-  IDs. The heading inventory is in document order.
-- A MyST heading label such as `(review)=` on its own line immediately before
-  a heading supplies its ID. An explicit heading ID takes precedence.
-  `{ref}` with a code-span argument such as `手続の案内 <review>` links to the
-  heading, including forward references. Obsidian-style
-  `[[#申請の流れ|手順]]` links by heading ID or title within the document.
-  Unresolved references and references to duplicated explicit labels retain
-  their source.
+  IDs. The heading inventory is in document order. Cross-references such as
+  `@sec:apply` link to headings, including forward references. Unresolved
+  references and references to duplicated explicit labels retain their source.
+  (MyST `(review)=` labels, `` {ref}`...` `` roles, and Obsidian
+  `[[#申請の流れ|手順]]` are handled by `--dialect myst` / `--dialect obsidian`.)
 - GFM tables accept the Docs suffix markers `<!-- colspan:2 -->` and
   `<!-- vmerge:start -->` / `<!-- vmerge:continue -->`. The cells covered by
   a merge must be empty. Vertical continuations must match the start column
   and width within the same HTML row group.
-- A standalone `[TOC]` or `::: toc` paragraph renders a table of contents
-  linked to those heading IDs, including headings following the marker.
+- A standalone `:::toc` or `::: toc` paragraph (optional `depth=1..=6`) renders
+  a table of contents linked to those heading IDs, including headings following
+  the marker. (`[TOC]` is handled by `--dialect vfm`.)
 - To read old manuscripts with a leading `word-bibliography` fence, build
   with `--features legacy-word-bibliography`. This optional importer is
   excluded from the default, compact and split builds. Without it, Mark
   omits the leading metadata from HTML, reports `invalid_bibliography` and
   retains the source in `Document.fences`. For migration, use a leading
   `csl-json preview` block with the old tags as entry IDs.
-  Citations such as `{{cite:Tanaka:1041#12–15}}`
-  link to numbered entries in `::: bibliography` or `::: bibliography 1041`.
-  Without a marker, the list follows the document when a citation resolves.
-  Numbers follow source order, and locale suffixes use the same numeric style.
-- Ruby using `{漢字|かんじ}`, `漢字《かんじ》`, or `｜親文字《よみ》`. Escape a pipe as
-  `\|` inside a pipe table. `==highlight==`, `++underline++`, `^superscript^`, and
-  `~subscript~` are also supported.
-- `[25]{.tcy}` combines characters in vertical text. `《《傍点》》` and
-  `[傍点]{.em}` add emphasis dots. Sites supplies CSS for the generated
-  `.sorane-tcy` and `.sorane-emphasis` spans. Standalone consumers can style
-  them with `text-combine-upright: all` and `text-emphasis: filled dot`.
-- Callouts using `> [!WARNING] Title`, including `+` and `-` for disclosure
-  state. `x-ibis-blocks` in the front matter can supply a title and tone.
+  Citations such as `[@knuth1984, p. 99]`, `[see -@knuth1984]`, narrative
+  `@knuth1984`, and `{{cite:Tanaka:1041#12–15}}` link to numbered entries in
+  `:::bibliography` or `::: bibliography 1041` (configurable with
+  `citation_style`, `csl`, and `bibliography_sort`). Without a marker, the list
+  follows the document when a citation resolves. Numbers follow source order,
+  and locale suffixes use the same numeric style.
+- Ruby using `{漢字|かんじ}` or double-sided `{親|上|下}` (`<rtc>`). Escape a
+  pipe as `\|` inside a pipe table. `==highlight==`, `++underline++`,
+  `^superscript^`, and `~subscript~` are also supported. (Aozora
+  `漢字《かんじ》` / `｜親文字《よみ》` is handled by `--dialect aozora`.)
+- `[25]{.tcy}` combines characters in vertical text, and `[傍点]{.em}` adds
+  emphasis dots. Additional typography spans include `.warichu`, `.kaeriten`,
+  `.okurigana`, `.tateten`, `.nobr`, `.horizontal`, `.smallcaps`, and
+  `.dropcap`. Sites supplies CSS for `.sorane-*` spans; standalone consumers can
+  style `.sorane-tcy` with `text-combine-upright: all` and `.sorane-emphasis`
+  with `text-emphasis: filled dot`. (Aozora `《《傍点》》` is handled by
+  `--dialect aozora`.)
+- Callouts use `:::note`, `:::tip`, `:::important`, `:::warning`, `:::caution`,
+  and `:::details` (with `+`/`-` fold suffixes such as `:::warning+[Title]`).
+  `x-ibis-blocks` in the front matter can supply a title and tone for callouts
+  without an explicit title. (Blockquote alerts such as `> [!WARNING] Title` are
+  handled by `--dialect gfm-alerts`.)
 - `[[term:id]]` and `[[term:id|label]]` resolve against a supplied glossary.
   Unresolved terms produce a visible label and a diagnostic.
-- Inline `$…$`, display `$$…$$`, and `math`, `latex`, or `tex` fences render to
-  MathML. Invalid formulas produce escaped source and a diagnostic.
+- Inline `$…$`, display `$$…$$`, labeled `$$…$$ {#eq:id}`, and `math`, `latex`,
+  or `tex` fences (plus `:::math`) render to MathML with document-wide
+  `math_macros`. Invalid formulas produce escaped source and a diagnostic.
 - Relative `.md` links become `.html`. Apart from the keyboard notation above,
   raw HTML is shown as text. Unsafe URL schemes are stripped while keeping
   the label. Markdown processing does not read files or make network requests.
@@ -482,14 +509,23 @@ Published by soraneMark.
 
 `:::pagebreak right` (`recto`) and `:::pagebreak left` (`verso`) emit `.sorane-pagebreak-right` / `.sorane-pagebreak-left`. `:::page cover` and `:::page colophon` add `role="doc-cover"` and `role="doc-colophon"`.
 
+Additional Canonical v2 book and typesetting constructs include:
+
+- **Section breaks (`:::section`)**: switch `@page` size, orientation, margin, or column count mid-document (`break=next-page|odd-page|even-page|continuous|next-column`, closed with `:::section end`).
+- **Book divisions**: `:::frontmatter`, `:::mainmatter`, `:::appendix`, and `:::backmatter` emit `section[data-matter="..."]` and first-occurrence `data-matter-start="..."`.
+- **Academic environments**: `:::theorem`, `:::lemma`, `:::proposition`, `:::corollary` (forward `@thm:`/`@lem:`/`@prop:`/`@cor:` links), `:::proof [Title]` (`.sorane-qed`), and `:::epigraph [Author]` (`<figure class="sorane-epigraph">`).
+- **Page-edge floats**: `:float: snap-block` on `:::figure` directives.
+- **Document options**: `math_macros`, `crossref_numbering: chapter`, and `hard_line_breaks: true` in front matter.
+
 ### Inline paged footnotes and DPUB-ARIA sections
 
+- Write inline footnotes with `text^[Inline *note* with link]` (escape with `\^[`); they desugar to standard footnotes supporting both `Endnotes` and `InlinePaged`. Named streams such as `[^en-*]` auto-separate into `<section class="sorane-endnotes" role="doc-endnotes">`.
 - Set `footnotes = "inline-paged"` (aliases `"paged"`, `"inline"`) in `RenderOptions` or pass `--inline-footnotes` to emit `<span class="footnote" role="doc-footnote">` inline at reference positions for `float: footnote` engines such as Vivliostyle.
 - Set `sectionize = true` or pass `--sectionize` to wrap headings in nested `<section class="levelN">` elements, attach `role="doc-toc"` / `role="doc-bibliography"`, and mark cross-reference links with `class="sorane-xref"`.
 
 ### Vivliostyle and Web Publication Manifest export
 
-Configure multi-chapter publications under `[publication]` in `sorane-mark.toml`:
+Configure multi-chapter publications under `[publication]` (and optional `[prepress]` for `bleed`, `marks`, `marks_style`, `imposition`, `binding`, `signature_pages`, `collation_marks`, `color_bars`, `page_info`, `pdf_standard`, and `cmyk_profile`) in `sorane-mark.toml`:
 
 ```toml
 [publication]

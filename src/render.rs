@@ -4,7 +4,7 @@ mod anchors;
 mod blocks;
 mod callout;
 mod fences;
-mod safe_html;
+pub(crate) mod safe_html;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -21,7 +21,6 @@ use crate::ir::{
     PreparedDocument, PreparedOutcome, PreparedSource, ResolvedDirective, ResolvedHeading,
     SpecEntityTarget,
 };
-use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::Footnotes;
 use crate::publication::Review;
 use crate::{
@@ -31,7 +30,7 @@ use crate::{SelectedBody, crossrefs::CrossRefs};
 
 pub(crate) use anchors::{Anchors, Term, heading_text, valid_id};
 pub(crate) use blocks::parse_toc_directive;
-pub(crate) use callout::{Callout, callout_title};
+pub(crate) use callout::{render_callout_open_html, resolve_callout_meta};
 pub(crate) use fences::fence_key;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) use fences::{all_fence_requests, fence_requests};
@@ -178,9 +177,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         crossrefs,
         policy_titles,
         spec_entities,
-        labels: HashMap::new(),
         directive_labels: HashMap::new(),
-        local_links: Vec::new(),
         toc_positions: Vec::new(),
         index_entries: Vec::new(),
         toc_excluded_ids: std::collections::HashSet::new(),
@@ -190,11 +187,19 @@ pub(crate) fn document_at_depth<'r, 'f>(
         notes,
         links: Vec::new(),
         images: Vec::new(),
-        quotes: Vec::new(),
         bibliography: None,
         citations,
-        pending_dt: false,
-        in_dt_paragraph: false,
+        pending_para_wrap: None,
+        in_para_close: None,
+        pending_table_caption: None,
+        consumed_caption_starts: HashSet::new(),
+        hard_line_breaks: options.hard_line_breaks
+            || prepared_source
+                .metadata
+                .as_ref()
+                .and_then(|m| m.values.get("hard_line_breaks"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         source_line_starts,
         fences,
     };
@@ -218,21 +223,6 @@ pub(crate) fn document_at_depth<'r, 'f>(
             level: 2,
             id: auto.id,
             text: auto.title.into(),
-        });
-    }
-    let unsafe_links = local_links::resolve(
-        &mut renderer.output,
-        &renderer.document.headings,
-        &renderer.labels,
-        &renderer.directive_labels,
-        renderer.local_links,
-        options,
-    );
-    for offset in unsafe_links {
-        renderer.document.diagnostics.push(Diagnostic {
-            kind: DiagnosticKind::UnsafeUrl,
-            offset,
-            message: Some("unsafe URL scheme stripped".into()),
         });
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
@@ -325,9 +315,7 @@ struct Renderer<'a, 'r, 'f> {
     crossrefs: CrossRefs,
     policy_titles: BTreeMap<String, String>,
     spec_entities: BTreeMap<(String, String), SpecEntityTarget>,
-    labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
-    local_links: Vec<Pending>,
     toc_positions: Vec<(usize, u8)>,
     index_entries: Vec<IndexEntry>,
     toc_excluded_ids: std::collections::HashSet<String>,
@@ -337,11 +325,13 @@ struct Renderer<'a, 'r, 'f> {
     notes: Footnotes,
     links: Vec<bool>,
     images: Vec<bool>,
-    quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
     citations: Citations,
-    pending_dt: bool,
-    in_dt_paragraph: bool,
+    pending_para_wrap: Option<(&'static str, &'static str)>,
+    in_para_close: Option<&'static str>,
+    pending_table_caption: Option<String>,
+    consumed_caption_starts: HashSet<usize>,
+    hard_line_breaks: bool,
     source_line_starts: Vec<usize>,
     fences: &'r mut KeyedFenceRenderer<'f>,
 }
@@ -365,8 +355,116 @@ impl<'a> Renderer<'a, '_, '_> {
         }
     }
 
+    fn render_inline_caption_html(
+        &mut self,
+        inner: &[SpannedEvent<'a>],
+        strip_table_prefix: bool,
+    ) -> String {
+        let mut out = String::new();
+        let mut prefix_pending = strip_table_prefix;
+        let mut idx = 0usize;
+        while idx < inner.len() {
+            let (ev, sp) = &inner[idx];
+            match ev {
+                Event::Text(text) => {
+                    let mut slice = text.as_ref();
+                    if prefix_pending {
+                        let trimmed = slice.trim_start();
+                        for prefix in ["Table:", "表:", "表："] {
+                            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                                slice = rest.trim_start();
+                                break;
+                            }
+                        }
+                        prefix_pending = false;
+                    }
+                    crate::inline::escape_into(&mut out, slice);
+                }
+                Event::Code(text) => {
+                    prefix_pending = false;
+                    out.push_str("<code>");
+                    crate::inline::escape_into(&mut out, text);
+                    out.push_str("</code>");
+                }
+                Event::InlineMath(tex) => {
+                    prefix_pending = false;
+                    out.push_str(&self.math(tex, MathDisplay::Inline, sp.start));
+                }
+                Event::Start(Tag::Emphasis) => {
+                    prefix_pending = false;
+                    out.push_str("<em>");
+                }
+                Event::End(TagEnd::Emphasis) => out.push_str("</em>"),
+                Event::Start(Tag::Strong) => {
+                    prefix_pending = false;
+                    out.push_str("<strong>");
+                }
+                Event::End(TagEnd::Strong) => out.push_str("</strong>"),
+                Event::Start(Tag::Strikethrough) => {
+                    prefix_pending = false;
+                    out.push_str("<del>");
+                }
+                Event::End(TagEnd::Strikethrough) => out.push_str("</del>"),
+                Event::SoftBreak | Event::HardBreak => {
+                    prefix_pending = false;
+                    out.push(' ');
+                }
+                _ => {}
+            }
+            idx += 1;
+        }
+        out
+    }
+
+    fn try_table_caption_html(
+        &mut self,
+        para_start: usize,
+        inner: &[SpannedEvent<'a>],
+    ) -> Option<String> {
+        let has_tbl_open = self
+            .crossrefs
+            .captions
+            .get(&para_start)
+            .is_some_and(|open| open.starts_with("<p id=\"tbl:"));
+        let first_text = inner.iter().find_map(|(ev, _)| match ev {
+            Event::Text(t) => Some(t.as_ref().trim_start()),
+            _ => None,
+        });
+        let has_prefix = first_text.is_some_and(|t| {
+            t.starts_with("Table:") || t.starts_with("表:") || t.starts_with("表：")
+        });
+        if !has_tbl_open && !has_prefix {
+            return None;
+        }
+        let open = self.crossrefs.captions.remove(&para_start);
+        let (id_attr, label_prefix) = match open.as_deref() {
+            Some(raw) => {
+                let id_attr = raw
+                    .strip_prefix("<p id=\"")
+                    .and_then(|s| s.split_once('"'))
+                    .map(|(id, _)| format!(" id=\"{}\"", escape(id)))
+                    .unwrap_or_default();
+                let label_prefix = raw
+                    .find("<strong>")
+                    .and_then(|start| {
+                        let rest = &raw[start..];
+                        let end = rest.find("</strong>")? + "</strong>".len();
+                        Some(format!("{}: ", &rest[..end]))
+                    })
+                    .unwrap_or_default();
+                (id_attr, label_prefix)
+            }
+            None => (String::new(), String::new()),
+        };
+        let body = self.render_inline_caption_html(inner, has_prefix);
+        Some(format!(
+            "<caption{id_attr}>{label_prefix}{}</caption>",
+            body.trim()
+        ))
+    }
+
     fn try_standalone_image_figure(
-        &self,
+        &mut self,
         tail: &[SpannedEvent<'a>],
     ) -> Option<(usize, String, bool)> {
         let (
@@ -394,6 +492,9 @@ impl<'a> Renderer<'a, '_, '_> {
                 _ => return None,
             }
         }
+        if trailing.starts_with(char::is_whitespace) {
+            return None;
+        }
         let attrs = safe_html::parse_brace_attrs(&trailing)?;
 
         let mut alt = String::new();
@@ -407,7 +508,25 @@ impl<'a> Renderer<'a, '_, '_> {
         if !safe_url(dest_url, true) {
             return Some((para_end, format!("<span>{}</span>", escape(&alt)), true));
         }
-        let markup = safe_html::format_figure_html(dest_url, &alt, title, &attrs);
+        let rich_caption = self.render_inline_caption_html(&tail[1..img_end], false);
+        let label_prefix = attrs
+            .id
+            .as_deref()
+            .and_then(|id| self.crossrefs.label(id))
+            .map(|label| format!("<strong>{}</strong>: ", escape(label)));
+        let caption_html = match (label_prefix, rich_caption.trim()) {
+            (Some(prefix), body) if !body.is_empty() => Some(format!("{prefix}{body}")),
+            (Some(prefix), _) => Some(prefix.trim_end_matches(": ").to_owned()),
+            (None, body) if !body.is_empty() => Some(body.to_owned()),
+            (None, _) => None,
+        };
+        let markup = safe_html::format_figure_html_with_caption(
+            dest_url,
+            &alt,
+            title,
+            &attrs,
+            caption_html.as_deref(),
+        );
         Some((para_end, markup, false))
     }
 
@@ -416,7 +535,7 @@ impl<'a> Renderer<'a, '_, '_> {
             let current = events;
             events = tail;
             let raw = &self.source[range.clone()];
-            if self.pending_dt
+            if self.pending_para_wrap.is_some()
                 && !matches!(
                     event,
                     Event::Start(Tag::Paragraph | Tag::HtmlBlock)
@@ -424,30 +543,82 @@ impl<'a> Renderer<'a, '_, '_> {
                         | Event::Html(_)
                 )
             {
-                self.pending_dt = false;
+                self.pending_para_wrap = None;
             }
             let output = match event {
-                Event::Start(Tag::Paragraph) if self.pending_dt => {
-                    self.pending_dt = false;
-                    self.in_dt_paragraph = true;
-                    self.push_source_line_marker(range.start);
-                    html("<dt>".to_owned())
+                Event::Start(Tag::Paragraph)
+                    if self.consumed_caption_starts.remove(&range.start) =>
+                {
+                    if let Some(end) = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                    {
+                        events = &tail[end + 1..];
+                        continue;
+                    }
+                    event.clone()
                 }
-                Event::End(TagEnd::Paragraph) if self.in_dt_paragraph => {
-                    self.in_dt_paragraph = false;
-                    html("</dt>\n".to_owned())
+                Event::Start(Tag::Paragraph)
+                    if let Some((open, close)) = self.pending_para_wrap.take() =>
+                {
+                    self.in_para_close = Some(close);
+                    self.push_source_line_marker(range.start);
+                    html(open.to_owned())
+                }
+                Event::End(TagEnd::Paragraph) if let Some(close) = self.in_para_close.take() => {
+                    html(close.to_owned())
+                }
+                Event::Start(Tag::Paragraph)
+                    if let Some(end) = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                        && matches!(
+                            tail.get(end + 1).map(|(ev, _)| ev),
+                            Some(Event::Start(Tag::Table(_)))
+                        )
+                        && let Some(caption_html) =
+                            self.try_table_caption_html(range.start, &tail[..end]) =>
+                {
+                    self.pending_table_caption = Some(caption_html);
+                    events = &tail[end + 1..];
+                    continue;
+                }
+                Event::Start(Tag::Paragraph)
+                    if self.options.sectionize
+                        && let Some((eq_id, eq_num)) =
+                            self.crossrefs.eq_numbers.remove(&range.start) =>
+                {
+                    let end = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                        .expect("balanced paragraph");
+                    let math_ev = tail[..end].iter().find_map(|(ev, sp)| match ev {
+                        Event::DisplayMath(tex) => Some((tex.as_ref(), sp.start)),
+                        _ => None,
+                    });
+                    if let Some((tex, math_start)) = math_ev {
+                        self.push_source_line_marker(range.start);
+                        let math_html = self.math(tex, MathDisplay::Block, math_start);
+                        let _ = self.crossrefs.captions.remove(&range.start);
+                        self.output.push(html(format!(
+                            "<div class=\"sorane-equation\" id=\"{eq_id}\"><div class=\"sorane-equation-body\">{math_html}</div><span class=\"sorane-equation-number\">({eq_num})</span></div>\n"
+                        )));
+                        events = &tail[end + 1..];
+                        continue;
+                    }
+                    let open = self
+                        .crossrefs
+                        .captions
+                        .remove(&range.start)
+                        .unwrap_or_else(|| "<p>".to_owned());
+                    self.push_source_line_marker(range.start);
+                    html(open)
                 }
                 Event::Start(Tag::Paragraph)
                     if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
                 {
                     self.push_source_line_marker(range.start);
                     html(open)
-                }
-                Event::Start(Tag::Paragraph)
-                    if local_links::heading_label(current, self.source).is_some() =>
-                {
-                    events = &tail[2..];
-                    continue;
                 }
                 Event::Start(Tag::Paragraph)
                     if let Some(max_depth) = parse_toc_directive(raw.trim()) =>
@@ -482,6 +653,9 @@ impl<'a> Renderer<'a, '_, '_> {
                     events = &tail[end_para + 1..];
                     continue;
                 }
+                Event::SoftBreak if self.hard_line_breaks && self.images.is_empty() => {
+                    Event::HardBreak
+                }
                 Event::Start(Tag::Paragraph) => {
                     self.push_source_line_marker(range.start);
                     event.clone()
@@ -506,6 +680,13 @@ impl<'a> Renderer<'a, '_, '_> {
                                     );
                                 }
                                 html(markup)
+                            }
+                            Span::NarrativeCitation(raw)
+                                if self.links.is_empty()
+                                    && self.citations.declared
+                                    && self.citations.contains_key(&raw[1..]) =>
+                            {
+                                html(self.citations.format_narrative(&raw[1..], true))
                             }
                             Span::CrossRef(raw, offset) if self.links.is_empty() => {
                                 let id = &raw[1..];
@@ -585,30 +766,6 @@ impl<'a> Renderer<'a, '_, '_> {
                                     span.event()
                                 }
                             }
-                            Span::Wiki(raw, offset) if self.links.is_empty() => {
-                                match local_links::wiki_image(raw, self.options) {
-                                    WikiImage::Resolved(image) => image,
-                                    WikiImage::UnsafeUrl => {
-                                        self.diagnostic_with_message(
-                                            DiagnosticKind::UnsafeUrl,
-                                            offset,
-                                            "unsafe URL scheme stripped",
-                                        );
-                                        span.event()
-                                    }
-                                    WikiImage::Unresolved => {
-                                        if let Some(target) = Target::wiki(raw) {
-                                            let source_offset = self.original(offset);
-                                            self.local_links.push(Pending::new(
-                                                self.output.len(),
-                                                target,
-                                                source_offset,
-                                            ));
-                                        }
-                                        span.event()
-                                    }
-                                }
-                            }
                             Span::IndexTerm(text, attrs) => {
                                 let (term, sub, sort) =
                                     crate::inline::parse_index_term_attrs(text, attrs);
@@ -638,6 +795,28 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Table(_)) => {
                     self.in_table = true;
                     self.push_source_line_marker(range.start);
+                    let caption = self.pending_table_caption.take().or_else(|| {
+                        let table_end = tail
+                            .iter()
+                            .position(|(ev, _)| *ev == Event::End(TagEnd::Table))?;
+                        let (Event::Start(Tag::Paragraph), para_range) = tail.get(table_end + 1)?
+                        else {
+                            return None;
+                        };
+                        let para_start = para_range.start;
+                        let para_end_rel = tail[table_end + 2..]
+                            .iter()
+                            .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))?;
+                        let inner = &tail[table_end + 2..table_end + 2 + para_end_rel];
+                        let caption_html = self.try_table_caption_html(para_start, inner)?;
+                        self.consumed_caption_starts.insert(para_start);
+                        Some(caption_html)
+                    });
+                    if let Some(caption_html) = caption {
+                        self.output.push(event.clone());
+                        self.output.push(html(caption_html));
+                        continue;
+                    }
                     event.clone()
                 }
                 Event::End(TagEnd::Table) => {
@@ -664,17 +843,44 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Html(_) if let Some(marker) = self.normalized.layout_marker(range.start) => {
                     match &marker.kind {
-                        crate::myst::LayoutMarkerKind::Html { html: markup, .. } => {
-                            self.pending_dt = false;
+                        crate::myst::LayoutMarkerKind::Html {
+                            html: markup,
+                            structure,
+                        } => {
+                            self.pending_para_wrap = None;
                             let trimmed_markup = markup.trim_start();
                             if trimmed_markup.starts_with('<') && !trimmed_markup.starts_with("</")
                             {
                                 self.push_source_line_marker(range.start);
                             }
-                            html(markup.clone())
+                            if let crate::myst::LayoutStructure::OpenContainer { kind, attrs } =
+                                structure
+                                && *kind == "callout"
+                                && let Some(defs) = self
+                                    .document
+                                    .metadata
+                                    .as_ref()
+                                    .and_then(|metadata| metadata.values.get("x-ibis-blocks"))
+                            {
+                                html(render_callout_open_html(
+                                    attrs,
+                                    marker.plain_label.as_deref(),
+                                    Some(defs),
+                                ))
+                            } else {
+                                html(markup.clone())
+                            }
                         }
                         crate::myst::LayoutMarkerKind::DtNextParagraph => {
-                            self.pending_dt = true;
+                            self.pending_para_wrap = Some(("<dt>", "</dt>\n"));
+                            continue;
+                        }
+                        crate::myst::LayoutMarkerKind::CalloutTitleNextParagraph { is_summary } => {
+                            self.pending_para_wrap = Some(if *is_summary {
+                                ("<summary>", "</summary>\n")
+                            } else {
+                                ("<p class=\"callout-title\">", "</p>\n")
+                            });
                             continue;
                         }
                     }
@@ -688,9 +894,6 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Heading { level, .. }) => {
                     let resolved = crate::ir::lookup_heading(&self.headings_ir, range.start)
                         .expect("resolved heading in IR");
-                    if let Some(ref label) = resolved.explicit_id {
-                        *self.labels.entry(label.clone()).or_default() += 1;
-                    }
                     let id = resolved.id.clone();
                     self.document.headings.push(Heading {
                         level: *level as u8,
@@ -739,39 +942,9 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     self.push_source_line_marker(range.start);
-                    let first_line = raw.lines().next().unwrap_or_default();
-                    let definitions = self
-                        .document
-                        .metadata
-                        .as_ref()
-                        .and_then(|metadata| metadata.values.get("x-ibis-blocks"));
-                    let Some(alert) = Callout::parse(first_line, definitions) else {
-                        self.quotes.push("");
-                        self.output.push(event.clone());
-                        continue;
-                    };
-                    let Some((skip, paragraph)) =
-                        callout_title(tail, range.start + first_line.len())
-                    else {
-                        self.quotes.push("");
-                        self.output.push(event.clone());
-                        continue;
-                    };
-                    let (open, close) = alert.html();
-                    self.quotes.push(close);
-                    self.output.push(html(open));
-                    if paragraph {
-                        self.output.push(Event::Start(Tag::Paragraph));
-                    }
-                    events = &tail[skip..];
-                    continue;
+                    event.clone()
                 }
-                Event::End(TagEnd::BlockQuote(_)) => {
-                    match self.quotes.pop().expect("balanced quotes") {
-                        "" => event.clone(),
-                        close => html(close.to_owned()),
-                    }
-                }
+                Event::End(TagEnd::BlockQuote(_)) => event.clone(),
                 Event::Start(Tag::CodeBlock(kind)) => {
                     let end = tail
                         .iter()
@@ -993,20 +1166,6 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Code(key) if self.images.is_empty() && raw.starts_with("<kbd>") => {
                     html(format!("<kbd>{}</kbd>", escape(key)))
                 }
-                Event::Code(code)
-                    if self.images.is_empty()
-                        && self.links.is_empty()
-                        && local_links::role_prefix(&self.source[..range.start])
-                        && let Some(target) = Target::role(code)
-                        && let Some(Event::Text(text)) = self.output.last_mut()
-                        && let Some(prefix) = text.strip_suffix("{ref}") =>
-                {
-                    *text = prefix.to_owned().into();
-                    let source_offset = self.original(range.start);
-                    self.local_links
-                        .push(Pending::new(self.output.len(), target, source_offset));
-                    Event::Text(format!("{{ref}}{raw}").into())
-                }
                 Event::InlineMath(math) if self.images.is_empty() => {
                     html(self.math(math, MathDisplay::Inline, range.start))
                 }
@@ -1153,6 +1312,11 @@ fn sectionize_events<'a>(output: &mut Vec<Event<'a>>) {
                 continue;
             }
             Event::Html(raw) | Event::InlineHtml(raw) => {
+                if container_depth == 0 && raw.starts_with("<section class=\"sorane-matter ") {
+                    while open_sections.pop().is_some() {
+                        out.push(html("</section>\n".to_owned()));
+                    }
+                }
                 let delta = html_container_delta(raw);
                 if delta >= 0 {
                     container_depth += delta as usize;

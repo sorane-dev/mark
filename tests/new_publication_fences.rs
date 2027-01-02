@@ -21,7 +21,7 @@ mod publication {
             "href=\"#sorane-bib-Survey\">2</a>",
             "id=\"sorane-bib-Guide\">Aki Tanaka. 公開データ手引き. Sorane Press, 2026",
             "Open Data Studies",
-            "doi:10.1000/012",
+            "doi:<a href=\"https://doi.org/10.1000/012\">10.1000/012</a>",
             "<caption>配布メタデータ</caption>",
             "https://example.org/records/desk",
             "<td>_:b1</td>",
@@ -52,7 +52,9 @@ mod publication {
         assert!(html.contains(
             "id=\"sorane-bib-Archive\">窓口チーム. 公開アーカイブ &lt;script&gt;資料&lt;/script&gt;"
         ));
-        assert!(html.contains("2024. https://example.org/archive"));
+        assert!(html.contains(
+            "2024. <a href=\"https://example.org/archive\">https://example.org/archive</a>"
+        ));
         let late = render(&format!("# Start\n\n{source}"), &RenderOptions::default()).unwrap();
         assert!(late.html.contains("language-csl-json"));
         assert!(!late.html.contains("sorane-bib-Archive"));

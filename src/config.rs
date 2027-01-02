@@ -38,6 +38,7 @@ struct RenderOptionsPatch {
     manual_profile: Option<ManualProfile>,
     critic_markup: Option<CriticMarkup>,
     bibliographies: Option<BTreeMap<String, String>>,
+    csl_styles: Option<BTreeMap<String, String>>,
     glossary: Option<BTreeMap<String, GlossaryTerm>>,
     note_links: Option<BTreeMap<String, NoteLink>>,
     image_links: Option<BTreeMap<String, String>>,
@@ -51,6 +52,8 @@ struct RenderOptionsPatch {
     sectionize: Option<bool>,
     allow_safe_html: Option<bool>,
     edition_containers: Option<crate::EditionContainerMode>,
+    hard_line_breaks: Option<bool>,
+    dialect: Option<crate::InputDialect>,
 }
 
 impl RenderOptionsPatch {
@@ -71,6 +74,11 @@ impl RenderOptionsPatch {
         if let Some(map) = &self.bibliographies {
             merged
                 .bibliographies
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.csl_styles {
+            merged
+                .csl_styles
                 .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         if let Some(map) = &self.glossary {
@@ -121,6 +129,12 @@ impl RenderOptionsPatch {
         }
         if let Some(v) = self.edition_containers {
             merged.edition_containers = v;
+        }
+        if let Some(v) = self.hard_line_breaks {
+            merged.hard_line_breaks = v;
+        }
+        if let Some(v) = self.dialect {
+            merged.dialect = v;
         }
         merged
     }
@@ -205,6 +219,7 @@ struct StandaloneOptionsPatch {
     hanging_indent: Option<String>,
     cover_page: Option<bool>,
     design_system: Option<String>,
+    prepress: Option<crate::PrepressConfig>,
 }
 
 impl StandaloneOptionsPatch {
@@ -305,6 +320,9 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = &self.design_system {
             merged.design_system = Some(v.clone());
+        }
+        if self.prepress.is_some() {
+            merged.prepress = self.prepress.clone();
         }
         merged
     }
@@ -682,6 +700,12 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
             .iter()
             .map(|(k, v)| (k.clone(), v.clone())),
     );
+    merged.csl_styles.extend(
+        overlay
+            .csl_styles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     merged
         .glossary
         .extend(overlay.glossary.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -716,6 +740,10 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
     merged.allow_safe_html |= overlay.allow_safe_html;
     if overlay.edition_containers != defaults.edition_containers {
         merged.edition_containers = overlay.edition_containers;
+    }
+    merged.hard_line_breaks |= overlay.hard_line_breaks;
+    if overlay.dialect != defaults.dialect {
+        merged.dialect = overlay.dialect;
     }
     merged
 }
@@ -826,6 +854,9 @@ fn merge_standalone_options(
     merged.cover_page |= overlay.cover_page;
     if overlay.design_system.is_some() {
         merged.design_system = overlay.design_system.clone();
+    }
+    if overlay.prepress.is_some() {
+        merged.prepress = overlay.prepress.clone();
     }
     merged
 }

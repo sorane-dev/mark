@@ -101,6 +101,11 @@ fn render_options_schema() -> Value {
                 "additionalProperties": { "type": "string" },
                 "description": "Host-supplied BibTeX or CSL-JSON contents keyed by bibliography path."
             },
+            "csl_styles": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Host-supplied CSL XML stylesheets keyed by front matter csl: or citation_style: key."
+            },
             "glossary": {
                 "type": "object",
                 "additionalProperties": {
@@ -185,6 +190,27 @@ fn render_options_schema() -> Value {
                 "enum": ["unwrap", "preserve-authoring"],
                 "default": "unwrap",
                 "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
+            },
+            "hard_line_breaks": {
+                "type": "boolean",
+                "default": false,
+                "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
+            },
+            "dialect": {
+                "type": "string",
+                "enum": [
+                    "canonical",
+                    "auto",
+                    "legacy-v1",
+                    "vfm",
+                    "zenn",
+                    "myst",
+                    "obsidian",
+                    "aozora",
+                    "gfm-alerts"
+                ],
+                "default": "canonical",
+                "description": "Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing."
             }
         }
     })
@@ -346,7 +372,34 @@ fn standalone_options_schema() -> Value {
                 "properties":{"characters":{"type":"integer","minimum":1,"maximum":200},"lines":{"type":"integer","minimum":1,"maximum":200}}}
         }
     });
+    schema["properties"]["prepress"] = json!({
+        "anyOf": [prepress_config_schema(), { "type": "null" }],
+        "description": "Prepress, bleed/marks, PDF/X, and imposition settings aligned with sorane-typeset."
+    });
     schema
+}
+
+fn prepress_config_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "bleed": { "type": ["string", "null"], "description": "CSS @page bleed width (e.g. 3mm, 8.5pt)." },
+            "marks": { "type": ["string", "null"], "description": "CSS @page printer marks (none, crop, cross, crop cross)." },
+            "marks_style": { "type": ["string", "null"], "enum": ["western", "japanese", null], "description": "Print mark convention." },
+            "imposition": { "type": ["string", "null"], "enum": ["none", "spread", "booklet", null], "description": "Sheetfed imposition mode." },
+            "binding": { "type": ["string", "null"], "enum": ["left", "right", null], "description": "Physical binding edge (left or right)." },
+            "signature_pages": { "type": ["integer", "null"], "minimum": 4, "maximum": 128, "description": "Pages per signature for booklet imposition." },
+            "collation_marks": { "type": "boolean", "default": false, "description": "Emit stepped spine collation marks." },
+            "color_bars": { "type": "boolean", "default": false, "description": "Emit print color bars." },
+            "page_info": { "type": "boolean", "default": false, "description": "Emit page slug/info lines outside trim box." },
+            "pdf_standard": { "type": ["string", "null"], "description": "Target PDF standard (pdfa-2b, pdfa-3b, pdfa-4, pdfx-4, pdfx-6, pdfua-1)." },
+            "cmyk_profile": { "type": ["string", "null"], "description": "Path or identifier of CMYK ICC OutputIntent profile." },
+            "output_intent_name": { "type": ["string", "null"], "description": "Human-readable OutputIntent condition name." },
+            "convert_rgb_to_cmyk": { "type": "boolean", "default": false, "description": "Convert RGB paints to CMYK during prepress export." },
+            "overprint_black_text": { "type": "boolean", "default": false, "description": "Overprint black body text in PDF/X workflows." }
+        }
+    })
 }
 
 fn publication_config_schema() -> Value {
@@ -389,7 +442,11 @@ fn publication_config_schema() -> Value {
             "inline_footnotes": { "type": "boolean", "default": true, "description": "Render footnotes inline for CSS Paged Media." },
             "sectionize": { "type": "boolean", "default": true, "description": "Wrap headings in nested <section> elements with DPUB-ARIA roles." },
             "allow_safe_html": { "type": "boolean", "default": false, "description": "Allow a strict, XSS-safe subset of raw HTML tags and attributes in chapter Markdown." },
-            "target_counter_pages": { "type": "boolean", "default": true, "description": "Emit target-counter() page number rules for TOC and cross-references." }
+            "target_counter_pages": { "type": "boolean", "default": true, "description": "Emit target-counter() page number rules for TOC and cross-references." },
+            "prepress": {
+                "anyOf": [prepress_config_schema(), { "type": "null" }],
+                "description": "Prepress, bleed/marks, PDF/X, and imposition settings aligned with sorane-typeset."
+            }
         }
     })
 }

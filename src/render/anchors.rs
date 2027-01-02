@@ -9,7 +9,6 @@ use crate::{
     citations::Citations,
     crossrefs::CrossRefs,
     inline::{Span, SpannedEvent, TextRun},
-    local_links,
     notes::{NOTE_PREFIX, REFERENCE_PREFIX},
 };
 
@@ -58,6 +57,14 @@ pub(crate) fn heading_text(
                     let label = match span {
                         Span::Citation(raw, _) if literal == 0 && citations.declared => {
                             text.push_str(&citations.format(raw, false).0);
+                            continue;
+                        }
+                        Span::NarrativeCitation(raw)
+                            if literal == 0
+                                && citations.declared
+                                && citations.contains_key(&raw[1..]) =>
+                        {
+                            text.push_str(&citations.format_narrative(&raw[1..], false));
                             continue;
                         }
                         Span::CrossRef(raw, _) if literal == 0 => {
@@ -155,7 +162,7 @@ pub(crate) struct Anchors {
 impl Anchors {
     pub(crate) fn new(
         events: &[SpannedEvent<'_>],
-        source: &str,
+        _source: &str,
         normalized: &crate::myst::Normalized<'_>,
         policy: HeadingIds,
     ) -> Self {
@@ -167,9 +174,6 @@ impl Anchors {
                 }
                 _ => None,
             })
-            .chain((0..events.len()).filter_map(|index| {
-                local_links::heading_label(&events[index..], source).map(str::to_owned)
-            }))
             .chain(
                 events
                     .iter()

@@ -1003,12 +1003,12 @@ See table below.
   status: adopted
 ```
 
-:::{figure} arch.png
+:::figure arch.png
 :alt: Architecture Diagram
 System overview diagram
 :::
 
-:::{math}
+:::math
 :label: eq_rate
 a + b = c
 :::

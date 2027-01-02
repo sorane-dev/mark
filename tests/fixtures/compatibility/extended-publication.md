@@ -1,12 +1,10 @@
-{ref}`集計図 <fig_total>`、{ref}`合計の式 <eq_total>`を参照してください。
+[集計図](#fig_total)、[合計の式](#eq_total)を参照してください。
 
-[[資料/手順#確認手順|詳細を開く]]、[[旧手順|旧名で開く]]、[[手順]]、[[下書き]]。
+[詳細を開く](/notes/review/#review)、[旧名で開く](/notes/review/)。
 
-![[images/chart.png|120x80]] ![[images/chart.png|48]]
+![chart.png](/assets/chart.png)
 
-![[images/chart.png|120x0]] ![[images/missing.png]] ![[../../../secret.png]]
-
-:::{figure} images/chart.png
+:::figure images/chart.png
 :alt: 媒体別の内訳
 :label: fig_total
 :width: 80mm
@@ -15,20 +13,20 @@
 媒体別の**内訳**。
 :::
 
-```{math}
+:::math
 :label: eq_total
 
 x^2 + y^2 = z^2
-```
+:::
 
-::::{note} 提出前に確認
+::::note[提出前に確認]
 
 担当者が照合します。
 
 - 件数
 - 受付番号
 
-:::{tip}
+:::tip
 二重に提出しない。
 :::
 
@@ -41,7 +39,7 @@ x^2 + y^2 = z^2
 | --- | --- |
 | 国内 | 紙と電子<br><!-- nested-table: \| 媒体 \| 件数 \|<br>\| --- \| ---: \|<br>\| 紙 \| 3 \|<br>\| 電子 \| 9 \| --><br>計12件 |
 | 参考 | <!-- nested-table: 表ではない --> |
-| 手順 | [[資料/手順#確認手順\|表から参照]] |
+| 手順 | [表から参照](/notes/review/#review) |
 
 | 外側 |
 | --- |

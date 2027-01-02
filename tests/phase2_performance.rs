@@ -12,14 +12,12 @@ use sorane_mark::{
 
 #[test]
 fn myst_definition_lists_and_large_non_dl_documents_preserve_output() {
-    let mut md = String::from(":::{note}\nIntro note before long prose.\n:::\n\n");
+    let mut md = String::from(":::note\nIntro note before long prose.\n:::\n\n");
     for idx in 0..1_500 {
         let _ = writeln!(md, "Plain paragraph line {idx} with ratio 1:2 in text.");
     }
     md.push_str("\n```rust\nfn demo() { let x = 1; }\n```\n\n");
-    md.push_str(
-        "Paragraph immediately before directive\n:::{tip}\nDirective still parsed.\n:::\n\n",
-    );
+    md.push_str("Paragraph immediately before directive\n:::tip\nDirective still parsed.\n:::\n\n");
     md.push_str("Outer Term\n:   Inner Term\n    : Nested definition\n");
 
     let doc = render(&md, &RenderOptions::default()).expect("render succeeds");

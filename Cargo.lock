@@ -2808,7 +2808,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-mark"
-version = "1.4.0"
+version = "2.0.0"
 dependencies = [
  "abnf",
  "base64 0.23.1",

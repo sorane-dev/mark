@@ -4,7 +4,7 @@ track_changes: true
 critic_markup: review
 ...
 
-[TOC]
+:::toc
 
 # {~~旧稿~>決定稿~~}の手順
 

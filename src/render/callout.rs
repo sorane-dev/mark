@@ -1,111 +1,74 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use pulldown_cmark::{Event, Tag, TagEnd};
+use std::collections::BTreeMap;
 
-use crate::inline::{SpannedEvent, escape};
+use crate::inline::escape;
 
-pub(crate) struct Callout<'a> {
-    pub(crate) kind: String,
-    pub(crate) tone: &'static str,
-    pub(crate) title: &'a str,
-    pub(crate) fold: Option<bool>,
-}
-
-impl<'a> Callout<'a> {
-    pub(crate) fn parse(line: &'a str, definitions: Option<&'a serde_json::Value>) -> Option<Self> {
-        let data = line
-            .trim_start()
-            .strip_prefix('>')?
-            .trim_start()
-            .strip_prefix("[!")?;
-        let (kind, rest) = data.split_once(']')?;
-        if !kind.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-            || !kind
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
-        {
-            return None;
-        }
-        let (fold, rest) = if let Some(title) = rest.strip_prefix('+') {
-            (Some(true), title)
-        } else if let Some(title) = rest.strip_prefix('-') {
-            (Some(false), title)
-        } else {
-            (None, rest)
-        };
-        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-            return None;
-        }
-        let kind_lower = kind.to_ascii_lowercase();
-        let rule = definitions.and_then(|rules| rules.get(&kind_lower));
-        let tone_override = rule
-            .and_then(|rule| rule.get("tone"))
-            .and_then(serde_json::Value::as_str);
-        let tone = match tone_override
-            .unwrap_or(&kind_lower)
-            .to_ascii_lowercase()
-            .as_str()
-        {
+pub(crate) fn resolve_callout_meta(
+    attrs: &BTreeMap<String, String>,
+    label: Option<&str>,
+    definitions: Option<&serde_json::Value>,
+) -> (String, String, String, Option<bool>) {
+    let kind = attrs
+        .get("kind")
+        .map(String::as_str)
+        .unwrap_or("note")
+        .to_ascii_lowercase();
+    let default_tone = attrs.get("tone").map(String::as_str).unwrap_or("note");
+    let rule = definitions.and_then(|rules| rules.get(&kind));
+    let tone = rule
+        .and_then(|r| r.get("tone"))
+        .and_then(serde_json::Value::as_str)
+        .map(|t| match t.to_ascii_lowercase().as_str() {
             "tip" | "hint" => "tip",
             "important" => "important",
             "warning" | "attention" => "warning",
             "caution" => "caution",
             _ => "note",
-        };
-        let title = if rest.trim().is_empty() {
-            rule.and_then(|rule| rule.get("title"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(kind)
-        } else {
-            rest.trim()
-        };
-        Some(Self {
-            kind: kind_lower,
-            tone,
-            title,
-            fold,
         })
-    }
-
-    pub(super) fn html(&self) -> (String, &'static str) {
-        let attrs = format!(
-            "class=\"callout callout-{}\" data-callout=\"{}\"",
-            self.tone, self.kind
-        );
-        let title = escape(self.title);
-        if let Some(open) = self.fold {
-            let open = if open { " open" } else { "" };
-            (
-                format!("<details {attrs}{open}>\n<summary>{title}</summary>\n"),
-                "</details>\n",
-            )
-        } else {
-            (
-                format!("<aside {attrs}>\n<p class=\"callout-title\">{title}</p>\n"),
-                "</aside>\n",
-            )
-        }
-    }
+        .unwrap_or(default_tone)
+        .to_owned();
+    let has_explicit = attrs.contains_key("explicit-title");
+    let title = if has_explicit {
+        label.unwrap_or_default().to_owned()
+    } else {
+        rule.and_then(|r| r.get("title"))
+            .and_then(serde_json::Value::as_str)
+            .or(label)
+            .unwrap_or(&kind)
+            .to_owned()
+    };
+    let fold = match attrs.get("fold").map(String::as_str) {
+        Some("open") => Some(true),
+        Some("closed") => Some(false),
+        _ => None,
+    };
+    (kind, tone, title, fold)
 }
 
-pub(crate) fn callout_title(events: &[SpannedEvent<'_>], line_end: usize) -> Option<(usize, bool)> {
-    let (Event::Start(Tag::Paragraph), paragraph) = events.first()? else {
-        return None;
-    };
-    if paragraph.start >= line_end {
-        return None;
-    }
-    for (index, (event, span)) in events.iter().enumerate().skip(1) {
-        match event {
-            Event::SoftBreak | Event::HardBreak if span.start <= line_end => {
-                return Some((index + 1, true));
-            }
-            Event::End(TagEnd::Paragraph) if span.end <= line_end + 2 => {
-                return Some((index + 1, false));
-            }
-            _ if span.end > line_end => return None,
-            _ => {}
+pub(crate) fn render_callout_open_html(
+    attrs: &BTreeMap<String, String>,
+    label: Option<&str>,
+    definitions: Option<&serde_json::Value>,
+) -> String {
+    let (kind, tone, title, fold) = resolve_callout_meta(attrs, label, definitions);
+    let html_attrs = format!(
+        "class=\"callout callout-{}\" data-callout=\"{}\"",
+        escape(&tone),
+        escape(&kind)
+    );
+    if attrs.contains_key("inline-title") {
+        if let Some(open) = fold {
+            let open_attr = if open { " open" } else { "" };
+            return format!("<details {html_attrs}{open_attr}>\n");
         }
+        return format!("<aside {html_attrs}>\n");
     }
-    None
+    let escaped_title = escape(&title);
+    if let Some(open) = fold {
+        let open_attr = if open { " open" } else { "" };
+        format!("<details {html_attrs}{open_attr}>\n<summary>{escaped_title}</summary>\n")
+    } else {
+        format!("<aside {html_attrs}>\n<p class=\"callout-title\">{escaped_title}</p>\n")
+    }
 }

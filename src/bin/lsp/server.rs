@@ -722,6 +722,7 @@ impl Server {
             manual_profile: Option<Option<sorane_mark::ManualProfile>>,
             critic_markup: Option<sorane_mark::CriticMarkup>,
             bibliographies: Option<BTreeMap<String, String>>,
+            csl_styles: Option<BTreeMap<String, String>>,
             glossary: Option<BTreeMap<String, sorane_mark::GlossaryTerm>>,
             note_links: Option<BTreeMap<String, sorane_mark::NoteLink>>,
             image_links: Option<BTreeMap<String, String>>,
@@ -734,6 +735,8 @@ impl Server {
             footnotes: Option<sorane_mark::FootnoteMode>,
             sectionize: Option<bool>,
             edition_containers: Option<sorane_mark::EditionContainerMode>,
+            hard_line_breaks: Option<bool>,
+            dialect: Option<sorane_mark::InputDialect>,
         }
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
@@ -773,6 +776,9 @@ impl Server {
                     if let Some(bibliographies) = patch.bibliographies {
                         self.render_options.bibliographies.extend(bibliographies);
                     }
+                    if let Some(csl_styles) = patch.csl_styles {
+                        self.render_options.csl_styles.extend(csl_styles);
+                    }
                     if let Some(glossary) = patch.glossary {
                         self.render_options.glossary.extend(glossary);
                     }
@@ -808,6 +814,12 @@ impl Server {
                     }
                     if let Some(edition_containers) = patch.edition_containers {
                         self.render_options.edition_containers = edition_containers;
+                    }
+                    if let Some(hard_line_breaks) = patch.hard_line_breaks {
+                        self.render_options.hard_line_breaks = hard_line_breaks;
+                    }
+                    if let Some(dialect) = patch.dialect {
+                        self.render_options.dialect = dialect;
                     }
                 }
                 if let Some(lint_patch) = settings.lint {

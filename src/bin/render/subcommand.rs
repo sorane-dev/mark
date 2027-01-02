@@ -2,7 +2,10 @@
 
 use std::{ffi::OsString, path::Path};
 
-use super::init::{InitArgs, parse_init_args};
+use super::{
+    init::{InitArgs, parse_init_args},
+    migrate::{MigrateArgs, parse_migrate_args},
+};
 use crate::cli_support::CliResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +14,7 @@ pub(super) enum HelpTopic {
     Init,
     Render,
     Lint,
+    Migrate,
     Spec,
     Slides,
     Ai,
@@ -23,6 +27,7 @@ impl HelpTopic {
             "init" => Some(Self::Init),
             "render" => Some(Self::Render),
             "lint" => Some(Self::Lint),
+            "migrate" => Some(Self::Migrate),
             "spec" => Some(Self::Spec),
             "slides" => Some(Self::Slides),
             "ai" => Some(Self::Ai),
@@ -35,6 +40,7 @@ impl HelpTopic {
 pub(super) enum DispatchOutcome {
     Help(HelpTopic),
     Init(InitArgs),
+    Migrate(MigrateArgs),
     Forward(Vec<OsString>),
 }
 
@@ -73,7 +79,7 @@ pub(super) fn normalize_args(
                 return Ok(DispatchOutcome::Help(topic));
             }
             return Err(format!(
-                "unknown help topic '{topic_str}'; expected one of: init, render, lint, spec, slides, ai, schema"
+                "unknown help topic '{topic_str}'; expected one of: init, render, lint, migrate, spec, slides, ai, schema"
             )
             .into());
         }
@@ -93,6 +99,10 @@ pub(super) fn normalize_args(
         "init" => match parse_init_args(rest.to_vec())? {
             Some(init_args) => Ok(DispatchOutcome::Init(init_args)),
             None => Ok(DispatchOutcome::Help(HelpTopic::Init)),
+        },
+        "migrate" => match parse_migrate_args(rest.to_vec())? {
+            Some(migrate_args) => Ok(DispatchOutcome::Migrate(migrate_args)),
+            None => Ok(DispatchOutcome::Help(HelpTopic::Migrate)),
         },
         "render" => {
             if has_help_flag(rest) {
@@ -335,6 +345,7 @@ pub(super) fn print_help(topic: HelpTopic) {
                    sorane-render init [--template spec|book|gov-doc|slides] [--force] [DIR]\n  \
                    sorane-render render [OPTIONS] [FILE|DIR|- ...]\n  \
                    sorane-render lint [--sarif|--json] [--profile NAME] [--fix] [--deny-warnings] [FILE|DIR|- ...]\n  \
+                   sorane-render migrate [--from DIALECT] [--in-place|-i] [--check] [FILE|DIR|- ...]\n  \
                    sorane-render spec <extract|verify|diff|graph|suite|law-xml|law-amendment|trace> [OPTIONS]\n  \
                    sorane-render slides [--html|--json] [OPTIONS] [FILE|-]\n  \
                    sorane-render ai <markdown|chunks|llms-txt> [OPTIONS] [FILE|DIR|- ...]\n  \
@@ -366,6 +377,7 @@ pub(super) fn print_help(topic: HelpTopic) {
                  Common options:\n  \
                    --standalone              Emit complete HTML document with print styles & JSON-LD\n  \
                    --theme auto|light|dark|FILE\n  \
+                   --dialect DIALECT         Pre-translate legacy/external syntax (canonical, auto, legacy-v1, vfm, zenn, myst, obsidian, aozora, gfm-alerts)\n  \
                    --highlight               Enable syntax highlighting\n  \
                    --profile NAME            Apply a named [profiles.<NAME>] from sorane-mark.toml\n  \
                    --vivliostyle|--webpub    Emit multi-chapter publication bundle\n  \
@@ -385,6 +397,17 @@ pub(super) fn print_help(topic: HelpTopic) {
                    --lint-profile NAME      Explicitly select lint profile\n  \
                    --fix                    Apply safe automated fixes in place\n  \
                    --deny-warnings          Exit non-zero on warnings as well as errors"
+            );
+        }
+        HelpTopic::Migrate => {
+            println!(
+                "Usage: sorane-render migrate [--from DIALECT] [--in-place|-i] [--check] [FILE|DIR|- ...]\n\n\
+                 Translate legacy soraneMark v1 or external Markdown dialects (Aozora, Zenn, MyST,\n\
+                 GFM/Obsidian alerts, Obsidian wiki links, VFM) into canonical soraneMark v2 Markdown.\n\n\
+                 Options:\n  \
+                       --from DIALECT   Source dialect: auto (default), legacy-v1, vfm, zenn, myst, obsidian, aozora, gfm-alerts\n  \
+                   -i, --in-place       Rewrite modified files in place atomically\n  \
+                       --check          Exit non-zero if any input requires migration (do not modify files)"
             );
         }
         HelpTopic::Spec => {
