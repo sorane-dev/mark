@@ -1236,7 +1236,7 @@ fn collect_raw_text(node: roxmltree::Node<'_, '_>, out: &mut String) {
 fn normalized_plain_text(node: roxmltree::Node<'_, '_>) -> String {
     let mut raw = String::new();
     collect_raw_text(node, &mut raw);
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::util::collapse_whitespace(&raw)
 }
 
 fn has_class(node: roxmltree::Node<'_, '_>, class: &str) -> bool {
@@ -1255,7 +1255,7 @@ fn strip_tags(html: &str) -> String {
             _ => {}
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::util::collapse_whitespace(&out)
 }
 
 #[cfg(all(test, feature = "spec-core"))]

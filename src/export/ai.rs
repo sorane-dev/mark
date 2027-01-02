@@ -576,7 +576,7 @@ fn meta_bool(metadata: Option<&Metadata>, key: &str) -> Option<bool> {
 }
 
 fn collapse_single_line(raw: &str) -> String {
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::util::collapse_whitespace(raw)
 }
 
 fn truncate_description(raw: &str) -> String {
