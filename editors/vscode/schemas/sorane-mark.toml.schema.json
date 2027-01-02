@@ -189,6 +189,22 @@
           "type": "boolean",
           "default": false,
           "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "canonical",
+            "auto",
+            "legacy-v1",
+            "vfm",
+            "zenn",
+            "myst",
+            "obsidian",
+            "aozora",
+            "gfm-alerts"
+          ],
+          "default": "canonical",
+          "description": "Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing."
         }
       }
     },
@@ -1690,6 +1706,22 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
+              },
+              "dialect": {
+                "type": "string",
+                "enum": [
+                  "canonical",
+                  "auto",
+                  "legacy-v1",
+                  "vfm",
+                  "zenn",
+                  "myst",
+                  "obsidian",
+                  "aozora",
+                  "gfm-alerts"
+                ],
+                "default": "canonical",
+                "description": "Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing."
               }
             }
           },

@@ -14,7 +14,7 @@ inputs:
   version:
     description: "sorane-mark release version without leading 'v' (e.g. 1.4.0) or 'latest'"
     required: false
-    default: "1.4.0"
+    default: "2.0.0"
   binary-path:
     description: "Optional path to an already installed sorane-render binary (skips download)"
     required: false
