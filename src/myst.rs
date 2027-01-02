@@ -56,6 +56,9 @@ pub(crate) enum LayoutMarkerKind {
         structure: LayoutStructure,
     },
     DtNextParagraph,
+    CalloutTitleNextParagraph {
+        is_summary: bool,
+    },
 }
 
 pub(crate) struct LayoutMarker {

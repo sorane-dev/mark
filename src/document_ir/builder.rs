@@ -73,6 +73,7 @@ impl BuildCtx<'_, '_, '_, '_> {
     ) -> Vec<DocumentBlock> {
         let mut root_blocks: Vec<DocumentBlock> = Vec::new();
         let mut layout_stack: Vec<OpenLayout> = Vec::new();
+        let mut skip_callout_title_para = false;
         let mut index = 0usize;
 
         let push_block = |block: DocumentBlock,
@@ -124,6 +125,9 @@ impl BuildCtx<'_, '_, '_, '_> {
                                     *expect_term = true;
                                 }
                             }
+                            LayoutMarkerKind::CalloutTitleNextParagraph { .. } => {
+                                skip_callout_title_para = true;
+                            }
                             LayoutMarkerKind::Html { html, structure } => {
                                 self.handle_layout_marker(
                                     html,
@@ -173,6 +177,11 @@ impl BuildCtx<'_, '_, '_, '_> {
                     let end_idx = find_matching_end(events, index + 1, |e| {
                         matches!(e, Event::End(TagEnd::Paragraph))
                     });
+                    if skip_callout_title_para {
+                        skip_callout_title_para = false;
+                        index = end_idx + 1;
+                        continue;
+                    }
                     let norm_range = range.start..events[end_idx].1.end;
                     let span = to_byte_range(self.normalized, &norm_range);
                     let raw_slice = self.source.get(norm_range.clone()).unwrap_or("").trim();

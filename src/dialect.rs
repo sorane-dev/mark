@@ -736,7 +736,12 @@ fn translate_inline<'a>(
 
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 2;
+            if line[i + 1..].starts_with("![[") {
+                i += 3;
+                continue;
+            }
+            let next_len = line[i + 1..].chars().next().map_or(1, char::len_utf8);
+            i += 1 + next_len;
             continue;
         }
         // Skip inline code spans (`...`).
@@ -778,7 +783,8 @@ fn translate_inline<'a>(
             let mut found = false;
             while i < bytes.len() {
                 if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
+                    let next_len = line[i + 1..].chars().next().map_or(1, char::len_utf8);
+                    i += 1 + next_len;
                     continue;
                 }
                 if bytes[i] == b'$' && (delim_len == 1 || bytes.get(i + 1) == Some(&b'$')) {
@@ -827,22 +833,28 @@ fn translate_inline<'a>(
                     let inner = &line[i + open_len..i + open_len + close_rel];
                     if !inner.contains(['\r', '\n', '['])
                         && (is_embed || !is_sorane_typed_ref(inner))
-                        && let Some(replacement) = translate_obsidian_link(inner, is_embed, options)
                     {
-                        let buf = out.get_or_insert_with(|| String::with_capacity(line.len()));
-                        buf.push_str(&line[cursor..i]);
-                        buf.push_str(&replacement);
-                        record_rule(
-                            applied,
-                            if is_embed {
-                                "obsidian-embed"
-                            } else {
-                                "obsidian-wikilink"
-                            },
-                        );
-                        i = i + open_len + close_rel + 2;
-                        cursor = i;
-                        continue;
+                        if let Some(replacement) = translate_obsidian_link(inner, is_embed, options)
+                        {
+                            let buf = out.get_or_insert_with(|| String::with_capacity(line.len()));
+                            buf.push_str(&line[cursor..i]);
+                            buf.push_str(&replacement);
+                            record_rule(
+                                applied,
+                                if is_embed {
+                                    "obsidian-embed"
+                                } else {
+                                    "obsidian-wikilink"
+                                },
+                            );
+                            i = i + open_len + close_rel + 2;
+                            cursor = i;
+                            continue;
+                        }
+                        if is_embed {
+                            i = i + open_len + close_rel + 2;
+                            continue;
+                        }
                     }
                 }
             }
@@ -983,20 +995,45 @@ fn translate_obsidian_link(
         return None;
     }
     let display = raw_display.filter(|s| !s.is_empty()).unwrap_or(note);
+    let note_key = strip_md_suffix(note);
     if let Some(opts) = options
-        && let Some(link) = opts.note_links.get(note)
-        && safe_url(&link.href, false)
+        && let Some(link) = opts.note_links.get(note).or_else(|| {
+            opts.note_links.get(note_key).or_else(|| {
+                opts.note_links
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(note_key))
+                    .map(|(_, v)| v)
+            })
+        })
     {
+        if !safe_url(&link.href, false) {
+            return None;
+        }
         let href = match section {
             Some(sec) => {
-                let anchor = link.headings.get(sec).map(String::as_str).unwrap_or(sec);
-                format!("{}#{anchor}", link.href)
+                let anchor = link
+                    .headings
+                    .get(sec)
+                    .or_else(|| {
+                        link.headings
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(sec))
+                            .map(|(_, v)| v)
+                    })
+                    .map(String::as_str)
+                    .unwrap_or(sec);
+                let base = link.href.split('#').next().unwrap_or(&link.href);
+                format!("{base}#{anchor}")
             }
             None => link.href.clone(),
         };
         return Some(format!("[{display}]({href})"));
     }
-    let target_file = if note.ends_with(".md") || note.contains("://") {
+    let has_md_ext = {
+        let bytes = note.as_bytes();
+        bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md")
+    };
+    let target_file = if has_md_ext || note.contains("://") {
         note.to_owned()
     } else {
         format!("{note}.md")
@@ -1009,6 +1046,15 @@ fn translate_obsidian_link(
         return None;
     }
     Some(format!("[{display}]({href})"))
+}
+
+fn strip_md_suffix(note: &str) -> &str {
+    let bytes = note.as_bytes();
+    if bytes.len() > 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
+        &note[..bytes.len() - 3]
+    } else {
+        note
+    }
 }
 
 fn is_obsidian_size_hint(raw: &str) -> bool {

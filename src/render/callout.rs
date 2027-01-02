@@ -57,6 +57,13 @@ pub(crate) fn render_callout_open_html(
         escape(&tone),
         escape(&kind)
     );
+    if attrs.contains_key("inline-title") {
+        if let Some(open) = fold {
+            let open_attr = if open { " open" } else { "" };
+            return format!("<details {html_attrs}{open_attr}>\n");
+        }
+        return format!("<aside {html_attrs}>\n");
+    }
     let escaped_title = escape(&title);
     if let Some(open) = fold {
         let open_attr = if open { " open" } else { "" };

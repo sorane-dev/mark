@@ -125,6 +125,19 @@ impl Output {
         self.push("<!--sorane-layout-->\n", offset, false);
     }
 
+    fn push_callout_title_marker(&mut self, prefix: &str, offset: usize, is_summary: bool) {
+        self.ensure_marker_newline(prefix, offset);
+        let pos = self.text.len();
+        self.layout_markers.insert(
+            pos,
+            LayoutMarker {
+                kind: LayoutMarkerKind::CalloutTitleNextParagraph { is_summary },
+                plain_label: None,
+            },
+        );
+        self.push("<!--sorane-layout-->\n", offset, false);
+    }
+
     pub(super) fn lines(&mut self, mut lines: &[Line<'_>], prefix: &str, depth: usize) {
         while let Some((line, rest)) = lines.split_first() {
             let Some(open) = line.marker() else {
@@ -432,31 +445,53 @@ impl Output {
                         }
                         if explicit_title {
                             callout_attrs.insert("explicit-title".to_owned(), "1".to_owned());
+                            callout_attrs.insert("inline-title".to_owned(), "1".to_owned());
                         }
-                        let escaped_title = escape(title);
                         let (open_html, close_html) = if let Some(open) = fold {
                             let open_attr = if open { " open" } else { "" };
-                            (
+                            let head = if explicit_title {
                                 format!(
-                                    "<details class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\"{open_attr}>\n<summary>{escaped_title}</summary>\n"
-                                ),
-                                "</details>\n",
-                            )
+                                    "<details class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\"{open_attr}>\n"
+                                )
+                            } else {
+                                format!(
+                                    "<details class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\"{open_attr}>\n<summary>{}</summary>\n",
+                                    escape(title)
+                                )
+                            };
+                            (head, "</details>\n")
                         } else {
-                            (
+                            let head = if explicit_title {
                                 format!(
-                                    "<aside class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\">\n<p class=\"callout-title\">{escaped_title}</p>\n"
-                                ),
-                                "</aside>\n",
-                            )
+                                    "<aside class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\">\n"
+                                )
+                            } else {
+                                format!(
+                                    "<aside class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\">\n<p class=\"callout-title\">{}</p>\n",
+                                    escape(title)
+                                )
+                            };
+                            (head, "</aside>\n")
+                        };
+                        let plain_label = if explicit_title && self.ai_mode {
+                            None
+                        } else {
+                            Some(title.to_owned())
                         };
                         self.push_layout_marker(
                             prefix,
                             line.offset,
                             open_html,
                             LayoutStructure::open_with("callout", callout_attrs),
-                            Some(title.to_owned()),
+                            plain_label,
                         );
+                        if explicit_title {
+                            self.push_callout_title_marker(prefix, line.offset, fold.is_some());
+                            let arg_offset = line.offset + line.text.rfind(argument).unwrap_or(0);
+                            self.push(prefix, arg_offset, false);
+                            self.push(argument, arg_offset, true);
+                            self.push("\n\n", arg_offset, false);
+                        }
                         self.lines(body, prefix, depth + 1);
                         self.push_layout_marker(
                             prefix,

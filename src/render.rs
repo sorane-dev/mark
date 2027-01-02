@@ -189,8 +189,8 @@ pub(crate) fn document_at_depth<'r, 'f>(
         images: Vec::new(),
         bibliography: None,
         citations,
-        pending_dt: false,
-        in_dt_paragraph: false,
+        pending_para_wrap: None,
+        in_para_close: None,
         pending_table_caption: None,
         consumed_caption_starts: HashSet::new(),
         hard_line_breaks: options.hard_line_breaks
@@ -327,8 +327,8 @@ struct Renderer<'a, 'r, 'f> {
     images: Vec<bool>,
     bibliography: Option<Vec<(String, String)>>,
     citations: Citations,
-    pending_dt: bool,
-    in_dt_paragraph: bool,
+    pending_para_wrap: Option<(&'static str, &'static str)>,
+    in_para_close: Option<&'static str>,
     pending_table_caption: Option<String>,
     consumed_caption_starts: HashSet<usize>,
     hard_line_breaks: bool,
@@ -535,7 +535,7 @@ impl<'a> Renderer<'a, '_, '_> {
             let current = events;
             events = tail;
             let raw = &self.source[range.clone()];
-            if self.pending_dt
+            if self.pending_para_wrap.is_some()
                 && !matches!(
                     event,
                     Event::Start(Tag::Paragraph | Tag::HtmlBlock)
@@ -543,7 +543,7 @@ impl<'a> Renderer<'a, '_, '_> {
                         | Event::Html(_)
                 )
             {
-                self.pending_dt = false;
+                self.pending_para_wrap = None;
             }
             let output = match event {
                 Event::Start(Tag::Paragraph)
@@ -558,15 +558,15 @@ impl<'a> Renderer<'a, '_, '_> {
                     }
                     event.clone()
                 }
-                Event::Start(Tag::Paragraph) if self.pending_dt => {
-                    self.pending_dt = false;
-                    self.in_dt_paragraph = true;
+                Event::Start(Tag::Paragraph)
+                    if let Some((open, close)) = self.pending_para_wrap.take() =>
+                {
+                    self.in_para_close = Some(close);
                     self.push_source_line_marker(range.start);
-                    html("<dt>".to_owned())
+                    html(open.to_owned())
                 }
-                Event::End(TagEnd::Paragraph) if self.in_dt_paragraph => {
-                    self.in_dt_paragraph = false;
-                    html("</dt>\n".to_owned())
+                Event::End(TagEnd::Paragraph) if let Some(close) = self.in_para_close.take() => {
+                    html(close.to_owned())
                 }
                 Event::Start(Tag::Paragraph)
                     if let Some(end) = tail
@@ -847,7 +847,7 @@ impl<'a> Renderer<'a, '_, '_> {
                             html: markup,
                             structure,
                         } => {
-                            self.pending_dt = false;
+                            self.pending_para_wrap = None;
                             let trimmed_markup = markup.trim_start();
                             if trimmed_markup.starts_with('<') && !trimmed_markup.starts_with("</")
                             {
@@ -872,7 +872,15 @@ impl<'a> Renderer<'a, '_, '_> {
                             }
                         }
                         crate::myst::LayoutMarkerKind::DtNextParagraph => {
-                            self.pending_dt = true;
+                            self.pending_para_wrap = Some(("<dt>", "</dt>\n"));
+                            continue;
+                        }
+                        crate::myst::LayoutMarkerKind::CalloutTitleNextParagraph { is_summary } => {
+                            self.pending_para_wrap = Some(if *is_summary {
+                                ("<summary>", "</summary>\n")
+                            } else {
+                                ("<p class=\"callout-title\">", "</p>\n")
+                            });
                             continue;
                         }
                     }
