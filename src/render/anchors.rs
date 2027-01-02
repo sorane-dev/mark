@@ -60,6 +60,14 @@ pub(crate) fn heading_text(
                             text.push_str(&citations.format(raw, false).0);
                             continue;
                         }
+                        Span::NarrativeCitation(raw)
+                            if literal == 0
+                                && citations.declared
+                                && citations.contains_key(&raw[1..]) =>
+                        {
+                            text.push_str(&citations.format_narrative(&raw[1..], false));
+                            continue;
+                        }
                         Span::CrossRef(raw, _) if literal == 0 => {
                             crossrefs.label(&raw[1..]).unwrap_or(raw)
                         }

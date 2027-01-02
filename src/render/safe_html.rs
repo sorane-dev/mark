@@ -17,6 +17,8 @@ const ALLOWED_HTML_TAGS: &[&str] = &[
     "br",
     "caption",
     "code",
+    "col",
+    "colgroup",
     "dd",
     "del",
     "details",
@@ -46,8 +48,11 @@ const ALLOWED_HTML_TAGS: &[&str] = &[
     "ol",
     "p",
     "pre",
+    "q",
+    "rb",
     "rp",
     "rt",
+    "rtc",
     "ruby",
     "s",
     "section",
@@ -68,7 +73,7 @@ const ALLOWED_HTML_TAGS: &[&str] = &[
     "ul",
 ];
 
-const VOID_HTML_TAGS: &[&str] = &["br", "hr", "img"];
+const VOID_HTML_TAGS: &[&str] = &["br", "col", "hr", "img"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BraceAttrs {
@@ -343,6 +348,14 @@ fn sanitize_single_tag(token: &str) -> Option<String> {
                     && (1..=100).contains(&n)
                 {
                     push_attr(&mut out, &attr_name, &n.to_string());
+                }
+            }
+            "span" if matches!(lower.as_str(), "col" | "colgroup") => {
+                let v = decode_basic_entities(&attr_val);
+                if let Ok(n) = v.trim().parse::<u16>()
+                    && (1..=1000).contains(&n)
+                {
+                    push_attr(&mut out, "span", &n.to_string());
                 }
             }
             "align" if matches!(lower.as_str(), "td" | "th") => {

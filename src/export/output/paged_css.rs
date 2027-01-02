@@ -706,6 +706,14 @@ pub fn build_paged_media_css(
         );
     }
     css.push_str("  .sorane-sidenote { float: sidenote; font-size: 82%; line-height: 1.4; color: #475569; }\n");
+    css.push_str("  .sorane-float-top { float: top; }\n");
+    css.push_str("  .sorane-float-bottom { float: bottom; }\n");
+    css.push_str("  .sorane-float-block-start { float: block-start; }\n");
+    css.push_str("  .sorane-float-block-end { float: block-end; }\n");
+    css.push_str("  .sorane-float-snap-block { float: snap-block; }\n");
+    css.push_str("  .sorane-equation { display: flex; align-items: center; justify-content: space-between; gap: 1rem; break-inside: avoid; page-break-inside: avoid; }\n");
+    css.push_str("  .sorane-equation-body { flex: 1 1 auto; text-align: center; }\n");
+    css.push_str("  .sorane-equation-number { flex: 0 0 auto; }\n");
     if standalone.target_counter_pages {
         if standalone.writing_mode == WritingMode::Vertical {
             css.push_str("  .table-of-contents a::after, nav[role=\"doc-toc\"] a::after, .sorane-lof a::after, .sorane-lot a::after { content: leader(var(--sorane-toc-leader, '・')) target-counter(attr(href url), page); }\n");

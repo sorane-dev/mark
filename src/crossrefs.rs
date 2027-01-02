@@ -16,6 +16,7 @@ pub(crate) struct CrossRefs {
     labels: HashMap<String, String>,
     ordered: Vec<(String, String, String)>,
     pub(crate) captions: HashMap<usize, String>,
+    pub(crate) eq_numbers: HashMap<usize, (String, usize)>,
     pub(crate) duplicates: Vec<usize>,
     pub(crate) japanese: bool,
 }
@@ -46,18 +47,18 @@ impl CrossRefs {
         }
         let mut found = Vec::new();
         let mut counts = HashMap::new();
-        let mut paragraph = None;
+        let mut paragraph: Option<(usize, usize)> = None;
         for (index, (event, range)) in events.iter().enumerate() {
             let (id, offset, caption) = match event {
                 Event::Start(Tag::Heading { id: Some(id), .. }) if is_label(id) => {
                     (id.as_ref(), range.start, None)
                 }
                 Event::Start(Tag::Paragraph) => {
-                    paragraph = Some(range.start);
+                    paragraph = Some((index, range.start));
                     continue;
                 }
                 Event::End(TagEnd::Paragraph) => {
-                    let Some(start) = paragraph.take() else {
+                    let Some((start_idx, start)) = paragraph.take() else {
                         continue;
                     };
                     let (Event::Text(text), span) = &events[index - 1] else {
@@ -74,10 +75,27 @@ impl CrossRefs {
                     if crate::inline::escaped(source, offset) {
                         continue;
                     }
+                    let is_display_math_only = {
+                        let inner = &events[start_idx + 1..index - 1];
+                        let mut math_count = 0usize;
+                        let mut only_ws = true;
+                        for (ev, _) in inner {
+                            match ev {
+                                Event::DisplayMath(_) => math_count += 1,
+                                Event::Text(t) if t.trim().is_empty() => {}
+                                Event::SoftBreak | Event::HardBreak => {}
+                                _ => {
+                                    only_ws = false;
+                                    break;
+                                }
+                            }
+                        }
+                        only_ws && math_count == 1 && text[..token.start()].trim().is_empty()
+                    };
                     (
                         captures.get(1).unwrap().as_str(),
                         offset,
-                        Some((start, index - 1, token.start())),
+                        Some((start, index - 1, token.start(), is_display_math_only)),
                     )
                 }
                 _ => continue,
@@ -94,26 +112,27 @@ impl CrossRefs {
             let (kind, _) = id.split_once(':').unwrap();
             let n = counters.entry(kind.to_owned()).or_insert(0usize);
             *n += 1;
+            let num = *n;
             let label = match (refs.japanese, kind) {
-                (true, "fig") => format!("図 {n}"),
-                (true, "tbl") => format!("表 {n}"),
-                (true, "eq") => format!("式 ({n})"),
-                (true, "lst") => format!("リスト {n}"),
-                (true, "algo") => format!("アルゴリズム {n}"),
-                (true, "def") => format!("定義 {n}"),
-                (true, "ex") => format!("例 {n}"),
-                (true, _) => format!("第{n}節"),
-                (false, "fig") => format!("Figure {n}"),
-                (false, "tbl") => format!("Table {n}"),
-                (false, "eq") => format!("Eq. ({n})"),
-                (false, "lst") => format!("Listing {n}"),
-                (false, "algo") => format!("Algorithm {n}"),
-                (false, "def") => format!("Definition {n}"),
-                (false, "ex") => format!("Example {n}"),
-                (false, _) => format!("Section {n}"),
+                (true, "fig") => format!("図 {num}"),
+                (true, "tbl") => format!("表 {num}"),
+                (true, "eq") => format!("式 ({num})"),
+                (true, "lst") => format!("リスト {num}"),
+                (true, "algo") => format!("アルゴリズム {num}"),
+                (true, "def") => format!("定義 {num}"),
+                (true, "ex") => format!("例 {num}"),
+                (true, _) => format!("第{num}節"),
+                (false, "fig") => format!("Figure {num}"),
+                (false, "tbl") => format!("Table {num}"),
+                (false, "eq") => format!("Eq. ({num})"),
+                (false, "lst") => format!("Listing {num}"),
+                (false, "algo") => format!("Algorithm {num}"),
+                (false, "def") => format!("Definition {num}"),
+                (false, "ex") => format!("Example {num}"),
+                (false, _) => format!("Section {num}"),
             };
             let mut caption_text = String::new();
-            if let Some((start, index, end)) = caption {
+            if let Some((start, index, end, is_display_math_only)) = caption {
                 let Event::Text(text) = &mut events[index].0 else {
                     unreachable!()
                 };
@@ -125,6 +144,9 @@ impl CrossRefs {
                     open.push_str(&format!("<strong>{label}</strong>: "));
                 }
                 refs.captions.insert(start, open);
+                if kind == "eq" && is_display_math_only {
+                    refs.eq_numbers.insert(start, (id.clone(), num));
+                }
             }
             refs.ordered.push((id.clone(), label.clone(), caption_text));
             refs.labels.insert(id, label);
@@ -154,6 +176,25 @@ impl CrossRefs {
             .map(|(id, label, text)| (id.as_str(), label.as_str(), text.as_str()))
     }
 
+    /// Return the 1-based sequence number for a registered cross-reference target of `kind`.
+    pub(crate) fn kind_number(&self, kind: &str, raw_id: &str) -> Option<usize> {
+        let key = if raw_id.starts_with(&format!("{kind}:")) {
+            raw_id.to_owned()
+        } else {
+            format!("{kind}:{raw_id}")
+        };
+        let mut n = 0usize;
+        for (id, _, _) in &self.ordered {
+            if id.split_once(':').is_some_and(|(k, _)| k == kind) {
+                n += 1;
+                if id == &key {
+                    return Some(n);
+                }
+            }
+        }
+        None
+    }
+
     /// Register a directive-generated cross-reference target (such as `:::algorithm{id=...}`
     /// or `:::example{id=...}`) if not already present.
     pub(crate) fn register_directive_label(
@@ -177,10 +218,12 @@ impl CrossRefs {
             .count()
             + 1;
         let label = match (self.japanese, kind) {
+            (true, "eq") => format!("式 ({n})"),
             (true, "algo") => format!("アルゴリズム {n}"),
             (true, "ex") => format!("例 {n}"),
             (true, "def") => format!("定義 {n}"),
             (true, "lst") => format!("リスト {n}"),
+            (false, "eq") => format!("Eq. ({n})"),
             (false, "algo") => format!("Algorithm {n}"),
             (false, "ex") => format!("Example {n}"),
             (false, "def") => format!("Definition {n}"),

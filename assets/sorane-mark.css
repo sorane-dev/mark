@@ -253,6 +253,45 @@ del.critic { background: color-mix(in srgb, var(--sorane-removed) 18%, transpare
   text-emphasis: filled dot;
 }
 
+.sorane-nobr {
+  white-space: nowrap;
+}
+
+.sorane-horizontal {
+  writing-mode: horizontal-tb;
+  display: inline-block;
+}
+
+.sorane-smallcaps {
+  font-variant: small-caps;
+}
+
+.sorane-dropcap {
+  float: left;
+  font-size: 2.6em;
+  line-height: 0.9;
+  padding-inline-end: 0.12em;
+}
+
+.sorane-equation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block: 0.8rem;
+}
+
+.sorane-equation-body {
+  flex: 1 1 auto;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.sorane-equation-number {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
 .cyclonedx-preview,
 .spec-preview {
   --spec-rule: var(--sorane-rule);

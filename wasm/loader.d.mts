@@ -138,6 +138,8 @@ export interface RenderOptions {
   audience?: Audience | null;
   manual_profile?: ManualProfile | null;
   critic_markup?: CriticMarkup;
+  bibliographies?: Record<string, string>;
+  csl_styles?: Record<string, string>;
   highlight_code?: boolean;
   targets?: string[];
   preserve_speaker_notes?: boolean;

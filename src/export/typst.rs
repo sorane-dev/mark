@@ -675,7 +675,7 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                     for span in run.spans() {
                         match span {
                             Span::Text(t) => self.out.push_str(&escape_typst_text(t)),
-                            Span::Ruby(base, rt) => {
+                            Span::Ruby(base, rt, _) => {
                                 self.out.push_str(&format!(
                                     "#sorane-ruby(\"{}\", \"{}\")",
                                     escape_typst_string(base),
@@ -735,7 +735,10 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                                     self.out.push_str(&cites.join(" "));
                                 }
                             }
-                            Span::Term(raw, _) | Span::EntityRef(raw, _) | Span::Wiki(raw, _) => {
+                            Span::NarrativeCitation(raw)
+                            | Span::Term(raw, _)
+                            | Span::EntityRef(raw, _)
+                            | Span::Wiki(raw, _) => {
                                 self.out.push_str(&escape_typst_text(raw));
                             }
                             Span::IndexTerm(text, attrs) => {

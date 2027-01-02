@@ -38,6 +38,7 @@ struct RenderOptionsPatch {
     manual_profile: Option<ManualProfile>,
     critic_markup: Option<CriticMarkup>,
     bibliographies: Option<BTreeMap<String, String>>,
+    csl_styles: Option<BTreeMap<String, String>>,
     glossary: Option<BTreeMap<String, GlossaryTerm>>,
     note_links: Option<BTreeMap<String, NoteLink>>,
     image_links: Option<BTreeMap<String, String>>,
@@ -71,6 +72,11 @@ impl RenderOptionsPatch {
         if let Some(map) = &self.bibliographies {
             merged
                 .bibliographies
+                .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if let Some(map) = &self.csl_styles {
+            merged
+                .csl_styles
                 .extend(map.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         if let Some(map) = &self.glossary {
@@ -679,6 +685,12 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
     merged.bibliographies.extend(
         overlay
             .bibliographies
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
+    merged.csl_styles.extend(
+        overlay
+            .csl_styles
             .iter()
             .map(|(k, v)| (k.clone(), v.clone())),
     );

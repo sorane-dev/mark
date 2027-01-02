@@ -438,6 +438,37 @@ impl<'a> Renderer<'a, '_, '_> {
                     html("</dt>\n".to_owned())
                 }
                 Event::Start(Tag::Paragraph)
+                    if self.options.sectionize
+                        && let Some((eq_id, eq_num)) =
+                            self.crossrefs.eq_numbers.remove(&range.start) =>
+                {
+                    let end = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                        .expect("balanced paragraph");
+                    let math_ev = tail[..end].iter().find_map(|(ev, sp)| match ev {
+                        Event::DisplayMath(tex) => Some((tex.as_ref(), sp.start)),
+                        _ => None,
+                    });
+                    if let Some((tex, math_start)) = math_ev {
+                        self.push_source_line_marker(range.start);
+                        let math_html = self.math(tex, MathDisplay::Block, math_start);
+                        let _ = self.crossrefs.captions.remove(&range.start);
+                        self.output.push(html(format!(
+                            "<div class=\"sorane-equation\" id=\"{eq_id}\"><div class=\"sorane-equation-body\">{math_html}</div><span class=\"sorane-equation-number\">({eq_num})</span></div>\n"
+                        )));
+                        events = &tail[end + 1..];
+                        continue;
+                    }
+                    let open = self
+                        .crossrefs
+                        .captions
+                        .remove(&range.start)
+                        .unwrap_or_else(|| "<p>".to_owned());
+                    self.push_source_line_marker(range.start);
+                    html(open)
+                }
+                Event::Start(Tag::Paragraph)
                     if let Some(open) = self.crossrefs.captions.remove(&range.start) =>
                 {
                     self.push_source_line_marker(range.start);
@@ -506,6 +537,13 @@ impl<'a> Renderer<'a, '_, '_> {
                                     );
                                 }
                                 html(markup)
+                            }
+                            Span::NarrativeCitation(raw)
+                                if self.links.is_empty()
+                                    && self.citations.declared
+                                    && self.citations.contains_key(&raw[1..]) =>
+                            {
+                                html(self.citations.format_narrative(&raw[1..], true))
                             }
                             Span::CrossRef(raw, offset) if self.links.is_empty() => {
                                 let id = &raw[1..];

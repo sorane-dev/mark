@@ -842,7 +842,7 @@ impl BuildCtx<'_, '_, '_, '_> {
             Span::Text(text) => DocumentInline::Text {
                 text: text.to_owned(),
             },
-            Span::Ruby(base, ruby) => DocumentInline::Ruby {
+            Span::Ruby(base, ruby, _) => DocumentInline::Ruby {
                 base: base.to_owned(),
                 ruby: ruby.to_owned(),
             },
@@ -892,6 +892,20 @@ impl BuildCtx<'_, '_, '_, '_> {
                     raw: raw.to_owned(),
                     keys,
                     formatted: (!unresolved).then_some(formatted),
+                }
+            }
+            Span::NarrativeCitation(raw) => {
+                let key = &raw[1..];
+                if self.citations.declared && self.citations.contains_key(key) {
+                    DocumentInline::Citation {
+                        raw: raw.to_owned(),
+                        keys: vec![key.to_owned()],
+                        formatted: Some(self.citations.format_narrative(key, false)),
+                    }
+                } else {
+                    DocumentInline::Text {
+                        text: raw.to_owned(),
+                    }
                 }
             }
             Span::Term(raw, _) => {

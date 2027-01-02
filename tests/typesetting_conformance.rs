@@ -161,6 +161,12 @@ const TYPESET_SUBSET_PROPERTIES: &[&str] = &[
     "string-set",
     "widows",
     // Typography, vertical writing, and Japanese typesetting (JLREQ)
+    "-sorane-gyodori",
+    "-sorane-gyodori-trim",
+    "-sorane-jidori",
+    "-sorane-paragraph-start-bracket",
+    "-sorane-warichu-brackets",
+    "-sorane-widow-chars",
     "-webkit-text-emphasis",
     "font",
     "font-family",

@@ -46,16 +46,17 @@ pub(crate) fn keycaps<'a>(events: impl Iterator<Item = SpannedEvent<'a>>) -> Vec
 
 static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?P<citation>\[@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
+        r"(?P<citation>\[(?:[A-Za-z0-9.,: \t\p{Han}\p{Hiragana}\p{Katakana}-]{1,40}[ \t]+)?-?@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?(?:;[ \t]*(?:[A-Za-z0-9.,: \t\p{Han}\p{Hiragana}\p{Katakana}-]{1,40}[ \t]+)?-?@[A-Za-z0-9_.-]+(?:,[^;\[\]\r\n]+)?)*\])|",
         r"(?P<crossref>@(?:(?:fig|tbl|eq|sec|lst|algo|def|ex):[a-zA-Z0-9_-]+|policy:[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*))|",
+        r"(?P<narrative_citation>@[A-Za-z0-9_-](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue|glyph):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
-        r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)\}",
+        r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)(?:\|(?P<ruby_under>[^{}|\r\n]+))?\}",
         r"|《《(?P<dots>[^《》\r\n]+)》》",
         r"|\[(?P<index_text>[^\[\]\r\n]+)\]\{\.index(?P<index_attrs>(?:[ \t]+[^\}\r\n]+)?)\}",
         r"|\[(?P<sidenote_text>[^\[\]\r\n]+)\]\{\.sidenote\}",
-        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em)\}",
+        r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em|kaeriten|okurigana|tateten|nobr|horizontal|smallcaps|dropcap)\}",
         r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
@@ -130,6 +131,13 @@ impl TextRun {
                         continue;
                     }
                     Span::CrossRef(reference, source_offset())
+                } else if let Some(narrative) = get("narrative_citation") {
+                    if text.as_bytes()[..whole.start()].last().is_some_and(|&b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+')
+                    }) {
+                        continue;
+                    }
+                    Span::NarrativeCitation(narrative)
                 } else if let Some(term) = get("term") {
                     Span::Term(term, source_offset())
                 } else if let Some(entityref) = get("entityref") {
@@ -137,10 +145,10 @@ impl TextRun {
                 } else if let Some(wiki) = get("wiki") {
                     Span::Wiki(wiki, source_offset())
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
-                    Span::Ruby(base, reading)
+                    Span::Ruby(base, reading, get("ruby_under"))
                 } else if let Some(reading) = get("reading") {
                     let base = get("explicit").or_else(|| get("han")).expect("ruby base");
-                    Span::Ruby(base, reading)
+                    Span::Ruby(base, reading, None)
                 } else if let Some(value) = get("dots") {
                     Span::Japanese("sorane-emphasis", value)
                 } else if let Some(value) = get("index_text") {
@@ -151,6 +159,13 @@ impl TextRun {
                     let class = match get("style") {
                         Some("tcy") => "sorane-tcy",
                         Some("warichu") => "sorane-warichu",
+                        Some("kaeriten") => "sorane-kaeriten",
+                        Some("okurigana") => "sorane-okurigana",
+                        Some("tateten") => "sorane-tateten",
+                        Some("nobr") => "sorane-nobr",
+                        Some("horizontal") => "sorane-horizontal",
+                        Some("smallcaps") => "sorane-smallcaps",
+                        Some("dropcap") => "sorane-dropcap",
                         _ => "sorane-emphasis",
                     };
                     Span::Japanese(class, value)
@@ -198,8 +213,9 @@ impl TextRun {
 
 pub(crate) enum Span<'a> {
     Text(&'a str),
-    Ruby(&'a str, &'a str),
+    Ruby(&'a str, &'a str, Option<&'a str>),
     Citation(&'a str, usize),
+    NarrativeCitation(&'a str),
     CrossRef(&'a str, usize),
     Term(&'a str, usize),
     EntityRef(&'a str, usize),
@@ -305,11 +321,12 @@ impl<'a> Span<'a> {
         match *self {
             Self::Text(text)
             | Self::Citation(text, _)
+            | Self::NarrativeCitation(text)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::EntityRef(text, _)
             | Self::Wiki(text, _)
-            | Self::Ruby(text, _)
+            | Self::Ruby(text, _, _)
             | Self::Styled(_, text)
             | Self::Japanese(_, text)
             | Self::IndexTerm(text, _)
@@ -321,14 +338,21 @@ impl<'a> Span<'a> {
         match self {
             Self::Text(text)
             | Self::Citation(text, _)
+            | Self::NarrativeCitation(text)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::EntityRef(text, _)
             | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
-            Self::Ruby(base, reading) => html(format!(
+            Self::Ruby(base, reading, None) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),
                 escape(reading)
+            )),
+            Self::Ruby(base, reading, Some(under)) => html(format!(
+                "<ruby>{}<rt>{}</rt><rtc>{}</rtc></ruby>",
+                escape(base),
+                escape(reading),
+                escape(under)
             )),
             Self::Japanese(class, text) => {
                 html(format!("<span class=\"{class}\">{}</span>", escape(text)))

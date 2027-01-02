@@ -101,6 +101,11 @@ fn render_options_schema() -> Value {
                 "additionalProperties": { "type": "string" },
                 "description": "Host-supplied BibTeX or CSL-JSON contents keyed by bibliography path."
             },
+            "csl_styles": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Host-supplied CSL XML stylesheets keyed by front matter csl: or citation_style: key."
+            },
             "glossary": {
                 "type": "object",
                 "additionalProperties": {

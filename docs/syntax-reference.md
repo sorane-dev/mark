@@ -30,8 +30,11 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `manual_profile` | Manual target (`student` default, or `instructor`) | `manual_profile: instructor` |
 | `vars` | Reusable single-line values expanded as `{{vars.k}}` or `{{k}}` | `vars: { release: "0.5.0" }` |
 | `lang` | Explicit cross-reference language (`ja` / `en`) and standalone `<html lang>` | `lang: ja` |
-| `citation_style` | Inline citation format (`ieee` default, `apa`, `sist02`) | `citation_style: apa` |
+| `citation_style` | Inline citation format (`ieee` default, `apa`, `sist02`, or a host `csl_styles` key) | `citation_style: apa` |
+| `csl` | Host-supplied custom CSL XML stylesheet key (`RenderOptions.csl_styles`) | `csl: custom.csl` |
+| `bibliography_sort` | Bibliography ordering (`citation-order` default, or `author`) | `bibliography_sort: author` |
 | `bibliography` | External host bibliography key (`.bib`, `.bibtex`, `.json`) | `bibliography: refs.bib` |
+| `math_macros` | Document-wide LaTeX math macro definitions (max 128) | `math_macros: { R: "\\mathbb{R}" }` |
 | `section` | Explicit `llms.txt` section heading override | `section: Reference` |
 | `llms_optional` | Place entry under `## Optional` in `llms.txt` (`optional` alias) | `llms_optional: true` |
 | `status` | MADR decision status (`proposed`, `accepted`, etc.) | `status: accepted` |
@@ -41,21 +44,22 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 
 | Feature | Syntax | Notes |
 | --- | --- | --- |
-| Ruby | `{漢字\|かんじ}`, `漢字《かんじ》`, `｜親文字《よみ》` | Escapes `\|` inside pipe tables |
+| Ruby | `{漢字\|かんじ}`, `{親\|上\|下}`, `漢字《かんじ》`, `｜親文字《よみ》` | Supports double-sided `<rtc>` ruby; escapes `\|` inside pipe tables |
 | Emphasis dots | `《《傍点》》`, `[傍点]{.em}` | Emits `.sorane-emphasis` (`text-emphasis: filled dot`) |
 | Warichu | `（[電磁的記録を含む]{.warichu}）` | Emits `.sorane-warichu`. Vertical sorane-typeset output uses two half-size columns. Other renderers retain the text. |
 | Tate-chu-yoko | `[25]{.tcy}` | Emits `.sorane-tcy` (`text-combine-upright: all`) |
+| Kanbun & typography | `[レ]{.kaeriten}`, `[ク]{.okurigana}`, `[―]{.tateten}`, `[保持]{.nobr}`, `[123]{.horizontal}`, `[SC]{.smallcaps}`, `[頭]{.dropcap}` | Emits `.sorane-*` spans aligned with `sorane-typeset` |
 | Highlight / Underline | `==highlight==`, `++underline++` | Core inline spans |
 | Super / Subscript | `^sup^`, `~sub~` | Core inline spans (`~~strike~~` remains strikethrough) |
 | Keyboard keys | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | Renders escaped `[Ctrl]+[S]` labels safely |
-| Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML |
+| Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML with global `math_macros` and equation counter |
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
-| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:` |
+| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:` (flush-right equation numbers when `sectionize: true` or via `:::{math}` `:label: eq:...`) |
 | Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@lst:code`, `@algo:id`, `@def:term`, `@ex:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
 | Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement`, `:::issue`, `:::algorithm`, and spec fences |
 | Index term & sidenote | `[term]{.index sub="..." sort="..."}`, `[note]{.sidenote}`, `[^sn-1]`, `[^norm-1]`, `[^ed-1]` | Inline index markers for `:::index`, print margin sidenotes (`float: sidenote`), and named footnote streams (`data-footnote-stream`) |
 | Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
-| Citations | `[@knuth1984, p. 99; @guide]`, `{{cite:Tanaka:1041#12–15}}` | Resolves from inline `bib`/`bibtex`/`csl-json` or host `bibliographies` |
+| Citations | `[@knuth1984, p. 99; @guide]`, `[see -@knuth1984]`, `@knuth1984`, `{{cite:Tanaka:1041#12–15}}` | Supports prefixes, suppress-author, narrative `@key`, 3+ range compression, year disambiguation, and rich CSL output |
 | Inline redaction | `[redacted: internal note]` | Shows `[REDACTED]` in `external` edition |
 | Inline include | `{{include:snippets/note.md}}` | Expands Markdown snippet (stripping front matter) before parsing |
 | CriticMarkup | `{++ins++}`, `{--del--}`, `{~~old~>new~~}`, `{>>comment<<}`, `{==mark==}` | Optional `author: text`; controlled by host `RenderOptions::critic_markup` |
@@ -86,7 +90,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::pagebreak [right\|recto\|left\|verso]` | Single-line CSS Paged Media page break (`#pagebreak()` in Typst; omitted in AI Markdown) |
 | `:::page landscape\|portrait\|wide\|cover\|colophon` … `:::` | Named page container (`role="doc-cover"` / `role="doc-colophon"` for cover/colophon; wrapper omitted in AI Markdown) |
 | ```` ```rust{2,4} title="src/main.rs" hl="6-8" linenos start=10 ```` | Code block header title/filename, highlighted line ranges, and copy-safe line-number gutter |
-| ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives and `{ref}` role |
+| ```` ```{figure} ````, `:::{math}`, `:::{note}`, `{ref}\`label\`` | MyST directives (`:float: top\|bottom\|block-start\|block-end\|snap-block` on figures, `:label: eq:*` flush-right numbering on math) and `{ref}` role |
 | `(label)=` before heading | MyST explicit heading label target |
 | `[TOC]` or `::: toc` | Table of contents linked to heading IDs |
 | `::: bibliography` | Manual bibliography placement (default: end of document) |

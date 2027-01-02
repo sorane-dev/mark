@@ -242,6 +242,35 @@ fn pathological_cjk_emphasis_delimiters_complete_in_linear_time() {
     let _ = render(&alternating, &opts).expect("alternating CJK delimiters render safely");
 }
 
+#[test]
+fn adversarial_csl_math_macros_and_bibtex_stay_bounded_and_safe() {
+    // 1. Malformed and oversized custom CSL XML
+    for bad_csl in ["<style><unclosed", &"<x/>".repeat(80_000)] {
+        let mut opts = RenderOptions::default();
+        opts.csl_styles.insert("bad.csl".into(), bad_csl.to_owned());
+        let src = "---\ncsl: bad.csl\n---\n\n[@a]\n\n```bibtex\n@book{a, title={T}, author={A}, year={2020}}\n```\n";
+        let doc = render(src, &opts).expect("must not panic on bad CSL");
+        assert!(!doc.diagnostics.is_empty());
+    }
+
+    // 2. Excess math_macros (>128) and recursive macro expansion
+    let mut macro_lines = String::new();
+    for i in 0..140 {
+        macro_lines.push_str(&format!("  m{i}: \"x_{i}\"\n"));
+    }
+    macro_lines.push_str("  loopa: \"\\\\loopb\"\n  loopb: \"\\\\loopa\"\n");
+    let src_macros = format!("---\nmath_macros:\n{macro_lines}---\n\n$$\\loopa$$\n");
+    let doc_macros = render(&src_macros, &RenderOptions::default()).expect("must not panic");
+    assert!(!doc_macros.diagnostics.is_empty());
+
+    // 3. Hostile HTML/URL in BibTeX never executes or leaks unescaped tags
+    let src_xss = "---\n---\n\n[@x]\n\n```bibtex\n@misc{x, author={<img src=x onerror=alert(1)>}, title={<script>alert(1)</script>}, url={javascript:alert(1)}}\n```\n";
+    let doc_xss = render(src_xss, &RenderOptions::default()).expect("must not panic");
+    assert!(!doc_xss.html.contains("<script>"));
+    assert!(!doc_xss.html.contains("onerror=alert"));
+    assert!(!doc_xss.html.contains("href=\"javascript:"));
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

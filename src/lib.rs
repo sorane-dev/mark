@@ -277,6 +277,9 @@ pub struct RenderOptions {
     pub critic_markup: CriticMarkup,
     /// Host-supplied BibTeX or CSL-JSON text keyed by the bibliography path in front matter.
     pub bibliographies: BTreeMap<String, String>,
+    /// Host-supplied CSL XML stylesheets keyed by the style path/identifier in front matter `csl:` or `citation_style:`.
+    #[serde(default)]
+    pub csl_styles: BTreeMap<String, String>,
     /// Site-wide glossary, keyed by the source identifier in `[[term:id]]`.
     pub glossary: BTreeMap<String, GlossaryTerm>,
     /// Published paths or aliases for resolving Obsidian note links.

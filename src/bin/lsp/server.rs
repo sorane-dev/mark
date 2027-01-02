@@ -722,6 +722,7 @@ impl Server {
             manual_profile: Option<Option<sorane_mark::ManualProfile>>,
             critic_markup: Option<sorane_mark::CriticMarkup>,
             bibliographies: Option<BTreeMap<String, String>>,
+            csl_styles: Option<BTreeMap<String, String>>,
             glossary: Option<BTreeMap<String, sorane_mark::GlossaryTerm>>,
             note_links: Option<BTreeMap<String, sorane_mark::NoteLink>>,
             image_links: Option<BTreeMap<String, String>>,
@@ -772,6 +773,9 @@ impl Server {
                     }
                     if let Some(bibliographies) = patch.bibliographies {
                         self.render_options.bibliographies.extend(bibliographies);
+                    }
+                    if let Some(csl_styles) = patch.csl_styles {
+                        self.render_options.csl_styles.extend(csl_styles);
                     }
                     if let Some(glossary) = patch.glossary {
                         self.render_options.glossary.extend(glossary);

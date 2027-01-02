@@ -517,6 +517,7 @@ pub(crate) struct Options<'a> {
     pub(crate) src: Option<&'a str>,
     pub(crate) alt: &'a str,
     pub(crate) align: Option<&'a str>,
+    pub(crate) float: Option<&'a str>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) body: &'a str,
@@ -529,6 +530,7 @@ impl<'a> Options<'a> {
             src: None,
             alt: "",
             align: None,
+            float: None,
             width: None,
             height: None,
             body: "",
@@ -543,12 +545,20 @@ impl<'a> Options<'a> {
             };
             let value = value.trim();
             match key {
-                "label" | "name" if valid_label(value) => options.label = Some(value),
+                "label" | "name" if is_valid_myst_label(value) => options.label = Some(value),
                 "src" if options.src.is_none() && image_url(value) => options.src = Some(value),
                 "alt" => options.alt = value,
                 "align" if matches!(value, "left" | "center" | "right") => {
                     options.align = Some(value)
                 }
+                "float" => match value {
+                    "top" => options.float = Some("top"),
+                    "bottom" => options.float = Some("bottom"),
+                    "block-start" => options.float = Some("block-start"),
+                    "block-end" => options.float = Some("block-end"),
+                    "snap-block" | "snap" => options.float = Some("snap-block"),
+                    _ => {}
+                },
                 "width" => options.width = dimension(value),
                 "height" => options.height = dimension(value),
                 _ => {}
@@ -558,6 +568,19 @@ impl<'a> Options<'a> {
         options.body = source.trim();
         options
     }
+}
+
+fn is_valid_myst_label(value: &str) -> bool {
+    if valid_label(value) {
+        return true;
+    }
+    value.len() <= 64
+        && value.strip_prefix("eq:").is_some_and(|key| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
 }
 
 fn dimension(value: &str) -> Option<u32> {

@@ -178,6 +178,27 @@ impl<'a> PreparedDocument<'a> {
         for ex in &normalized_source.normalized.examples {
             crossrefs.register_directive_label("ex", &ex.id, ex.title.as_deref());
         }
+        for (idx, (event, range)) in events.iter().enumerate() {
+            if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event
+                && info.split_whitespace().next() == Some(crate::myst::MATH)
+                && normalized_source.normalized.is_generated_fence(range.start)
+            {
+                let mut content = String::new();
+                for (inner, _) in &events[idx + 1..] {
+                    match inner {
+                        Event::Text(t) => content.push_str(t),
+                        Event::End(TagEnd::CodeBlock) => break,
+                        _ => {}
+                    }
+                }
+                let opts = crate::myst::Options::read(&content);
+                if let Some(label) = opts.label
+                    && label.starts_with("eq:")
+                {
+                    crossrefs.register_directive_label("eq", label, None);
+                }
+            }
+        }
 
         let mut policies = Vec::new();
         let mut policy_titles = BTreeMap::new();
