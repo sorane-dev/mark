@@ -33,6 +33,7 @@ mod citations;
 mod cjk_emphasis;
 mod config;
 mod crossrefs;
+pub mod dialect;
 mod disclosure;
 mod document_ir;
 mod dual_theme;
@@ -145,6 +146,9 @@ pub use assets::{FsAssetResolver, discover_project_config};
 pub use chart::parse_chart_spec;
 pub use chunk::{ChunkFootnote, ChunkOptions, DocumentChunk, DocumentChunks, chunk};
 pub use config::{ConfigError, ProfileConfig, ProjectConfig};
+pub use dialect::{
+    DialectTranslation, InputDialect, translate_dialect, translate_dialect_with_options,
+};
 pub use document_ir::{
     ByteRange, DocumentBlock, DocumentCitationEntry, DocumentCrossRefTarget,
     DocumentDefinitionItem, DocumentFootnote, DocumentHeadingSummary, DocumentInline, DocumentIr,
@@ -315,6 +319,9 @@ pub struct RenderOptions {
     /// Render Markdown soft line breaks as hard `<br />` breaks inside paragraphs.
     #[serde(default)]
     pub hard_line_breaks: bool,
+    /// Optional transitional input dialect pre-translator applied before canonical soraneMark v2 parsing.
+    #[serde(default)]
+    pub dialect: InputDialect,
 }
 
 /// A published note and the anchors of its headings.

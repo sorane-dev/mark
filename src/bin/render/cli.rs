@@ -14,7 +14,7 @@ use sorane_mark::{
 
 use crate::cli_support::{CliResult, options};
 
-pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize] [--allow-safe-html]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
+pub(super) const USAGE: &str = "Usage: sorane-render [--config FILE | --no-config] [--profile NAME] [--dialect DIALECT] [--format markdown|json|jsonl|yaml|toml|csv|tsv|xml] [--json] [--options FILE] [--highlight] [--source-lines] [--inline-footnotes] [--sectionize] [--allow-safe-html]\n                     [--cache-dir DIR | --no-cache] [--jobs N] [--theme auto|light|dark|FILE [--theme-tokens-css FILE | --theme-tokens-json FILE]] [--theme-light FILE] [--theme-dark FILE] [--out-dir DIR] [FILE|DIR|- ...]";
 
 pub(super) struct CliArgs {
     pub(super) json: bool,
@@ -86,6 +86,7 @@ pub(super) struct CliArgs {
     pub(super) inline_footnotes: bool,
     pub(super) sectionize: bool,
     pub(super) allow_safe_html: bool,
+    pub(super) dialect: Option<sorane_mark::InputDialect>,
     pub(super) vivliostyle: bool,
     pub(super) typst: bool,
     pub(super) typst_paper: Option<String>,
@@ -1007,6 +1008,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
     let mut inline_footnotes = false;
     let mut sectionize = false;
     let mut allow_safe_html = false;
+    let mut dialect: Option<sorane_mark::InputDialect> = None;
     let mut vivliostyle = false;
     let mut typst = false;
     let mut typst_paper: Option<String> = None;
@@ -1230,6 +1232,23 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
             Some("--inline-footnotes") => inline_footnotes = true,
             Some("--sectionize") => sectionize = true,
             Some("--allow-safe-html") => allow_safe_html = true,
+            Some("--dialect") => {
+                let raw = args.next().ok_or("--dialect requires a dialect name")?;
+                let name = raw.to_str().ok_or("--dialect must be UTF-8")?;
+                dialect = Some(sorane_mark::InputDialect::parse(name).ok_or_else(|| {
+                    format!(
+                        "unknown --dialect {name:?}; expected one of: canonical, auto, legacy-v1, vfm, zenn, myst, obsidian, aozora, gfm-alerts"
+                    )
+                })?);
+            }
+            Some(flag) if flag.starts_with("--dialect=") => {
+                let name = &flag["--dialect=".len()..];
+                dialect = Some(sorane_mark::InputDialect::parse(name).ok_or_else(|| {
+                    format!(
+                        "unknown --dialect {name:?}; expected one of: canonical, auto, legacy-v1, vfm, zenn, myst, obsidian, aozora, gfm-alerts"
+                    )
+                })?);
+            }
             Some("--vivliostyle" | "--webpub") => vivliostyle = true,
             Some("--typst") => typst = true,
             Some("--typst-paper") => {
@@ -1574,6 +1593,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = OsString>) -> CliResult<
         inline_footnotes,
         sectionize,
         allow_safe_html,
+        dialect,
         vivliostyle,
         typst,
         typst_paper,

@@ -53,6 +53,7 @@ struct RenderOptionsPatch {
     allow_safe_html: Option<bool>,
     edition_containers: Option<crate::EditionContainerMode>,
     hard_line_breaks: Option<bool>,
+    dialect: Option<crate::InputDialect>,
 }
 
 impl RenderOptionsPatch {
@@ -131,6 +132,9 @@ impl RenderOptionsPatch {
         }
         if let Some(v) = self.hard_line_breaks {
             merged.hard_line_breaks = v;
+        }
+        if let Some(v) = self.dialect {
+            merged.dialect = v;
         }
         merged
     }
@@ -738,6 +742,9 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
         merged.edition_containers = overlay.edition_containers;
     }
     merged.hard_line_breaks |= overlay.hard_line_breaks;
+    if overlay.dialect != defaults.dialect {
+        merged.dialect = overlay.dialect;
+    }
     merged
 }
 

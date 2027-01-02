@@ -132,6 +132,16 @@ export type ManualProfile = "student" | "instructor";
 export type HeadingIds = "sites" | "docs";
 export type CriticMarkup = "accept" | "reject" | "review" | "preserve";
 export type LintProfile = "gov-accessible" | "agent-skill" | "madr" | "standards";
+export type InputDialect =
+  | "canonical"
+  | "auto"
+  | "legacy-v1"
+  | "vfm"
+  | "zenn"
+  | "myst"
+  | "obsidian"
+  | "aozora"
+  | "gfm-alerts";
 
 export interface RenderOptions {
   heading_ids?: HeadingIds;
@@ -150,6 +160,7 @@ export interface RenderOptions {
   sectionize?: boolean;
   allow_safe_html?: boolean;
   hard_line_breaks?: boolean;
+  dialect?: InputDialect;
   [key: string]: unknown;
 }
 

@@ -4,6 +4,7 @@ mod batch;
 mod cli;
 mod init;
 mod io;
+mod migrate;
 mod spec_suite;
 mod subcommand;
 
@@ -103,6 +104,9 @@ fn run() -> CliResult<ExitCode> {
             init::run_init(&init_args)?;
             return Ok(ExitCode::SUCCESS);
         }
+        DispatchOutcome::Migrate(migrate_args) => {
+            return migrate::run_migrate(&migrate_args);
+        }
         DispatchOutcome::Forward(args) => args,
     };
     let args = match parse_args(forwarded)? {
@@ -160,6 +164,9 @@ fn run() -> CliResult<ExitCode> {
     }
     if args.allow_safe_html {
         options.allow_safe_html = true;
+    }
+    if let Some(dialect) = args.dialect {
+        options.dialect = dialect;
     }
     if args.needs_includes()
         && let Some(dir) = &eff_include_dir
