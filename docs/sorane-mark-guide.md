@@ -7,7 +7,7 @@ section: Guides
 
 # soraneMark 記法完全ガイド
 
-[README](../README.md) に戻る / 英語版リファレンス: [Syntax Quick Reference](syntax-reference.md) ・ [Editions and Publication](editions-and-publication.md) ・ [Diagrams and Fences](diagrams-and-fences.md) ・ [Themes and WebAssembly](themes-and-wasm.md) ・ [CLI, LSP, Preview, and Testing](tooling-cli-lsp-preview.md) ・ [Japanese Official XML (`sorane-xml`)](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)
+[README](../README.md) に戻る / 英語版リファレンス: [Canonical soraneMark v2 Reference](canonical-v2-reference.md) ・ [Syntax Quick Reference](syntax-reference.md) ・ [Editions and Publication](editions-and-publication.md) ・ [Diagrams and Fences](diagrams-and-fences.md) ・ [Themes and WebAssembly](themes-and-wasm.md) ・ [CLI, LSP, Preview, and Testing](tooling-cli-lsp-preview.md) ・ [Japanese Official XML (`sorane-xml`)](https://github.com/sorane-dev/xml/blob/main/docs/gov-xml-guide.md)
 
 `soraneMark`（クレート名 `sorane-mark` / ライブラリ名 `sorane_mark`）は、CommonMark 0.31.2 および GFM を土台に、日本語組版・単一ソース出版制御・相互参照と学術引用・純粋 Rust 製の図表および機械可読仕様プレビュー・AI 向け構造化出力・品質 Lint を統合した Markdown 処理系です。ネイティブ Rust / CLI / LSP / ライブプレビュー / WebAssembly の全ターゲットで同一のパース規約と出力契約を共有します。
 
@@ -70,14 +70,23 @@ section: Guides
 | キー名 | 用途 | 例 |
 | --- | --- | --- |
 | `title` | スタンドアロン HTML タイトルおよび `llms.txt` エントリ題名 | `title: システム設計仕様書` |
+| `subtitle` | 扉ページおよび Typst タイトルブロックの副題 | `subtitle: 2027 年版` |
+| `author` | 著者メタデータ（`<meta name="author">` / 扉 / Typst） | `author: soraneMark Team` |
+| `date` | 発行日（`dcterms.issued` / 扉 / Typst、`issued` 別名可） | `date: "2027-01-02"` |
 | `description` | `llms.txt` / `AiMarkdownDocument` 用の短い説明文 | `description: 公開 API とデータ連携規約` |
 | `lang` | 相互参照ラベル言語 (`ja` / `en`)・スタンドアロン `<html lang>`・`gov-accessible` 検査対象 | `lang: ja` |
 | `audience` | 公開エディション選択 (`external` 既定 / `internal` / `社外` / `公開` / `社内`) | `audience: internal` |
 | `manual_profile` | マニュアル対象選択 (`student` 既定 / `instructor`) | `manual_profile: instructor` |
 | `targets` | 単一ソース配信ターゲット配列（例: `["doc", "rag"]`） | `targets: ["doc", "slides"]` |
-| `vars` | 本文やフェンス内で展開される 1 行変数マップ | `vars: { release: "0.5" }` |
-| `citation_style` | インライン学術引用の書式 (`ieee` 既定 / `apa` / `sist02`) | `citation_style: apa` |
+| `vars` | 本文やフェンス内で展開される 1 行変数マップ | `vars: { release: "2.0.0" }` |
+| `citation_style` | インライン学術引用の書式 (`ieee` 既定 / `apa` / `sist02` / ホスト CSL キー) | `citation_style: apa` |
+| `csl` | ホスト供給のカスタム CSL XML スタイルシートキー (`RenderOptions.csl_styles`) | `csl: custom.csl` |
+| `bibliography_sort` | 参考文献の並び順 (`citation-order` 既定 / `author`) | `bibliography_sort: author` |
 | `bibliography` | ホスト供給の外部参考文献キー (`.bib` / `.bibtex` / `.json`) | `bibliography: library.bib` |
+| `math_macros` | 文書共通の LaTeX 数式マクロ定義（最大 128 件） | `math_macros: { R: "\\mathbb{R}" }` |
+| `crossref_numbering` | 相互参照番号の採番スコープ (`document` 既定 / `chapter`: `# H1` ごとにリセット) | `crossref_numbering: chapter` |
+| `hard_line_breaks` | 段落内のソフト改行を `<br />` に変換 | `hard_line_breaks: true` |
+| `prepress` / `bleed` / `marks` | `@page` の裁ち落とし・トンボおよび `sorane-typeset` プリプレス情報 | `bleed: 3mm` |
 | `section` | `llms.txt` インデックス出力時の明示セクション分類 | `section: API Reference` |
 | `llms_optional` | `llms.txt` で `## Optional` セクションへ分類するか (`optional` 別名可) | `llms_optional: true` |
 | `status` | MADR 設計決定レコードの状態宣言（`madr` Lint プロファイル） | `status: accepted` |
@@ -160,21 +169,24 @@ AI 検索インデックスには含めない補足装飾です。
 | ルビ（正規記法） | `{申請\|しんせい}` / `{親\|上\|下}` | `<ruby>申請<rt>しんせい</rt></ruby>`（両面ルビ `<rtc>` 対応。青空文庫 `漢字《かんじ》` / `｜親《よみ》` は `dialect: aozora`） |
 | 傍点（圏点） | `[重要語]{.em}` | `<span class="sorane-emphasis">重要語</span>` (`text-emphasis: filled dot`。`《《重要語》》` は `dialect: aozora`) |
 | 縦中横 | `[25]{.tcy}` | `<span class="sorane-tcy">25</span>` (`text-combine-upright: all`) |
+| 割注・漢文・体裁装飾 | `[注記]{.warichu}`, `[レ]{.kaeriten}`, `[ク]{.okurigana}`, `[―]{.tateten}`, `[保持]{.nobr}`, `[123]{.horizontal}`, `[SC]{.smallcaps}`, `[頭]{.dropcap}` | それぞれ `.sorane-warichu`（縦組 `sorane-typeset` で二行割注）等の専用 `<span>` を出力 |
+| 汎用安全スパン | `[語句]{#id .cls1 .cls2}` | 厳格な `#id` / `.class` 許可リストのみ通過（`on*`, `style`, 引用符を拒否） |
 | ハイライト・下線 | `==注目語==` ・ `++追記線++` | `<mark>` / `<ins>` または専用インライン装飾 |
 | 上付き・下付き | `m^2^` ・ `H~2~O` | `<sup>2</sup>` / `<sub>2</sub>`（`~~打消~~` は打消線として維持） |
 | キーボード表記 | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | 安全にエスケープされた `[Ctrl]+[S]` キーキャップ表現 |
+| インライン脚注・傍注・索引 | `本文^[注釈]`（`\^[` で回避）, `[傍注]{.sidenote}`, `[語]{.index sub="副" sort="よみ"}` | 名前付き脚注ストリーム（`[^en-*]` 文末注 / `[^sn-*]` 傍注 / `[^norm-*]` / `[^ed-*]`）および `:::index` と連動 |
 
 ### 4.2 数式 (MathML) と図表ラベル・相互参照
 
-- **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`、およびフェンス `math` / `latex` / `tex`（正規ディレクティブ `:::math` 含む）を `math-core` によりネイティブ MathML へ変換します。不正な数式はソースを安全に表示し `invalid_math` 診断を出します。
-- **相互参照と自動採番**: 段落末尾または見出しに `{#fig:arch}`・`{#tbl:rates}`・`{#eq:mass}`・`{#sec:intro}` のプレフィックス付きラベルを付与すると、種別ごとの連番が付与され、本文中の `@fig:arch`・`@tbl:rates`・`@eq:mass`・`@sec:intro` から前方参照も含めて自動リンクされます。出力ラベル言語はフロントマター `lang: ja` / `lang: en` で明示するか、省略時は選択本文中の仮名・漢字有無から自動判定します。
+- **数式レンダリング**: インライン `$E=mc^2$`、ディスプレイ `$$a^2 + b^2 = c^2$$`（ラベル `{#eq:id}` 付き可）、およびフェンス `math` / `latex` / `tex`（正規ディレクティブ `:::math` の `:label: eq:...` 含む）を `math-core` によりネイティブ MathML へ変換します。文書共通の `math_macros`（最大 128 件）に対応し、不正な数式はソースを安全に表示して `invalid_math` 診断を出します。
+- **相互参照と自動採番**: 段落末尾または見出しに `{#fig:arch}`・`{#tbl:rates}`・`{#eq:mass}`・`{#sec:intro}` 等のプレフィックス付きラベル（対応接頭辞: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:`, `thm:`, `lem:`, `prop:`, `cor:`）を付与すると種別ごとの連番が付与され、本文中の `@fig:arch` 等から前方参照も含めて自動リンクされます。`crossref_numbering: chapter` で `# H1` ごとに採番リセットできます。出力ラベル言語はフロントマター `lang: ja` / `lang: en` で明示するか、省略時は選択本文中の仮名・漢字有無から自動判定します。
 - **ポリシー ID 参照**: 後述の `policy` / `policy-list` フェンスで定義したポリシーは `@policy:POL-01` 構文で同一ファイルおよびワークスペース横断で参照できます。
 - **型付きエンティティ相互参照 (`[[prefix:id]]`)**: `[[law:art-1]]`・`[[req:REQ-01]]`・`[[ctrl:CTRL-01]]`・`[[op:createOrder]]`・`[[wf:checkout]]`・`[[rule:authz.allow]]`・`[[decision:fee-table]]`・`[[screen:FORM-01]]`・`[[dataset:DS-01]]`・`[[threat:THREAT-01]]`・`[[ref:ocds-001]]` 形式で、`:::requirement` や各種仕様ブロックの決定論的アンカーへリンクし、ワークスペース Lint・依存グラフ・LSP 補完/定義ジャンプ/リネームと連動します。
 
 ### 4.3 用語リンク・学術引用（および外部方言トランスレータ）
 
 - **用語集リンク**: `[[term:receipt]]` や表示名上書き付きの `[[term:receipt|受付確認票]]` は `RenderOptions.glossary` と照合され、未登録用語には `unknown_term` 診断が出ます。
-- **学術引用と参考文献**: `[@knuth1984, p. 99; @guide]` や `{{cite:Tanaka:1041#12–15}}` を本文に書くと、文書内の `bib` / `bibtex` / `csl-json` フェンスまたはホスト供給の `RenderOptions.bibliographies`（フロントマター `bibliography: refs.bib` 指定）から解決し、初出順で番号付き参考文献リストを生成します。リスト配置は末尾自動挿入のほか `:::bibliography`（または `::: bibliography`）で任意位置へ配置可能です。引用スタイルは `citation_style: ieee`（既定）・`apa`・`sist02` を選択できます。
+- **学術引用と参考文献**: `[@knuth1984, p. 99; @guide]`、接頭辞・著者省略 `[see -@knuth1984]`、本文中引用 `@knuth1984`、および `{{cite:Tanaka:1041#12–15}}` を本文に書くと、文書内の `bib` / `bibtex` / `csl-json` フェンスまたはホスト供給の `RenderOptions.bibliographies`（フロントマター `bibliography: refs.bib` 指定）から解決し、番号付き参考文献リストを生成します。リスト配置は末尾自動挿入のほか `:::bibliography`（または `::: bibliography`）で任意位置へ配置可能です。引用スタイルは `citation_style: ieee`（既定）・`apa`・`sist02` またはカスタム `csl` キー、並び順は `bibliography_sort: citation-order`（既定）・`author` を選択できます。
 - **外部・旧 v1 方言の移行 (`dialect`)**: 青空文庫ルビ・傍点、Zenn コールアウト別名、MyST ディレクティブ／ラベル／`{ref}` ロール、GitHub/Obsidian `> [!NOTE]` アラート、Obsidian Wiki リンク／埋め込み、`[TOC]`、`[[bibliography]]` 等の旧記法はコアパーサから分離されました。利用時は `RenderOptions.dialect`、フロントマター `dialect:`、または CLI `--dialect`（`canonical` / `auto` / `legacy-v1` / `vfm` / `zenn` / `myst` / `obsidian` / `aozora` / `gfm-alerts`）を明示指定するか、`sorane-render migrate --from auto --in-place` で正規 v2 記法へ変換してください。
 
 ## 5. コールアウト・レイアウトコンテナ・コードブロック拡張
@@ -226,6 +238,15 @@ JavaScript なしで動作し、印刷用 CSS（`@media print`）にも最適化
 ```
 
 CSS Paged Media（Vivliostyle など）および Typst 出力向けには、単一行の `:::pagebreak`（`right` / `recto`、`left` / `verso` 指定可）と名前付きページコンテナ `:::page`（`landscape`、`portrait`、`wide`、`cover`、`colophon`）も利用できます。`cover` と `colophon` には `role="doc-cover"` / `role="doc-colophon"` が付与され、AI-Ready Markdown 出力ではページ制御ラッパーのみ自動的に省略されます。
+
+さらに、正規 v2 では以下の出版・学術・セキュリティ向けディレクティブも利用できます。
+
+- **セクション切替 (`:::section`)**: 文書途中で `@page` 用紙サイズ・向き・余白・段数を切り替えます（`break=next-page|odd-page|even-page|continuous|next-column`、`:::section end` で終了）。
+- **書籍区分 (`:::frontmatter` / `:::mainmatter` / `:::appendix` / `:::backmatter`)**: `section[data-matter="..."]` および初出時の `data-matter-start="..."` を出力します。
+- **学術環境 (`:::theorem` / `:::lemma` / `:::proposition` / `:::corollary` / `:::proof` / `:::epigraph`)**: 前方参照（`@thm:` / `@lem:` / `@prop:` / `@cor:`）、証明末尾 `.sorane-qed`、`<figure class="sorane-epigraph">` に対応します。
+- **図・数式ディレクティブ (`:::figure` / `:::math`)**: `:::figure url` は `:float: top|bottom|block-start|block-end|snap-block` を、`:::math` は `:label: eq:...` を指定できます。
+- **セキュリティ報告ブロック**: `:::finding-summary`、`:::ioc`、`:::timeline`。
+- **段落属性**: `{#id align=left|center|right|justify|both|distribute}`（`text-align=` 別名可）で `<p id="..." class="sorane-align-...">` を出力します。
 
 ### 5.3 コードフェンス拡張属性とシンタックスハイライト
 
@@ -390,7 +411,7 @@ workflows:
 公開用エディション選別・変数展開・スニペット結合を経たうえで、人間向け HTML だけでなく大規模言語モデルおよび検索拡張生成 (RAG) 向けのクリーンな Markdown とインデックスを直接出力できます。
 
 - **AI-Ready Markdown (`export_ai_markdown` / `--ai-markdown`)**:
-  - 非公開ブロック（`:::internal-only` / `[redacted: ...]`）を確実に除外した後、本文先頭のフロントマターを除去し、`:::tabs` / `:::columns` / `:::cards` / `:::{figure}` / `:::{math}` などのレイアウト独自構文を標準的な見出し・段落・リストへ正規化します（`--keep-layout-containers` で維持可）。
+  - 非公開ブロック（`:::internal-only` / `[redacted: ...]`）を確実に除外した後、本文先頭のフロントマターを除去し、`:::tabs` / `:::columns` / `:::cards` / `:::figure` / `:::math` などのレイアウト独自構文を標準的な見出し・段落・リストへ正規化します（`--keep-layout-containers` で維持可）。
   - 図表や各種仕様プレビューフェンス（`oscal`, `csaf`, `slsa`, `akoma-ntoso`, `csvw`, `json-ld`, `arazzo`, `openslo`, `cloudevents`, `a2a-card`, `mcp-tools`, `aibom`, `policy`, `sheet` 等）を LLM がトークン効率よく読める構造化プレーンテキストサマリーへ自動展開します（`--no-expand-fences` で無効化可）。
   - おおよそのトークン見積り `estimated_tokens`（ASCII/日本語混在対応）とタイトル・概要を算出します。
 - **サイトディレクトリ (`--llms-txt` / `--llms-full-txt` / `--md-mirrors`)**:

@@ -99,15 +99,41 @@ sorane-render --standalone --theme assets/themes/dads.yaml \
   --cache-dir .sorane-cache --highlight --jobs 4 --out-dir dist/ docs/
 ```
 
-`sorane-render` accepts `--profile NAME`, `--target T`, `--vars FILE`, `--include-dir DIR`,
+`sorane-render` accepts `--profile NAME`, `--dialect DIALECT`, `--target T`, `--vars FILE`, `--include-dir DIR`,
 `--highlight`, `--source-lines`, `--inline-footnotes`, `--sectionize`,
 `--theme auto|light|dark|FILE`, `--theme-light FILE`,
-`--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`. Pass `--source-lines`
+`--theme-dark FILE`, `--cache-dir DIR`, `--no-cache`, and `--jobs N`. Pass `--dialect`
+(`canonical` default, `auto`, `legacy-v1`, `vfm`, `zenn`, `myst`, `obsidian`, `aozora`, `gfm-alerts`)
+to opt in to the transitional dialect pre-translator, or rewrite sources with
+`sorane-render migrate` (see below). Pass `--source-lines`
 (`RenderOptions.emit_source_lines`) to attach 1-based `data-source-line` attributes on block
 HTML elements for editor-to-preview scroll synchronization. Export Draft 2020-12 JSON Schemas
 for editor validation with `--schema config|options|lint|spec-suite` (matching the committed files under
 `schemas/`). JSON document outputs (`--json`) and `Document.diagnostics` include optional
 human-readable `Diagnostic.message` details across renderers, citations, and split Wasm modules.
+
+### Migrating legacy v1 and external dialects (`sorane-render migrate`)
+
+Rewrite legacy v1 or external Markdown dialects (Aozora, Zenn, MyST, Obsidian,
+VFM, GitHub/Obsidian alerts) into Canonical soraneMark v2 without modifying
+ordinary code blocks or YAML/TOML front matter:
+
+```sh
+# Check in CI without modifying files (exits non-zero if migration is needed)
+sorane-render migrate --from auto --check docs/
+
+# Preview a single file on stdout
+sorane-render migrate --from myst page.md
+
+# Rewrite multiple files or directories in place
+sorane-render migrate --from auto --in-place docs/
+```
+
+Accepted `--from` values: `canonical` (`v2`), `auto` (default), `legacy-v1`
+(`legacy_v1`, `v1`), `vfm`, `zenn` (`docusaurus`), `myst`, `obsidian`, `aozora`,
+and `gfm-alerts` (`gfm_alerts`, `gfm`). `--in-place` (`-i`) and `--check` are
+mutually exclusive; multiple file inputs require either `--in-place` or
+`--check`.
 
 
 ## Project configuration (`sorane-mark.toml`)
@@ -145,6 +171,13 @@ profile = "gov-accessible"
 
 [lint.rules]
 "broken-relative-link" = "error"
+
+[prepress]
+bleed = "3mm"
+marks = "crop cross"
+# marks_style = "japanese"
+# pdf_standard = "pdfx-4"
+# cmyk_profile = "JapanColor2011Coated.icc"
 
 [profiles.slides.options]
 targets = ["slides"]

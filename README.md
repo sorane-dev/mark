@@ -38,6 +38,7 @@ cargo run --locked -p sorane-mark --bin sorane-render -- lint --profile gov-acce
 cargo run --locked -p sorane-mark --bin sorane-render -- spec extract examples/v06-semantic-specs.md
 cargo run --locked -p sorane-mark --bin sorane-render -- spec verify examples/v06-semantic-specs.md
 cargo run --locked -p sorane-mark --bin sorane-render -- spec diff --markdown --fail-on-breaking before.md after.md
+cargo run --locked -p sorane-mark --bin sorane-render -- migrate --from auto --check docs/
 cargo run --locked -p sorane-mark --bin sorane-render -- slides --html slides.md > deck.html
 cargo run --locked -p sorane-mark --bin sorane-render -- ai chunks --profile public docs/guide.md
 cargo run --locked -p sorane-mark --bin sorane-render -- schema config > sorane-mark.toml.schema.json
@@ -58,8 +59,9 @@ For standalone HTML pages styled with the bundled CSS without `render_standalone
 
 | Guide | Covers |
 | --- | --- |
+| [Canonical soraneMark v2 Reference](docs/canonical-v2-reference.md) | Complete, self-contained single-page specification of Canonical soraneMark v2 front matter, inline markup, block directives, fenced blocks, transitional dialect migration, and `sorane-typeset` contracts |
 | [soraneMark 記法完全ガイド (Japanese Complete Guide)](docs/sorane-mark-guide.md) | CommonMark/GFM 基盤から日本語組版、エディション制御、全169種（別名込み239種）のフェンスブロック、意味構造 IR・依存グラフ・検証・差分、AI-Ready 出力、4 種の Lint プロファイルまで網羅した日本語総合ガイド |
-| [Editions, Publication Markup, and References](docs/editions-and-publication.md) | YAML/TOML metadata, `audience`/`manual_profile`, CriticMarkup, variables, heading IDs, cross-references, citations, MyST/Obsidian/Docusaurus/Zenn syntax, prompts, diff/subtitle previews |
+| [Editions, Publication Markup, and References](docs/editions-and-publication.md) | YAML/TOML metadata, `audience`/`manual_profile`, CriticMarkup, variables, heading IDs, cross-references, citations, Canonical v2 callouts & transitional dialect translator, prompts, diff/subtitle previews |
 | [Diagrams, Charts, and Specification Fences](docs/diagrams-and-fences.md) | Mermaid, PlantUML, DOT, D2, C4, BPMN, Structurizr, charts, OTel traces, maps, iCalendar, JSON Canvas, RDF/SKOS/SHACL, terminals, grammars, compliance/API/cloud/AI/infra/PQC CBOM/JWT previews, Typst, structured data previews |
 | [Syntax Quick Reference](docs/syntax-reference.md) | One-page cheatsheet covering all inline markup, edition/callout blocks, opt-in `preview` vs bare fences, and shared options |
 | [Themes, Design Tokens, and WebAssembly](docs/themes-and-wasm.md) | `Theme::from_yaml`, standalone [light.yaml](assets/themes/light.yaml) / [dark.yaml](assets/themes/dark.yaml), DADS/Carbon/DTCG tokens, `FenceRenderer`/`MemoryFenceCache`, `<sorane-mark>` Web Component, split Wasm loader & typed TS API |
