@@ -742,6 +742,137 @@ impl Output {
                 }
                 true
             }
+            "theorem" | "lemma" | "proposition" | "corollary" => {
+                let attrs = parse_example_attrs(argument, self.theorem_seq);
+                self.theorem_seq += 1;
+                let (static_kind, prefix_key, badge_en) = match kind {
+                    "lemma" => ("lemma", "lem", "Lemma"),
+                    "proposition" => ("proposition", "prop", "Proposition"),
+                    "corollary" => ("corollary", "cor", "Corollary"),
+                    _ => ("theorem", "thm", "Theorem"),
+                };
+                let anchor = if attrs.id.starts_with(&format!("{prefix_key}:")) {
+                    attrs.id.clone()
+                } else {
+                    format!(
+                        "{prefix_key}:{}",
+                        crate::analysis::spec_extract::sanitize_anchor_token(&attrs.id)
+                    )
+                };
+                let mut open_html = format!(
+                    "<section class=\"sorane-theorem sorane-{static_kind}\" id=\"{}\" data-sorane-theorem-kind=\"{static_kind}\" data-sorane-theorem-id=\"{}\">\n<header class=\"sorane-theorem-header\"><span class=\"sorane-theorem-badge\">{badge_en}</span><span class=\"sorane-theorem-id\">{}</span>",
+                    escape(&anchor),
+                    escape(&attrs.id),
+                    escape(&attrs.id),
+                );
+                if let Some(ref title) = attrs.title {
+                    open_html.push_str(&format!(
+                        " <span class=\"sorane-theorem-title\">{}</span>",
+                        escape(title)
+                    ));
+                }
+                open_html.push_str("</header>\n<div class=\"sorane-theorem-body\">\n");
+                let plain_label = match attrs.title.as_deref() {
+                    Some(t) => format!("[{badge_en} {}] {t}", attrs.id),
+                    None => format!("[{badge_en} {}]", attrs.id),
+                };
+                let mut thm_attrs = BTreeMap::new();
+                thm_attrs.insert("kind".to_owned(), static_kind.to_owned());
+                thm_attrs.insert("id".to_owned(), attrs.id.clone());
+                thm_attrs.insert("anchor".to_owned(), anchor);
+                if let Some(ref title) = attrs.title {
+                    thm_attrs.insert("title".to_owned(), title.clone());
+                }
+                self.theorems.push(crate::myst::ScannedTheorem {
+                    kind: static_kind,
+                    id: attrs.id,
+                    title: attrs.title,
+                    start: line_offset,
+                    end: end_offset,
+                });
+                self.changed = true;
+                self.push_layout_marker(
+                    prefix,
+                    line_offset,
+                    open_html,
+                    LayoutStructure::open_with(static_kind, thm_attrs),
+                    Some(plain_label),
+                );
+                self.lines(body, prefix, depth + 1);
+                self.push_layout_marker(
+                    prefix,
+                    last_offset,
+                    "</div>\n</section>\n".to_owned(),
+                    LayoutStructure::CloseContainer,
+                    None,
+                );
+                true
+            }
+            "proof" => {
+                let title = parse_bracket_or_plain_title(argument)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let label = title.unwrap_or("Proof");
+                let open_html = format!(
+                    "<section class=\"sorane-proof\" data-sorane-block=\"proof\">\n<header class=\"sorane-proof-header\">{}</header>\n<div class=\"sorane-proof-body\">\n",
+                    escape(label)
+                );
+                let mut proof_attrs = BTreeMap::new();
+                if let Some(t) = title {
+                    proof_attrs.insert("title".to_owned(), t.to_owned());
+                }
+                self.changed = true;
+                self.push_layout_marker(
+                    prefix,
+                    line_offset,
+                    open_html,
+                    LayoutStructure::open_with("proof", proof_attrs),
+                    Some(format!("[{label}]")),
+                );
+                self.lines(body, prefix, depth + 1);
+                self.push_layout_marker(
+                    prefix,
+                    last_offset,
+                    "<span class=\"sorane-qed\" aria-hidden=\"true\">□</span>\n</div>\n</section>\n"
+                        .to_owned(),
+                    LayoutStructure::CloseContainer,
+                    None,
+                );
+                true
+            }
+            "epigraph" => {
+                let author = parse_bracket_or_plain_title(argument)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let mut epi_attrs = BTreeMap::new();
+                if let Some(a) = author {
+                    epi_attrs.insert("author".to_owned(), a.to_owned());
+                }
+                self.changed = true;
+                self.push_layout_marker(
+                    prefix,
+                    line_offset,
+                    "<figure class=\"sorane-epigraph\">\n<blockquote>\n".to_owned(),
+                    LayoutStructure::open_with("epigraph", epi_attrs),
+                    author.map(|a| format!("[Epigraph — {a}]")),
+                );
+                self.lines(body, prefix, depth + 1);
+                let close_html = match author {
+                    Some(a) => format!(
+                        "</blockquote>\n<figcaption>— {}</figcaption>\n</figure>\n",
+                        escape(a)
+                    ),
+                    None => "</blockquote>\n</figure>\n".to_owned(),
+                };
+                self.push_layout_marker(
+                    prefix,
+                    last_offset,
+                    close_html,
+                    LayoutStructure::CloseContainer,
+                    None,
+                );
+                true
+            }
             _ => false,
         }
     }

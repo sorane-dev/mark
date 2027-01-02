@@ -271,6 +271,48 @@ fn adversarial_csl_math_macros_and_bibtex_stay_bounded_and_safe() {
     assert!(!doc_xss.html.contains("href=\"javascript:"));
 }
 
+#[test]
+fn p1_adversarial_inline_footnotes_and_generic_attrs() {
+    // 1. Unclosed inline footnote must not panic or hang.
+    let unclosed = "Start ^[unclosed text without bracket";
+    let doc_unclosed = render(unclosed, &RenderOptions::default()).expect("unclosed must not fail");
+    assert!(doc_unclosed.html.contains("^[unclosed"));
+
+    // 2. Deeply nested brackets exceed nesting limit and stay literal.
+    let deep = format!("X ^[{}inner{}]", "[".repeat(16), "]".repeat(16));
+    let doc_deep = render(&deep, &RenderOptions::default()).expect("deep nesting must not fail");
+    assert!(doc_deep.html.contains("inner"));
+    assert!(!doc_deep.html.contains("footnote-reference"));
+
+    // 3. More than MAX_INLINE_FOOTNOTES (512) are capped safely.
+    let mut many = String::new();
+    for i in 0..600 {
+        many.push_str(&format!("n{i}^[note {i}] "));
+    }
+    let doc_many = render(&many, &RenderOptions::default()).expect("many notes must not fail");
+    let count = doc_many
+        .html
+        .matches("class=\"footnote-reference\"")
+        .count();
+    assert!(
+        count <= 512,
+        "expected inline footnotes to be capped at 512, got {count}"
+    );
+
+    // 4. Hostile generic span/div attributes are rejected cleanly.
+    let hostile = r#"[click]{onclick=alert(1)} and [x]{.a"onmouseover=alert(1)}
+
+::: {#bad onclick=alert(1)}
+body
+:::
+"#;
+    let doc_hostile = render(hostile, &RenderOptions::default()).expect("hostile attrs safe");
+    assert!(doc_hostile.html.contains("[click]{onclick=alert(1)}"));
+    assert!(!doc_hostile.html.contains("<span onclick"));
+    assert!(!doc_hostile.html.contains("<div id=\"bad\""));
+    assert!(!doc_hostile.html.contains("onmouseover=\"alert"));
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

@@ -850,6 +850,9 @@ impl BuildCtx<'_, '_, '_, '_> {
                 style: style.to_owned(),
                 text: text.to_owned(),
             },
+            Span::Attrs(text, _) => DocumentInline::Text {
+                text: text.to_owned(),
+            },
             Span::Styled("u", text) => DocumentInline::Underline {
                 children: vec![DocumentInline::Text {
                     text: text.to_owned(),

@@ -178,6 +178,15 @@ impl<'a> PreparedDocument<'a> {
         for ex in &normalized_source.normalized.examples {
             crossrefs.register_directive_label("ex", &ex.id, ex.title.as_deref());
         }
+        for thm in &normalized_source.normalized.theorems {
+            let prefix = match thm.kind {
+                "lemma" => "lem",
+                "proposition" => "prop",
+                "corollary" => "cor",
+                _ => "thm",
+            };
+            crossrefs.register_directive_label(prefix, &thm.id, thm.title.as_deref());
+        }
         for (idx, (event, range)) in events.iter().enumerate() {
             if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event
                 && info.split_whitespace().next() == Some(crate::myst::MATH)

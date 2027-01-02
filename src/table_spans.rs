@@ -262,7 +262,18 @@ pub(crate) fn apply(events: &mut [Event<'_>]) {
             .first()
             .is_some_and(|row| row.head && row.cells.iter().any(|cell| cell.height > 1));
         if shared_group {
-            events[0] = html("<table><tbody>".into());
+            let has_caption = matches!(
+                events.get(1),
+                Some(Event::InlineHtml(raw)) if raw.starts_with("<caption")
+            );
+            if has_caption {
+                events[0] = html("<table>".into());
+                if let Event::InlineHtml(raw) = &events[1] {
+                    events[1] = html(format!("{raw}<tbody>"));
+                }
+            } else {
+                events[0] = html("<table><tbody>".into());
+            }
             events[length] = html("</tbody></table>\n".into());
             for event in events.iter_mut() {
                 match event {

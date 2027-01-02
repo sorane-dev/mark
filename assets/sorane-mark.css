@@ -1262,6 +1262,84 @@ aside.sorane-sidenote {
 .sorane-algorithm {
   border-inline-start: 4px solid #4f46e5;
 }
+.sorane-theorem {
+  margin-block: 1rem;
+  border: 1px solid var(--sorane-rule);
+  border-inline-start: 4px solid #7c3aed;
+  border-radius: var(--sorane-radius);
+  padding: .75rem 1rem;
+  background: var(--sorane-wash);
+}
+.sorane-lemma {
+  border-inline-start-color: #0284c7;
+}
+.sorane-proposition {
+  border-inline-start-color: #0f766e;
+}
+.sorane-corollary {
+  border-inline-start-color: #475569;
+}
+.sorane-theorem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .6rem;
+  font-weight: 700;
+  font-size: .92em;
+  padding-block-end: .4rem;
+  margin-block-end: .5rem;
+  border-block-end: 1px solid var(--sorane-rule);
+}
+.sorane-theorem-badge {
+  font-size: .78em;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: .1rem .45rem;
+  border-radius: .25rem;
+  background: rgba(124, 58, 237, .12);
+  white-space: nowrap;
+}
+.sorane-theorem-id {
+  font-family: var(--sm-font-mono, ui-monospace, monospace);
+  white-space: nowrap;
+}
+.sorane-proof {
+  margin-block: .85rem;
+  padding-inline-start: .9rem;
+  border-inline-start: 2px solid var(--sorane-rule);
+}
+.sorane-proof-header {
+  font-style: italic;
+  font-weight: 600;
+  margin-block-end: .3rem;
+}
+.sorane-qed {
+  float: right;
+  font-size: 1em;
+}
+.sorane-epigraph {
+  margin-block: 1.2rem;
+  margin-inline-start: auto;
+  max-inline-size: 70%;
+  text-align: end;
+}
+.sorane-epigraph blockquote {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-style: italic;
+}
+.sorane-epigraph figcaption {
+  margin-block-start: .35rem;
+  color: var(--sorane-muted);
+  font-size: .9em;
+}
+table > caption {
+  caption-side: top;
+  text-align: start;
+  font-weight: 600;
+  margin-block-end: .4rem;
+}
 .sorane-informative-header,
 .sorane-normative-header,
 .sorane-normativity-header,

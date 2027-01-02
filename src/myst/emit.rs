@@ -24,11 +24,15 @@ pub(super) struct Output {
     pub(super) issue_seq: usize,
     pub(super) algo_seq: usize,
     pub(super) example_seq: usize,
+    pub(super) theorem_seq: usize,
     pub(super) section_seq: usize,
+    pub(super) inline_footnote_seq: usize,
+    pub(super) inline_footnotes: Vec<(usize, String)>,
     pub(super) requirements: Vec<super::ScannedRequirement>,
     pub(super) issues: Vec<super::ScannedIssue>,
     pub(super) algorithms: Vec<super::ScannedAlgorithm>,
     pub(super) examples: Vec<super::ScannedExample>,
+    pub(super) theorems: Vec<super::ScannedTheorem>,
     pub(super) findings: Vec<crate::analysis::security::FindingSummaryRow>,
     pub(super) has_def_marker: bool,
     pub(super) ai_mode: bool,
@@ -40,6 +44,42 @@ impl Output {
         if !value.is_empty() {
             self.offsets.push((self.text.len(), offset, source));
             self.text.push_str(value);
+        }
+    }
+
+    fn push_plain_line(&mut self, prefix: &str, line: &Line<'_>) {
+        self.push(prefix, line.offset, false);
+        if !line.in_code
+            && !self.ai_mode
+            && line.text.contains("^[")
+            && let Some(expanded) = expand_inline_footnotes_in_line(
+                line.text,
+                &mut self.inline_footnote_seq,
+                &mut self.inline_footnotes,
+            )
+        {
+            self.changed = true;
+            self.push(&expanded, line.offset, false);
+        } else {
+            self.push(line.text, line.offset, true);
+        }
+    }
+
+    pub(super) fn flush_inline_footnotes(&mut self, end_offset: usize) {
+        if self.inline_footnotes.is_empty() {
+            return;
+        }
+        self.changed = true;
+        if !self.text.ends_with('\n') {
+            self.push("\n", end_offset, false);
+        }
+        let notes = std::mem::take(&mut self.inline_footnotes);
+        for (seq, body) in notes {
+            self.push(
+                &format!("\n[^sorane-in-{seq}]: {body}\n"),
+                end_offset,
+                false,
+            );
         }
     }
 
@@ -141,16 +181,14 @@ impl Output {
                         }
                         DefListProbe::NoMatch(skip) => {
                             for plain in &lines[..skip] {
-                                self.push(prefix, plain.offset, false);
-                                self.push(plain.text, plain.offset, true);
+                                self.push_plain_line(prefix, plain);
                             }
                             lines = &lines[skip..];
                             continue;
                         }
                     }
                 }
-                self.push(prefix, line.offset, false);
-                self.push(line.text, line.offset, true);
+                self.push_plain_line(prefix, line);
                 lines = rest;
                 continue;
             };
@@ -799,6 +837,44 @@ impl Output {
                         lines = &rest[block_len..];
                         continue;
                     }
+                    "div" => {
+                        if let Some(attrs) = crate::render::safe_html::parse_brace_attrs(argument) {
+                            self.changed = true;
+                            let mut open_html = String::from("<div");
+                            if let Some(ref id) = attrs.id {
+                                open_html.push_str(&format!(" id=\"{}\"", escape(id)));
+                            }
+                            if !attrs.classes.is_empty() {
+                                open_html.push_str(&format!(
+                                    " class=\"{}\"",
+                                    attrs
+                                        .classes
+                                        .iter()
+                                        .map(|c| escape(c))
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                ));
+                            }
+                            open_html.push_str(">\n");
+                            self.push_layout_marker(
+                                prefix,
+                                line.offset,
+                                open_html,
+                                LayoutStructure::open("div"),
+                                None,
+                            );
+                            self.lines(body, prefix, depth + 1);
+                            self.push_layout_marker(
+                                prefix,
+                                last,
+                                "</div>\n".to_owned(),
+                                LayoutStructure::CloseContainer,
+                                None,
+                            );
+                            lines = &rest[block_len..];
+                            continue;
+                        }
+                    }
                     _ if self.emit_structured_directive(
                         kind,
                         argument,
@@ -824,4 +900,134 @@ impl Output {
             lines = &rest[block_len..];
         }
     }
+}
+
+const MAX_INLINE_FOOTNOTES: usize = 512;
+const MAX_INLINE_FOOTNOTE_BYTES: usize = 4_096;
+const MAX_INLINE_FOOTNOTE_NESTING: usize = 8;
+
+fn expand_inline_footnotes_in_line(
+    line: &str,
+    next_seq: &mut usize,
+    out_notes: &mut Vec<(usize, String)>,
+) -> Option<String> {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut cursor = 0usize;
+    let mut out: Option<String> = None;
+
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        // Skip inline code spans (`...`).
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let tick_len = i - start;
+            let mut found = false;
+            while i < bytes.len() {
+                if bytes[i] == b'`' {
+                    let close_start = i;
+                    while i < bytes.len() && bytes[i] == b'`' {
+                        i += 1;
+                    }
+                    if i - close_start == tick_len {
+                        found = true;
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if !found {
+                i = start + tick_len;
+            }
+            continue;
+        }
+        // Skip inline/display math spans ($...$ or $$...$$) on the line.
+        if bytes[i] == b'$' {
+            let start = i;
+            let delim_len = if bytes.get(i + 1) == Some(&b'$') {
+                2
+            } else {
+                1
+            };
+            i += delim_len;
+            let mut found = false;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'$' && (delim_len == 1 || bytes.get(i + 1) == Some(&b'$')) {
+                    i += delim_len;
+                    found = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !found {
+                i = start + delim_len;
+            }
+            continue;
+        }
+        // Match inline footnote `^[...]`.
+        if bytes[i] == b'^' && bytes.get(i + 1) == Some(&b'[') {
+            if *next_seq >= MAX_INLINE_FOOTNOTES {
+                break;
+            }
+            let body_start = i + 2;
+            let mut j = body_start;
+            let mut depth = 1usize;
+            let mut too_deep = false;
+            let mut too_long = false;
+            while j < bytes.len() && depth > 0 {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'[' {
+                    depth += 1;
+                    if depth > MAX_INLINE_FOOTNOTE_NESTING {
+                        too_deep = true;
+                        break;
+                    }
+                } else if bytes[j] == b']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+                if j - body_start > MAX_INLINE_FOOTNOTE_BYTES {
+                    too_long = true;
+                    break;
+                }
+            }
+            if !too_deep && !too_long && depth == 0 && j < bytes.len() && j > body_start {
+                let body = line[body_start..j].trim();
+                if !body.is_empty() {
+                    *next_seq += 1;
+                    let seq = *next_seq;
+                    let buf = out.get_or_insert_with(|| String::with_capacity(line.len()));
+                    buf.push_str(&line[cursor..i]);
+                    buf.push_str(&format!("[^sorane-in-{seq}]"));
+                    out_notes.push((seq, body.to_owned()));
+                    i = j + 1;
+                    cursor = i;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    out.map(|mut buf| {
+        buf.push_str(&line[cursor..]);
+        buf
+    })
 }

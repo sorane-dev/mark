@@ -5,7 +5,7 @@
 
 use pulldown_cmark::CowStr;
 
-use crate::inline::{escape, escape_into, safe_url, web_url};
+use crate::inline::{escape_into, safe_url, web_url};
 
 const ALLOWED_HTML_TAGS: &[&str] = &[
     "a",
@@ -539,11 +539,12 @@ fn decode_basic_entities(input: &str) -> String {
     out
 }
 
-pub(crate) fn format_figure_html(
+pub(crate) fn format_figure_html_with_caption(
     dest_url: &str,
     alt: &str,
     title: &str,
     attrs: &BraceAttrs,
+    caption_html: Option<&str>,
 ) -> String {
     let mut out = String::from("<figure");
     if let Some(ref id) = attrs.id {
@@ -572,10 +573,11 @@ pub(crate) fn format_figure_html(
         out.push('"');
     }
     out.push_str(" />");
-    let caption = alt.trim();
-    if !caption.is_empty() {
+    if let Some(caption) = caption_html
+        && !caption.trim().is_empty()
+    {
         out.push_str("<figcaption>");
-        out.push_str(&escape(caption));
+        out.push_str(caption.trim());
         out.push_str("</figcaption>");
     }
     out.push_str("</figure>\n");

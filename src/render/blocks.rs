@@ -61,7 +61,7 @@ impl Renderer<'_, '_, '_> {
                 && label.starts_with("eq:")
             {
                 let _ = self.crossrefs.register_directive_label("eq", label, None);
-                if let Some(n) = self.crossrefs.kind_number("eq", label) {
+                if let Some(n) = self.crossrefs.kind_seq("eq", label) {
                     return Some(format!(
                         "<div class=\"sorane-equation myst-math\"{id}><div class=\"sorane-equation-body\">{math}</div><span class=\"sorane-equation-number\">({n})</span></div>\n"
                     ));

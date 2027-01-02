@@ -143,6 +143,7 @@ const TYPESET_SUBSET_PROPERTIES: &[&str] = &[
     "break-after",
     "break-before",
     "break-inside",
+    "caption-side",
     "clear",
     "content",
     "counter-increment",

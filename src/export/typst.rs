@@ -690,6 +690,9 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                                 self.out
                                     .push_str(&format!("#box[{}]", escape_typst_text(t)));
                             }
+                            Span::Attrs(t, _) => {
+                                self.out.push_str(&escape_typst_text(t));
+                            }
                             Span::Styled("mark", t) => {
                                 self.out
                                     .push_str(&format!("#highlight[{}]", escape_typst_text(t)));

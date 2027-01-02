@@ -35,6 +35,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `bibliography_sort` | Bibliography ordering (`citation-order` default, or `author`) | `bibliography_sort: author` |
 | `bibliography` | External host bibliography key (`.bib`, `.bibtex`, `.json`) | `bibliography: refs.bib` |
 | `math_macros` | Document-wide LaTeX math macro definitions (max 128) | `math_macros: { R: "\\mathbb{R}" }` |
+| `crossref_numbering` | Cross-reference numbering scope (`document` default, or `chapter` reset per `# H1`) | `crossref_numbering: chapter` |
 | `section` | Explicit `llms.txt` section heading override | `section: Reference` |
 | `llms_optional` | Place entry under `## Optional` in `llms.txt` (`optional` alias) | `llms_optional: true` |
 | `status` | MADR decision status (`proposed`, `accepted`, etc.) | `status: accepted` |
@@ -49,14 +50,16 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | Warichu | `（[電磁的記録を含む]{.warichu}）` | Emits `.sorane-warichu`. Vertical sorane-typeset output uses two half-size columns. Other renderers retain the text. |
 | Tate-chu-yoko | `[25]{.tcy}` | Emits `.sorane-tcy` (`text-combine-upright: all`) |
 | Kanbun & typography | `[レ]{.kaeriten}`, `[ク]{.okurigana}`, `[―]{.tateten}`, `[保持]{.nobr}`, `[123]{.horizontal}`, `[SC]{.smallcaps}`, `[頭]{.dropcap}` | Emits `.sorane-*` spans aligned with `sorane-typeset` |
+| Generic span attrs | `[text]{#id .cls1 .cls2}` | Strict `#id` / `.class` allowlist (rejects `on*`, `style`, quotes) |
 | Highlight / Underline | `==highlight==`, `++underline++` | Core inline spans |
 | Super / Subscript | `^sup^`, `~sub~` | Core inline spans (`~~strike~~` remains strikethrough) |
 | Keyboard keys | `<kbd>Ctrl</kbd>+<kbd>S</kbd>` | Renders escaped `[Ctrl]+[S]` labels safely |
 | Inline / Display math | `$E=mc^2$`, `$$...$$`, ```` ```math ```` / `latex` / `tex` | Renders to MathML with global `math_macros` and equation counter |
 | Glossary term | `[[term:id]]`, `[[term:id\|label]]` | Requires host `RenderOptions.glossary` |
-| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:` (flush-right equation numbers when `sectionize: true` or via `:::{math}` `:label: eq:...`) |
-| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@lst:code`, `@algo:id`, `@def:term`, `@ex:id`, `@policy:P-1` | Forward references and cross-file policy catalog refs supported |
+| Cross-reference target | `図1 {#fig:arch}`, `$$...$$ {#eq:mass}`, `Table: Summary {#tbl:rates}`, `## Title {#sec:id}` | Prefix kinds: `fig:`, `tbl:`, `eq:`, `sec:`, `lst:`, `algo:`, `def:`, `ex:`, `thm:`, `lem:`, `prop:`, `cor:` (flush-right equation numbers when `sectionize: true` or via `:::{math}` `:label: eq:...`) |
+| Cross-reference link | `@fig:arch`, `@tbl:rates`, `@eq:mass`, `@sec:id`, `@lst:code`, `@algo:id`, `@def:term`, `@ex:id`, `@thm:id`, `@lem:id`, `@prop:id`, `@cor:id`, `@policy:P-1` | Forward references and chapter-scoped numbering (`crossref_numbering: chapter`) supported |
 | Typed entity reference | `[[req:REQ-1]]`, `[[law:art-1]]`, `[[ctrl:C-1]]`, `[[op:...]]`, `[[wf:...]]`, `[[rule:...]]`, `[[decision:...]]`, `[[screen:...]]`, `[[dataset:...]]`, `[[threat:...]]`, `[[err:...]]`, `[[algo:...]]`, `[[issue:...]]`, `[[ref:...]]` | Deterministic anchor links across `:::requirement`, `:::issue`, `:::algorithm`, and spec fences |
+| Inline footnote | `text^[Inline *note* with link]` | Desugars to standard footnote supporting `Endnotes` and `InlinePaged`; escape with `\^[` |
 | Index term & sidenote | `[term]{.index sub="..." sort="..."}`, `[note]{.sidenote}`, `[^sn-1]`, `[^norm-1]`, `[^ed-1]` | Inline index markers for `:::index`, print margin sidenotes (`float: sidenote`), and named footnote streams (`data-footnote-stream`) |
 | Obsidian links | `[[#Heading\|Text]]`, `[[Note#Heading\|Text]]`, `![[img.png\|120x80]]` | `Note`/`img` resolved via host `note_links` / `image_links` |
 | Citations | `[@knuth1984, p. 99; @guide]`, `[see -@knuth1984]`, `@knuth1984`, `{{cite:Tanaka:1041#12–15}}` | Supports prefixes, suppress-author, narrative `@key`, 3+ range compression, year disambiguation, and rich CSL output |
@@ -77,6 +80,9 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::handout` / `:::doc-only` / `:::notes` / `:::speaker-notes` | Handout renderer keeps `handout`/`doc-only`, omits `notes`/`speaker-notes` unless `preserve_speaker_notes` is set |
 | `:::requirement{id=REQ-01 level=MUST basis=law:art-1 since=1.0 component=core profile=web}` … `:::` | Normative requirement card with lifecycle/profile metadata, deterministic anchor, graph edges, and `normative-ambiguity` linting |
 | `:::informative` / `:::non-normative` / `:::normative` / `:::example` / `:::issue` / `:::algorithm` / `:::sidenote` … `:::` | Technical specification blocks (`informative-normative-keyword` and `open-spec-issue` linted in `standards` profile) |
+| `:::theorem{id=... title="..."}` / `:::lemma` / `:::proposition` / `:::corollary` / `:::proof [Title]` / `:::epigraph [Author]` … `:::` | Academic environments with forward `@thm:`/`@lem:`/`@prop:`/`@cor:` refs, `.sorane-qed` mark, and `<figure class="sorane-epigraph">` |
+| `::: {#id .cls1 .cls2}` … `:::` | Generic container `<div>` with strict `#id` / `.class` attribute allowlist |
+| `Table: Caption {#tbl:id}` / `表: キャプション` | Paragraph immediately before or after a GFM table emits semantic `<table><caption>...</caption>` with inline formatting |
 | `:::index [Title]`, `:::list-of-figures`, `:::list-of-tables`, `:::list-of-requirements`, `:::list-of-issues` | Auto-generated back-of-book index and figure/table/requirement/issue catalogs |
 | `:::info`, `:::note`, `:::message`, `:::tip`, `:::warning`, `:::caution`, `:::danger`, `:::message alert` | Docusaurus/Zenn callouts (optional title `:::tip[Title]`) |
 | `:::details Title` … `:::` | Collapsible `<details>` disclosure block (nestable with `::::`) |

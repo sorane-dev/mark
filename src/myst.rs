@@ -113,6 +113,15 @@ pub(crate) struct ScannedExample {
     pub(crate) end: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScannedTheorem {
+    pub(crate) kind: &'static str,
+    pub(crate) id: String,
+    pub(crate) title: Option<String>,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
 pub(crate) struct Normalized<'a> {
     pub(crate) text: Cow<'a, str>,
     offsets: Vec<(usize, usize, bool)>,
@@ -122,6 +131,7 @@ pub(crate) struct Normalized<'a> {
     pub(crate) issues: Vec<ScannedIssue>,
     pub(crate) algorithms: Vec<ScannedAlgorithm>,
     pub(crate) examples: Vec<ScannedExample>,
+    pub(crate) theorems: Vec<ScannedTheorem>,
 }
 
 impl Normalized<'_> {
@@ -369,7 +379,11 @@ pub(crate) fn scan_informative_directives(source: &str) -> Vec<ScannedInformativ
 
 pub(crate) fn normalize(source: &str) -> Normalized<'_> {
     let myst_fence = source.contains('{') && (source.contains("```") || source.contains("~~~"));
-    if !myst_fence && !source.contains(":::") && !has_definition_list_line(source) {
+    if !myst_fence
+        && !source.contains(":::")
+        && !source.contains("^[")
+        && !has_definition_list_line(source)
+    {
         return Normalized {
             text: Cow::Borrowed(source),
             offsets: Vec::new(),
@@ -379,6 +393,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: Vec::new(),
             algorithms: Vec::new(),
             examples: Vec::new(),
+            theorems: Vec::new(),
         };
     }
     // In a list, the opening code fence can follow a bullet while the
@@ -413,6 +428,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
         ..Default::default()
     };
     output.lines(&lines, "", 0);
+    output.flush_inline_footnotes(source.len());
     if output.changed {
         Normalized {
             text: Cow::Owned(output.text),
@@ -423,6 +439,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: output.issues,
             algorithms: output.algorithms,
             examples: output.examples,
+            theorems: output.theorems,
         }
     } else {
         Normalized {
@@ -434,6 +451,7 @@ pub(crate) fn normalize(source: &str) -> Normalized<'_> {
             issues: Vec::new(),
             algorithms: Vec::new(),
             examples: Vec::new(),
+            theorems: Vec::new(),
         }
     }
 }

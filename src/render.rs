@@ -4,7 +4,7 @@ mod anchors;
 mod blocks;
 mod callout;
 mod fences;
-mod safe_html;
+pub(crate) mod safe_html;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -195,6 +195,8 @@ pub(crate) fn document_at_depth<'r, 'f>(
         citations,
         pending_dt: false,
         in_dt_paragraph: false,
+        pending_table_caption: None,
+        consumed_caption_starts: HashSet::new(),
         source_line_starts,
         fences,
     };
@@ -342,6 +344,8 @@ struct Renderer<'a, 'r, 'f> {
     citations: Citations,
     pending_dt: bool,
     in_dt_paragraph: bool,
+    pending_table_caption: Option<String>,
+    consumed_caption_starts: HashSet<usize>,
     source_line_starts: Vec<usize>,
     fences: &'r mut KeyedFenceRenderer<'f>,
 }
@@ -365,8 +369,116 @@ impl<'a> Renderer<'a, '_, '_> {
         }
     }
 
+    fn render_inline_caption_html(
+        &mut self,
+        inner: &[SpannedEvent<'a>],
+        strip_table_prefix: bool,
+    ) -> String {
+        let mut out = String::new();
+        let mut prefix_pending = strip_table_prefix;
+        let mut idx = 0usize;
+        while idx < inner.len() {
+            let (ev, sp) = &inner[idx];
+            match ev {
+                Event::Text(text) => {
+                    let mut slice = text.as_ref();
+                    if prefix_pending {
+                        let trimmed = slice.trim_start();
+                        for prefix in ["Table:", "表:", "表："] {
+                            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                                slice = rest.trim_start();
+                                break;
+                            }
+                        }
+                        prefix_pending = false;
+                    }
+                    crate::inline::escape_into(&mut out, slice);
+                }
+                Event::Code(text) => {
+                    prefix_pending = false;
+                    out.push_str("<code>");
+                    crate::inline::escape_into(&mut out, text);
+                    out.push_str("</code>");
+                }
+                Event::InlineMath(tex) => {
+                    prefix_pending = false;
+                    out.push_str(&self.math(tex, MathDisplay::Inline, sp.start));
+                }
+                Event::Start(Tag::Emphasis) => {
+                    prefix_pending = false;
+                    out.push_str("<em>");
+                }
+                Event::End(TagEnd::Emphasis) => out.push_str("</em>"),
+                Event::Start(Tag::Strong) => {
+                    prefix_pending = false;
+                    out.push_str("<strong>");
+                }
+                Event::End(TagEnd::Strong) => out.push_str("</strong>"),
+                Event::Start(Tag::Strikethrough) => {
+                    prefix_pending = false;
+                    out.push_str("<del>");
+                }
+                Event::End(TagEnd::Strikethrough) => out.push_str("</del>"),
+                Event::SoftBreak | Event::HardBreak => {
+                    prefix_pending = false;
+                    out.push(' ');
+                }
+                _ => {}
+            }
+            idx += 1;
+        }
+        out
+    }
+
+    fn try_table_caption_html(
+        &mut self,
+        para_start: usize,
+        inner: &[SpannedEvent<'a>],
+    ) -> Option<String> {
+        let has_tbl_open = self
+            .crossrefs
+            .captions
+            .get(&para_start)
+            .is_some_and(|open| open.starts_with("<p id=\"tbl:"));
+        let first_text = inner.iter().find_map(|(ev, _)| match ev {
+            Event::Text(t) => Some(t.as_ref().trim_start()),
+            _ => None,
+        });
+        let has_prefix = first_text.is_some_and(|t| {
+            t.starts_with("Table:") || t.starts_with("表:") || t.starts_with("表：")
+        });
+        if !has_tbl_open && !has_prefix {
+            return None;
+        }
+        let open = self.crossrefs.captions.remove(&para_start);
+        let (id_attr, label_prefix) = match open.as_deref() {
+            Some(raw) => {
+                let id_attr = raw
+                    .strip_prefix("<p id=\"")
+                    .and_then(|s| s.split_once('"'))
+                    .map(|(id, _)| format!(" id=\"{}\"", escape(id)))
+                    .unwrap_or_default();
+                let label_prefix = raw
+                    .find("<strong>")
+                    .and_then(|start| {
+                        let rest = &raw[start..];
+                        let end = rest.find("</strong>")? + "</strong>".len();
+                        Some(format!("{}: ", &rest[..end]))
+                    })
+                    .unwrap_or_default();
+                (id_attr, label_prefix)
+            }
+            None => (String::new(), String::new()),
+        };
+        let body = self.render_inline_caption_html(inner, has_prefix);
+        Some(format!(
+            "<caption{id_attr}>{label_prefix}{}</caption>",
+            body.trim()
+        ))
+    }
+
     fn try_standalone_image_figure(
-        &self,
+        &mut self,
         tail: &[SpannedEvent<'a>],
     ) -> Option<(usize, String, bool)> {
         let (
@@ -407,7 +519,25 @@ impl<'a> Renderer<'a, '_, '_> {
         if !safe_url(dest_url, true) {
             return Some((para_end, format!("<span>{}</span>", escape(&alt)), true));
         }
-        let markup = safe_html::format_figure_html(dest_url, &alt, title, &attrs);
+        let rich_caption = self.render_inline_caption_html(&tail[1..img_end], false);
+        let label_prefix = attrs
+            .id
+            .as_deref()
+            .and_then(|id| self.crossrefs.label(id))
+            .map(|label| format!("<strong>{}</strong>: ", escape(label)));
+        let caption_html = match (label_prefix, rich_caption.trim()) {
+            (Some(prefix), body) if !body.is_empty() => Some(format!("{prefix}{body}")),
+            (Some(prefix), _) => Some(prefix.trim_end_matches(": ").to_owned()),
+            (None, body) if !body.is_empty() => Some(body.to_owned()),
+            (None, _) => None,
+        };
+        let markup = safe_html::format_figure_html_with_caption(
+            dest_url,
+            &alt,
+            title,
+            &attrs,
+            caption_html.as_deref(),
+        );
         Some((para_end, markup, false))
     }
 
@@ -427,6 +557,18 @@ impl<'a> Renderer<'a, '_, '_> {
                 self.pending_dt = false;
             }
             let output = match event {
+                Event::Start(Tag::Paragraph)
+                    if self.consumed_caption_starts.remove(&range.start) =>
+                {
+                    if let Some(end) = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                    {
+                        events = &tail[end + 1..];
+                        continue;
+                    }
+                    event.clone()
+                }
                 Event::Start(Tag::Paragraph) if self.pending_dt => {
                     self.pending_dt = false;
                     self.in_dt_paragraph = true;
@@ -436,6 +578,21 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::End(TagEnd::Paragraph) if self.in_dt_paragraph => {
                     self.in_dt_paragraph = false;
                     html("</dt>\n".to_owned())
+                }
+                Event::Start(Tag::Paragraph)
+                    if let Some(end) = tail
+                        .iter()
+                        .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))
+                        && matches!(
+                            tail.get(end + 1).map(|(ev, _)| ev),
+                            Some(Event::Start(Tag::Table(_)))
+                        )
+                        && let Some(caption_html) =
+                            self.try_table_caption_html(range.start, &tail[..end]) =>
+                {
+                    self.pending_table_caption = Some(caption_html);
+                    events = &tail[end + 1..];
+                    continue;
                 }
                 Event::Start(Tag::Paragraph)
                     if self.options.sectionize
@@ -676,6 +833,28 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Table(_)) => {
                     self.in_table = true;
                     self.push_source_line_marker(range.start);
+                    let caption = self.pending_table_caption.take().or_else(|| {
+                        let table_end = tail
+                            .iter()
+                            .position(|(ev, _)| *ev == Event::End(TagEnd::Table))?;
+                        let (Event::Start(Tag::Paragraph), para_range) = tail.get(table_end + 1)?
+                        else {
+                            return None;
+                        };
+                        let para_start = para_range.start;
+                        let para_end_rel = tail[table_end + 2..]
+                            .iter()
+                            .position(|(ev, _)| *ev == Event::End(TagEnd::Paragraph))?;
+                        let inner = &tail[table_end + 2..table_end + 2 + para_end_rel];
+                        let caption_html = self.try_table_caption_html(para_start, inner)?;
+                        self.consumed_caption_starts.insert(para_start);
+                        Some(caption_html)
+                    });
+                    if let Some(caption_html) = caption {
+                        self.output.push(event.clone());
+                        self.output.push(html(caption_html));
+                        continue;
+                    }
                     event.clone()
                 }
                 Event::End(TagEnd::Table) => {

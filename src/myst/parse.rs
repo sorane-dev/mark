@@ -66,6 +66,12 @@ fn strip_opt_quotes(value: &str) -> &str {
 // Canonicalize only colon containers. A code fence named "tip" is a
 // source example, and MyST {caution} has its own, distinct severity.
 pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
+    if open.marker == b':'
+        && open.info.starts_with('{')
+        && crate::render::safe_html::parse_brace_attrs(open.info).is_some()
+    {
+        return Some(("div", open.info));
+    }
     if let Some(info) = open.info.strip_prefix('{') {
         let (kind, argument) = info.split_once('}')?;
         return (kind != "details").then_some((kind, argument.trim()));
@@ -84,6 +90,12 @@ pub(super) fn directive<'a>(open: &Fence<'a>) -> Option<(&'a str, &'a str)> {
         "informative" | "non-normative" => return Some(("informative", tail.trim())),
         "normative" => return Some(("normative", tail.trim())),
         "example" => return Some(("example", tail.trim())),
+        "theorem" => return Some(("theorem", tail.trim())),
+        "lemma" => return Some(("lemma", tail.trim())),
+        "proposition" => return Some(("proposition", tail.trim())),
+        "corollary" => return Some(("corollary", tail.trim())),
+        "proof" => return Some(("proof", tail.trim())),
+        "epigraph" => return Some(("epigraph", tail.trim())),
         "issue" => return Some(("issue", tail.trim())),
         "sidenote" => return Some(("sidenote", tail.trim())),
         "algorithm" => return Some(("algorithm", tail.trim())),
