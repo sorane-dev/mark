@@ -282,11 +282,7 @@ pub(super) fn starts_with_ci(text: &str, prefix: &str) -> bool {
 }
 
 pub(super) fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if starts_with_ci(s, prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
+    crate::util::strip_prefix_ci(s, prefix)
 }
 
 pub(super) fn strip_block_comments(line: &str, in_comment: &mut bool) -> String {

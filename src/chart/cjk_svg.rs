@@ -119,16 +119,29 @@ pub(crate) fn xml_unescape(s: &str) -> String {
 }
 
 pub(crate) fn xml_escape_attr(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    crate::inline::escape(s)
 }
 
 pub(crate) fn xml_escape_text(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let repl = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            _ => continue,
+        };
+        if idx > last {
+            out.push_str(&s[last..idx]);
+        }
+        out.push_str(repl);
+        last = idx + ch.len_utf8();
+    }
+    if last < s.len() {
+        out.push_str(&s[last..]);
+    }
+    out
 }
 
 fn replace_roboto_font(svg: &str, font_family: &str) -> String {

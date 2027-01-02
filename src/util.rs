@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-#[cfg(feature = "spec-core")]
 use std::borrow::Cow;
 
 pub(crate) fn default_true() -> bool {
@@ -121,8 +120,63 @@ pub(crate) fn truncate_within(text: &str, max_chars: usize) -> String {
     text.to_owned()
 }
 
+pub(crate) fn collapse_whitespace(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for word in raw.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+pub(crate) fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+pub(crate) fn unescape_html_basic(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('&') {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if let Some(semi) = after.find(';')
+            && semi <= 6
+        {
+            let replacement = match &after[..semi] {
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "amp" => Some('&'),
+                "quot" => Some('"'),
+                "apos" | "#39" | "#x27" | "#X27" => Some('\''),
+                _ => None,
+            };
+            if let Some(ch) = replacement {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
 pub(crate) fn truncate_single_line(raw: &str, max_chars: usize) -> String {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = collapse_whitespace(raw);
     if collapsed.is_empty() {
         String::new()
     } else {

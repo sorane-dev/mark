@@ -207,7 +207,7 @@ pub(in crate::spec) fn collect_clean_text(node: Node<'_, '_>) -> String {
             stack.push((child, depth + 1));
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::util::collapse_whitespace(&out)
 }
 
 pub(super) fn parse_structured(source: &str) -> Result<LawDoc, String> {
