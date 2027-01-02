@@ -184,6 +184,11 @@
           ],
           "default": "unwrap",
           "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
+        },
+        "hard_line_breaks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
         }
       }
     },
@@ -975,6 +980,126 @@
               }
             }
           }
+        },
+        "prepress": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bleed": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "CSS @page bleed width (e.g. 3mm, 8.5pt)."
+                },
+                "marks": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "CSS @page printer marks (none, crop, cross, crop cross)."
+                },
+                "marks_style": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "western",
+                    "japanese",
+                    null
+                  ],
+                  "description": "Print mark convention."
+                },
+                "imposition": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "none",
+                    "spread",
+                    "booklet",
+                    null
+                  ],
+                  "description": "Sheetfed imposition mode."
+                },
+                "binding": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "left",
+                    "right",
+                    null
+                  ],
+                  "description": "Physical binding edge (left or right)."
+                },
+                "signature_pages": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 128,
+                  "description": "Pages per signature for booklet imposition."
+                },
+                "collation_marks": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit stepped spine collation marks."
+                },
+                "color_bars": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit print color bars."
+                },
+                "page_info": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit page slug/info lines outside trim box."
+                },
+                "pdf_standard": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Target PDF standard (pdfa-2b, pdfa-3b, pdfa-4, pdfx-4, pdfx-6, pdfua-1)."
+                },
+                "cmyk_profile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Path or identifier of CMYK ICC OutputIntent profile."
+                },
+                "output_intent_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Human-readable OutputIntent condition name."
+                },
+                "convert_rgb_to_cmyk": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Convert RGB paints to CMYK during prepress export."
+                },
+                "overprint_black_text": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Overprint black body text in PDF/X workflows."
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Prepress, bleed/marks, PDF/X, and imposition settings aligned with sorane-typeset."
         }
       }
     },
@@ -1253,6 +1378,126 @@
           "type": "boolean",
           "default": true,
           "description": "Emit target-counter() page number rules for TOC and cross-references."
+        },
+        "prepress": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bleed": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "CSS @page bleed width (e.g. 3mm, 8.5pt)."
+                },
+                "marks": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "CSS @page printer marks (none, crop, cross, crop cross)."
+                },
+                "marks_style": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "western",
+                    "japanese",
+                    null
+                  ],
+                  "description": "Print mark convention."
+                },
+                "imposition": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "none",
+                    "spread",
+                    "booklet",
+                    null
+                  ],
+                  "description": "Sheetfed imposition mode."
+                },
+                "binding": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "left",
+                    "right",
+                    null
+                  ],
+                  "description": "Physical binding edge (left or right)."
+                },
+                "signature_pages": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4,
+                  "maximum": 128,
+                  "description": "Pages per signature for booklet imposition."
+                },
+                "collation_marks": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit stepped spine collation marks."
+                },
+                "color_bars": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit print color bars."
+                },
+                "page_info": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Emit page slug/info lines outside trim box."
+                },
+                "pdf_standard": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Target PDF standard (pdfa-2b, pdfa-3b, pdfa-4, pdfx-4, pdfx-6, pdfua-1)."
+                },
+                "cmyk_profile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Path or identifier of CMYK ICC OutputIntent profile."
+                },
+                "output_intent_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Human-readable OutputIntent condition name."
+                },
+                "convert_rgb_to_cmyk": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Convert RGB paints to CMYK during prepress export."
+                },
+                "overprint_black_text": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Overprint black body text in PDF/X workflows."
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Prepress, bleed/marks, PDF/X, and imposition settings aligned with sorane-typeset."
         }
       }
     },
@@ -1440,6 +1685,11 @@
                 ],
                 "default": "unwrap",
                 "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
+              },
+              "hard_line_breaks": {
+                "type": "boolean",
+                "default": false,
+                "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
               }
             }
           },
@@ -2226,6 +2476,126 @@
                     }
                   }
                 }
+              },
+              "prepress": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "bleed": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "CSS @page bleed width (e.g. 3mm, 8.5pt)."
+                      },
+                      "marks": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "CSS @page printer marks (none, crop, cross, crop cross)."
+                      },
+                      "marks_style": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "western",
+                          "japanese",
+                          null
+                        ],
+                        "description": "Print mark convention."
+                      },
+                      "imposition": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "none",
+                          "spread",
+                          "booklet",
+                          null
+                        ],
+                        "description": "Sheetfed imposition mode."
+                      },
+                      "binding": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "left",
+                          "right",
+                          null
+                        ],
+                        "description": "Physical binding edge (left or right)."
+                      },
+                      "signature_pages": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 4,
+                        "maximum": 128,
+                        "description": "Pages per signature for booklet imposition."
+                      },
+                      "collation_marks": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Emit stepped spine collation marks."
+                      },
+                      "color_bars": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Emit print color bars."
+                      },
+                      "page_info": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Emit page slug/info lines outside trim box."
+                      },
+                      "pdf_standard": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Target PDF standard (pdfa-2b, pdfa-3b, pdfa-4, pdfx-4, pdfx-6, pdfua-1)."
+                      },
+                      "cmyk_profile": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Path or identifier of CMYK ICC OutputIntent profile."
+                      },
+                      "output_intent_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Human-readable OutputIntent condition name."
+                      },
+                      "convert_rgb_to_cmyk": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Convert RGB paints to CMYK during prepress export."
+                      },
+                      "overprint_black_text": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Overprint black body text in PDF/X workflows."
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Prepress, bleed/marks, PDF/X, and imposition settings aligned with sorane-typeset."
               }
             }
           },

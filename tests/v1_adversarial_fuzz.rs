@@ -313,6 +313,35 @@ body
     assert!(!doc_hostile.html.contains("onmouseover=\"alert"));
 }
 
+#[test]
+fn p2_adversarial_prepress_css_sanitization() {
+    use sorane_mark::{PrepressConfig, StandaloneOptions, build_paged_media_css};
+    for bad_bleed in [
+        "3mm; background: url(evil)",
+        "-3mm",
+        "3mm 4mm",
+        "calc(10mm)",
+        "3em",
+        "9999999999999999999999999mm",
+    ] {
+        let opts = StandaloneOptions {
+            prepress: Some(PrepressConfig {
+                bleed: Some(bad_bleed.to_owned()),
+                marks: Some("crop; content: 'xss'".to_owned()),
+                ..PrepressConfig::default()
+            }),
+            ..StandaloneOptions::default()
+        };
+        let css = build_paged_media_css(&opts, "en", false);
+        assert!(
+            !css.contains("bleed:"),
+            "bad bleed {bad_bleed:?} leaked into CSS:\n{css}"
+        );
+        assert!(!css.contains("marks:"), "bad marks leaked into CSS:\n{css}");
+        assert!(!css.contains("evil") && !css.contains("xss"));
+    }
+}
+
 fn base64_encode_std(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);

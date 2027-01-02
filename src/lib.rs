@@ -204,7 +204,7 @@ pub use visuals::{
 pub const BASE_CSS: &str = include_str!("../assets/sorane-mark.css");
 pub use export::output::{ChapterPublicationMeta, extract_chapter_publication_meta};
 pub use export::publication::{
-    PublicationChapter, PublicationConfig, PublicationEntry, PublicationTocChapter,
+    PrepressConfig, PublicationChapter, PublicationConfig, PublicationEntry, PublicationTocChapter,
     PublicationTocHeading, RenderedChapter, TOC_ENTRY_PLACEHOLDER, build_shared_publication_css,
     extract_toc_headings, find_auto_toc_insert_index, generate_publication_toc_html,
     generate_toc_html, generate_vivliostyle_config, generate_webpub_manifest, is_colophon_chapter,
@@ -312,6 +312,9 @@ pub struct RenderOptions {
     /// Controls whether visible edition containers are unwrapped (default) or preserved for authoring pipelines.
     #[serde(default)]
     pub edition_containers: EditionContainerMode,
+    /// Render Markdown soft line breaks as hard `<br />` breaks inside paragraphs.
+    #[serde(default)]
+    pub hard_line_breaks: bool,
 }
 
 /// A published note and the anchors of its headings.

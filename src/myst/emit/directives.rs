@@ -873,6 +873,46 @@ impl Output {
                 );
                 true
             }
+            "frontmatter" | "mainmatter" | "appendix" | "backmatter" => {
+                let (matter, bit) = match kind {
+                    "frontmatter" => ("front", 1u8),
+                    "mainmatter" => ("main", 2u8),
+                    "appendix" => ("appendix", 4u8),
+                    _ => ("back", 8u8),
+                };
+                let is_first = (self.seen_matters & bit) == 0;
+                self.seen_matters |= bit;
+                let start_attr = if is_first {
+                    format!(" data-matter-start=\"{matter}\"")
+                } else {
+                    String::new()
+                };
+                let open_html = format!(
+                    "<section class=\"sorane-matter sorane-matter-{matter}\" data-matter=\"{matter}\"{start_attr}>\n"
+                );
+                let mut matter_attrs = BTreeMap::new();
+                matter_attrs.insert("matter".to_owned(), matter.to_owned());
+                if is_first {
+                    matter_attrs.insert("matter_start".to_owned(), matter.to_owned());
+                }
+                self.changed = true;
+                self.push_layout_marker(
+                    prefix,
+                    line_offset,
+                    open_html,
+                    LayoutStructure::open_with("matter", matter_attrs),
+                    None,
+                );
+                self.lines(body, prefix, depth + 1);
+                self.push_layout_marker(
+                    prefix,
+                    last_offset,
+                    "</section>\n".to_owned(),
+                    LayoutStructure::CloseContainer,
+                    None,
+                );
+                true
+            }
             _ => false,
         }
     }

@@ -197,6 +197,13 @@ pub(crate) fn document_at_depth<'r, 'f>(
         in_dt_paragraph: false,
         pending_table_caption: None,
         consumed_caption_starts: HashSet::new(),
+        hard_line_breaks: options.hard_line_breaks
+            || prepared_source
+                .metadata
+                .as_ref()
+                .and_then(|m| m.values.get("hard_line_breaks"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         source_line_starts,
         fences,
     };
@@ -346,6 +353,7 @@ struct Renderer<'a, 'r, 'f> {
     in_dt_paragraph: bool,
     pending_table_caption: Option<String>,
     consumed_caption_starts: HashSet<usize>,
+    hard_line_breaks: bool,
     source_line_starts: Vec<usize>,
     fences: &'r mut KeyedFenceRenderer<'f>,
 }
@@ -669,6 +677,9 @@ impl<'a> Renderer<'a, '_, '_> {
                     self.output.push(html(fig_html));
                     events = &tail[end_para + 1..];
                     continue;
+                }
+                Event::SoftBreak if self.hard_line_breaks && self.images.is_empty() => {
+                    Event::HardBreak
                 }
                 Event::Start(Tag::Paragraph) => {
                     self.push_source_line_marker(range.start);
@@ -1370,6 +1381,11 @@ fn sectionize_events<'a>(output: &mut Vec<Event<'a>>) {
                 continue;
             }
             Event::Html(raw) | Event::InlineHtml(raw) => {
+                if container_depth == 0 && raw.starts_with("<section class=\"sorane-matter ") {
+                    while open_sections.pop().is_some() {
+                        out.push(html("</section>\n".to_owned()));
+                    }
+                }
                 let delta = html_container_delta(raw);
                 if delta >= 0 {
                     container_depth += delta as usize;

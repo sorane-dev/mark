@@ -149,6 +149,7 @@ export interface RenderOptions {
   footnotes?: "end" | "inline-paged" | string;
   sectionize?: boolean;
   allow_safe_html?: boolean;
+  hard_line_breaks?: boolean;
   [key: string]: unknown;
 }
 

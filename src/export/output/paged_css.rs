@@ -20,6 +20,49 @@ pub(crate) fn sanitize_css_page_value(raw: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+fn sanitize_css_bleed_value(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 {
+        return None;
+    }
+    if trimmed == "0" {
+        return Some("0".to_owned());
+    }
+    let unit_start = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .filter(|&idx| idx > 0)?;
+    let (num, unit) = trimmed.split_at(unit_start);
+    if num.starts_with('.') || num.ends_with('.') || num.matches('.').count() > 1 {
+        return None;
+    }
+    let norm_unit = if unit.eq_ignore_ascii_case("q") {
+        "Q"
+    } else {
+        match unit.to_ascii_lowercase().as_str() {
+            "mm" => "mm",
+            "cm" => "cm",
+            "in" => "in",
+            "pt" => "pt",
+            "pc" => "pc",
+            "px" => "px",
+            _ => return None,
+        }
+    };
+    Some(format!("{num}{norm_unit}"))
+}
+
+fn sanitize_css_marks_value(raw: &str) -> Option<String> {
+    let normalized = raw
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    match normalized.as_str() {
+        "none" | "crop" | "cross" | "crop cross" | "cross crop" => Some(normalized),
+        _ => None,
+    }
+}
+
 pub(super) fn sanitize_css_font_family(raw: &str) -> Option<String> {
     const GENERICS: &[&str] = &[
         "serif",
@@ -416,6 +459,7 @@ pub fn build_paged_media_css(
         && !standalone.cover_page
         && !standalone.heading_numbers
         && !standalone.frontmatter_roman_pages
+        && standalone.prepress.is_none()
         && !(standalone.target_counter_pages && standalone.writing_mode == WritingMode::Vertical);
     if is_default {
         return STANDALONE_PRINT_CSS.to_owned();
@@ -492,6 +536,14 @@ pub fn build_paged_media_css(
     let mut css = String::from("@media print {\n  @page {\n");
     css.push_str(&size_decl);
     css.push_str(&format!("    margin: {margin_val};\n"));
+    if let Some(ref prepress) = standalone.prepress {
+        if let Some(bleed) = prepress.bleed.as_deref().and_then(sanitize_css_bleed_value) {
+            css.push_str(&format!("    bleed: {bleed};\n"));
+        }
+        if let Some(marks) = prepress.marks.as_deref().and_then(sanitize_css_marks_value) {
+            css.push_str(&format!("    marks: {marks};\n"));
+        }
+    }
     let watermark_uri = standalone
         .watermark
         .as_deref()

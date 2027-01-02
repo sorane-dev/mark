@@ -17,6 +17,45 @@ fn default_heading_number_depth() -> u8 {
     3
 }
 
+/// Prepress, PDF/X-4 / PDF/A, and imposition settings aligned with `sorane-typeset`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrepressConfig {
+    /// CSS `@page` bleed width (e.g. `"3mm"`, `"8.5pt"`).
+    pub bleed: Option<String>,
+    /// CSS `@page` printer marks (e.g. `"crop"`, `"cross"`, `"crop cross"`, `"none"`).
+    pub marks: Option<String>,
+    /// Print mark convention (`"western"` or `"japanese"`).
+    pub marks_style: Option<String>,
+    /// Sheetfed imposition mode (`"none"`, `"spread"`, `"booklet"`).
+    pub imposition: Option<String>,
+    /// Physical binding edge (`"left"` or `"right"`).
+    pub binding: Option<String>,
+    /// Pages per signature for booklet imposition (折り丁).
+    pub signature_pages: Option<u16>,
+    /// Emit stepped spine collation marks (背丁).
+    #[serde(default)]
+    pub collation_marks: bool,
+    /// Emit print color bars.
+    #[serde(default)]
+    pub color_bars: bool,
+    /// Emit page slug/info lines outside trim box.
+    #[serde(default)]
+    pub page_info: bool,
+    /// Target PDF standard (`"pdfa-2b"`, `"pdfa-3b"`, `"pdfa-4"`, `"pdfx-4"`, `"pdfx-6"`, `"pdfua-1"`).
+    pub pdf_standard: Option<String>,
+    /// Path or identifier of CMYK ICC OutputIntent profile.
+    pub cmyk_profile: Option<String>,
+    /// Human-readable OutputIntent condition name.
+    pub output_intent_name: Option<String>,
+    /// Convert RGB paints to CMYK during prepress export.
+    #[serde(default)]
+    pub convert_rgb_to_cmyk: bool,
+    /// Overprint black body text in PDF/X workflows.
+    #[serde(default)]
+    pub overprint_black_text: bool,
+}
+
 /// Configuration for `[publication]` in `sorane-mark.toml` and Vivliostyle / WebPub exports.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -76,6 +115,9 @@ pub struct PublicationConfig {
     /// Emit `target-counter(attr(href url), page)` rules for TOC and cross-references.
     #[serde(default = "default_true")]
     pub target_counter_pages: bool,
+    /// Optional prepress, bleed/marks, and imposition configuration aligned with `sorane-typeset`.
+    #[serde(default)]
+    pub prepress: Option<PrepressConfig>,
 }
 
 impl Default for PublicationConfig {
@@ -104,6 +146,7 @@ impl Default for PublicationConfig {
             sectionize: true,
             allow_safe_html: false,
             target_counter_pages: true,
+            prepress: None,
         }
     }
 }
@@ -193,6 +236,11 @@ pub fn generate_webpub_manifest(
         WritingMode::Vertical => "rtl",
     };
     map.insert("readingProgression".to_owned(), json!(progression));
+    if let Some(ref prepress) = config.prepress
+        && let Ok(val) = serde_json::to_value(prepress)
+    {
+        map.insert("sorane:prepress".to_owned(), val);
+    }
 
     let reading_order: Vec<Value> = entries
         .iter()

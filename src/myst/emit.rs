@@ -26,6 +26,7 @@ pub(super) struct Output {
     pub(super) example_seq: usize,
     pub(super) theorem_seq: usize,
     pub(super) section_seq: usize,
+    pub(super) seen_matters: u8,
     pub(super) inline_footnote_seq: usize,
     pub(super) inline_footnotes: Vec<(usize, String)>,
     pub(super) requirements: Vec<super::ScannedRequirement>,

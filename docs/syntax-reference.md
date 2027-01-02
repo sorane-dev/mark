@@ -36,6 +36,8 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `bibliography` | External host bibliography key (`.bib`, `.bibtex`, `.json`) | `bibliography: refs.bib` |
 | `math_macros` | Document-wide LaTeX math macro definitions (max 128) | `math_macros: { R: "\\mathbb{R}" }` |
 | `crossref_numbering` | Cross-reference numbering scope (`document` default, or `chapter` reset per `# H1`) | `crossref_numbering: chapter` |
+| `hard_line_breaks` | Convert soft line breaks inside paragraphs into `<br />` | `hard_line_breaks: true` |
+| `prepress` / `bleed` / `marks` | `@page` bleed/marks and `sorane-typeset` prepress metadata (`bleed: 3mm`, `marks: crop cross`) | `bleed: 3mm` |
 | `section` | Explicit `llms.txt` section heading override | `section: Reference` |
 | `llms_optional` | Place entry under `## Optional` in `llms.txt` (`optional` alias) | `llms_optional: true` |
 | `status` | MADR decision status (`proposed`, `accepted`, etc.) | `status: accepted` |
@@ -81,6 +83,7 @@ and [examples/README.md](../examples/README.md) for runnable sample documents.
 | `:::requirement{id=REQ-01 level=MUST basis=law:art-1 since=1.0 component=core profile=web}` … `:::` | Normative requirement card with lifecycle/profile metadata, deterministic anchor, graph edges, and `normative-ambiguity` linting |
 | `:::informative` / `:::non-normative` / `:::normative` / `:::example` / `:::issue` / `:::algorithm` / `:::sidenote` … `:::` | Technical specification blocks (`informative-normative-keyword` and `open-spec-issue` linted in `standards` profile) |
 | `:::theorem{id=... title="..."}` / `:::lemma` / `:::proposition` / `:::corollary` / `:::proof [Title]` / `:::epigraph [Author]` … `:::` | Academic environments with forward `@thm:`/`@lem:`/`@prop:`/`@cor:` refs, `.sorane-qed` mark, and `<figure class="sorane-epigraph">` |
+| `:::frontmatter` / `:::mainmatter` / `:::appendix` / `:::backmatter` … `:::` | Single-document book divisions emitting `section[data-matter="..."]` and first-occurrence `data-matter-start="..."` |
 | `::: {#id .cls1 .cls2}` … `:::` | Generic container `<div>` with strict `#id` / `.class` attribute allowlist |
 | `Table: Caption {#tbl:id}` / `表: キャプション` | Paragraph immediately before or after a GFM table emits semantic `<table><caption>...</caption>` with inline formatting |
 | `:::index [Title]`, `:::list-of-figures`, `:::list-of-tables`, `:::list-of-requirements`, `:::list-of-issues` | Auto-generated back-of-book index and figure/table/requirement/issue catalogs |

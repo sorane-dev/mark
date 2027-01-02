@@ -966,6 +966,7 @@ pub(super) fn run_batch(cfg: &BatchConfig<'_>) -> CliResult<ExitCode> {
             chapter_counter_style: pcfg.chapter_counter_style.clone(),
             appendix_counter_style: pcfg.appendix_counter_style.clone(),
             frontmatter_roman_pages: pcfg.frontmatter_roman_pages,
+            prepress: pcfg.prepress.clone(),
             ..standalone_options.clone()
         };
         let theme_css = cfg.theme.stylesheet_css();

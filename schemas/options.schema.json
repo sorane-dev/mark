@@ -176,6 +176,11 @@
       ],
       "default": "unwrap",
       "description": "Whether visible edition containers (:::internal-only, :::answer, etc.) are unwrapped or preserved for authoring pipelines."
+    },
+    "hard_line_breaks": {
+      "type": "boolean",
+      "default": false,
+      "description": "Render Markdown soft line breaks as hard <br /> breaks inside paragraphs."
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

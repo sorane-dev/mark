@@ -52,6 +52,7 @@ struct RenderOptionsPatch {
     sectionize: Option<bool>,
     allow_safe_html: Option<bool>,
     edition_containers: Option<crate::EditionContainerMode>,
+    hard_line_breaks: Option<bool>,
 }
 
 impl RenderOptionsPatch {
@@ -127,6 +128,9 @@ impl RenderOptionsPatch {
         }
         if let Some(v) = self.edition_containers {
             merged.edition_containers = v;
+        }
+        if let Some(v) = self.hard_line_breaks {
+            merged.hard_line_breaks = v;
         }
         merged
     }
@@ -211,6 +215,7 @@ struct StandaloneOptionsPatch {
     hanging_indent: Option<String>,
     cover_page: Option<bool>,
     design_system: Option<String>,
+    prepress: Option<crate::PrepressConfig>,
 }
 
 impl StandaloneOptionsPatch {
@@ -311,6 +316,9 @@ impl StandaloneOptionsPatch {
         }
         if let Some(v) = &self.design_system {
             merged.design_system = Some(v.clone());
+        }
+        if self.prepress.is_some() {
+            merged.prepress = self.prepress.clone();
         }
         merged
     }
@@ -729,6 +737,7 @@ fn merge_render_options(base: &RenderOptions, overlay: &RenderOptions) -> Render
     if overlay.edition_containers != defaults.edition_containers {
         merged.edition_containers = overlay.edition_containers;
     }
+    merged.hard_line_breaks |= overlay.hard_line_breaks;
     merged
 }
 
@@ -838,6 +847,9 @@ fn merge_standalone_options(
     merged.cover_page |= overlay.cover_page;
     if overlay.design_system.is_some() {
         merged.design_system = overlay.design_system.clone();
+    }
+    if overlay.prepress.is_some() {
+        merged.prepress = overlay.prepress.clone();
     }
     merged
 }
