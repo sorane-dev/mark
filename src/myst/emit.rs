@@ -392,33 +392,79 @@ impl Output {
                 let body = &rest[..end];
                 let last = rest[end].offset;
                 match kind {
-                    "note" | "tip" | "important" | "warning" | "caution" | "hint" | "attention"
-                    | "details" => {
+                    "note" | "note+" | "note-" | "tip" | "tip+" | "tip-" | "important"
+                    | "important+" | "important-" | "warning" | "warning+" | "warning-"
+                    | "caution" | "caution+" | "caution-" | "details" | "details+" | "details-" => {
                         self.changed = true;
-                        let fold = if kind == "details" { "-" } else { "" };
-                        let in_header = open.info.starts_with('{') || kind == "details";
-                        let header = if in_header { argument } else { "" };
-                        self.push(
-                            &format!(
-                                "{prefix}\n{prefix}> [!{}]{fold} {header}\n{prefix}>\n",
-                                kind.to_ascii_uppercase()
-                            ),
-                            line.offset,
-                            false,
-                        );
-                        // Docs shows the alert kind followed by the optional
-                        // bold title, which can itself contain inline Markdown.
-                        if !in_header && !argument.is_empty() {
-                            self.push(&format!("{prefix}> **"), line.offset, false);
-                            self.push(
-                                argument,
-                                line.offset + line.text.rfind(argument).unwrap_or(0),
-                                true,
+                        let (base_kind, default_tone, fold, default_title) = match kind {
+                            "note" => ("note", "note", None, "Note"),
+                            "note+" => ("note", "note", Some(true), "Note"),
+                            "note-" => ("note", "note", Some(false), "Note"),
+                            "tip" => ("tip", "tip", None, "Tip"),
+                            "tip+" => ("tip", "tip", Some(true), "Tip"),
+                            "tip-" => ("tip", "tip", Some(false), "Tip"),
+                            "important" => ("important", "important", None, "Important"),
+                            "important+" => ("important", "important", Some(true), "Important"),
+                            "important-" => ("important", "important", Some(false), "Important"),
+                            "warning" => ("warning", "warning", None, "Warning"),
+                            "warning+" => ("warning", "warning", Some(true), "Warning"),
+                            "warning-" => ("warning", "warning", Some(false), "Warning"),
+                            "caution" => ("caution", "caution", None, "Caution"),
+                            "caution+" => ("caution", "caution", Some(true), "Caution"),
+                            "caution-" => ("caution", "caution", Some(false), "Caution"),
+                            "details+" => ("details", "note", Some(true), "Details"),
+                            _ => ("details", "note", Some(false), "Details"),
+                        };
+                        let explicit_title = !argument.is_empty();
+                        let title = if explicit_title {
+                            argument
+                        } else {
+                            default_title
+                        };
+                        let mut callout_attrs = BTreeMap::new();
+                        callout_attrs.insert("kind".to_owned(), base_kind.to_owned());
+                        callout_attrs.insert("tone".to_owned(), default_tone.to_owned());
+                        if let Some(open) = fold {
+                            callout_attrs.insert(
+                                "fold".to_owned(),
+                                if open { "open" } else { "closed" }.to_owned(),
                             );
-                            self.push("**\n", line.offset, false);
                         }
-                        self.lines(body, &format!("{prefix}> "), depth + 1);
-                        self.push(&format!("{prefix}\n"), last, false);
+                        if explicit_title {
+                            callout_attrs.insert("explicit-title".to_owned(), "1".to_owned());
+                        }
+                        let escaped_title = escape(title);
+                        let (open_html, close_html) = if let Some(open) = fold {
+                            let open_attr = if open { " open" } else { "" };
+                            (
+                                format!(
+                                    "<details class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\"{open_attr}>\n<summary>{escaped_title}</summary>\n"
+                                ),
+                                "</details>\n",
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "<aside class=\"callout callout-{default_tone}\" data-callout=\"{base_kind}\">\n<p class=\"callout-title\">{escaped_title}</p>\n"
+                                ),
+                                "</aside>\n",
+                            )
+                        };
+                        self.push_layout_marker(
+                            prefix,
+                            line.offset,
+                            open_html,
+                            LayoutStructure::open_with("callout", callout_attrs),
+                            Some(title.to_owned()),
+                        );
+                        self.lines(body, prefix, depth + 1);
+                        self.push_layout_marker(
+                            prefix,
+                            last,
+                            close_html.to_owned(),
+                            LayoutStructure::CloseContainer,
+                            None,
+                        );
                         lines = &rest[block_len..];
                         continue;
                     }

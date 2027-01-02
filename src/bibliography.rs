@@ -140,12 +140,13 @@ pub(crate) fn has_spanned_marker(events: &[crate::inline::SpannedEvent<'_>]) -> 
 
 pub(crate) fn parse_marker_locale(text: &str) -> Option<Option<&str>> {
     let trimmed = text.trim();
-    if trimmed == "::: bibliography" {
+    let rest = trimmed
+        .strip_prefix("::: bibliography")
+        .or_else(|| trimmed.strip_prefix(":::bibliography"))?;
+    if rest.is_empty() {
         return Some(None);
     }
-    let rest = trimmed
-        .strip_prefix("::: bibliography")?
-        .strip_prefix(char::is_whitespace)?;
+    let rest = rest.strip_prefix(char::is_whitespace)?;
     let locale = rest.trim();
     if locale.is_empty()
         || !locale

@@ -278,20 +278,12 @@ pub(crate) fn parse_toc_directive(trimmed: &str) -> Option<u8> {
     if trimmed.contains(['\n', '\r']) {
         return None;
     }
-    if matches!(trimmed, "[TOC]" | "::: toc") {
+    let rest = trimmed
+        .strip_prefix("::: toc")
+        .or_else(|| trimmed.strip_prefix(":::toc"))?;
+    if rest.is_empty() {
         return Some(6);
     }
-    let rest = if let Some(rest) = trimmed.strip_prefix("::: toc") {
-        rest
-    } else {
-        let rest = trimmed
-            .strip_prefix("[TOC")
-            .and_then(|s| s.strip_suffix(']'))?;
-        if rest.contains(['[', ']']) {
-            return None;
-        }
-        rest
-    };
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }

@@ -21,7 +21,6 @@ use crate::ir::{
     PreparedDocument, PreparedOutcome, PreparedSource, ResolvedDirective, ResolvedHeading,
     SpecEntityTarget,
 };
-use crate::local_links::{self, Pending, Target, WikiImage};
 use crate::notes::Footnotes;
 use crate::publication::Review;
 use crate::{
@@ -31,7 +30,7 @@ use crate::{SelectedBody, crossrefs::CrossRefs};
 
 pub(crate) use anchors::{Anchors, Term, heading_text, valid_id};
 pub(crate) use blocks::parse_toc_directive;
-pub(crate) use callout::{Callout, callout_title};
+pub(crate) use callout::{render_callout_open_html, resolve_callout_meta};
 pub(crate) use fences::fence_key;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) use fences::{all_fence_requests, fence_requests};
@@ -178,9 +177,7 @@ pub(crate) fn document_at_depth<'r, 'f>(
         crossrefs,
         policy_titles,
         spec_entities,
-        labels: HashMap::new(),
         directive_labels: HashMap::new(),
-        local_links: Vec::new(),
         toc_positions: Vec::new(),
         index_entries: Vec::new(),
         toc_excluded_ids: std::collections::HashSet::new(),
@@ -190,7 +187,6 @@ pub(crate) fn document_at_depth<'r, 'f>(
         notes,
         links: Vec::new(),
         images: Vec::new(),
-        quotes: Vec::new(),
         bibliography: None,
         citations,
         pending_dt: false,
@@ -227,21 +223,6 @@ pub(crate) fn document_at_depth<'r, 'f>(
             level: 2,
             id: auto.id,
             text: auto.title.into(),
-        });
-    }
-    let unsafe_links = local_links::resolve(
-        &mut renderer.output,
-        &renderer.document.headings,
-        &renderer.labels,
-        &renderer.directive_labels,
-        renderer.local_links,
-        options,
-    );
-    for offset in unsafe_links {
-        renderer.document.diagnostics.push(Diagnostic {
-            kind: DiagnosticKind::UnsafeUrl,
-            offset,
-            message: Some("unsafe URL scheme stripped".into()),
         });
     }
     renderer.document.diagnostics.sort_by_key(|d| d.offset);
@@ -334,9 +315,7 @@ struct Renderer<'a, 'r, 'f> {
     crossrefs: CrossRefs,
     policy_titles: BTreeMap<String, String>,
     spec_entities: BTreeMap<(String, String), SpecEntityTarget>,
-    labels: HashMap<String, usize>,
     directive_labels: HashMap<String, Option<String>>,
-    local_links: Vec<Pending>,
     toc_positions: Vec<(usize, u8)>,
     index_entries: Vec<IndexEntry>,
     toc_excluded_ids: std::collections::HashSet<String>,
@@ -346,7 +325,6 @@ struct Renderer<'a, 'r, 'f> {
     notes: Footnotes,
     links: Vec<bool>,
     images: Vec<bool>,
-    quotes: Vec<&'static str>,
     bibliography: Option<Vec<(String, String)>>,
     citations: Citations,
     pending_dt: bool,
@@ -514,6 +492,9 @@ impl<'a> Renderer<'a, '_, '_> {
                 _ => return None,
             }
         }
+        if trailing.starts_with(char::is_whitespace) {
+            return None;
+        }
         let attrs = safe_html::parse_brace_attrs(&trailing)?;
 
         let mut alt = String::new();
@@ -638,12 +619,6 @@ impl<'a> Renderer<'a, '_, '_> {
                 {
                     self.push_source_line_marker(range.start);
                     html(open)
-                }
-                Event::Start(Tag::Paragraph)
-                    if local_links::heading_label(current, self.source).is_some() =>
-                {
-                    events = &tail[2..];
-                    continue;
                 }
                 Event::Start(Tag::Paragraph)
                     if let Some(max_depth) = parse_toc_directive(raw.trim()) =>
@@ -791,30 +766,6 @@ impl<'a> Renderer<'a, '_, '_> {
                                     span.event()
                                 }
                             }
-                            Span::Wiki(raw, offset) if self.links.is_empty() => {
-                                match local_links::wiki_image(raw, self.options) {
-                                    WikiImage::Resolved(image) => image,
-                                    WikiImage::UnsafeUrl => {
-                                        self.diagnostic_with_message(
-                                            DiagnosticKind::UnsafeUrl,
-                                            offset,
-                                            "unsafe URL scheme stripped",
-                                        );
-                                        span.event()
-                                    }
-                                    WikiImage::Unresolved => {
-                                        if let Some(target) = Target::wiki(raw) {
-                                            let source_offset = self.original(offset);
-                                            self.local_links.push(Pending::new(
-                                                self.output.len(),
-                                                target,
-                                                source_offset,
-                                            ));
-                                        }
-                                        span.event()
-                                    }
-                                }
-                            }
                             Span::IndexTerm(text, attrs) => {
                                 let (term, sub, sort) =
                                     crate::inline::parse_index_term_attrs(text, attrs);
@@ -892,14 +843,33 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Html(_) if let Some(marker) = self.normalized.layout_marker(range.start) => {
                     match &marker.kind {
-                        crate::myst::LayoutMarkerKind::Html { html: markup, .. } => {
+                        crate::myst::LayoutMarkerKind::Html {
+                            html: markup,
+                            structure,
+                        } => {
                             self.pending_dt = false;
                             let trimmed_markup = markup.trim_start();
                             if trimmed_markup.starts_with('<') && !trimmed_markup.starts_with("</")
                             {
                                 self.push_source_line_marker(range.start);
                             }
-                            html(markup.clone())
+                            if let crate::myst::LayoutStructure::OpenContainer { kind, attrs } =
+                                structure
+                                && *kind == "callout"
+                                && let Some(defs) = self
+                                    .document
+                                    .metadata
+                                    .as_ref()
+                                    .and_then(|metadata| metadata.values.get("x-ibis-blocks"))
+                            {
+                                html(render_callout_open_html(
+                                    attrs,
+                                    marker.plain_label.as_deref(),
+                                    Some(defs),
+                                ))
+                            } else {
+                                html(markup.clone())
+                            }
                         }
                         crate::myst::LayoutMarkerKind::DtNextParagraph => {
                             self.pending_dt = true;
@@ -916,9 +886,6 @@ impl<'a> Renderer<'a, '_, '_> {
                 Event::Start(Tag::Heading { level, .. }) => {
                     let resolved = crate::ir::lookup_heading(&self.headings_ir, range.start)
                         .expect("resolved heading in IR");
-                    if let Some(ref label) = resolved.explicit_id {
-                        *self.labels.entry(label.clone()).or_default() += 1;
-                    }
                     let id = resolved.id.clone();
                     self.document.headings.push(Heading {
                         level: *level as u8,
@@ -967,39 +934,9 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Start(Tag::BlockQuote(_)) => {
                     self.push_source_line_marker(range.start);
-                    let first_line = raw.lines().next().unwrap_or_default();
-                    let definitions = self
-                        .document
-                        .metadata
-                        .as_ref()
-                        .and_then(|metadata| metadata.values.get("x-ibis-blocks"));
-                    let Some(alert) = Callout::parse(first_line, definitions) else {
-                        self.quotes.push("");
-                        self.output.push(event.clone());
-                        continue;
-                    };
-                    let Some((skip, paragraph)) =
-                        callout_title(tail, range.start + first_line.len())
-                    else {
-                        self.quotes.push("");
-                        self.output.push(event.clone());
-                        continue;
-                    };
-                    let (open, close) = alert.html();
-                    self.quotes.push(close);
-                    self.output.push(html(open));
-                    if paragraph {
-                        self.output.push(Event::Start(Tag::Paragraph));
-                    }
-                    events = &tail[skip..];
-                    continue;
+                    event.clone()
                 }
-                Event::End(TagEnd::BlockQuote(_)) => {
-                    match self.quotes.pop().expect("balanced quotes") {
-                        "" => event.clone(),
-                        close => html(close.to_owned()),
-                    }
-                }
+                Event::End(TagEnd::BlockQuote(_)) => event.clone(),
                 Event::Start(Tag::CodeBlock(kind)) => {
                     let end = tail
                         .iter()
@@ -1220,20 +1157,6 @@ impl<'a> Renderer<'a, '_, '_> {
                 }
                 Event::Code(key) if self.images.is_empty() && raw.starts_with("<kbd>") => {
                     html(format!("<kbd>{}</kbd>", escape(key)))
-                }
-                Event::Code(code)
-                    if self.images.is_empty()
-                        && self.links.is_empty()
-                        && local_links::role_prefix(&self.source[..range.start])
-                        && let Some(target) = Target::role(code)
-                        && let Some(Event::Text(text)) = self.output.last_mut()
-                        && let Some(prefix) = text.strip_suffix("{ref}") =>
-                {
-                    *text = prefix.to_owned().into();
-                    let source_offset = self.original(range.start);
-                    self.local_links
-                        .push(Pending::new(self.output.len(), target, source_offset));
-                    Event::Text(format!("{{ref}}{raw}").into())
                 }
                 Event::InlineMath(math) if self.images.is_empty() => {
                     html(self.math(math, MathDisplay::Inline, range.start))

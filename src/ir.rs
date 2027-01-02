@@ -20,7 +20,7 @@ use crate::{
     citations::{Citations, Input, Plan},
     crossrefs::CrossRefs,
     inline::SpannedEvent,
-    local_links, myst,
+    myst,
     notes::Footnotes,
     publication::Review,
     render::{Anchors, document_events, heading_text, valid_id},
@@ -278,19 +278,10 @@ impl<'a> PreparedDocument<'a> {
 
         let mut headings = Vec::new();
         let mut directives = Vec::new();
-        let mut pending_heading_label: Option<&str> = None;
         let mut index = 0usize;
         while index < events.len() {
             let (event, range) = &events[index];
             match event {
-                Event::Start(Tag::Paragraph) => {
-                    if let Some(label) = local_links::heading_label(&events[index..], source) {
-                        pending_heading_label = Some(label);
-                        index += 3;
-                        continue;
-                    }
-                    index += 1;
-                }
                 Event::Start(Tag::Heading {
                     level,
                     id,
@@ -306,10 +297,9 @@ impl<'a> PreparedDocument<'a> {
                         &crossrefs,
                         &citations,
                     );
-                    let myst_label = pending_heading_label.take();
                     let explicit = id.as_deref().filter(|id| valid_id(id));
                     let has_heading_attr_id = explicit.is_some();
-                    let requested = explicit.or(myst_label);
+                    let requested = explicit;
                     let crossref_prefix = requested
                         .filter(|id| !id.starts_with("sec:"))
                         .and_then(|id| crossrefs.label(id))
@@ -533,28 +523,12 @@ pub(crate) fn extract_explicit_heading_ids(
         .into_offset_iter()
         .collect();
     let mut ids = HashSet::new();
-    let mut pending_label: Option<String> = None;
-    let mut i = 0usize;
-    while i < events.len() {
-        if let Some(label) = local_links::heading_label(&events[i..], &normalized.text) {
-            pending_label = Some(label.to_owned());
-            i += 3;
-            continue;
+    for (event, _) in &events {
+        if let Event::Start(Tag::Heading { id, .. }) = event
+            && let Some(explicit) = id.as_ref().filter(|s| valid_id(s))
+        {
+            ids.insert(explicit.as_ref().to_owned());
         }
-        match &events[i].0 {
-            Event::Start(Tag::Heading { id, .. }) => {
-                if let Some(explicit) = id.as_ref().filter(|s| valid_id(s)) {
-                    ids.insert(explicit.as_ref().to_owned());
-                } else if let Some(label) = pending_label.take() {
-                    ids.insert(label);
-                }
-                pending_label = None;
-            }
-            _ => {
-                pending_label = None;
-            }
-        }
-        i += 1;
     }
     Some(ids)
 }

@@ -11,11 +11,10 @@ use crate::{
     fence_capabilities,
     inline::{Span, SpannedEvent, TextRun},
     ir::{NormalizedSource, PreparedDocument, SpecEntityTarget},
-    local_links,
     myst::{self, LayoutMarkerKind, LayoutStructure},
     notes::Footnotes,
     publication::Review,
-    render::{Callout, callout_title, parse_toc_directive},
+    render::parse_toc_directive,
     table_spans,
 };
 
@@ -171,11 +170,6 @@ impl BuildCtx<'_, '_, '_, '_> {
                     index = end_idx + 1;
                 }
                 Event::Start(Tag::Paragraph) => {
-                    // Skip MyST `(label)=` anchor paragraphs matching render.rs.
-                    if local_links::heading_label(&events[index..], self.source).is_some() {
-                        index += 3;
-                        continue;
-                    }
                     let end_idx = find_matching_end(events, index + 1, |e| {
                         matches!(e, Event::End(TagEnd::Paragraph))
                     });
@@ -191,7 +185,7 @@ impl BuildCtx<'_, '_, '_, '_> {
                         index = end_idx + 1;
                         continue;
                     }
-                    if raw_slice == "[[bibliography]]" || raw_slice == "{{bibliography}}" {
+                    if crate::bibliography::is_marker(raw_slice) {
                         push_block(
                             DocumentBlock::Bibliography { span },
                             &mut layout_stack,
@@ -267,43 +261,12 @@ impl BuildCtx<'_, '_, '_, '_> {
                     });
                     let norm_range = range.start..events[end_idx].1.end;
                     let span = to_byte_range(self.normalized, &norm_range);
-                    let first_line = self
-                        .source
-                        .get(range.start..)
-                        .and_then(|s| s.split('\n').next())
-                        .unwrap_or("");
-                    if let Some(callout) = Callout::parse(first_line, self.callout_defs) {
-                        let line_end = range.start + first_line.len();
-                        let inner_events = &events[index + 1..end_idx];
-                        let skip = callout_title(inner_events, line_end).map_or(0, |(n, _)| n);
-                        let body_events = if skip > 0 && skip <= inner_events.len() {
-                            &inner_events[skip..]
-                        } else {
-                            inner_events
-                        };
-                        let blocks = self.parse_blocks(body_events, false);
-                        let title =
-                            (!callout.title.trim().is_empty()).then(|| callout.title.to_owned());
-                        push_block(
-                            DocumentBlock::Callout {
-                                kind: callout.kind,
-                                tone: callout.tone.to_owned(),
-                                title,
-                                fold: callout.fold,
-                                blocks,
-                                span,
-                            },
-                            &mut layout_stack,
-                            &mut root_blocks,
-                        );
-                    } else {
-                        let blocks = self.parse_blocks(&events[index + 1..end_idx], false);
-                        push_block(
-                            DocumentBlock::BlockQuote { blocks, span },
-                            &mut layout_stack,
-                            &mut root_blocks,
-                        );
-                    }
+                    let blocks = self.parse_blocks(&events[index + 1..end_idx], false);
+                    push_block(
+                        DocumentBlock::BlockQuote { blocks, span },
+                        &mut layout_stack,
+                        &mut root_blocks,
+                    );
                     index = end_idx + 1;
                 }
                 Event::Start(Tag::CodeBlock(kind)) => {
@@ -462,7 +425,8 @@ impl BuildCtx<'_, '_, '_, '_> {
 
         // Flush any unclosed layout containers defensively.
         while let Some(open) = layout_stack.pop() {
-            let block = finalize_layout(open, self.normalized, self.source.len());
+            let block =
+                finalize_layout(open, self.normalized, self.source.len(), self.callout_defs);
             push_block(block, &mut layout_stack, &mut root_blocks);
         }
 
@@ -490,7 +454,7 @@ impl BuildCtx<'_, '_, '_, '_> {
             }
             LayoutStructure::CloseDefList => {
                 if let Some(open) = stack.pop() {
-                    let block = finalize_layout(open, self.normalized, end);
+                    let block = finalize_layout(open, self.normalized, end, self.callout_defs);
                     if let Some(OpenLayout::Container { blocks, .. }) = stack.last_mut() {
                         blocks.push(block);
                     } else {
@@ -514,7 +478,7 @@ impl BuildCtx<'_, '_, '_, '_> {
             }
             LayoutStructure::CloseContainer => {
                 if let Some(open) = stack.pop() {
-                    let block = finalize_layout(open, self.normalized, end);
+                    let block = finalize_layout(open, self.normalized, end, self.callout_defs);
                     if let Some(parent) = stack.last_mut() {
                         match parent {
                             OpenLayout::Container { blocks, .. }
@@ -955,41 +919,6 @@ impl BuildCtx<'_, '_, '_, '_> {
                     id: id.to_owned(),
                     display,
                     anchor_id: target.map(|t| t.anchor.clone()),
-                }
-            }
-            Span::Wiki(raw, _) => {
-                let is_embed = raw.starts_with('!');
-                let inner = raw
-                    .trim_start_matches('!')
-                    .strip_prefix("[[")
-                    .and_then(|s| s.strip_suffix("]]"))
-                    .unwrap_or(raw);
-                let (target, display) = match inner.split_once('|') {
-                    Some((t, d)) => (t.trim(), d.trim()),
-                    None => (inner.trim(), inner.trim()),
-                };
-                let resolved_href = if is_embed {
-                    self.options.image_links.get(target).cloned()
-                } else if let Some(heading) = target.strip_prefix('#') {
-                    Some(format!("#{heading}"))
-                } else if let Some((note, heading)) = target.split_once('#') {
-                    self.options.note_links.get(note).map(|link| {
-                        link.headings
-                            .get(heading)
-                            .cloned()
-                            .unwrap_or_else(|| format!("{}#{heading}", link.href))
-                    })
-                } else {
-                    self.options
-                        .note_links
-                        .get(target)
-                        .map(|link| link.href.clone())
-                };
-                DocumentInline::WikiLink {
-                    target: target.to_owned(),
-                    display: display.to_owned(),
-                    resolved_href,
-                    is_embed,
                 }
             }
             Span::IndexTerm(text, attrs) => {

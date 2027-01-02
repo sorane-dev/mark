@@ -5,7 +5,7 @@ use std::{ops::Range, sync::LazyLock};
 use pulldown_cmark::{CowStr, Event};
 use regex::Regex;
 
-const DELIMITERS: [char; 12] = ['@', '{', '}', '《', '》', '=', '+', '^', '~', '[', ']', '!'];
+const DELIMITERS: [char; 10] = ['@', '{', '}', '=', '+', '^', '~', '[', ']', '!'];
 
 pub(crate) type SpannedEvent<'a> = (Event<'a>, Range<usize>);
 
@@ -51,14 +51,11 @@ static EXTENSIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?P<narrative_citation>@[A-Za-z0-9_-](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)|",
         r"(?P<term>\[\[term:[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
         r"(?P<entityref>\[\[(?:law|req|policy|ctrl|op|wf|rule|decision|adr|test|screen|threat|model|dataset|tool|skill|slo|event|ref|err|algo|issue|glyph):[^\[\]|\r\n]+(?:\|[^\[\]\r\n]*)?\]\])|",
-        r"(?P<wiki>!?\[\[[^\[\]\r\n]+\]\])|",
         r"\{(?P<base>[^{}|\r\n]+)\|(?P<ruby>[^{}|\r\n]+)(?:\|(?P<ruby_under>[^{}|\r\n]+))?\}",
-        r"|《《(?P<dots>[^《》\r\n]+)》》",
         r"|\[(?P<index_text>[^\[\]\r\n]+)\]\{\.index(?P<index_attrs>(?:[ \t]+[^\}\r\n]+)?)\}",
         r"|\[(?P<sidenote_text>[^\[\]\r\n]+)\]\{\.sidenote\}",
         r"|\[(?P<japanese>[^\[\]\r\n]+)\]\{\.(?P<style>tcy|warichu|emphasis|em|kaeriten|okurigana|tateten|nobr|horizontal|smallcaps|dropcap)\}",
         r"|\[(?P<generic_span_text>[^\[\]\r\n]+)\]\{(?P<generic_span_attrs>[#\.][^\}\r\n]{1,160})\}",
-        r"|(?:｜(?P<explicit>[^｜《》\r\n]+)|(?P<han>[\p{Han}\u{e0100}-\u{e01ef}]+))《(?P<reading>[^《》\r\n]+)》",
         r"|==(?P<mark>[^=\r\n]+)==|\+\+(?P<underline>[^+\r\n]+)\+\+",
         r"|\^(?P<sup>[^\^\s]+)\^|~(?P<sub>[^~\s]+)~",
     )).expect("fixed inline syntax")
@@ -143,15 +140,8 @@ impl TextRun {
                     Span::Term(term, source_offset())
                 } else if let Some(entityref) = get("entityref") {
                     Span::EntityRef(entityref, source_offset())
-                } else if let Some(wiki) = get("wiki") {
-                    Span::Wiki(wiki, source_offset())
                 } else if let (Some(base), Some(reading)) = (get("base"), get("ruby")) {
                     Span::Ruby(base, reading, get("ruby_under"))
-                } else if let Some(reading) = get("reading") {
-                    let base = get("explicit").or_else(|| get("han")).expect("ruby base");
-                    Span::Ruby(base, reading, None)
-                } else if let Some(value) = get("dots") {
-                    Span::Japanese("sorane-emphasis", value)
                 } else if let Some(value) = get("index_text") {
                     Span::IndexTerm(value, get("index_attrs").unwrap_or(""))
                 } else if let Some(value) = get("sidenote_text") {
@@ -228,7 +218,6 @@ pub(crate) enum Span<'a> {
     CrossRef(&'a str, usize),
     Term(&'a str, usize),
     EntityRef(&'a str, usize),
-    Wiki(&'a str, usize),
     Styled(&'static str, &'a str),
     Japanese(&'static str, &'a str),
     Attrs(&'a str, &'a str),
@@ -335,7 +324,6 @@ impl<'a> Span<'a> {
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
             | Self::EntityRef(text, _)
-            | Self::Wiki(text, _)
             | Self::Ruby(text, _, _)
             | Self::Styled(_, text)
             | Self::Japanese(_, text)
@@ -352,8 +340,7 @@ impl<'a> Span<'a> {
             | Self::NarrativeCitation(text)
             | Self::CrossRef(text, _)
             | Self::Term(text, _)
-            | Self::EntityRef(text, _)
-            | Self::Wiki(text, _) => Event::Text(text.to_owned().into()),
+            | Self::EntityRef(text, _) => Event::Text(text.to_owned().into()),
             Self::Ruby(base, reading, None) => html(format!(
                 "<ruby>{}<rt>{}</rt></ruby>",
                 escape(base),

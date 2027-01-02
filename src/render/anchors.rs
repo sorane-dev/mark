@@ -9,7 +9,6 @@ use crate::{
     citations::Citations,
     crossrefs::CrossRefs,
     inline::{Span, SpannedEvent, TextRun},
-    local_links,
     notes::{NOTE_PREFIX, REFERENCE_PREFIX},
 };
 
@@ -163,7 +162,7 @@ pub(crate) struct Anchors {
 impl Anchors {
     pub(crate) fn new(
         events: &[SpannedEvent<'_>],
-        source: &str,
+        _source: &str,
         normalized: &crate::myst::Normalized<'_>,
         policy: HeadingIds,
     ) -> Self {
@@ -175,9 +174,6 @@ impl Anchors {
                 }
                 _ => None,
             })
-            .chain((0..events.len()).filter_map(|index| {
-                local_links::heading_label(&events[index..], source).map(str::to_owned)
-            }))
             .chain(
                 events
                     .iter()

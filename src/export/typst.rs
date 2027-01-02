@@ -352,16 +352,8 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                 Event::Start(Tag::BlockQuote(kind)) => {
                     let end = find_matching_end(events, i);
                     self.ensure_blank_line();
-                    let (detected_kind, inner_slice) = if let Some(k) = kind {
-                        (
-                            Some(format!("{k:?}").to_ascii_uppercase()),
-                            &events[i + 1..end],
-                        )
-                    } else if let Some((k, rest)) = strip_callout_marker(&events[i + 1..end]) {
-                        (Some(k), rest)
-                    } else {
-                        (None, &events[i + 1..end])
-                    };
+                    let detected_kind = kind.map(|k| format!("{k:?}").to_ascii_uppercase());
+                    let inner_slice = &events[i + 1..end];
                     let mut sub = self.fork_buffer();
                     sub.emit_slice(inner_slice, false);
                     let inner = sub.out.trim();
@@ -740,8 +732,7 @@ impl<'a> TypstEmitter<'a, '_, '_> {
                             }
                             Span::NarrativeCitation(raw)
                             | Span::Term(raw, _)
-                            | Span::EntityRef(raw, _)
-                            | Span::Wiki(raw, _) => {
+                            | Span::EntityRef(raw, _) => {
                                 self.out.push_str(&escape_typst_text(raw));
                             }
                             Span::IndexTerm(text, attrs) => {
@@ -840,6 +831,19 @@ impl<'a> TypstEmitter<'a, '_, '_> {
         let inner = inner.as_str();
 
         match kind {
+            "callout" => {
+                self.ensure_blank_line();
+                let kind_name = attrs
+                    .get("kind")
+                    .map(String::as_str)
+                    .unwrap_or("note")
+                    .to_ascii_uppercase();
+                self.out.push_str(&format!(
+                    "#sorane-callout(\"{}\")[\n{}\n]\n\n",
+                    escape_typst_string(&kind_name),
+                    inner
+                ));
+            }
             "normative" => {
                 self.ensure_blank_line();
                 self.write_sorane_box(
@@ -1444,32 +1448,6 @@ fn find_matching_end(events: &[SpannedEvent<'_>], start: usize) -> usize {
     events.len().saturating_sub(1)
 }
 
-fn strip_callout_marker<'a>(
-    events: &'a [SpannedEvent<'a>],
-) -> Option<(String, &'a [SpannedEvent<'a>])> {
-    let Event::Start(Tag::Paragraph) = &events.first()?.0 else {
-        return None;
-    };
-    let end = find_matching_end(events, 0);
-    let text = plain_text(&events[1..end]);
-    let trimmed = text.trim();
-    let rest = trimmed.strip_prefix("[!")?;
-    let (kind, tail) = rest.split_once(']')?;
-    let upper = kind.trim().to_ascii_uppercase();
-    if !matches!(
-        upper.as_str(),
-        "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION" | "HINT" | "ATTENTION" | "DETAILS"
-    ) {
-        return None;
-    }
-    // Only strip when the paragraph is just the marker (and optional +/- fold indicator).
-    let tail_clean = tail.trim().trim_start_matches(['+', '-']).trim();
-    if !tail_clean.is_empty() {
-        return None;
-    }
-    Some((upper, &events[end + 1..]))
-}
-
 fn is_toc_paragraph(events: &[SpannedEvent<'_>]) -> bool {
     let mut text = String::new();
     for (ev, _) in events {
@@ -1478,8 +1456,7 @@ fn is_toc_paragraph(events: &[SpannedEvent<'_>]) -> bool {
             _ => return false,
         }
     }
-    let trimmed = text.trim();
-    trimmed.eq_ignore_ascii_case("[toc]") || trimmed.eq_ignore_ascii_case("[[_toc_]]")
+    crate::render::parse_toc_directive(text.trim()).is_some()
 }
 
 fn plain_text(events: &[SpannedEvent<'_>]) -> String {

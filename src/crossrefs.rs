@@ -115,9 +115,10 @@ impl CrossRefs {
                                 crate::render::safe_html::parse_brace_attrs(&trailing)
                             && let Some(ref fig_id) = attrs.id
                             && is_label(fig_id)
-                            && (!trailing.starts_with(char::is_whitespace)
-                                || !attrs.classes.is_empty())
                         {
+                            if trailing.starts_with(char::is_whitespace) {
+                                continue;
+                            }
                             let mut alt = String::new();
                             for (ev, _) in &events[start_idx + 2..img_end] {
                                 match ev {
